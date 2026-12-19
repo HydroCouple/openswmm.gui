@@ -523,6 +523,13 @@ the default, for `THREADS` values, and for the fast preset.
   its coarse 1-arc-second relief against the meshed terrain.
 - **Trace and export.** Select a sewershed upstream of one outfall, open the
   attribute table, and **Export CSV…** the subset.
+- **Change the flow units to CFS** on the status bar and choose **Convert
+  values**. The mesh file declares `;; UNITS: SI (m)`, so the change is allowed
+  and the mesh is left as it is. The 1D network, the 2D inputs in project units
+  and the control-rule thresholds are restated (`DEPTH < 0.36` becomes about
+  `1.181` ft). The rain file is external and stays in the millimeters its gage
+  line declares. **Details** and the `.units_change.txt` report beside the model
+  list what was left for review. See \ref manual_units_change.
 
 ## Related
 

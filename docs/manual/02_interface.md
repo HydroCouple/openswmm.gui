@@ -554,14 +554,55 @@ the bar; transient messages (*Opening &lt;file&gt;…*, tool hints) appear on th
 | Widget | What it does | Writes |
 |---|---|---|
 | **Engine** | Picks the engine used to run the **active project**: *SWMMVis 6.0.0-alpha.4*; *SWMM 5.3.0 (Legacy)*; and *SWMM 5.2.4 (EPA)* when its worker is bundled. Disabled until a project is open | Per-project engine selection |
-| **Flow units** | `CFS` · `GPM` · `MGD` · `CMS` · `LPS` · `MLD`. Changing it re-labels every unit suffix in the whole UI | `[OPTIONS] FLOW_UNITS` |
+| **Flow units** | `CFS` · `GPM` · `MGD` · `CMS` · `LPS` · `MLD`. Changing it asks whether to convert the model's values or keep them (see \ref manual_units_change); every unit suffix in the UI follows | `[OPTIONS] FLOW_UNITS` |
 | *progress* | A stage label plus a bar; arbitrated between simulation runs; project opens and the plain busy spinner |  |
-| **Offsets** | `Depth [toggle] Elevation` — the active side is shown bright. Flipping it offers to convert existing link offsets, exactly as EPA SWMM does; the prompt is skipped for a model with no links | `[OPTIONS] LINK_OFFSETS` |
+| **Offsets** | `Depth [toggle] Elevation` — the active side is shown bright. Flipping it asks whether to convert the existing link offsets or keep their numbers (see \ref manual_units_change); the prompt is skipped for a model with no links | `[OPTIONS] LINK_OFFSETS` |
 | **Coordinates** | Live cursor position in canvas CRS units, in fixed-width figures; with a `Z:` suffix when a terrain raster can be sampled |  |
 | **Scale** | Editable combo — pick a preset or type `1:N` |  |
 | *CRS* | A button with a globe and the canvas CRS authority code (no caption; its tooltip names it); click to open the CRS picker | Project CRS — see \ref manual_crs |
 
 \fig{02_status_bar.png, The status bar with the Engine; Flow units; Offsets; Coordinates; Scale and CRS widgets}
+
+### Changing flow units or the offset mode {#manual_units_change}
+
+A change of **Flow units** asks first. **Cancel** is the default, and Esc also cancels; either
+leaves the model as it was.
+
+- **Convert values** restates every number that carries a unit, so the model stays physically
+  the same. That covers lengths, areas, flows, rainfall, control-rule thresholds, and the time
+  series and curves by what uses them. It also covers the empirical coefficients whose
+  conversion is proven by running the model in both units: weir, orifice and outlet
+  coefficients, divider weirs, storage functions, LID drains, groundwater flow, buildup,
+  loadings (2D loadings too) and washoff. The prompt says how many values in how many sections
+  change, and its **Details** list the control rules with their new thresholds.
+- **Keep values** keeps the numbers and reads them in the new units, so the model changes. Use it
+  when the numbers were already in the new units and only the label was wrong. This is what EPA
+  SWMM does.
+- A change within US units (CFS, GPM, MGD) or within SI units (CMS, LPS, MLD) affects flow
+  values only.
+- Some items cannot be converted safely, so they are left unchanged and listed under **Details**:
+  - expressions in treatment, groundwater-flow and control-rule formulas
+  - external files such as rain, climate and hot start
+  - time series used by objects of different units, or by none
+
+  The same list is written beside the model as `<model>.units_change.txt`.
+- Open dialogs are closed and the undo history is cleared. Results from an earlier run keep the
+  units of that run. They are marked out of date in the Layers panel until the model runs again.
+- A model with no data switches without a prompt.
+- A project whose 2D mesh is stored in feet stays in US units (see \ref manual_2d_mesh).
+
+A flip of **Offsets** asks the same way:
+
+- **Convert offsets**: every pipe stays where it is, and its offsets are shown as elevations (or
+  depths).
+- **Keep values**: the numbers stay and are read the other way, so the pipes move. The prompt
+  names any offset that would fall below its node invert; those are set to 0.
+
+In Elevation mode an offset is an elevation, as in EPA SWMM. Editing a node's invert (in
+Properties, the Attribute Table or a bulk edit) or attaching a link end to another node leaves
+the pipe where it is: only its depth above the node changes. An end that would fall below the
+node invert is set to 0, and the status bar names it. A link drawn on a terrain raster sits at
+the sampled elevations in either mode. In Depth mode a pipe moves with its node.
 
 ### Command Palette
 

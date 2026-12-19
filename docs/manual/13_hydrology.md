@@ -400,7 +400,8 @@ and emphasize the field that has keyboard focus.
 | **Evaporation** | **Upper Evap. Fraction**; **Lower Evap. Depth**; **Evap. Pattern** (optional monthly pattern, with a "…" button that opens the Pattern editor) |
 | **Elevations & Losses** | **Bottom Elevation**; **Water Table Elevation**; **Lower GW Loss Rate** |
 
-Units follow the project unit system (`ft`/`m`, `in/hr`/`mm/hr`). Soft-validation
+Units follow the project unit system (`ft`/`m`, `in/hr`/`mm/hr`); a flow-units change
+with **Convert values** restates them (\ref manual_units_change). Soft-validation
 warnings — wilting point above field capacity, field capacity above porosity,
 initial moisture above porosity, water table below bottom elevation — appear
 under the tabs, whichever tab is open, and in the illustration; they do not block editing. The spin-box

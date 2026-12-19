@@ -34,8 +34,9 @@ Import Feature Layer are on the **Data** tab.
 | **Undo** / **Redo** | **Edit → Undo / Redo** | Home ▸ History |
 
 The **Offset** mode (Depth ↔ Elevation) is a per-project switch in the
-**status bar**. Conduit lengths and subcatchment areas always follow the map
-geometry (see Auto-Length and Auto-Area below).
+**status bar** (what a switch asks is in \ref manual_units_change). Conduit lengths
+and subcatchment areas always follow the map geometry (see Auto-Length and
+Auto-Area below).
 
 The add-object tools are enabled whenever a project is open. Editing objects
 that already exist additionally requires the **Edit Existing** session.
@@ -241,6 +242,12 @@ Activate **Pipe**, **Pump**, **Orifice**, **Weir** or **Outlet**.
 4. **Right-click** removes the last intermediate vertex, or cancels when there
    is none. **Esc** cancels outright.
 
+If a DTM is selected on the **Terrain** toolbar, each end's offset is filled
+from the raster too: the sampled elevation (with the toolbar's factor and
+offset) less the end node's invert, set to 0 when it falls below the invert. The
+link then sits at the sampled elevations in either offset mode; in Elevation
+mode its offsets read as those elevations.
+
 Which link type to draw, and what each type's property rows mean, is in
 \ref manual_hydraulics "link types".
 
@@ -433,6 +440,9 @@ What is undoable:
 - A virtual junction cannot be placed on empty canvas, and an inlet junction
   cannot be placed on anything but a `STREET` conduit.
 - Endpoints of a link are not editable as vertices — they follow their nodes.
+- In Elevation offset mode a link keeps its elevation when its node's invert is
+  edited or its end is attached to another node, as in EPA SWMM; in Depth mode
+  it moves with the node (see \ref manual_units_change).
 - The subcatchment centroid handle translates the whole polygon; do not mistake
   it for a vertex.
 - Object defaults are unit-set specific. Editing the US set does not change the

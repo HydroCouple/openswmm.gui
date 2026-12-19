@@ -58,6 +58,13 @@ opens, so the controls always reflect the current model rather than a snapshot.
 Options the running engine does not support are disabled with a tooltip saying
 why — a legacy SWMM 5.x engine, or a 6.x build that predates a given solver.
 
+Flow units (`FLOW_UNITS`) and the link offset mode (`LINK_OFFSETS`) are not on this
+dialog: they are the **Flow units** and **Offsets** widgets in the status bar,
+and a change of either asks whether to convert the model's values or keep them
+(\ref manual_units_change). Numbers on these pages that are in project units
+follow a change with **Convert values**; those marked as SI or as the engine's
+internal units are fixed and stay as they are.
+
 
 ## Step-by-step
 

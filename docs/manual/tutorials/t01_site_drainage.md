@@ -233,7 +233,11 @@ For this run, confirm three things:
 Note that flow units are *not* on this dialog. `FLOW_UNITS` is changed on the
 **Flow units** combo in the status bar; **Preferences → Simulation Defaults**
 only sets what **File → New** starts a blank project with. An existing model
-keeps whatever its `.inp` declares until you change the combo — `CFS` here. See
+keeps whatever its `.inp` declares until you change the combo — `CFS` here. A
+change of the combo asks first: **Convert values** restates this site in the new
+units (a 2 ft pipe becomes 0.6096 m, a 0.5 in/hr rate 12.7 mm/hr) and the run
+gives the same answer; **Keep values** keeps the numbers and reads them in the
+new units, which changes the site (\ref manual_units_change). See
 \ref manual_simulation_options for the complete page-by-page reference.
 
 \fig{t01_simulation_options.png, Simulation Options on the Models / Processes page}

@@ -388,7 +388,9 @@ Two comment lines above `[TITLE]` are read by the engine's prescan:
 ```
 
 With `;; UNITS: SI (m)` the engine treats the mesh coordinates as meters and
-skips the `FLOW_UNITS`-driven ft→m scaling. Write it into every new mesh.
+skips the `FLOW_UNITS`-driven ft→m scaling. Write it into every new mesh. It also
+keeps the project free to change between US and SI flow units later; a mesh
+stored in feet keeps the project in US units (\ref manual_2d_mesh).
 
 #### `[2D_OPTIONS]`
 
@@ -462,7 +464,9 @@ The grammar is `TRI EDGE TYPE [PARAM_1 [PARAM_2 [GROUP]]]`.
 - `GROUP` is an optional name; `*` means none.
 - Any boundary edge not listed defaults to `WALL`.
 - `SPECIFIED_FLOW` is **outward-positive**, so an inflow is a negative value,
-  and its units are project flow units **per meter of edge**.
+  and its units are project flow units **per meter of edge**. A flow-units change
+  with **Convert values** restates it by the flow ratio only, since the edge
+  length stays in meters.
 - A `NORMAL_FLOW` row with slope 0 zeroes the Manning outflow and therefore
   behaves as a wall. The **Friction Slope** tooltip says so; the engine warns at
   validation. There is no auto-compute from bed geometry.

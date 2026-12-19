@@ -1459,6 +1459,26 @@ Layer-level state that is not part of the SWMM model — styling, sublayer
 visibility, panel layouts, the active mesh layer — lives in the project's
 `.oswp` sidecar beside the `.inp`. See \ref manual_projects.
 
+### Changing flow units with a mesh
+
+The 2D solver, its options and its results are always in SI units. The mesh file is
+in its own units: in meters when it carries the `;; UNITS: SI (m)` line, or when the
+model is SI; otherwise in feet. A change of **Flow units** (see
+\ref manual_units_change) follows these rules:
+
+| Mesh | Change within US or within SI units | Change between US and SI units |
+| --- | --- | --- |
+| None | allowed | allowed |
+| In meters, declared | allowed | allowed; the mesh is left as it is |
+| In meters, undeclared (an SI model) | allowed | allowed; the `;; UNITS: SI (m)` line is written so the mesh keeps meaning meters |
+| In feet (a US model, undeclared) | allowed | **refused**: the project stays in US units and the message says why |
+
+Mesh vertices and bed elevations, and the 1D map coordinates, are never
+rescaled. **Convert values** restates the 2D inputs that are in project units,
+as it does the 1D ones. These include boundary flows, stage series and rating
+curves, node coupling dimensions, infiltration, curb lengths, 2D loadings and
+aquifer parameters. A change within one unit system restates flow values only.
+
 ## Tips and gotchas
 
 - **Set the vertical unit before you generate.** A meters/feet mistake produces

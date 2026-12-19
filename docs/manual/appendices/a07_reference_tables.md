@@ -38,7 +38,9 @@ The unit system follows `[OPTIONS] FLOW_UNITS`. Choosing a US flow unit (CFS,
 GPM, MGD) puts every quantity in the US customary column; choosing an SI flow
 unit (CMS, LPS, MLD) puts them in the SI column. Property rows in the Properties
 panel and the Attribute Table carry the active unit as a suffix, so the label
-you see reflects this table rather than needing to be looked up.
+you see reflects this table rather than needing to be looked up. Changing the
+flow units asks whether to convert the model's numbers to the new column or keep
+them (\ref manual_units_change).
 
 | Parameter | US customary | SI metric |
 |---|---|---|
