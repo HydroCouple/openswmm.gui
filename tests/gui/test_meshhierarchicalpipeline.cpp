@@ -9,6 +9,9 @@
  * through ctest).
  */
 #include "ui/dialogs/meshgenerationdialog.h"
+#include "layers/swmmmodellayer.h"
+#include "project/openswmmvisworkspace.h"
+#include "swmmvisprojectwindow.h"
 
 #include "mesh/inpmeshwriter.h"
 #include "mesh/meshresolution.h"
@@ -28,6 +31,7 @@
 #include <ogr_spatialref.h>
 
 #include <cmath>
+#include <memory>
 #include <vector>
 
 namespace
@@ -65,6 +69,38 @@ QByteArray deckText()
                       "\n[2D_OPTIONS]\n"
                       "MOMENTUM_EQUATION FULL_SWE\n"
                       "REPORT_2D        NO\n\n");
+}
+} // namespace
+
+namespace
+{
+/*! Open the written model in the engine and ask whether its tree matches its cells.
+ *  Returns the engine's verdict (1 valid, 0 invalid, -1 not opened); `why` collects the
+ *  open errors or the check's message. */
+int engineRefinementVerdict(const QDir &dir, const QString &inpPath, QString *why)
+{
+    SWMM_Engine e = swmm_engine_create();
+    if (!e)
+        return -1;
+    const QString base = QFileInfo(inpPath).completeBaseName();
+    const QByteArray inp = inpPath.toUtf8();
+    const QByteArray rpt = dir.absoluteFilePath(base + QStringLiteral(".rpt")).toUtf8();
+    const QByteArray out = dir.absoluteFilePath(base + QStringLiteral(".out")).toUtf8();
+    const int rc = swmm_engine_open(e, inp.constData(), rpt.constData(), out.constData(), nullptr);
+    int valid = -1;
+    if (rc == SWMM_OK) {
+        char msg[1024] = {0};
+        swmm_2d_refinement_check(e, &valid, msg, int(sizeof msg));
+        *why = QString::fromUtf8(msg);
+    } else {
+        QStringList errors;
+        for (int i = 0; i < swmm_get_error_count(e); ++i)
+            errors << QString::fromUtf8(swmm_get_error_at(e, i));
+        *why = errors.join('\n');
+    }
+    swmm_engine_close(e);
+    swmm_engine_destroy(e);
+    return valid;
 }
 } // namespace
 
@@ -215,23 +251,114 @@ private slots:
         QVERIFY2(mesh::InpMeshWriter::writeExternal(in.inpPath, result.meshPath, m, result.coupling,
                                                     .035, &error, units),
                  qPrintable(error));
-        SWMM_Engine e = swmm_engine_create();
-        QVERIFY(e);
-        const QByteArray inp = in.inpPath.toUtf8();
-        const QByteArray rpt = dir.absoluteFilePath(QStringLiteral("model.rpt")).toUtf8();
-        const QByteArray out = dir.absoluteFilePath(QStringLiteral("model.out")).toUtf8();
-        const int rc =
-            swmm_engine_open(e, inp.constData(), rpt.constData(), out.constData(), nullptr);
-        QStringList errors;
-        for (int i = 0; i < swmm_get_error_count(e); ++i)
-            errors << QString::fromUtf8(swmm_get_error_at(e, i));
-        QVERIFY2(rc == SWMM_OK, qPrintable(errors.join('\n')));
-        int valid = -1;
-        char msg[1024] = {0};
-        QCOMPARE(swmm_2d_refinement_check(e, &valid, msg, int(sizeof msg)), SWMM_OK);
-        QVERIFY2(valid == 1, msg);
-        swmm_engine_close(e);
-        swmm_engine_destroy(e);
+        QString why;
+        QVERIFY2(engineRefinementVerdict(dir, in.inpPath, &why) == 1, qPrintable(why));
+        QVERIFY(writeText(dir.absoluteFilePath(QStringLiteral("summary.txt")),
+                          (result.summary + QStringLiteral("\n\nmetrics.hierarchy: ") +
+                           QString::fromUtf8(QJsonDocument(h).toJson()))
+                              .toUtf8()));
+    }
+
+    /*! The plan's G'1 gate on the real model: Bellinge remeshed in hierarchical mode through
+     *  the dialog's own collector, its junctions constrained and mapped onto the refined cells,
+     *  written as Project Save writes it, opens in the engine with a valid tree. Minutes on a
+     *  713-subcatchment model, so it runs only with SWMMVIS_AMR_BELLINGE=1; the staged copies
+     *  and the result stay under the output folder and the example is never written. */
+    void bellingeRemeshValidatesInTheEngine()
+    {
+        if (qEnvironmentVariable("SWMMVIS_AMR_BELLINGE") != "1")
+            QSKIP("Set SWMMVIS_AMR_BELLINGE=1 to remesh Bellinge hierarchically (minutes).");
+        const QString repo = qEnvironmentVariable("SWMMVIS_AMR_REPO_DIR");
+        QVERIFY2(!repo.isEmpty(), "SWMMVIS_AMR_REPO_DIR names the GUI checkout");
+        const QDir source(repo + QStringLiteral("/examples/bellinge_2d"));
+        QString root = qEnvironmentVariable("SWMMVIS_AMR_MESHER_OUTPUT");
+        if (root.isEmpty())
+            root = QDir::current().filePath(QStringLiteral("amr_mesher_output"));
+        const QDir dir(root + QStringLiteral("/bellinge"));
+        QVERIFY(dir.mkpath(QStringLiteral(".")));
+        const QString name = QStringLiteral("BellingeSWMM_v021_nopervious");
+        for (const QString &file : {name + QStringLiteral(".inp"), name + QStringLiteral(".2dm"),
+                                    QStringLiteral("rg_bellinge_Jun2010_Aug2021.dat")}) {
+            const QString to = dir.filePath(file);
+            if (QFileInfo::exists(to))
+                QVERIFY(QFile::remove(to));
+            QVERIFY2(QFile::copy(source.filePath(file), to), qPrintable(file));
+        }
+        const QString inpPath = dir.filePath(name + QStringLiteral(".inp"));
+        const QString demPath = source.filePath(QStringLiteral("output_SRTMGL1.tif"));
+        QVERIFY(QFileInfo::exists(demPath));
+
+        // Faithful inputs: the real model through the dialog's own collector.
+        std::unique_ptr<OpenSWMMVisWorkspace> workspace(
+            OpenSWMMVisWorkspace::newInstance(QString(), nullptr));
+        auto window = std::make_unique<SWMMVisProjectWindow>(workspace.get(), inpPath, nullptr);
+        QList<QString> warnings, errors;
+        QVERIFY2(window->loadModel(warnings, errors), qPrintable(errors.join('\n')));
+        Inputs in;
+        {
+            MeshGenerationDialog dialog(window.get(), nullptr);
+            QString error;
+            QVERIFY2(dialog.collectInputs(&in, &error), qPrintable(error));
+            dialog.reject();
+        }
+        // The dissolved subcatchments bound the domain, as they bound the shipped mesh.
+        in.boundaryKind = Inputs::BoundaryKind::Subcatchments;
+        if (in.subcatchPolys.isEmpty()) {
+            SWMMModelLayer *layer = window->modelLayer();
+            for (int i = 0; i < layer->cachedSubcatchCount(); ++i) {
+                auto verts = layer->cachedSubcatchVertices(i);
+                if (verts.size() >= 3)
+                    in.subcatchPolys.append(std::move(verts));
+            }
+        }
+        QVERIFY(!in.subcatchPolys.isEmpty());
+        in.includeJunctions = true;
+        in.includeConduits = false;
+        in.candidateLinks.clear();
+        in.includeSubcatch = false; // tagged cells would name a SUBCATCHMENT in the node map
+        in.quadRegions.clear();
+        in.patches.clear();
+        in.quadMode = 0;
+        in.dtmPath = demPath;
+        in.mapNodesAfterGen = true;
+        in.outputMode = mesh::MeshOutputMode::External;
+        in.meshOutputPath = dir.filePath(name + QStringLiteral("_hierarchical.2dm"));
+        mesh::ResolutionSettings r;
+        r.minimumM = 30.0;
+        r.maximumM = 30.0;
+        r.toleranceM = 0.3;
+        r.alignTerrain = false;
+        r.terrain = mesh::ResolutionSettings::Terrain::Hierarchical;
+        r.hierarchyLevels = 2;
+        in.resolution = r;
+
+        const Result result = run(in);
+        QVERIFY2(result.ok, qPrintable(result.errorMsg));
+        const mesh::MeshResult &m = result.meshResult;
+        QVERIFY(m.hasRefinement());
+        QVERIFY(!m.hasQuads());
+        const QJsonObject h = result.metrics[QStringLiteral("hierarchy")].toObject();
+        QVERIFY2(h[QStringLiteral("cells")].toInt() > h[QStringLiteral("baseCells")].toInt(),
+                 "the terrain asked for levels");
+        QCOMPARE(h[QStringLiteral("cells")].toInt(), m.triangles.size());
+        QCOMPARE(m.refineBase.size(), h[QStringLiteral("baseCells")].toInt());
+        QVERIFY2(!result.coupling.vertexToNode.isEmpty() ||
+                     !result.coupling.triangleToNode.isEmpty(),
+                 "the junctions were mapped onto the refined mesh");
+        for (auto it = result.coupling.triangleToNode.cbegin();
+             it != result.coupling.triangleToNode.cend(); ++it)
+            QVERIFY(it.key() >= 0 && it.key() < m.triangles.size());
+
+        QString error;
+        mesh::InpMeshWriter::UnitInfo units;
+        units.linearUnitName = in.meshLinearUnitName;
+        units.sourceCrsTag = in.meshCRSTag;
+        QVERIFY(!result.meshPath.isEmpty());
+        QVERIFY2(mesh::InpMeshWriter::writeExternal(inpPath, result.meshPath, m, result.coupling,
+                                                    .035, &error, units),
+                 qPrintable(error));
+        QString why;
+        QVERIFY2(engineRefinementVerdict(dir, inpPath, &why) == 1, qPrintable(why));
         QVERIFY(writeText(dir.absoluteFilePath(QStringLiteral("summary.txt")),
                           (result.summary + QStringLiteral("\n\nmetrics.hierarchy: ") +
                            QString::fromUtf8(QJsonDocument(h).toJson()))

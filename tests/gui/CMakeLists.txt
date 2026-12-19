@@ -4920,6 +4920,7 @@ set_tests_properties(test_meshhierarchicalrefinement PROPERTIES
 
 # The same mode through the dialog's pipeline on a DEM: level 0 is the plain mesh
 # at the same size, every midpoint is the DEM's sample, the tree validates in the engine.
+# With SWMMVIS_AMR_BELLINGE=1 it also remeshes Bellinge (minutes) and validates that.
 add_swmmvis_gui_test(test_meshhierarchicalpipeline
     test_meshhierarchicalpipeline.cpp
     ${SWMMVIS_TEST_SOURCES}
@@ -4927,7 +4928,8 @@ add_swmmvis_gui_test(test_meshhierarchicalpipeline
 )
 swmmvis_link_full_app_deps(test_meshhierarchicalpipeline)
 set_tests_properties(test_meshhierarchicalpipeline PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=300000;SWMMVIS_AMR_MESHER_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/amr_mesher_2026-12-19")
+    TIMEOUT 1800
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=1500000;SWMMVIS_AMR_MESHER_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/amr_mesher_2026-12-19;SWMMVIS_AMR_REPO_DIR=${CMAKE_SOURCE_DIR}")
 
 # [OPTIONS] CRS is the coordinate system of record: the .inp's CRS beats the
 # .oswp sidecar's on open, and the layer's assigned CRS is written on save
