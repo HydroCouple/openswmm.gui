@@ -598,39 +598,60 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
             centroid(order[i], x, y);
             items[i] = {float(x), float(y), quint32(i)};
         }
-        std::vector<std::pair<std::size_t, std::size_t>> parts{{0, order.size()}};
-        while (!parts.empty()) {
-            const auto [first, count] = parts.back();
-            parts.pop_back();
-            const auto begin = items.begin() + std::ptrdiff_t(first);
-            const auto end = begin + std::ptrdiff_t(count);
-            const bool small = count <= std::size_t(MeshLocatorSnapshot::kLeafTriangles);
-            Box box;
-            if (small)
+        // Across threads (2026-12-18): the parts level by level, each level's across the global
+        // pool (the calling thread works too). A part changes only its own items, which only its
+        // ancestors changed before it, so the leaves are those of a serial split.
+        struct Part {
+            std::size_t first = 0;
+            std::size_t count = 0;
+            std::size_t share = 0; // its first child's count; 0 for a leaf
+            Box box;               // a leaf's box
+        };
+        std::vector<Part> level{{0, order.size()}};
+        while (!level.empty()) {
+            QtConcurrent::blockingMap(level, [&](Part &part) {
+                const auto begin = items.begin() + std::ptrdiff_t(part.first);
+                const auto end = begin + std::ptrdiff_t(part.count);
+                const bool small = part.count <= std::size_t(MeshLocatorSnapshot::kLeafTriangles);
+                if (small)
+                    for (auto it = begin; it != end; ++it)
+                        part.box.add(triangleBox(order[it->rank]));
+                if (part.count == 1 ||
+                    (small && part.box.width() <= MeshLocatorSnapshot::kLeafExtent &&
+                     part.box.height() <= MeshLocatorSnapshot::kLeafExtent)) {
+                    std::sort(begin, end,
+                              [](const Item &a, const Item &b) { return a.rank < b.rank; });
+                    return;
+                }
+                Box bounds;
                 for (auto it = begin; it != end; ++it)
-                    box.add(triangleBox(order[it->rank]));
-            if (count == 1 || (small && box.width() <= MeshLocatorSnapshot::kLeafExtent &&
-                               box.height() <= MeshLocatorSnapshot::kLeafExtent)) {
-                std::sort(begin, end, [](const Item &a, const Item &b) { return a.rank < b.rank; });
-                runs.push_back({quint32(first), quint32(count), box});
-                continue;
-            }
-            Box bounds;
-            for (auto it = begin; it != end; ++it)
-                bounds.add(it->x, it->y);
-            const bool alongX = bounds.width() >= bounds.height();
-            // Full leaves: a large part's first share is a whole number of leaves, about half.
-            const std::size_t cap = std::size_t(MeshLocatorSnapshot::kLeafTriangles);
-            const std::size_t share = small ? count / 2 : cap * (((count + cap - 1) / cap) / 2);
-            const auto mid = begin + std::ptrdiff_t(share);
-            std::nth_element(begin, mid, end, [alongX](const Item &a, const Item &b) {
-                const float u = alongX ? a.x : a.y;
-                const float v = alongX ? b.x : b.y;
-                return u < v || (u == v && a.rank < b.rank);
+                    bounds.add(it->x, it->y);
+                const bool alongX = bounds.width() >= bounds.height();
+                // Full leaves: a large part's first share is a whole number of leaves, about half.
+                const std::size_t cap = std::size_t(MeshLocatorSnapshot::kLeafTriangles);
+                const std::size_t count = part.count;
+                part.share = small ? count / 2 : cap * (((count + cap - 1) / cap) / 2);
+                const auto mid = begin + std::ptrdiff_t(part.share);
+                std::nth_element(begin, mid, end, [alongX](const Item &a, const Item &b) {
+                    const float u = alongX ? a.x : a.y;
+                    const float v = alongX ? b.x : b.y;
+                    return u < v || (u == v && a.rank < b.rank);
+                });
             });
-            parts.emplace_back(first + share, count - share);
-            parts.emplace_back(first, share);
+            std::vector<Part> next;
+            for (const Part &part : level) {
+                if (part.share == 0) {
+                    runs.push_back({quint32(part.first), quint32(part.count), part.box});
+                    continue;
+                }
+                next.push_back({part.first, part.share});
+                next.push_back({part.first + part.share, part.count - part.share});
+            }
+            level.swap(next);
         }
+        // In a serial split's order: depth first, the first share first.
+        std::sort(runs.begin(), runs.end(),
+                  [](const LeafRun &a, const LeafRun &b) { return a.first < b.first; });
         std::vector<quint32> byLeaf(order.size());
         for (std::size_t i = 0; i < items.size(); ++i)
             byLeaf[i] = order[items[i].rank];
