@@ -1579,13 +1579,24 @@ bool SWMMModelLayer::adoptOpenEngine(SWMM_Engine engine, QList<QString> &warning
                 // Keeps the SRS a concrete "Local (ft)"/"Local (m)" so
                 // finishModelLoad never opens the CRS picker for File → New.
                 QString mapUnits;
-                if (!m_modelFilePath.isEmpty()) {
+                const bool inpText = QFileInfo(m_modelFilePath)
+                                         .suffix()
+                                         .compare(QStringLiteral("inp"), Qt::CaseInsensitive) == 0;
+                if (inpText) {
                     // Perf-plan Phase 0: this is a GUI-thread re-read of the
                     // whole .inp (second read of the open) — time it.
                     QElapsedTimer inpScanTimer;
                     inpScanTimer.start();
                     mapUnits = readMapUnitsFromInp(m_modelFilePath);
                     qCInfo(lcLoadModel) << "crs_inp_scan" << inpScanTimer.elapsed() << "ms";
+                } else if (!m_modelFilePath.isEmpty()) {
+                    // A GeoPackage or HDF5 model is not text to scan: the
+                    // engine read its [MAP] units. Without them it fell
+                    // through to the EPSG preference (EPSG:4326), which local
+                    // coordinates are not.
+                    char units[32] = {};
+                    if (swmm_spatial_get_map_units(m_engine, units, int(sizeof units)) == SWMM_OK)
+                        mapUnits = QString::fromUtf8(units).trimmed().toUpper();
                 } else {
                     char fu[16] = {};
                     swmm_options_get(m_engine, "FLOW_UNITS", fu, sizeof(fu));

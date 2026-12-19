@@ -18,6 +18,7 @@
 #include "swmmvisprojectwindow.h"
 
 #include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_model.h>
 
 #include "core/preferencesmanager.h"
 #include "map/mapcanvas.h"
@@ -859,6 +860,62 @@ private slots:
             QVERIFY(layer.modelFilePath().isEmpty());
             QVERIFY(layer.srs() != nullptr);
             QCOMPARE(layer.srs()->description(), c.wantCrs);
+        }
+    }
+
+    // 7b. A GeoPackage model without a CRS: the CRS derives Local (ft)/(m) from the [MAP] units
+    //     the engine read, as for an .inp, instead of the EPSG preference (EPSG:4326 by default,
+    //     which local coordinates are not). Work files go to tests/output/asyncload_gpkg_crs.
+    /** @brief Verify a CRS-less .gpkg derives Local (ft)/Local (m) from its stored map units. */
+    void gpkgWithoutCrsDerivesLocalCrsFromMapUnits()
+    {
+        if (PreferencesManager::instance()->defaultCrsMode() != QStringLiteral("LocalAuto"))
+            QSKIP("the default CRS mode is not LocalAuto");
+        const QString dir = QDir::cleanPath(
+            QDir(dataDir()).absoluteFilePath(QStringLiteral("../../output/asyncload_gpkg_crs")));
+        QVERIFY(QDir().mkpath(dir));
+        QFile source(fixturePath());
+        QVERIFY(source.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString text = QString::fromUtf8(source.readAll());
+        QVERIFY(text.contains(QStringLiteral("Units      FEET")));
+
+        struct Case {
+            QString units;
+            QString wantCrs;
+        };
+        const Case cases[] = {
+            {QStringLiteral("FEET"), QStringLiteral("Local (ft)")},
+            {QStringLiteral("METERS"), QStringLiteral("Local (m)")},
+        };
+        for (const Case &c : cases) {
+            const QString inp = QDir(dir).filePath(c.units.toLower() + QStringLiteral(".inp"));
+            const QString gpkg = QDir(dir).filePath(c.units.toLower() + QStringLiteral(".gpkg"));
+            QFile::remove(gpkg);
+            QFile out(inp);
+            QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+            out.write(QString(text)
+                          .replace(QStringLiteral("Units      FEET"),
+                                   QStringLiteral("Units      ") + c.units)
+                          .toUtf8());
+            out.close();
+            SWMM_Engine e = swmm_engine_create();
+            int rc = swmm_engine_open(e, inp.toUtf8().constData(), "", "", nullptr);
+            if (rc == SWMM_OK)
+                rc = swmm_model_write_with_plugin(e, gpkg.toUtf8().constData(),
+                                                  "org.hydrocouple.openswmm.plugins.geopackage");
+            const QString why = QString::fromUtf8(swmm_get_last_error_msg(e));
+            swmm_engine_close(e);
+            swmm_engine_destroy(e);
+            QVERIFY2(rc == SWMM_OK, qPrintable(why));
+
+            SWMMModelLayer layer(gpkg, nullptr);
+            QList<QString> warnings, errors;
+            QVERIFY2(layer.loadModel(warnings, errors),
+                     qPrintable(errors.join(QStringLiteral("; "))));
+            QVERIFY(layer.srs() != nullptr);
+            QCOMPARE(layer.srs()->description(), c.wantCrs);
+            // Derived, not assigned: a save does not write it back.
+            QVERIFY(!layer.crsAssigned());
         }
     }
 
