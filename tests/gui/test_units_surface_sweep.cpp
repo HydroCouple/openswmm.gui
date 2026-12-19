@@ -6,8 +6,9 @@
  * @brief     I5 surface sweep (workplan FLOW_UNITS_AND_OFFSET_MODE_CONVERSION_AUDIT_PLAN_2026-12-16
  *         section 4): step one project through all six flow units and both offset modes and
  *         scrape every string the main window's surfaces show (Properties for each object type,
- *         the Attribute Table for each category, the Time Series Editor). A unit token from the
- *         other unit system, or a flow unit other than the current one, fails the test.
+ *         the Attribute Table for each category, the Time Series Editor, the 1D profile kept
+ *         open through every change). A unit token from the other unit system, or a flow unit
+ *         other than the current one, fails the test.
  *
  *         Fixture: tests/gui/data/units_change/cms_surface_sweep.inp, copied next to the output.
  *         Every scraped string is written to tests/gui/data/out/units_audit/sweep/<step>.tsv for
@@ -19,6 +20,8 @@
 
 #include "core/unitsystem.h"
 #include "layers/swmmmodellayer.h"
+#include "plot/profileplotwidget.h"
+#include "plot/profilerouter.h"
 #include "selection/selectionmanager.h"
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
@@ -47,6 +50,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMdiArea>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -57,7 +61,9 @@
 #include <QTimer>
 #include <QUndoStack>
 
+#include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_model.h>
+#include <openswmm/engine/openswmm_nodes.h>
 
 #include <functional>
 
@@ -319,6 +325,7 @@ class TestUnitsSurfaceSweep : public QObject
     SWMMVis *m_win = nullptr;
     SWMMVisProjectWindow *m_project = nullptr;
     QStringList m_offenders;
+    QPointer<ProfilePlotWidget> m_profile; ///< the 1D profile dock, swept while set
 
     /** Write the offenders to @p name under the sweep folder and fail if there are any. */
     void reportOffenders(const QString &name)
@@ -406,6 +413,14 @@ class TestUnitsSurfaceSweep : public QObject
                 addText(seen, surface + QStringLiteral(" axis"), axis->titleText());
         }
 
+        // The 1D profile: a dock, so it stays open through the change; its titles follow.
+        if (m_profile) {
+            const QString text = m_profile->accessibleSummary();
+            const QString unit = QStringLiteral("(%1)").arg(m_project->unitSystem()->lengthLabel());
+            QVERIFY2(text.contains(unit), qPrintable(step + QStringLiteral(": ") + text));
+            addText(seen, QStringLiteral("Profile"), text);
+        }
+
         // Every data-object editor, opened in browse mode (modeless), each page in turn.
         const auto &editors = ComprehensiveEditorRegistry::instance();
         for (int cat = 0; cat < SWMMModelLayer::NumDataCategories; ++cat) {
@@ -475,6 +490,13 @@ private slots:
     /** All six flow units in turn (SI → US → US → US → SI → SI → SI), then ELEVATION offsets. */
     void everySurfaceShowsTheProjectsUnits()
     {
+        SWMM_Engine engine = m_project->modelLayer()->engine();
+        ProfileRouter::Path path;
+        path.nodes = {swmm_node_index(engine, "J1"), swmm_node_index(engine, "O1")};
+        path.linkIds = {swmm_link_index(engine, "C1")};
+        QVERIFY(QMetaObject::invokeMethod(m_win, "openProfilePlotFor", Qt::DirectConnection,
+                                          Q_ARG(ProfileRouter::Path, path)));
+        QTRY_VERIFY((m_profile = m_win->findChild<ProfilePlotWidget *>()) != nullptr);
         sweep(QStringLiteral("01_CMS"));
         const QList<QPair<int, QString>> steps = {{swmm_CFS, "02_CFS"}, {swmm_GPM, "03_GPM"},
                                                   {swmm_MGD, "04_MGD"}, {swmm_LPS, "05_LPS"},
@@ -491,6 +513,7 @@ private slots:
             m_project->applyOffsetModeChange(true, SWMMVisProjectWindow::OptionChange::Convert));
         QTest::qWait(100);
         sweep(QStringLiteral("08_CMS_ELEVATION"));
+        m_profile = nullptr; // the next case has two projects; the profile belongs to the first
         reportOffenders(QStringLiteral("offenders.tsv"));
     }
 

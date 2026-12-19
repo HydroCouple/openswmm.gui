@@ -13,9 +13,11 @@
  *     color, the edge/vertex zoom thresholds saved with the sublayers;
  *   - the Layer Styling dock rules writing only the edited field to the drawn pass;
  *   - results: the hidden terrain row, per-frame depth ranges, vector controls a mode ignores.
+ *   - the mesh legend's length unit follows the mesh's declared units.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "core/unitsystem.h"
 #include "io/mesh2dderivedvariables.h"
 #include "io/mesh2dresultvector.h"
 #include "layers/swmm2dmeshlayer.h"
@@ -55,6 +57,7 @@
 #include <QPainter>
 #include <QSGFlatColorMaterial>
 #include <QSGGeometryNode>
+#include <QScopeGuard>
 #include <QtTest>
 
 #include <memory>
@@ -317,6 +320,21 @@ private slots:
         const QImage image = paint(layer);
         QVERIFY(image.pixelColor(180, 180) == red);
         QVERIFY(pixels(image, blue) > 0);
+    }
+    /** @brief A length-valued row's legend title carries the mesh's length unit: meters for a
+     *  mesh declared SI even in a US project (as after a CMS to CFS change), else the project's. */
+    void legendTitleCarriesTheMeshLengthUnit()
+    {
+        UnitSystem us;
+        us.setFlowUnits(swmm_CFS);
+        UnitSystem::setActiveProject(&us);
+        const auto restore = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+        SWMM2DMeshLayer feet(squareMesh(), "legend-feet.2dm");
+        QVERIFY(feet.addCellSublayer("elevation")->displayName().contains(QStringLiteral("[ft]")));
+        SWMM2DMeshLayer meters(squareMesh(), "legend-meters.2dm");
+        meters.setMeshUnitsSI(true);
+        const QString title = meters.addCellSublayer("elevation")->displayName();
+        QVERIFY2(title.contains(QStringLiteral("[m]")), qPrintable(title));
     }
     /** @brief A dashed edge stroke draws as dashes on QSG (more, shorter segments). */
     void edgeDashesDrawOnQsg()

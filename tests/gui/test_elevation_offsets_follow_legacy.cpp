@@ -11,7 +11,8 @@
  *         writeLinkNodes() shift them so every displayed (and saved) elevation is unchanged,
  *         clamping at 0 and reporting the clamped ends (SWMMModelLayer::linkEndsClamped, shown
  *         in the status bar). A flipped orifice, weir or outlet keeps its crest elevation. Undo
- *         puts the invert and the depths back exactly. DEPTH mode is unchanged (workplan
+ *         puts the invert and the depths back exactly. A link drawn on terrain sits at the
+ *         sampled elevations in either mode (plan item O6). DEPTH mode is unchanged (workplan
  *         FLOW_UNITS_AND_OFFSET_MODE_CONVERSION_AUDIT_PLAN_2026-12-16 section 3.7, P2b).
  *
  *         Fixture: tests/gui/data/elevation_offsets/elevation_mode.inp, copied to
@@ -23,6 +24,7 @@
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
 #include "map/mapundostack.h"
+#include "map/tools/maptooladdlink.h"
 #include "project/openswmmvisworkspace.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/linkoffsetdisplay.h"
@@ -378,6 +380,39 @@ private slots:
         swmm_link_get_to_node(p.engine(), c1, &to);
         QCOMPARE(to, swmm_node_index(p.engine(), "J2"));
         QCOMPARE(raw(p.engine(), kEnds[1]), rawBefore);
+    }
+
+    /** O6: the Add Link tool turns each sampled terrain elevation into a depth above its end
+     *  node, so a drawn link sits at the terrain in either mode; ELEVATION mode saves the
+     *  sampled elevations, DEPTH mode the depths. */
+    void drawnLinkSitsAtTheTerrainInEitherMode()
+    {
+        for (const bool depthMode : {false, true}) {
+            bool ok = false;
+            Project p = load(depthMode ? QStringLiteral("draw_depth.inp")
+                                       : QStringLiteral("draw_elevation.inp"),
+                             ok, depthMode);
+            QVERIFY(ok);
+            QCOMPARE(linkoffsetdisplay::elevationMode(p.engine()), !depthMode);
+            auto *layer = p.window->modelLayer();
+            using Tool = OpenSWMMVisMapToolAddLink;
+            // Terrain under J1 (invert 100) and under J3 (invert 97).
+            const double up = Tool::invertElevationToOffset(layer, QStringLiteral("J1"), 101.25);
+            const double dn = Tool::invertElevationToOffset(layer, QStringLiteral("J3"), 97.4);
+            p.undo()->push(new AddLinkCommand(layer, QStringLiteral("C9"), SWMM_LINK_CONDUIT,
+                                              QStringLiteral("J1"), QStringLiteral("J3"), {},
+                                              p.window->canvas(), up, dn));
+            const End c9Up{"C9", true, "CONDUITS", 5}, c9Dn{"C9", false, "CONDUITS", 6};
+            QVERIFY(swmm_link_index(p.engine(), "C9") >= 0);
+            QVERIFY(qAbs(raw(p.engine(), c9Up) - 1.25) < 1e-9);
+            QVERIFY(qAbs(raw(p.engine(), c9Dn) - 0.4) < 1e-9);
+            QString err;
+            QVERIFY2(p.window->save(&err), qPrintable(err));
+            const QStringList row = inpRow(p.inp, QStringLiteral("CONDUITS"), QStringLiteral("C9"));
+            QVERIFY(row.size() > 6);
+            QVERIFY(qAbs(row[5].toDouble() - (depthMode ? 1.25 : 101.25)) < 1e-9);
+            QVERIFY(qAbs(row[6].toDouble() - (depthMode ? 0.4 : 97.4)) < 1e-9);
+        }
     }
 
     /** DEPTH mode: the stored depths do not move with the node (unchanged behavior). */

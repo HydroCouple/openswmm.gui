@@ -2466,7 +2466,10 @@ void SWMM2DMeshLayer::refreshCellRowLegendInputs(OpenSWMM::Render::MeshFillSubla
         if (in.hasData)
             in.samples = cellAttributeSamples(key);
     }
-    if (auto *us = UnitSystem::instance())
+    // Mesh lengths are in the mesh's units: meters when it is declared SI, else the project's.
+    if (m_meshUnitsSI)
+        in.depthUnitLabel = QStringLiteral("m");
+    else if (auto *us = UnitSystem::instance())
         in.depthUnitLabel = us->depthLabel();
     row->setLegendInputs(in);
 }
@@ -2493,7 +2496,10 @@ void SWMM2DMeshLayer::refreshEdgeRowLegendInputs(OpenSWMM::Render::MeshEdgeSubla
                 in.samples = edgeAttributeSamples(key);
         }
     }
-    if (auto *us = UnitSystem::instance())
+    // Mesh lengths are in the mesh's units: meters when it is declared SI, else the project's.
+    if (m_meshUnitsSI)
+        in.depthUnitLabel = QStringLiteral("m");
+    else if (auto *us = UnitSystem::instance())
         in.depthUnitLabel = us->depthLabel();
     row->setLegendInputs(in);
 }
@@ -2520,7 +2526,10 @@ void SWMM2DMeshLayer::refreshVertexRowLegendInputs(OpenSWMM::Render::MeshNodeSub
                 in.samples = vertexAttributeSamples(key);
         }
     }
-    if (auto *us = UnitSystem::instance())
+    // Mesh lengths are in the mesh's units: meters when it is declared SI, else the project's.
+    if (m_meshUnitsSI)
+        in.depthUnitLabel = QStringLiteral("m");
+    else if (auto *us = UnitSystem::instance())
         in.depthUnitLabel = us->depthLabel();
     row->setLegendInputs(in);
 }
