@@ -72,7 +72,7 @@ public:
     QComboBox *maximumMode, *featureMode, *toleranceMode, *breaklineMode, *averagingMode,
         *terrainMode, *reference, *minimumBreaklineMode, *sizingMode, *minimumEdgeMode, *cellPlanning, *terrainToleranceScaling, *coarseningOrder;
     QCheckBox *refineFeatures, *alignTerrain;
-    QSpinBox *maxBreaklines, *coarsenPasses;
+    QSpinBox *maxBreaklines, *coarsenPasses, *hierarchyLevels;
     QCheckBox *coarsenEnabled;
     QLabel *report;
 
@@ -92,6 +92,7 @@ private:
     QCheckBox *m_refineTerrain;
     QWidget *m_featureRow;
     QLabel *m_referenceNote;
+    QLabel *m_hierarchyNote;
     QTreeWidget *m_categories = nullptr;
     QDockWidget *m_categoryDock = nullptr;
     QStackedWidget *m_pages;

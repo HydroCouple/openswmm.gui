@@ -231,6 +231,12 @@ public:
         double conduitStripWidth = 0.0;
         // Mesh-quality knobs (cellSize → maxArea, minCellSize, minimum angle, street quads)
         mesh::GenerationOptions genOpts;
+        /*! Hierarchical (refinable) mode: after the base mesh, refine red-green through the
+         *  engine's refinement forest up to this many levels where a cell's terrain residual
+         *  exceeds hierarchyTolerance; 0 = off. The mesh then carries its tree as
+         *  [2D_REFINEMENT]. Requires an all-triangle base mesh. */
+        int hierarchyLevels = 0;
+        double hierarchyTolerance = 0.0; ///< Residual limit for marking, output vertical units.
 
         // ── Mixed tri-quad output (TRI_QUAD_MESHING_PLAN §3, G2/G3) ──────
         // Structured patches, already generated and validated on the main
@@ -451,6 +457,7 @@ private slots:
 private:
     friend class TestMeshTerrainPipeline;
     friend class TestMeshOverhaulBellinge;
+    friend class TestMeshHierarchicalPipeline;
     /**
      * @brief Run the widget-free mesh pipeline and translate computation exceptions into failed
      * results.

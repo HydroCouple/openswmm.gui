@@ -768,6 +768,7 @@ set(
         include/mesh/boundaryconditioning.h
         include/mesh/terrainsizefield.h
         include/mesh/terrainerrorfield.h
+        include/mesh/meshhierarchicalrefinement.h
         include/mesh/terrainlocalcopy.h
         include/mesh/terrainbreaklines.h
         include/mesh/meshhoverprobe.h
@@ -1727,6 +1728,7 @@ set(
         src/mesh/boundaryconditioning.cpp
         src/mesh/terrainsizefield.cpp
         src/mesh/terrainerrorfield.cpp
+        src/mesh/meshhierarchicalrefinement.cpp
         src/mesh/terrainlocalcopy.cpp
         src/mesh/terrainbreaklines.cpp
         src/mesh/meshhoverprobe.cpp

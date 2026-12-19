@@ -4898,6 +4898,37 @@ set_tests_properties(test_mesh_overhaul_engine PROPERTIES
     TIMEOUT 25200
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=25000000")
 
+# 2D AMR release 1 (G′1) — the hierarchical refinement helper over the engine's
+# refinement forest: conforming closure, inherited attributes, midpoints from the
+# terrain, [2D_REFINEMENT] rows, and the written tree validating in the engine.
+add_swmmvis_gui_test(test_meshhierarchicalrefinement
+    test_meshhierarchicalrefinement.cpp
+    ${CMAKE_SOURCE_DIR}/src/mesh/meshhierarchicalrefinement.cpp
+    ${CMAKE_SOURCE_DIR}/include/mesh/meshhierarchicalrefinement.h
+    ${meshkit_SOURCE_DIR}/src/mesh/inpmeshwriter.cpp
+    ${meshkit_SOURCE_DIR}/src/mesh/inpmeshreader.cpp
+    ${meshkit_SOURCE_DIR}/src/mesh/meshbctype.cpp
+    ${meshkit_SOURCE_DIR}/src/mesh/meshinfil.cpp
+    ${meshkit_SOURCE_DIR}/include/mesh/inpmeshreader.h
+    ${meshkit_SOURCE_DIR}/include/mesh/inpmeshwriter.h
+    ${meshkit_SOURCE_DIR}/include/mesh/meshbctype.h
+    ${meshkit_SOURCE_DIR}/include/mesh/meshresult.h
+    ${meshkit_SOURCE_DIR}/include/mesh/meshinfil.h
+)
+set_tests_properties(test_meshhierarchicalrefinement PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=60000;SWMMVIS_AMR_MESHER_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/amr_mesher_2026-12-19")
+
+# The same mode through the dialog's pipeline on a DEM: level 0 is the plain mesh
+# at the same size, every midpoint is the DEM's sample, the tree validates in the engine.
+add_swmmvis_gui_test(test_meshhierarchicalpipeline
+    test_meshhierarchicalpipeline.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_meshhierarchicalpipeline)
+set_tests_properties(test_meshhierarchicalpipeline PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=300000;SWMMVIS_AMR_MESHER_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/amr_mesher_2026-12-19")
+
 # [OPTIONS] CRS is the coordinate system of record: the .inp's CRS beats the
 # .oswp sidecar's on open, and the layer's assigned CRS is written on save
 # (a canvas reprojection used to leave the OLD CRS over the NEW coordinates).

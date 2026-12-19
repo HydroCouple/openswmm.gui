@@ -49,6 +49,7 @@ namespace swmmunits = openswmmvis::core::units;
 #include "ui/widgets/nodecouplingselector.h"
 #include "mesh/meshpatch.h"
 #include "mesh/meshresult.h"
+#include "mesh/meshhierarchicalrefinement.h"
 #include <openswmm/engine/openswmm_edit.h>
 #include <QScopeGuard>
 #include "mesh/dtmraster.h"
@@ -298,10 +299,25 @@ static void applyResolution(MeshGenerationDialog::PipelineInputs &in)
     in.terrainTolerance = r.terrain == mesh::ResolutionSettings::Terrain::Off
                               ? 0
                               : r.toleranceM.value_or(0) / in.verticalUnitToSI;
+    // Hierarchical: the base mesh is built at the target size with no terrain
+    // sizing of its own; the tolerance drives the red-green levels afterwards
+    // (an absent tolerance is resolved automatically once the terrain is indexed).
+    const bool hierarchical = r.terrain == mesh::ResolutionSettings::Terrain::Hierarchical;
+    in.hierarchyLevels = hierarchical ? r.hierarchyLevels : 0;
+    in.hierarchyTolerance = hierarchical ? in.terrainTolerance : 0;
+    if (hierarchical) {
+        in.terrainTolerance = 0;
+        in.terrainAutoTolerance = false;
+    }
     in.terrainBreaklines = r.alignTerrain;
     in.breaklineTolerance = r.breaklineToleranceM.value_or(0) / in.verticalUnitToSI;
     in.terrainReference = int(r.reference);
-    in.terrainAveragingSize = r.averagingM.value_or(r.minimumM) / in.meshLinearUnitToSI;
+    // The averaged reference follows the minimum target; a hierarchy refines below it,
+    // so by default its reference is averaged at the finest cell size instead.
+    in.terrainAveragingSize =
+        r.averagingM.value_or(hierarchical ? r.minimumM / double(1 << r.hierarchyLevels)
+                                           : r.minimumM) /
+        in.meshLinearUnitToSI;
     in.genOpts.maxArea = 0.4330127018922193 * in.maximumCellSize * in.maximumCellSize;
     in.genOpts.minCellSize = in.minCellSize;
     in.genOpts.coarsenPasses = r.coarsenPasses;
@@ -382,6 +398,22 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
         in.maximumCellSize = in.cellSize * std::max(1.0, in.coarsenFactor);
     if (in.breaklineTolerance < 0)
         in.breaklineTolerance = in.terrainTolerance;
+    if (in.hierarchyLevels > 0) {
+        if (!in.quadRegions.isEmpty() || !in.patches.isEmpty()) {
+            fail(QObject::tr("Hierarchical refinement needs an all-triangle base mesh. Remove "
+                             "the %1 quad region(s) and %2 patch(es), or choose another terrain "
+                             "refinement method.")
+                     .arg(in.quadRegions.size())
+                     .arg(in.patches.size()));
+            return;
+        }
+        if (in.quadMode != 0)
+            reporter.diagnostic(meshkit::Severity::Info,
+                                QObject::tr("Hierarchical refinement: automatic quads are off "
+                                            "for this run; the base mesh is all triangles."),
+                                "geometry");
+        in.quadMode = 0;
+    }
     in.genOpts.allowQuads = in.quadMode != 0;
     if (!in.genOpts.allowQuads) {
         in.genOpts.quadsBetweenBreaklines = false;
@@ -1934,7 +1966,9 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
     QSet<QPair<qint64, qint64>> missingTerrainVertices;
     const bool useAdaptiveTerrain =
         useDTM && in.terrainAdaptive && (in.terrainTolerance > 0.0 || in.terrainAutoTolerance);
-    if (useAdaptiveTerrain || (useDTM && (in.terrainAutoTolerance || in.terrainBreaklines))) {
+    const bool useHierarchy = useDTM && in.hierarchyLevels > 0;
+    if (useAdaptiveTerrain || useHierarchy ||
+        (useDTM && (in.terrainAutoTolerance || in.terrainBreaklines))) {
         stageClock.restart();
         // Stage T: re-runs on the same DEM and bbox reload the summaries.
         const QRectF referenceBox(bx0, by0, bx1 - bx0, by1 - by0);
@@ -1974,6 +2008,15 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
                     "Automatic elevation tolerance: %1 %2 (0.1 m baseline or three elevation increments)")
                     .arg(in.terrainTolerance)
                     .arg(in.verticalUnitToSI == 1 ? QStringLiteral("m") : QStringLiteral("ft")));
+        }
+        if (useHierarchy && !(in.hierarchyTolerance > 0)) {
+            in.hierarchyTolerance =
+                std::max(.1 / in.verticalUnitToSI, 3.0 * terrainReference.verticalQuantum());
+            progress(35, QObject::tr("Automatic elevation tolerance for the refinement levels: "
+                                     "%1 %2 (0.1 m baseline or three elevation increments)")
+                             .arg(in.hierarchyTolerance)
+                             .arg(in.verticalUnitToSI == 1 ? QStringLiteral("m")
+                                                           : QStringLiteral("ft")));
         }
         if (in.terrainBreaklines && !(in.breaklineTolerance > 0)) {
             const double relief = terrainReference.leafResidualQuantile(.5);
@@ -2357,6 +2400,30 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
         for(int k=1;k<count;++k){x0=std::min(x0,xy[k].x());x1=std::max(x1,xy[k].x());y0=std::min(y0,xy[k].y());y1=std::max(y1,xy[k].y());}
         return QRectF(QPointF(x0,y0),QPointF(x1,y1));
     };
+    /**
+     * @brief Resolve a terrain elevation with prescribed/flatten overrides: the composite the
+     * adaptive refinement hook and the hierarchical refinement's midpoints both read.
+     * Arguments `x`, `y`: finite mesh XY coordinates. Returns: output vertical-unit
+     * terrain/cached/model rim elevation; missing reference coverage is recorded by
+     * quantized key even when an override provides a value. Flattening lowers higher
+     * terrain to a nearby rim but does not raise finite terrain.
+     */
+    auto terrainElevationAt = [&](double x, double y) {
+        const auto key = keyOf(x, y);
+        const double terrainZ = terrainReference.sampleAt(x, y);
+        // Keep source coverage even when a rim value or the later
+        // coverage fill supplies a finite model elevation here.
+        if (!std::isfinite(terrainZ))
+            missingTerrainVertices.insert(key);
+        const auto it = elevCache.constFind(key);
+        if (it != elevCache.constEnd())
+            return modelUnitKeys.contains(key) ? *it : *it * in.zConversionFactor;
+        // The flatten radius lowers terrain to a nearby rim, never raises it.
+        const double flat = flattenZ(x, y);
+        return std::isfinite(flat) && (!std::isfinite(terrainZ) || terrainZ > flat)
+                   ? flat
+                   : terrainZ;
+    };
     {
         mesh::RefineHook hook;
         /**
@@ -2446,29 +2513,7 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
             // assembled mesh; a second exact pass inside refinement read the
             // whole DEM again for statistics it then overwrites.
             hook.terrainFinalCheck = !useAdaptiveTerrain;
-            /**
-             * @brief Resolve adaptive refinement elevation with prescribed/flatten overrides.
-             * Arguments `x`, `y`: finite mesh XY coordinates. Returns: output vertical-unit
-             * terrain/cached/model rim elevation; missing reference coverage is recorded by
-             * quantized key even when an override provides a value. Flattening lowers higher
-             * terrain to a nearby rim but does not raise finite terrain.
-             */
-            hook.terrainElevationAt = [&](double x, double y) {
-                const auto key = keyOf(x, y);
-                const double terrainZ = terrainReference.sampleAt(x, y);
-                // Keep source coverage even when a rim value or the later
-                // coverage fill supplies a finite model elevation here.
-                if (!std::isfinite(terrainZ))
-                    missingTerrainVertices.insert(key);
-                const auto it = elevCache.constFind(key);
-                if (it != elevCache.constEnd())
-                    return modelUnitKeys.contains(key) ? *it : *it * in.zConversionFactor;
-                // The flatten radius lowers terrain to a nearby rim, never raises it.
-                const double flat = flattenZ(x, y);
-                return std::isfinite(flat) && (!std::isfinite(terrainZ) || terrainZ > flat)
-                           ? flat
-                           : terrainZ;
-            };
+            hook.terrainElevationAt = terrainElevationAt;
             /**
              * @brief Bound candidate triangle terrain error. Argument `xy`: required array of three
              * mesh XY vertices. Argument `z`: matching three output-unit elevations. Returns:
@@ -3080,6 +3125,53 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
     // SWMM FLOW_UNITS is US.  When the engine has been updated to honor
     // `;; UNITS: SI (m)`, a future producer could opt into SI on disk.
 
+    // ── Hierarchical refinement (2D AMR release 1, plan §5) ──────────
+    // The base mesh above is the tree's level 0. Leaves whose terrain residual
+    // exceeds the tolerance are split red, with the engine's 2:1 balance and
+    // green closure, level by level; every new midpoint takes the composite
+    // terrain elevation; the closure replaces the mesh and the tree rides with
+    // it as [2D_REFINEMENT]. Runs before anything indexed by cell (node
+    // mapping, hydraulic attributes) and after the vertex elevations are final.
+    mesh::HierarchicalRefinementReport hierarchy;
+    if (useHierarchy) {
+        stageClock.restart();
+        progress(80, QObject::tr("Refining the mesh hierarchically against the terrain…"));
+        if (result.hasQuads()) {
+            fail(QObject::tr("Hierarchical refinement needs an all-triangle base mesh, but %1 "
+                             "quads were generated.")
+                     .arg(result.quadCount()));
+            return;
+        }
+        mesh::HierarchicalRefinementInputs hin;
+        hin.levels = in.hierarchyLevels;
+        hin.tolerance = in.hierarchyTolerance;
+        hin.residualOf = [&](const QPointF *xy, const double *zc) {
+            for (int k = 0; k < 3; ++k)
+                if (missingTerrainVertices.contains(keyOf(xy[k].x(), xy[k].y())))
+                    return std::numeric_limits<double>::quiet_NaN();
+            const auto q = terrainReference.queryTriangle(xy, zc, in.hierarchyTolerance);
+            return q.valid && q.noDataSamples == 0 ? q.maxError
+                                                   : std::numeric_limits<double>::quiet_NaN();
+        };
+        hin.elevationAt = terrainElevationAt;
+        hin.cancelled = [&] { return promise.isCanceled(); };
+        hin.diagnostic = [&](const QString &line) {
+            reporter.line(meshkit::Severity::Info) << line;
+        };
+        hierarchy = mesh::refineHierarchically(result, hin);
+        if (!hierarchy.ok) {
+            fail(hierarchy.error);
+            return;
+        }
+        stageMark("hierarchical refinement");
+        reporter.line(meshkit::Severity::Info)
+            << "[Mesh][hierarchy]" << hierarchy.baseCells << "base cells ->" << hierarchy.cells
+            << "cells;" << hierarchy.verticesAdded << "midpoints (" << hierarchy.midpointsFromTerrain
+            << "from the terrain);" << hierarchy.aboveTolerance << "cells still above"
+            << in.hierarchyTolerance << "at level" << in.hierarchyLevels << "; finest edge"
+            << hierarchy.finestEdge;
+    }
+
     // ── CouplingMap ──────────────────────────────────────────────────
     // Marker lookup covers the junctions-as-Steiner path (exact coincidence
     // by construction). The decoupled path (Plan Part B) runs the node
@@ -3531,6 +3623,21 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
                 .arg(generationStats.terrainUnresolved)
                 .arg(generationStats.terrainUnknown)
                 .arg(elevationOffsetOnly);
+    else if (useHierarchy)
+        summary +=
+            QObject::tr(
+                "\nHierarchical refinement: %1 base cells to %2 cells over %3 level(s) (largest allowed %4). Elevation tolerance %5 %6; finest cell edge %7 %8. %9 cells still exceed the tolerance; %10 have unknown coverage; largest measured error %11 %6. The mesh carries its refinement tree ([2D_REFINEMENT]).")
+                .arg(hierarchy.baseCells)
+                .arg(hierarchy.cells)
+                .arg(hierarchy.finestLevel)
+                .arg(in.hierarchyLevels)
+                .arg(in.hierarchyTolerance)
+                .arg(verticalUnit)
+                .arg(hierarchy.finestEdge)
+                .arg(horizontalUnit)
+                .arg(hierarchy.aboveTolerance)
+                .arg(hierarchy.unknownCoverage)
+                .arg(hierarchy.maxResidual);
     else
         summary += QObject::tr("\nAdaptive terrain accuracy checking was off.");
     summary +=
@@ -3693,9 +3800,27 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
     out.metrics["triangles"] = result.triangles.size() - outputQuads;
     if (!generationStats.provenance.isEmpty())
         out.metrics["provenance"] = generationStats.provenance;
+    if (useHierarchy)
+        out.metrics["hierarchy"] = QJsonObject{
+            {"levelsRequested", in.hierarchyLevels},
+            {"levelsRun", hierarchy.levelsRun},
+            {"finestLevel", hierarchy.finestLevel},
+            {"toleranceM", in.hierarchyTolerance * in.verticalUnitToSI},
+            {"baseCells", hierarchy.baseCells},
+            {"baseVertices", hierarchy.baseVertices},
+            {"cells", hierarchy.cells},
+            {"verticesAdded", hierarchy.verticesAdded},
+            {"midpointsFromTerrain", hierarchy.midpointsFromTerrain},
+            {"redSplits", hierarchy.redSplits},
+            {"aboveTolerance", hierarchy.aboveTolerance},
+            {"unknownCoverage", hierarchy.unknownCoverage},
+            {"maxResidual", hierarchy.maxResidual},
+            {"finestEdge", std::isfinite(hierarchy.finestEdge) ? hierarchy.finestEdge : 0.0}};
     out.meshResult = std::move(result);
     out.generationStats = generationStats;
-    out.terrainToleranceUsed = useAdaptiveTerrain ? in.terrainTolerance : 0.0;
+    out.terrainToleranceUsed = useAdaptiveTerrain ? in.terrainTolerance
+                               : useHierarchy     ? in.hierarchyTolerance
+                                                  : 0.0;
     out.verticalUnitToSI = in.verticalUnitToSI;
     out.coupling = std::move(coupling);
     out.meshPath = intendedMeshPath;

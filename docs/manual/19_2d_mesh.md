@@ -189,6 +189,19 @@ node-removal controls are no longer used.
 | **Size transition rate** (Cell size) | Background-field growth; verified/strict rules also audit the ratio of nominal sizes across shared cell faces. Any finite value at least 1.05, with no fixed upper cap | 2 |
 | **Advanced terrain settings** (Terrain accuracy) | Terrain refinement method and direct DEM reading | Adaptive elevation error; use a local copy |
 
+**Hierarchical (refinable)**, the fourth **Terrain refinement method**, builds the
+mesh at the target cell size with no terrain sizing of its own, then splits every
+cell whose terrain error exceeds the **Elevation tolerance** into four, level by
+level, up to **Largest refinement level** (1 to 4), through the engine's refinement
+forest (2:1 balance, green closure). Each new midpoint takes the terrain elevation
+at that point, and the Averaged DEM is averaged at the finest cell size by default.
+The mesh keeps its refinement tree (`[2D_REFINEMENT]`), so the engine can coarsen it
+where the water is flat and return to the authored cells where it is not. Such a
+mesh is all triangles: automatic quads are off for the run and authored quad regions
+or patches are refused. The summary reports the cells the level cap left above the
+tolerance. Editing the mesh's cells afterwards leaves a tree the engine ignores with
+a warning; regenerate to restore it.
+
 **Sizing rules**, on **Cell size**, selects a versioned contract. **Legacy
 targets** retains saved construction behavior. **Verified sizes — report
 exceptions** applies footprint size limits and bounded local repair, then reports

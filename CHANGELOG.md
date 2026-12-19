@@ -18,6 +18,15 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **A hierarchical terrain refinement method for the 2D mesher (2026-12-19).** Mesh
+  generation's **Terrain refinement method** gains **Hierarchical (refinable)**: the mesher builds
+  the base mesh at the target cell size, then splits the cells whose terrain error exceeds the
+  elevation tolerance level by level, up to the **Largest refinement level** (1 to 4), through the
+  engine's own refinement forest (2:1 balance, green closure); every new midpoint takes the
+  composite terrain elevation, and the Averaged DEM reference is averaged at the finest cell size
+  by default. The mesh is written with its refinement tree (`[2D_REFINEMENT]`, MeshKit 0.3.3) so
+  the engine can coarsen it later; a base mesh with quads is refused and automatic quads are off
+  for the run. The summary names the cells the level cap left above the tolerance.
 - **Changing the flow units now offers to convert the model's values (2026-12-16).** The
   status-bar Flow units choice used to change the option only, so a CMS model switched to CFS kept
   a 0.6 "ft" pipe, a 2 "ac" subcatchment and a 10 "in/hr" rain series while its inverts and lengths
