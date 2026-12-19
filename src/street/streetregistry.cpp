@@ -16,27 +16,10 @@
 
 #include <QSignalBlocker>
 
-#include <array>
 #include <cmath>
 
 namespace openswmmvis::street
 {
-
-namespace
-{
-
-/*! The engine's values of street \p idx, in swmm_street_get_params order. */
-std::array<double, 10> engineParams(SWMM_Engine eng, int idx)
-{
-    std::array<double, 10> v{};
-    int sides = 0;
-    swmm_street_get_params(eng, idx, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &sides, &v[7], &v[8],
-                           &v[9]);
-    v[6] = sides;
-    return v;
-}
-
-} // namespace
 
 StreetRegistry::StreetRegistry(QObject *parent) : QObject(parent) {}
 
@@ -226,25 +209,13 @@ int StreetRegistry::saveToEngine(void *engineHandle, const QString &onlyName)
             if (idx < 0)
                 continue;
         }
-        const std::array<double, 10> before = engineParams(eng, idx);
+        // An opened model rebuilds the STREET conduits drawn from the street
+        // (HydroCouple/openswmm.engine#319).
         swmm_street_set_params(eng, idx, p->crownWidth(), p->curbHeight(), p->crossSlope(),
                                p->roadRoughness(), p->gutterDepression(), p->gutterWidth(),
                                p->sides(), p->backingWidth(), p->backingSlope(),
                                p->backingRoughness());
         ++written;
-        // The engine builds a STREET conduit's section only when its link is set, not when its
-        // street changes (HydroCouple/openswmm.engine#319): set each one drawn from a changed
-        // street again. Each set keeps one more section table until the model is reopened, so
-        // an unchanged street sets none.
-        if (engineParams(eng, idx) == before)
-            continue;
-        for (const QString &link : streetLinks(p->name())) {
-            const int i = swmm_link_index(eng, link.toUtf8().constData());
-            int shape = -1;
-            double g[4]{};
-            swmm_link_get_xsect(eng, i, &shape, &g[0], &g[1], &g[2], &g[3]);
-            swmm_link_set_xsect(eng, i, shape, g[0], g[1], g[2], g[3]);
-        }
     }
     return written;
 }

@@ -155,7 +155,7 @@ signals:
     void providerRenamed(openswmmvis::curve::CurveProvider *provider, const QString &prevName,
                          const QString &newName);
     /**
-     * @brief Announce the CUSTOM conduits built again from a SHAPE curve whose points changed.
+     * @brief Announce the CUSTOM conduits the engine rebuilt from a SHAPE curve whose points changed.
      * @param[in] links Their names.
      */
     void customSectionsRebuilt(const QStringList &links);

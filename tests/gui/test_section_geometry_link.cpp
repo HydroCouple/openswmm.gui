@@ -469,7 +469,7 @@ private slots:
     void streetDraftsFollowTheModelUntilEdited();
     void streetEditorsRebuildTheirConduits_data();
     void streetEditorsRebuildTheirConduits();
-    void unchangedStreetSetsNoConduitAgain();
+    void streetSaveLeavesTheRebuildToTheEngine();
     void dataTabListsTheBoundaries();
     void dataTabDetailsSkipTheBoundaries();
     void curveEditorListsTheBoundaries();
@@ -3168,7 +3168,7 @@ void TestSectionGeometryLink::streetEditorsRebuildTheirConduits()
     QVERIFY(allSeen(area));
 }
 
-void TestSectionGeometryLink::unchangedStreetSetsNoConduitAgain()
+void TestSectionGeometryLink::streetSaveLeavesTheRebuildToTheEngine()
 {
     using openswmmvis::street::StreetProvider;
     using openswmmvis::street::StreetRegistry;
@@ -3185,10 +3185,9 @@ void TestSectionGeometryLink::unchangedStreetSetsNoConduitAgain()
     const double area = fullArea(e, "C3");
     QVERIFY(area > 0.0);
 
-    // The engine's S1 and the registry's both hold a curb 0.25 high, written past the registry,
-    // so C3 keeps the section built from the 0.15 curb (HydroCouple/openswmm.engine#319). A save
-    // that leaves the engine's S1 as it was sets no conduit again: each set keeps one more section
-    // table in the engine until the model is reopened.
+    // The registry sets no STREET conduit again: an opened model rebuilds the ones drawn from a
+    // street whose values change (HydroCouple/openswmm.engine#319), here through a write that
+    // bypasses the registry.
     {
         const QSignalBlocker quiet(s1);
         s1->setCurbHeight(0.25);
@@ -3198,17 +3197,20 @@ void TestSectionGeometryLink::unchangedStreetSetsNoConduitAgain()
                                     s1->gutterWidth(), s1->sides(), s1->backingWidth(),
                                     s1->backingSlope(), s1->backingRoughness()),
              SWMM_OK);
-    QCOMPARE(fullArea(e, "C3"), area);
-    QCOMPARE(streets->saveToEngine(e, QStringLiteral("S1")), 1);
-    QCOMPARE(fullArea(e, "C3"), area);
+    const double raised = fullArea(e, "C3");
+    QVERIFY2(raised > 1.2 * area, qPrintable(QString::number(raised)));
 
-    // A save that changes it does.
+    // A save that leaves the engine's S1 as it was leaves C3 as it is.
+    QCOMPARE(streets->saveToEngine(e, QStringLiteral("S1")), 1);
+    QCOMPARE(fullArea(e, "C3"), raised);
+
+    // A save that changes it rebuilds C3.
     {
         const QSignalBlocker quiet(s1);
         s1->setCurbHeight(0.35);
     }
     QCOMPARE(streets->saveToEngine(e, QStringLiteral("S1")), 1);
-    QVERIFY2(fullArea(e, "C3") > 1.2 * area, qPrintable(QString::number(fullArea(e, "C3"))));
+    QVERIFY2(fullArea(e, "C3") > raised, qPrintable(QString::number(fullArea(e, "C3"))));
 }
 
 void TestSectionGeometryLink::dataTabListsTheBoundaries()

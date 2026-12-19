@@ -107,11 +107,9 @@ public:
      * @param[in] engineHandle Valid SWMM_Engine retained for later calls; null is a no-op preserving the previous handle.
      * @return Number of providers whose engine object was found or added and whose setter calls were attempted; not a count of confirmed setter success.
      * @details The combined engine parameter setter return is ignored; a counted provider may have failed to update and prior changes are not rolled back.
-     *          The engine builds a STREET conduit's section only when its link is set, not when
-     *          its street changes (HydroCouple/openswmm.engine#319), so each STREET conduit drawn
-     *          from a street whose engine values changed is set again (the engine keeps one more
-     *          section table per conduit until the model is reopened). Nothing is announced here:
-     *          the callers announce the provider's paramsChanged() after the write.
+     *          An opened model rebuilds the STREET conduits drawn from a street whose values
+     *          change (HydroCouple/openswmm.engine#319). Nothing is announced here: the callers
+     *          announce the provider's paramsChanged() after the write.
      * @param[in] onlyName Optional name restricting writes to that provider.
      */
     int saveToEngine(void *engineHandle, const QString &onlyName = {});
@@ -131,7 +129,7 @@ public:
      *         without a cached engine handle. */
     QStringList streetLinks(const QString &name) const;
 
-    /*! \brief Write \p target to \p live and the engine, and build again the STREET conduits
+    /*! \brief Write \p target to \p live and the engine, which rebuilds the STREET conduits
      *         drawn from it (saveToEngine()).
      * @param[in] live A provider of this registry (borrowed, non-null).
      * @param[in] target The street's settings to write.

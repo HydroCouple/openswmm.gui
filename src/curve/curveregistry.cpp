@@ -114,18 +114,17 @@ void CurveRegistry::pushPoints(CurveProvider *p)
         for(int i=0;i<n;++i){double x=0,y=0;swmm_table_get_point(eng,idx,i,&x,&y);points<<CurvePoint{x,y};}p->setAllPoints(points);
         return;
     }
-    // The engine builds a CUSTOM conduit's section only when its link is set, not when its shape
-    // curve changes (HydroCouple/openswmm.engine#319): set each one drawn from this curve again.
-    // A link the engine refuses (a curve of one point) keeps the section it had.
-    if (p->type() != CurveType::Shape)
+    // An opened model rebuilds the CUSTOM conduits drawn from a SHAPE curve when its points change
+    // (HydroCouple/openswmm.engine#319); a curve of fewer than two points leaves them as they were.
+    // Announce the ones it rebuilt.
+    if (p->type() != CurveType::Shape || p->points().size() < 2)
         return;
     QStringList rebuilt;
     for (int i = 0, n = swmm_link_count(eng); i < n; ++i) {
         int shape = -1;
         double g[4]{};
         if (swmm_link_get_xsect(eng, i, &shape, &g[0], &g[1], &g[2], &g[3]) == SWMM_OK &&
-            shape == SWMM_XSECT_CUSTOM && std::isfinite(g[1]) && std::lround(g[1]) == idx &&
-            swmm_link_set_xsect(eng, i, shape, g[0], g[1], g[2], g[3]) == SWMM_OK)
+            shape == SWMM_XSECT_CUSTOM && std::isfinite(g[1]) && std::lround(g[1]) == idx)
             rebuilt << QString::fromUtf8(swmm_link_id(eng, i));
     }
     if (!rebuilt.isEmpty())
