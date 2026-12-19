@@ -1,0 +1,160 @@
+# kind	file	text  (units_label_lint.py --write-baseline; review before committing)
+adhoc-pair	include/map/mapcanvas.h	QString m_terrainUnit;            // "ft" or "m" from UnitSystem
+adhoc-pair	include/plot/comparisonplotmodel.h	QString unitsLabel; ///< e.g. "ft", "m/s".
+adhoc-pair	include/plot/pollutantload.h	QString massUnits; ///< "kg", "lb" or "count"
+adhoc-pair	include/render/sublayers/attributecoloredstyle.h	QString depthUnitLabel;  ///< "m" / "ft" for length-valued attributes' titles.
+adhoc-pair	include/ui/dialogs/rainfallvisualizationdialog.h	QString rainUnitLabel_() const; ///< "in" or "mm" from FLOW_UNITS system.
+adhoc-pair	include/ui/sectionview/sectionmodelbuilders.h	QString lengthLabel = QStringLiteral("m"); //!< "ft" or "m".
+adhoc-pair	include/ui/subcatchloadingfields.h	const auto area = metric ? QStringLiteral("ha") : QStringLiteral("ac");
+adhoc-pair	include/ui/subcatchloadingfields.h	const auto mass = metric ? QStringLiteral("kg") : QStringLiteral("lb");
+adhoc-pair	src/layers/wcslayer.cpp	if (u == "m" || u == "meter" || u == "metre" || u == "meters" || u == "ft" || u == "foot" ||
+adhoc-pair	src/plot/pollutantload.cpp	static const char *names[] = {"CFS", "GPM", "MGD", "CMS", "LPS", "MLD"};
+adhoc-pair	src/plot/pollutantload.cpp	u.massUnits = si ? QStringLiteral("kg") : QStringLiteral("lb");
+adhoc-pair	src/plot/resultdescriptor.cpp	static const char *const flows[] = {"CFS", "GPM", "MGD", "CMS", "LPS", "MLD"};
+adhoc-pair	src/plugins/extensionmodelaccess.cpp	result.depthUnit = system == 1 ? QStringLiteral("mm") : QStringLiteral("in");
+adhoc-pair	src/plugins/extensionresultsevents.cpp	return metric ? QStringLiteral("m") : QStringLiteral("ft");
+adhoc-pair	src/plugins/extensionresultsevents.cpp	return metric ? QStringLiteral("m/s") : QStringLiteral("ft/s");
+adhoc-pair	src/plugins/extensionresultsevents.cpp	return metric ? QStringLiteral("m³") : QStringLiteral("ft³");
+adhoc-pair	src/plugins/extensionresultsevents.cpp	static const char *labels[] = {"CFS", "GPM", "MGD", "CMS", "LPS", "MLD"};
+adhoc-pair	src/swmmvis.cpp	inputs.lengthUnit = qFuzzyCompare(unitFactor, 1.0) ? tr("m") : tr("ft");
+adhoc-pair	src/swmmvisprojectwindow.cpp	(mUnits && mUnits->isSI()) ? QStringLiteral("m") : QStringLiteral("ft");
+adhoc-pair	src/ui/dialogs/aquifereditordialog.cpp	return (u && u->isSI()) ? QStringLiteral("mm") : QStringLiteral("in");
+adhoc-pair	src/ui/dialogs/aquifereditordialog.cpp	return (u && u->isSI()) ? QStringLiteral("mm/hr") : QStringLiteral("in/hr");
+adhoc-pair	src/ui/dialogs/climatologydialog.cpp	.arg(isSI() ? tr("mm/day") : tr("in/day")));
+adhoc-pair	src/ui/dialogs/climatologydialog.cpp	const QString rate = isSI() ? tr("mm/day") : tr("in/day");
+adhoc-pair	src/ui/dialogs/climatologydialog.cpp	const QString tUnit = isSI() ? tr("deg C") : tr("deg F");
+adhoc-pair	src/ui/dialogs/climatologydialog.cpp	const QString unit = isSI() ? tr("km/hr") : tr("mph");
+adhoc-pair	src/ui/dialogs/climatologydialog.cpp	const QString unit = isSI() ? tr("mm/day") : tr("in/day");
+adhoc-pair	src/ui/dialogs/climatologydialog.cpp	m_humVar->addItem(tr("Dew Point Temperature (%1)").arg(isSI() ? tr("°C") : tr("°F")),
+adhoc-pair	src/ui/dialogs/groundwaterassigndialog.cpp	m_rate = units ? (units->isSI() ? tr("mm/hr") : tr("in/hr")) : tr("project rate");
+adhoc-pair	src/ui/dialogs/lidcontroleditordialog.cpp	int units = 0; swmm_get_flow_units(m_layer->engine(), &units); in.lengthLabel = units >= 3 ? "mm" : "in";
+adhoc-pair	src/ui/dialogs/mesh2dgroundwaterdialog.cpp	const QString areaLabel = si ? QStringLiteral("m²") : QStringLiteral("ft²");
+adhoc-pair	src/ui/dialogs/mesh2dgroundwaterdialog.cpp	const QString rateLabel = si ? QStringLiteral("mm/hr") : QStringLiteral("in/hr");
+adhoc-pair	src/ui/dialogs/mesh2dsectionrowmodel.cpp	const QString length = m_si ? QStringLiteral("m") : QStringLiteral("ft");
+adhoc-pair	src/ui/dialogs/mesh2dsectionrowmodel.cpp	value(tr("KC (%1)").arg(m_si ? QStringLiteral("mm/hr") : QStringLiteral("in/hr")), 0,
+adhoc-pair	src/ui/dialogs/meshgenerationdialog.cpp	.arg(in.verticalUnitToSI == 1 ? QStringLiteral("m") : QStringLiteral("ft")));
+adhoc-pair	src/ui/dialogs/meshgenerationdialog.cpp	const QString len = us->lengthLabel(); // "ft" or "m"
+adhoc-pair	src/ui/dialogs/meshgenerationdialog.cpp	constraintPreview.verticalUnit = in.verticalUnitToSI == 1 ? QStringLiteral("m") : QStringLiteral("ft");
+adhoc-pair	src/ui/dialogs/meshgenerationdialog.cpp	in.verticalUnitToSI == 1 ? QStringLiteral("m") : QStringLiteral("ft");
+adhoc-pair	src/ui/dialogs/meshprofileplotdialog.cpp	qAbs(toMap - swmmunits::kMToFt) < 1e-5 ? QStringLiteral("ft") : QStringLiteral("m");
+adhoc-pair	src/ui/dialogs/preferencesdialog.cpp	QStringLiteral("MGD"), QStringLiteral("CMS"),
+adhoc-pair	src/ui/dialogs/rainfallvisualizationdialog.cpp	return isSI ? tr("mm") : tr("in");
+adhoc-pair	src/ui/dialogs/simoptions/qualitypage.cpp	m_ardSpacingUnits->setText(si ? QStringLiteral("m") : QStringLiteral("ft"));
+adhoc-pair	src/ui/dialogs/statisticsdashboarddialog.cpp	const QString depth = u == U::US ? QStringLiteral("in") : QStringLiteral("mm");
+adhoc-pair	src/ui/dialogs/surfaceownershipdialog.cpp	m_areaUnit = flow < 3 ? tr("acres") : tr("ha");
+adhoc-pair	src/ui/dialogs/timeseriesassignmentdialog.cpp	else m_unit->setText((units->isSI() ? QStringLiteral("mm") : QStringLiteral("in")) + (m_rainFormat->currentIndex() == 0 ? "/hr" : ""));
+adhoc-pair	src/ui/panels/dataobjectattributetablemodel.cpp	case UnitKind::Depression: return si ? "mm" : "in";
+adhoc-pair	src/ui/panels/dataobjectattributetablemodel.cpp	case UnitKind::Length: return si ? "m" : "ft";
+adhoc-pair	src/ui/panels/dataobjectattributetablemodel.cpp	case UnitKind::Rate: return si ? "mm/hr" : "in/hr";
+adhoc-pair	src/ui/panels/dataobjectattributetablemodel.cpp	case UnitKind::Velocity: return si ? "m/s" : "ft/s";
+adhoc-pair	src/ui/panels/groundwaterexchangetablemodel.cpp	.arg(flow < 3 ? "ft" : "m"),
+adhoc-pair	src/ui/panels/usagetablemodel.cpp	.arg(flow < 3 ? "ft" : "m")
+adhoc-pair	src/ui/properties/swmmaquiferpropertyadapter.cpp	const QString D = (u && u->isSI()) ? QStringLiteral("mm") : QStringLiteral("in");
+adhoc-pair	src/ui/properties/swmmaquiferpropertyadapter.cpp	const QString R = (u && u->isSI()) ? QStringLiteral("mm/hr") : QStringLiteral("in/hr");
+adhoc-pair	src/ui/properties/swmmnodepropertyadapter.cpp	const QString R = (u && u->isSI()) ? QStringLiteral("mm/hr") : QStringLiteral("in/hr");
+adhoc-pair	src/ui/properties/swmmsubcatchpropertyadapter.cpp	const QString D = (u && u->isSI()) ? QStringLiteral("mm") : QStringLiteral("in");
+adhoc-pair	src/ui/sectionview/sectionmodelbuilders.cpp	units.si ? "m" : "ft");
+adhoc-pair	src/ui/sectionview/streetsection.cpp	const QString length = m_si ? QStringLiteral("m") : QStringLiteral("ft");
+engine-read	include/ui/subcatchloadingfields.h	swmm_options_get(engine, "FLOW_UNITS", value, sizeof(value));
+engine-read	src/assignment/groundwaterassignment.cpp	if (swmm_options_get(e, "FLOW_UNITS", projectUnits, sizeof projectUnits) != SWMM_OK)
+engine-read	src/layers/swmmmodellayer.cpp	swmm_options_get(m_engine, "FLOW_UNITS", fu, sizeof(fu));
+engine-read	src/simulation/hotstartdocument.cpp	if (!engine || swmm_options_get(engine, "FLOW_UNITS", buf, int(sizeof buf)) != SWMM_OK)
+engine-read	src/ui/panels/dataobjectattributetablemodel.cpp	if (layer && layer->engine()) swmm_options_get(layer->engine(), "FLOW_UNITS", text, sizeof(text));
+engine-read	src/ui/panels/swmmattributetablemodel.cpp	swmm_options_get(m_layer->engine(), "FLOW_UNITS", units, sizeof(units));
+paren-unit	include/layers/particletracelayer.h	Q_CLASSINFO("heightOffset3D", "Height offset (m)")
+paren-unit	include/plot/profileattributetrackswidget.h	QString title; ///< e.g. "Velocity (ft/s)" — resolved upstream
+paren-unit	include/ui/frozengroundfields.h	{"deepDepth", QT_TRANSLATE_NOOP("FrozenGround", "Deep depth (m)")},
+paren-unit	include/ui/frozengroundfields.h	{"deepTemperature", QT_TRANSLATE_NOOP("FrozenGround", "Deep temperature (°C)")},
+paren-unit	include/ui/frozengroundfields.h	{"initialTemperature", QT_TRANSLATE_NOOP("FrozenGround", "Initial temperature (°C)")},
+paren-unit	include/ui/frozengroundfields.h	{"thickness", QT_TRANSLATE_NOOP("FrozenGround", "Thickness (m)")},
+paren-unit	include/ui/heatproperties.h	{"bed_thickness", "Bed thickness (m)", std::numeric_limits<double>::denorm_min(),
+paren-unit	include/ui/heatproperties.h	{"ground_depth", "Deep-ground depth (m)", std::numeric_limits<double>::denorm_min(),
+paren-unit	include/ui/heatproperties.h	{"ground_temperature", "Ground temperature (°C)", -std::numeric_limits<double>::max(),
+paren-unit	include/ui/heatproperties.h	{"hyporheic_velocity", "Hyporheic velocity (m/s)", 0, std::numeric_limits<double>::max()},
+paren-unit	include/ui/heatproperties.h	{"landcover_temperature", "Land-cover temperature (°C)",
+paren-unit	include/ui/models/snowclimatesettings.h	{"DE", "Active soil depth (m)", "Snow and soil", .000001, 100},
+paren-unit	include/ui/models/snowclimatesettings.h	{"DNEWS", "Fresh-snow reset depth (m)", "Albedo and radiation", 0, 10},
+paren-unit	include/ui/models/snowclimatesettings.h	{"TB", "All-snow temperature (°C)", "Precipitation", -100, 69},
+paren-unit	include/ui/models/snowclimatesettings.h	{"TR", "All-rain temperature (°C)", "Precipitation", -99, 70},
+paren-unit	include/ui/models/snowclimatesettings.h	{"Z0", "Roughness length (m)", "Turbulence", .000001, 10},
+paren-unit	include/ui/models/snowclimatesettings.h	{"ZM", "Measurement height (m)", "Turbulence", .000001, 1000},
+paren-unit	src/layers/particletracelayer.cpp	{"depth", text("Water depth (m)"), K::Numeric, false, true,
+paren-unit	src/layers/particletracelayer.cpp	{"speed", text("Speed (m/s)"), K::Numeric, false, true,
+paren-unit	src/layers/speciesattributes.cpp	return QCoreApplication::translate("Species", "Temperature (°C)");
+paren-unit	src/layers/swmm2dresultslayer.cpp	header.label = tr("Depth (m)");
+paren-unit	src/layers/swmm2dresultslayer.cpp	m.insert(QStringLiteral("Bed elevation (m)"), bed);
+paren-unit	src/layers/swmm2dresultslayer.cpp	m.insert(QStringLiteral("Depth (m)"), double(depth));
+paren-unit	src/layers/swmm2dresultslayer.cpp	m.insert(QStringLiteral("Water level (m)"), bed + double(depth));
+paren-unit	src/layers/swmm2dresultslayer.cpp	out.append(make("depth", "depth (m)", "m"));
+paren-unit	src/layers/swmm2dresultslayer.cpp	out.append(make("head", "head (m)", "m"));
+paren-unit	src/layers/swmm2dresultslayer.cpp	out.append(make("vmag", "velocity magnitude (m/s)", "m/s"));
+paren-unit	src/layers/swmm2dresultslayer.cpp	out.append(make("vx", "velocity x (m/s)", "m/s"));
+paren-unit	src/layers/swmm2dresultslayer.cpp	out.append(make("vy", "velocity y (m/s)", "m/s"));
+paren-unit	src/layers/swmmresultslayer.cpp	out.append(make("depth", "depth (m)", "m"));
+paren-unit	src/layers/swmmresultslayer.cpp	out.append(make("depth", "depth (m)", "m"));
+paren-unit	src/layers/swmmresultslayer.cpp	out.append(make("evaporation", "evaporation (m/s)", "m/s"));
+paren-unit	src/layers/swmmresultslayer.cpp	out.append(make("gwElevation", "groundwater elevation (m)", "m"));
+paren-unit	src/layers/swmmresultslayer.cpp	out.append(make("head", "head (m)", "m"));
+paren-unit	src/layers/swmmresultslayer.cpp	out.append(make("infiltration", "infiltration (m/s)", "m/s"));
+paren-unit	src/layers/swmmresultslayer.cpp	out.append(make("rainfall", "rainfall (mm/hr)", "mm/hr"));
+paren-unit	src/layers/swmmresultslayer.cpp	out.append(make("snowDepth", "snow depth (m)", "m"));
+paren-unit	src/layers/swmmresultslayer.cpp	out.append(make("velocity", "velocity (m/s)", "m/s"));
+paren-unit	src/layers/swmmresultslayer.cpp	out.append(make("volume", "volume (m³)", "m³"));
+paren-unit	src/layers/traceanalysislayer.cpp	return QObject::tr("Mean stored volume (m³)");
+paren-unit	src/map/spatialreferencesystem.cpp	srs->m_description = QStringLiteral("Local (ft)");
+paren-unit	src/map/spatialreferencesystem.cpp	srs->m_description = QStringLiteral("Local (m)");
+paren-unit	src/map/spatialreferencesystem.cpp	srs->m_ogrSRS->SetLocalCS("Local (ft)");
+paren-unit	src/map/spatialreferencesystem.cpp	srs->m_ogrSRS->SetLocalCS("Local (m)");
+paren-unit	src/render/sublayers/velocityvectorsublayer.cpp	header.label = tr("Velocity (m/s)");
+paren-unit	src/swmmvisprojectwindow.cpp	ml->meshUnitsSI() ? QStringLiteral("SI (m)") : QStringLiteral("project units");
+paren-unit	src/swmmvisprojectwindow.cpp	units.linearUnitName = extMeshLayer->meshUnitsSI() ? QStringLiteral("SI (m)")
+paren-unit	src/ui/dialogs/climatologydialog.cpp	"Latitude (° north):", "Longitude (° east):", "UTC offset (hours):", "Elevation (m):"};
+paren-unit	src/ui/dialogs/climatologydialog.cpp	QStringList{dew ? (isSI() ? tr("Dew Point (°C)") : tr("Dew Point (°F)")) : tr("RH (%)")});
+paren-unit	src/ui/dialogs/climatologydialog.cpp	const char *names[]{"Temperature (°C)", "Humidity (%)", "Wind (m/s)", "Shortwave (W/m²)",
+paren-unit	src/ui/dialogs/climatologydialog.cpp	tr("Met-file values take precedence over the selected time series or computed radiation. Columns: MM/DD/YYYY HH:00, temperature (°C), humidity (%), wind (m/s), shortwave and longwave (W/m²). Each row represents the following hour. Coverage is checked before applying. Cloud settings are shared with Heat Configuration. Measured radiation already includes cloud effects."),
+paren-unit	src/ui/dialogs/climatologydialog.cpp	tr("Monthly temperature range (°C)"));
+paren-unit	src/ui/dialogs/editors/symbolstyleeditors2d.cpp	m_scale = dspin(box, 0.0, 500.0, 1, 1.0, tr(" px/(m/s)"));
+paren-unit	src/ui/dialogs/frozengroundrowmodel.cpp	{QT_TRANSLATE_NOOP("FrozenGroundRowModel", "Deep depth (m)"),
+paren-unit	src/ui/dialogs/frozengroundrowmodel.cpp	{QT_TRANSLATE_NOOP("FrozenGroundRowModel", "Deep temperature (°C)"),
+paren-unit	src/ui/dialogs/frozengroundrowmodel.cpp	{QT_TRANSLATE_NOOP("FrozenGroundRowModel", "Initial temperature (°C)"),
+paren-unit	src/ui/dialogs/frozengroundrowmodel.cpp	{QT_TRANSLATE_NOOP("FrozenGroundRowModel", "Thickness (m)"),
+paren-unit	src/ui/dialogs/heatconfigdialog.cpp	"Bed thickness (m)",           "Depth to deep ground (m)",
+paren-unit	src/ui/dialogs/heatconfigdialog.cpp	"Ground temperature (°C)",     "Hyporheic velocity (m/s)",
+paren-unit	src/ui/dialogs/heatconfigdialog.cpp	"Initial bed temperature (°C)"};
+paren-unit	src/ui/dialogs/heatconfigdialog.cpp	QT_TRANSLATE_NOOP("HeatCfg", "Land-cover temperature (°C)")},
+paren-unit	src/ui/dialogs/heatconfigdialog.cpp	{SWMM_HEAT_SOLAR_ELEVATION, QT_TRANSLATE_NOOP("HeatCfg", "Elevation (m)")},
+paren-unit	src/ui/dialogs/heatconfigdialog.cpp	{tr("Link"), tr("Mesh cell sample (1-based)"), tr("Covered / total (m)"), tr("XY result")});
+paren-unit	src/ui/dialogs/hydrographgroupeditor.cpp	"(°C). theta_rec — temperature sensitivity of the thermal term "
+paren-unit	src/ui/dialogs/hydrographgroupeditor.cpp	"precipitation at or below snow_T (°C) accumulates as snow-water "
+paren-unit	src/ui/dialogs/hydrographgroupeditor.cpp	"≤ T_freeze (°C).\n"
+paren-unit	src/ui/dialogs/initialqualitydialog.cpp	consCombo->addItem(tr("Temperature (°C)"), QString::fromUtf8(kTemperatureName));
+paren-unit	src/ui/dialogs/lidcontroleditordialog.cpp	label += si ? tr(" (mm)") : tr(" (in)");
+paren-unit	src/ui/dialogs/lidcontroleditordialog.cpp	label += si ? tr(" (mm/hr)") : tr(" (in/hr)");
+paren-unit	src/ui/dialogs/mesh2dgroundwaterdialog.cpp	s += tr("\nSaturated thickness (m): min %1  mean %2  max %3\n")
+paren-unit	src/ui/dialogs/mesh2dsectionrowmodel.cpp	value(tr("Longitudinal dispersivity (m)"), 4, tr("Default 1.0."));
+paren-unit	src/ui/dialogs/mesh2dsectionrowmodel.cpp	value(tr("Transverse dispersivity (m)"), 5, tr("Default 0.1."));
+paren-unit	src/ui/dialogs/meshgenerationdialog.cpp	m_meshVertCRSCombo->addItem(tr("Feet (ft)"), QStringLiteral("ft"));
+paren-unit	src/ui/dialogs/meshgenerationdialog.cpp	m_meshVertCRSCombo->addItem(tr("Meters (m)"), QStringLiteral("m"));
+paren-unit	src/ui/dialogs/simoptions/twodpage.cpp	"and net-source rates (m/s), positive into the mesh. Native junction "
+paren-unit	src/ui/dialogs/snowpackeditordialog.cpp	{"Albedo extinction depth (m)", .000001, 100, 6, .01},
+paren-unit	src/ui/models/meshsnowmodel.cpp	tr("Extinction depth (m)"),
+paren-unit	src/ui/panels/dataobjectattributetablemodel.cpp	const QStringList fields2{tr("Depletion (1/input depth)"),tr("Base recovery (1/hr)"),tr("Thermal recovery (1/hr)"),tr("Reference temperature (°C)"),tr("Temperature sensitivity (1/°C)"),tr("Freeze temperature (°C)"),tr("Snow temperature (°C)"),tr("Snow melt factor")};
+paren-unit	src/ui/panels/dataobjectattributetablemodel.cpp	const auto p=QString("rtk/%1/%2/").arg(m).arg(response),title=months[m+1]+" / "+responses[response]+" — ";
+paren-unit	src/ui/panels/dataobjectattributetablemodel.cpp	for(int i=0;i<6;++i)add(p+QString::number(i),title+fields[i]+(i>=3?(metric(layer)?" (mm)":" (in)"):QString()),EditorKind::Numeric,0,i==0?1.:kInf);
+paren-unit	src/ui/panels/dataobjectattributetablemodel.cpp	if (member == 2) { f.spec.label += metric(layer) ? " (°C)" : " (°F)"; f.spec.minValue = -kInf; }
+paren-unit	src/ui/panels/dataobjectattributetablemodel.cpp	tr("UEB — Forest Fraction"), tr("UEB — Drift Factor"), tr("UEB — Ground Heat (W/m²)"), tr("UEB — Extinction Depth (m)"), tr("UEB — Initial Energy (kJ/m²)")};
+paren-unit	src/ui/panels/swmmattributetablemodel.cpp	tr("Init. Temperature (°C)"),
+plot-system	src/map/tools/maptoolmeshselectvertex.cpp	plot::ObjectRef::Kind::Mesh2DVertex, plot::UnitSystem::SI, nullptr);
+plot-system	src/swmmvis.cpp	: openswmmvis::plot::UnitSystem::US;
+plot-system	src/swmmvis.cpp	: openswmmvis::plot::UnitSystem::US;
+plot-system	src/swmmvis.cpp	? openswmmvis::plot::UnitSystem::SI
+plot-system	src/swmmvis.cpp	? openswmmvis::plot::UnitSystem::SI
+plot-system	src/ui/dialogs/comparisonplotdialog.cpp	path, chosenAttr, openswmmvis::plot::UnitSystem::SI, &err);
+plot-system	src/ui/dialogs/profileplotdialog.cpp	: openswmmvis::plot::UnitSystem::US;
+plot-system	src/ui/dialogs/statisticsdashboarddialog.cpp	const QString units = d.unitLabel(openswmmvis::plot::UnitSystem::SI);
+plot-system	src/ui/dialogs/tabularresultsdialog.cpp	return d.unitLabel(plot::UnitSystem::SI);
+suffix-unit	src/ui/dialogs/channelburndialog.cpp	m_tolerance->setSuffix(tr(" m"));
+suffix-unit	src/ui/dialogs/editors/swmmelementsymboleditor.cpp	spin->setSuffix(tr(" m"));
+suffix-unit	src/ui/dialogs/mesh2dgroundwaterdialog.cpp	m_deepThermalDepth->setSuffix(tr(" m"));
+suffix-unit	src/ui/dialogs/swmm2dresultsstylepanel.cpp	filmDepth->setSuffix(tr(" m"));
+suffix-unit	src/ui/widgets/meshresolutionwidget.cpp	s->setSuffix(tr(" m"));

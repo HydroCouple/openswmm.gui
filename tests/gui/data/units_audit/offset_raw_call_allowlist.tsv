@@ -1,0 +1,9 @@
+# file<TAB>line text: raw node-invert / link-end writes that need no D4 elevation shift (offset_raw_call_lint.py)
+# The D4 writers themselves.
+include/ui/linkoffsetdisplay.h	const int rc = swmm_node_set_invert_elev(e, node, invert);
+include/ui/linkoffsetdisplay.h	const int rc = swmm_link_set_nodes(e, link, from, to);
+# Flip: swaps a conduit's ends and depths together; an orifice, weir or outlet crest is shifted
+# there to keep its elevation in ELEVATION mode (SWMMModelLayer::applyLinkFlip).
+src/layers/swmmmodellayer.cpp	if (swmm_link_set_nodes(m_engine, linkIdx, toIdx, fromIdx) != SWMM_OK)
+# A new link: no elevation to keep yet (SWMMModelLayer::applyLinkAdd).
+src/layers/swmmmodellayer.cpp	swmm_link_set_nodes(m_engine, idx, n1, n2);
