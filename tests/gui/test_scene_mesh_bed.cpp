@@ -55,9 +55,10 @@
  *            theShadersFitDirect3D11 (Windows readiness, 2026-12-16): every shader here fits
  *            Direct3D 11's 16 sampler slots a stage. aFailedBufferFallsBack: a buffer whose
  *            setup fails on the device paints forward, to the bit, and keeps none of its memory.
- *            theDrawsKeepToSixteenSamplerSlots (Metal sampler binding, 2026-12-19): the bed's,
- *            the far grids' and the visibility buffer's draws, rerun under Metal's API validation
- *            in a child, bind no sampler past slot 15.
+ *            theDrawsPassMetalsValidation (Metal sampler binding, depth format, 2026-12-19):
+ *            the bed's, the far grids' and the visibility buffer's draws, rerun under Metal's
+ *            API validation in a child, raise no error: no sampler past slot 15, and the decal
+ *            target's depth in the frame's format.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -434,7 +435,7 @@ private slots:
     void initTestCase();
     // Metal sampler binding (2026-12-19): first, before this process holds the quads fixtures
     // open (mesh_locator_harness.h): its child writes them too
-    void theDrawsKeepToSixteenSamplerSlots();
+    void theDrawsPassMetalsValidation();
     void theLocatorCarriesTheBedHeights();
     void theBedGeometryIsBare_data();
     void theBedGeometryIsBare();
@@ -1848,15 +1849,17 @@ void TestSceneMeshBed::theShadersFitDirect3D11()
     QVERIFY2(over.isEmpty(), qPrintable(over.join(QStringLiteral("; "))));
 }
 
-void TestSceneMeshBed::theDrawsKeepToSixteenSamplerSlots()
+void TestSceneMeshBed::theDrawsPassMetalsValidation()
 {
     // Metal sampler binding (2026-12-19): a draw, not only each shader (theShadersFitDirect3D11),
     // keeps to 16 sampler slots a stage. A stage whose shader uses no resources (mesh_bed.frag,
     // mesh_bed_visible.frag, depth_copy.vert) has no binding map, and Qt's Metal and Direct3D 11
     // backends then bind each resource visible to it in the slot of its binding number: the
-    // locator's reach 18. Metal's API validation reports it. The bed's, the far grids' and the
-    // visibility buffer's slots run again under it in a child, the buffer on then off, its errors
-    // logged rather than fatal; none may be about sampler slots.
+    // locator's reach 18. Depth format (2026-12-19): what draws after the decal paints draws in
+    // the decal target with the pipelines built for the frame, so the decal target's depth takes
+    // the frame's format (GlobeRenderer::newFrameDepth). Metal's API validation reports either.
+    // The bed's, the far grids' and the visibility buffer's slots run again under it in a child,
+    // the buffer on then off, its errors logged rather than fatal; it may report none.
 #ifndef Q_OS_MACOS
     QSKIP("Metal's API validation runs on macOS only");
 #endif
@@ -1887,10 +1890,15 @@ void TestSceneMeshBed::theDrawsKeepToSixteenSamplerSlots()
         QVERIFY2(output.contains("Metal API Validation Enabled"),
                  qPrintable(where + QStringLiteral(": the child ran without Metal's validation: "
                                                    "it tests nothing")));
-        const qsizetype at = output.indexOf("Sampler States Validation");
-        const qsizetype line = at < 0 ? 0 : output.lastIndexOf('\n', at) + 1;
-        QVERIFY2(at < 0, qPrintable(where + QStringLiteral(": ") +
-                                    QString::fromLatin1(output.mid(line, 200))));
+        // Each error Metal logs opens with a line ending "Validation", its detail on the next.
+        const QList<QByteArray> lines = output.split('\n');
+        QStringList errors;
+        for (qsizetype i = 0; i + 1 < lines.size(); ++i)
+            if (lines[i].trimmed().endsWith("Validation"))
+                errors << QString::fromLatin1(lines[i].trimmed() + " / " + lines[i + 1].trimmed());
+        QVERIFY2(errors.isEmpty(),
+                 qPrintable(where + QStringLiteral(": %1 errors, the first: ").arg(errors.size()) +
+                            (errors.isEmpty() ? QString() : errors.first())));
     }
 }
 

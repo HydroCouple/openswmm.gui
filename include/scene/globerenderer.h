@@ -284,11 +284,19 @@ public:
      */
     void setOverImageryAnchor(const ScenePass *pass) { m_overAnchor = pass; }
     /*!
-     * \brief Step F (2026-12-17), for tests: whether the decal target may take a depth-stencil
-     *        texture (D32FS8, where the device has it) so the mesh's paints each take a pixel
-     *        once; false keeps today's D32F depth. True by default.
+     * \brief Step F (2026-12-17), for tests: whether the mesh's paints may use the decal
+     *        target's stencil (a frame depth made by newFrameDepth has one where the device
+     *        does) so each takes a pixel once; false paints without it, the depth's format kept.
+     *        True by default.
      */
     void setDecalStencilForTests(bool on) { m_decalStencilWanted = on; }
+    /*!
+     * \brief Depth format (2026-12-19): a new frame depth texture of \p size for \p rhi (not
+     *        created), D32FS8 where the device has it, else D32F. The decal target takes the
+     *        frame depth's own format, so the pipelines built for the frame fit it after the
+     *        decal paints; a frame whose depth has no stencil paints without one.
+     */
+    static QRhiTexture *newFrameDepth(QRhi *rhi, const QSize &size);
 
     /*!
      * \brief Records one frame into \p target: begins and ends its render pass.

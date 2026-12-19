@@ -232,8 +232,7 @@ private:
         m_size = color->pixelSize();
         QRhiTextureRenderTargetDescription description{QRhiColorAttachment(color)};
         if (m_rhi->isTextureFormatSupported(QRhiTexture::D32F)) {
-            m_depth.reset(
-                m_rhi->newTexture(QRhiTexture::D32F, m_size, 1, QRhiTexture::RenderTarget));
+            m_depth.reset(GlobeRenderer::newFrameDepth(m_rhi, m_size)); // the decal's format
             if (!m_depth->create())
                 return false;
             description.setDepthTexture(m_depth.get());

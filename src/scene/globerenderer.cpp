@@ -688,16 +688,23 @@ void GlobeRenderer::putDrapeMargin(float *at, const FrameInput &input)
     at[2] = input.view.orthographic ? float(1.0 / depthRange) : 0.0f;
 }
 
+QRhiTexture *GlobeRenderer::newFrameDepth(QRhi *rhi, const QSize &size)
+{
+    const QRhiTexture::Format format = rhi->isTextureFormatSupported(QRhiTexture::D32FS8)
+                                           ? QRhiTexture::D32FS8
+                                           : QRhiTexture::D32F;
+    return rhi->newTexture(format, size, 1, QRhiTexture::RenderTarget);
+}
+
 bool GlobeRenderer::ensureDecalTarget(QRhiTexture *color, QRhiTexture *depth)
 {
     QRhi *rhi = m_rhi;
     const QSize size = color->pixelSize();
-    // Step F (2026-12-17): the depth with a stencil where the device has one, so the 2D mesh's
-    // paints each take a pixel once (MeshPass::recordDecal); else the depth alone, as before.
-    const QRhiTexture::Format depthFormat =
-        m_decalStencilWanted && rhi->isTextureFormatSupported(QRhiTexture::D32FS8)
-            ? QRhiTexture::D32FS8
-            : QRhiTexture::D32F;
+    // Step F (2026-12-17): the depth with a stencil where the frame's has one (newFrameDepth), so
+    // the 2D mesh's paints each take a pixel once (MeshPass::recordDecal). Depth format
+    // (2026-12-19): the frame's own format, so the pipelines built for the frame, drawn here
+    // after the decal paints, fit this target.
+    const QRhiTexture::Format depthFormat = depth->format();
     if (!m_decalTarget || color != m_decalColor || m_decalDepth->pixelSize() != size ||
         m_decalDepth->format() != depthFormat) {
         m_depthCopyPipeline.reset();
@@ -1180,7 +1187,8 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
     FrameContext frame{input, target->renderPassDescriptor(), target->sampleCount(), pixels};
     frame.terrainDepth = terrainDepth;
     frame.decalDescriptor = terrainDepth ? m_decalDescriptor.get() : nullptr;
-    frame.decalStencil = terrainDepth && m_decalDepth->format() == QRhiTexture::D32FS8;
+    frame.decalStencil =
+        terrainDepth && m_decalStencilWanted && m_decalDepth->format() == QRhiTexture::D32FS8;
     frame.groundDecal = groundDecalWanted && terrainDepth;
     const bool overDecal = overWanted && terrainDepth;
     if ((frame.groundDecal || overDecal) && !ensureGroundDecal(terrainDepth))

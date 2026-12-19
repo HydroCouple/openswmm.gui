@@ -157,7 +157,7 @@ struct Target {
     {
         color.reset(rhi.newTexture(QRhiTexture::RGBA8, size, 1,
                                    QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
-        depth.reset(rhi.newTexture(QRhiTexture::D32F, size, 1, QRhiTexture::RenderTarget));
+        depth.reset(GlobeRenderer::newFrameDepth(&rhi, size)); // the app's format
         if (!color->create() || !depth->create())
             return;
         QRhiTextureRenderTargetDescription description{QRhiColorAttachment(color.get())};

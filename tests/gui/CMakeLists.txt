@@ -4079,6 +4079,11 @@ qt_add_shaders(test_scene_mesh_bed "test_scene_mesh_bed_visibility_shaders"
         shaders/mesh_bed_visible.vert.qsb
         shaders/mesh_bed_visible.frag.qsb
         shaders/mesh_locate_visible.frag.qsb)
+# Metal sampler binding, depth format (2026-12-19): theDrawsPassMetalsValidation reruns three
+# slots in a child, twice, under Metal's API validation: about 40 s under load. Lift the 30 s
+# per-function guard.
+set_tests_properties(test_scene_mesh_bed PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=300000")
 
 # 3D globe viewer P5.7 "true water": the water surface's static snapshot (the display triangles at
 # the bed, one planar frame across chunks) and its per-step levels (wet cells' mean level, one ring
