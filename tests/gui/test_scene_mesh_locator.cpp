@@ -24,6 +24,8 @@
  *            GLOBE_SCALE_OUT the folder): both drawn at the S0 terrain views (overview, street,
  *            orbit), the medians of twenty frames each, the pictures and their difference, in
  *            locate-<folder>-<width>x<height>.json.
+ *            theMortonOrderIsTheStableOne (Morton sort, 2026-12-19): the Morton order sorted across
+ *            the pool is the stable sort's, ties by id, with one thread and with all.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -75,6 +77,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -303,6 +306,8 @@ private slots:
     // Scalability S5c (2026-12-12): the far grids built across the pool
     void theTablesDoNotDependOnTheThreads_data();
     void theTablesDoNotDependOnTheThreads();
+    void theMortonOrderIsTheStableOne_data();
+    void theMortonOrderIsTheStableOne();
     void aLeafLeavingTheMeshIsNeverFar();
     void aLeafsDepthToleranceCoversItsNeighbors();
     void bandsCoverTheGroundUnderEachLeaf();
@@ -1365,6 +1370,57 @@ void TestSceneMeshLocator::theTablesDoNotDependOnTheThreads()
             doubles && words,
             qPrintable(
                 QStringLiteral("leaf %1 differs between one thread and %2").arg(l).arg(threads)));
+    }
+}
+
+void TestSceneMeshLocator::theMortonOrderIsTheStableOne_data()
+{
+    QTest::addColumn<int>("count");      // triangles
+    QTest::addColumn<quint32>("values"); // keys drawn from [0, values); 0: any 32-bit key
+    QTest::addColumn<int>("leftOut");    // every n-th triangle invalid (not in the order); 0: none
+    QTest::newRow("many ties") << 3000001 << quint32(1000) << 7;
+    QTest::newRow("distinct keys") << 3000001 << quint32(0) << 0;
+    QTest::newRow("small") << 1001 << quint32(16) << 3;
+    QTest::newRow("one") << 1 << quint32(0) << 0;
+}
+
+void TestSceneMeshLocator::theMortonOrderIsTheStableOne()
+{
+    // Morton sort (2026-12-19): the triangles along the Morton curve come in exactly the order
+    // of a stable sort of their ids by key (ties by id), with one pool thread and with all of
+    // them, so the leaves and tables stay those of the serial build.
+    QFETCH(int, count);
+    QFETCH(quint32, values);
+    QFETCH(int, leftOut);
+    std::mt19937 random(20261219u);
+    std::vector<quint32> keys(std::size_t(count), 0);
+    std::vector<quint32> ids;
+    for (int t = 0; t < count; ++t) {
+        keys[std::size_t(t)] = values ? quint32(random() % values) : quint32(random());
+        if (leftOut == 0 || t % leftOut != 0)
+            ids.push_back(quint32(t));
+    }
+    std::vector<quint32> expected = ids;
+    std::stable_sort(expected.begin(), expected.end(),
+                     [&](quint32 a, quint32 b) { return keys[a] < keys[b]; });
+    QThreadPool *pool = QThreadPool::globalInstance();
+    const int threads = pool->maxThreadCount();
+    const auto restore = qScopeGuard([&] { pool->setMaxThreadCount(threads); });
+    for (const int n : {1, threads}) {
+        pool->setMaxThreadCount(n);
+        std::vector<quint32> order = ids;
+        sortByMortonKey(order, keys);
+        QCOMPARE(order.size(), expected.size());
+        const auto [got, want] = std::mismatch(order.begin(), order.end(), expected.begin());
+        if (got != order.end())
+            QFAIL(qPrintable(QStringLiteral("%1 threads: place %2 holds triangle %3 (key %4), the "
+                                            "stable order triangle %5 (key %6)")
+                                 .arg(n)
+                                 .arg(got - order.begin())
+                                 .arg(*got)
+                                 .arg(keys[*got])
+                                 .arg(*want)
+                                 .arg(keys[*want])));
     }
 }
 

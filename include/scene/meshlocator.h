@@ -220,6 +220,13 @@ struct MeshLocatorSnapshot {
 buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const HeightField *relief);
 
 /*!
+ * \brief Morton sort (2026-12-19): reorders \p order, triangle ids in ascending order, by their
+ *        \p keys (keys[t] for triangle t), ties by id: the order of a stable sort by key. A
+ *        radix sort on the key's bytes (the Morton phase of a 10M-cell build).
+ */
+void sortByMortonKey(std::vector<quint32> &order, const std::vector<quint32> &keys);
+
+/*!
  * \struct MeshLocatorBands
  * \brief Per leaf of a locator, the band of displayed ground heights its box must span, about
  *        the leaf's midHeight: from the terrain tiles cached when built, the plane's base

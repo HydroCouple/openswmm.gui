@@ -444,6 +444,28 @@ std::size_t MeshLocatorSnapshot::gpuBytes() const
            seamPoints.size() * sizeof(float) + wallFeet.size() * sizeof(float);
 }
 
+void sortByMortonKey(std::vector<quint32> &order, const std::vector<quint32> &keys)
+{
+    // Each triangle's key and id in one word, in the order's ascending ids; four stable passes
+    // on the key's bytes, low to high, leave them by key and, among equal keys, by id.
+    std::vector<quint64> values(order.size());
+    for (std::size_t i = 0; i < order.size(); ++i)
+        values[i] = (quint64(keys[order[i]]) << 32) | order[i];
+    std::vector<quint64> other(values.size());
+    for (int shift = 32; shift < 64; shift += 8) {
+        std::array<std::size_t, 257> count{};
+        for (const quint64 v : values)
+            ++count[std::size_t((v >> shift) & 0xffu) + 1];
+        for (std::size_t b = 1; b < count.size(); ++b)
+            count[b] += count[b - 1];
+        for (const quint64 v : values)
+            other[count[std::size_t((v >> shift) & 0xffu)]++] = v;
+        values.swap(other);
+    }
+    for (std::size_t i = 0; i < values.size(); ++i)
+        order[i] = quint32(values[i]);
+}
+
 std::shared_ptr<const MeshLocatorSnapshot>
 buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const HeightField *relief)
 {
@@ -552,16 +574,24 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
     const double spanX = std::max(all.width(), 1e-9);
     const double spanY = std::max(all.height(), 1e-9);
     std::vector<quint32> keys(fan.size(), 0);
-    for (quint32 t : order) {
-        double x = 0.0;
-        double y = 0.0;
-        centroid(t, x, y);
-        const double u = std::clamp((x + 0.5 * spanX) / spanX, 0.0, 1.0);
-        const double v = std::clamp((y + 0.5 * spanY) / spanY, 0.0, 1.0);
-        keys[t] = mortonKey(quint32(u * 65535.0), quint32(v * 65535.0));
-    }
-    std::stable_sort(order.begin(), order.end(),
-                     [&](quint32 a, quint32 b) { return keys[a] < keys[b]; });
+    // Morton sort (2026-12-19): the keys across the global pool (the calling thread works too),
+    // a range of the order at a time; each writes only its own triangles' keys.
+    constexpr std::size_t kKeysPerTask = 65536;
+    std::vector<std::pair<std::size_t, std::size_t>> keyRanges;
+    for (std::size_t first = 0; first < order.size(); first += kKeysPerTask)
+        keyRanges.emplace_back(first, std::min(first + kKeysPerTask, order.size()));
+    QtConcurrent::blockingMap(keyRanges, [&](const std::pair<std::size_t, std::size_t> &range) {
+        for (std::size_t i = range.first; i < range.second; ++i) {
+            const quint32 t = order[i];
+            double x = 0.0;
+            double y = 0.0;
+            centroid(t, x, y);
+            const double u = std::clamp((x + 0.5 * spanX) / spanX, 0.0, 1.0);
+            const double v = std::clamp((y + 0.5 * spanY) / spanY, 0.0, 1.0);
+            keys[t] = mortonKey(quint32(u * 65535.0), quint32(v * 65535.0));
+        }
+    });
+    sortByMortonKey(order, keys);
 
     // Leaves (G-D2, 2026-12-16): compact parts of the order, at most kLeafTriangles, their boxes
     // at most kLeafExtent wide. A part over either splits across the longer side of its
