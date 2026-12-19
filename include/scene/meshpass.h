@@ -60,6 +60,7 @@ class QRhiGraphicsPipeline;
 class QRhiRenderPassDescriptor;
 class QRhiResourceUpdateBatch;
 class QRhiSampler;
+class QRhiShaderResourceBinding;
 class QRhiShaderResourceBindings;
 class QRhiTexture;
 
@@ -512,10 +513,15 @@ private:
     quint32 m_locatorUniformStride = 0;
     quint32 m_locatorUniformSlots = 0;
     std::vector<std::unique_ptr<QRhiShaderResourceBindings>> m_locatorBindings;
-    /// S4c: the far grids' draw's own copy of the first locator bindings. Under the same
-    /// bindings with a dynamic offset, QRhi 6.11 (Metal, D3D11) takes a pipeline change for an
-    /// offset change and keeps the last pipeline's texture slots, which mesh_bed_far.vert's differ
-    /// from mesh_bed.vert's; other bindings make it bind them anew.
+    /// Metal sampler binding (2026-12-19): the bed's depth and id draws' bindings, the vertex
+    /// stage's alone (0, 3, 4, 6, 18). Their fragment shaders use no resources, and for a stage
+    /// without a binding map Qt's Metal and Direct3D 11 backends bind each resource in the slot of
+    /// its binding number: the locator bindings put samplers in slots up to 18, past both APIs' 16.
+    std::unique_ptr<QRhiShaderResourceBindings> m_bedBindings;
+    /// S4c: the far grids' draw's own copy of m_bedBindings. Under the same bindings with a
+    /// dynamic offset, QRhi 6.11 (Metal, D3D11) takes a pipeline change for an offset change and
+    /// keeps the last pipeline's texture slots, which mesh_bed_far.vert's differ from
+    /// mesh_bed.vert's; other bindings make it bind them anew.
     std::unique_ptr<QRhiShaderResourceBindings> m_bedFarBindings;
     /// Bed fix B-F: the forward paint's own copies of the locator bindings, one per draw (the
     /// far grids' reason above: it alternates with the locator's pipeline).
@@ -555,8 +561,13 @@ private:
     std::unique_ptr<QRhiGraphicsPipeline> m_visibleDepthPipeline;
     QRhiRenderPassDescriptor *m_visibleDepthDescriptor = nullptr;
     std::vector<quint32> m_visibleDepthFormat;
-    /// Lever B: the paint's bindings, one per locator draw (its bindings with the ids at 19), and
-    /// its pipeline (depth_copy.vert, mesh_locate_visible.frag).
+    /// Metal sampler binding (2026-12-19): each locator draw's bindings with the fragment stage
+    /// alone, the paint's below: its vertex shader (depth_copy.vert) uses no resources, so the
+    /// locator's vertex-visible ones would take the slots of their binding numbers there
+    /// (m_bedBindings says why).
+    std::vector<std::vector<QRhiShaderResourceBinding>> m_visibleLists;
+    /// Lever B: the paint's bindings, one per locator draw (m_visibleLists' with the ids at 19),
+    /// and its pipeline (depth_copy.vert, mesh_locate_visible.frag).
     std::vector<std::unique_ptr<QRhiShaderResourceBindings>> m_visibleBindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_visiblePipeline;
     quint64 m_locatorBindingsUpdates = 0; ///< Lever B: counts the locator bindings' changes.

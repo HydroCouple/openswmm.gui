@@ -55,6 +55,9 @@
  *            theShadersFitDirect3D11 (Windows readiness, 2026-12-16): every shader here fits
  *            Direct3D 11's 16 sampler slots a stage. aFailedBufferFallsBack: a buffer whose
  *            setup fails on the device paints forward, to the bit, and keeps none of its memory.
+ *            theDrawsKeepToSixteenSamplerSlots (Metal sampler binding, 2026-12-19): the bed's,
+ *            the far grids' and the visibility buffer's draws, rerun under Metal's API validation
+ *            in a child, bind no sampler past slot 15.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -69,6 +72,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QScopeGuard>
 #include <QTest>
 #include <QTimer>
@@ -428,6 +432,9 @@ class TestSceneMeshBed : public QObject
 
 private slots:
     void initTestCase();
+    // Metal sampler binding (2026-12-19): first, before this process holds the quads fixtures
+    // open (mesh_locator_harness.h): its child writes them too
+    void theDrawsKeepToSixteenSamplerSlots();
     void theLocatorCarriesTheBedHeights();
     void theBedGeometryIsBare_data();
     void theBedGeometryIsBare();
@@ -1839,6 +1846,52 @@ void TestSceneMeshBed::theShadersFitDirect3D11()
     }
     QVERIFY2(checked >= 4, "the test's shaders are not in its resources");
     QVERIFY2(over.isEmpty(), qPrintable(over.join(QStringLiteral("; "))));
+}
+
+void TestSceneMeshBed::theDrawsKeepToSixteenSamplerSlots()
+{
+    // Metal sampler binding (2026-12-19): a draw, not only each shader (theShadersFitDirect3D11),
+    // keeps to 16 sampler slots a stage. A stage whose shader uses no resources (mesh_bed.frag,
+    // mesh_bed_visible.frag, depth_copy.vert) has no binding map, and Qt's Metal and Direct3D 11
+    // backends then bind each resource visible to it in the slot of its binding number: the
+    // locator's reach 18. Metal's API validation reports it. The bed's, the far grids' and the
+    // visibility buffer's slots run again under it in a child, the buffer on then off, its errors
+    // logged rather than fatal; none may be about sampler slots.
+#ifndef Q_OS_MACOS
+    QSKIP("Metal's API validation runs on macOS only");
+#endif
+    for (const char *visibility : {"1", "0"}) {
+        const QString where =
+            QStringLiteral("OPENSWMM_BED_VISIBILITY %1").arg(QLatin1String(visibility));
+        QProcess child;
+        child.setProcessChannelMode(QProcess::MergedChannels);
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(QStringLiteral("MTL_DEBUG_LAYER"), QStringLiteral("1"));
+        environment.insert(QStringLiteral("MTL_DEBUG_LAYER_ERROR_MODE"), QStringLiteral("nslog"));
+        environment.insert(QStringLiteral("OPENSWMM_BED_VISIBILITY"), QLatin1String(visibility));
+        child.setProcessEnvironment(environment);
+        child.start(QCoreApplication::applicationFilePath(),
+                    {QStringLiteral("theBedDrawsThroughTheLocator"),
+                     QStringLiteral("farMatchesNear"), QStringLiteral("visibilityMatchesForward")});
+        QVERIFY2(child.waitForStarted(), qPrintable(where));
+        const bool finished = child.waitForFinished(120000);
+        if (!finished) {
+            child.kill();
+            child.waitForFinished();
+        }
+        const QByteArray output = child.readAll();
+        QVERIFY2(finished, qPrintable(where + QStringLiteral(": the child did not finish")));
+        QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0,
+                 qPrintable(where + QStringLiteral(": the child failed\n") +
+                            QString::fromLocal8Bit(output.right(2000))));
+        QVERIFY2(output.contains("Metal API Validation Enabled"),
+                 qPrintable(where + QStringLiteral(": the child ran without Metal's validation: "
+                                                   "it tests nothing")));
+        const qsizetype at = output.indexOf("Sampler States Validation");
+        const qsizetype line = at < 0 ? 0 : output.lastIndexOf('\n', at) + 1;
+        QVERIFY2(at < 0, qPrintable(where + QStringLiteral(": ") +
+                                    QString::fromLatin1(output.mid(line, 200))));
+    }
 }
 
 void TestSceneMeshBed::aFailedBufferFallsBack()

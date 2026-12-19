@@ -394,6 +394,7 @@ void MeshPass::release()
     m_locatorRecords = 0;
     m_locatorPipeline.reset();
     m_locatorBindings.clear();
+    m_bedBindings.reset();
     m_bedFarBindings.reset(); // S4c
     m_forwardPipeline.reset(); // B-F
     m_forwardBindings.clear();
@@ -1563,6 +1564,7 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     m_locatorBytes = bytes;
     m_bandsRevision = bandsWanted;
     m_locatorBindings.clear(); // they hold the tables
+    m_bedBindings.reset();     // likewise
     m_bedFarBindings.reset();  // S4c: likewise
     m_stats.uploadedLocator = true;
     m_stats.uploadedBands = bands != nullptr;
@@ -1583,6 +1585,7 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
         if (!m_locatorUniforms->create())
             return false;
         m_locatorBindings.clear();
+        m_bedBindings.reset();
         m_bedFarBindings.reset(); // S4c
     }
     if (int(m_locatorBindings.size()) == draws && m_locatorBindingsMade == m_bindingsMade &&
@@ -1624,6 +1627,49 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
             return m_cellValues ? m_cellValues.get() : m_fieldColorPlaceholder.get();
         return g->colors.get();
     };
+    // Metal sampler binding (2026-12-19): a draw's bindings, those its vertex stage reads too
+    // (0, 3, 4, 6, 18) in `shared`: both stages for the locator's, the fragment's alone for the
+    // visibility paint's (m_visibleLists says why).
+    const auto listOf = [&](const FieldGpu *a, const FieldGpu *b,
+                            QRhiShaderResourceBinding::StageFlags shared) {
+        return std::vector<QRhiShaderResourceBinding>{
+            QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+                0, shared, m_locatorUniforms.get(), kLocateBytes),
+            QRhiShaderResourceBinding::sampledTexture(1, fragment, m_colorTexture.get(),
+                                                      m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(2, fragment, m_flagTexture.get(),
+                                                      m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(3, shared, m_locatorVertices.get(),
+                                                      m_sampler.get()), // S4: mesh_bed.vert too
+            QRhiShaderResourceBinding::sampledTexture(4, shared, m_locatorTriangles.get(),
+                                                      m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(5, fragment, m_locatorBins.get(),
+                                                      m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(6, shared, m_locatorLeaves.get(),
+                                                      m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(7, fragment, m_locatorCandidates.get(),
+                                                      m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(8, fragment, m_edgeColorTexture.get(),
+                                                      m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(
+                9, fragment, m_locateDepth ? m_locateDepth : m_depthPlaceholder.get(),
+                m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(10, fragment, m_edgeWidthTexture.get(),
+                                                      m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(11, fragment, m_edgeFlagTexture.get(),
+                                                      m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(12, fragment, valuesOf(a), m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(13, fragment, colorsOf(a), m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(14, fragment, valuesOf(b), m_sampler.get()),
+            QRhiShaderResourceBinding::sampledTexture(15, fragment, colorsOf(b), m_sampler.get()),
+            QRhiShaderResourceBinding::uniformBuffer(
+                16, fragment, a ? a->block.get() : m_fieldBlockPlaceholder.get()),
+            QRhiShaderResourceBinding::uniformBuffer(
+                17, fragment, b ? b->block.get() : m_fieldBlockPlaceholder.get()),
+            QRhiShaderResourceBinding::sampledTexture(18, shared, m_locatorTables.get(),
+                                                      m_sampler.get())};
+    };
+    m_visibleLists.resize(std::size_t(draws));
     for (int d = 0; d < draws; ++d) {
         const FieldGpu *a = field(d * kLocatorFieldsPerDraw);
         const FieldGpu *b = field(d * kLocatorFieldsPerDraw + 1);
@@ -1632,42 +1678,9 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
             made.reset(rhi->newShaderResourceBindings());
         QRhiShaderResourceBindings *bindings =
             make ? made.get() : m_locatorBindings[std::size_t(d)].get();
-        bindings->setBindings(
-            {QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
-                 0, both, m_locatorUniforms.get(), kLocateBytes),
-             QRhiShaderResourceBinding::sampledTexture(1, fragment, m_colorTexture.get(),
-                                                       m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(2, fragment, m_flagTexture.get(),
-                                                       m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(3, both, m_locatorVertices.get(),
-                                                       m_sampler.get()), // S4: mesh_bed.vert too
-             QRhiShaderResourceBinding::sampledTexture(4, both, m_locatorTriangles.get(),
-                                                       m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(5, fragment, m_locatorBins.get(),
-                                                       m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(6, both, m_locatorLeaves.get(),
-                                                       m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(7, fragment, m_locatorCandidates.get(),
-                                                       m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(8, fragment, m_edgeColorTexture.get(),
-                                                       m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(
-                 9, fragment, m_locateDepth ? m_locateDepth : m_depthPlaceholder.get(),
-                 m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(10, fragment, m_edgeWidthTexture.get(),
-                                                       m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(11, fragment, m_edgeFlagTexture.get(),
-                                                       m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(12, fragment, valuesOf(a), m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(13, fragment, colorsOf(a), m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(14, fragment, valuesOf(b), m_sampler.get()),
-             QRhiShaderResourceBinding::sampledTexture(15, fragment, colorsOf(b), m_sampler.get()),
-             QRhiShaderResourceBinding::uniformBuffer(
-                 16, fragment, a ? a->block.get() : m_fieldBlockPlaceholder.get()),
-             QRhiShaderResourceBinding::uniformBuffer(
-                 17, fragment, b ? b->block.get() : m_fieldBlockPlaceholder.get()),
-             QRhiShaderResourceBinding::sampledTexture(18, both, m_locatorTables.get(),
-                                                       m_sampler.get())});
+        const std::vector<QRhiShaderResourceBinding> list = listOf(a, b, both);
+        bindings->setBindings(list.cbegin(), list.cend());
+        m_visibleLists[std::size_t(d)] = listOf(a, b, fragment); // Metal sampler binding
         if (make) {
             if (!bindings->create())
                 return false;
@@ -1676,16 +1689,27 @@ bool MeshPass::ensureLocatorBindings(QRhi *rhi)
             bindings->updateResources();
         }
     }
-    // S4c: the far grids' draw binds a copy of the first draw's bindings (the member says why).
-    const QRhiShaderResourceBindings *first = m_locatorBindings.front().get();
-    if (make || !m_bedFarBindings) {
-        m_bedFarBindings.reset(rhi->newShaderResourceBindings());
-        m_bedFarBindings->setBindings(first->cbeginBindings(), first->cendBindings());
-        if (!m_bedFarBindings->create())
+    // Metal sampler binding (2026-12-19): the bed's draws bind the vertex stage's bindings alone
+    // (m_bedBindings says why); S4c: the far grids' draw its own copy (the member says why).
+    const auto vertex = QRhiShaderResourceBinding::VertexStage;
+    for (std::unique_ptr<QRhiShaderResourceBindings> *bed : {&m_bedBindings, &m_bedFarBindings}) {
+        const bool create = make || !*bed;
+        if (create)
+            bed->reset(rhi->newShaderResourceBindings());
+        (*bed)->setBindings({QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+                                 0, vertex, m_locatorUniforms.get(), kLocateBytes),
+                             QRhiShaderResourceBinding::sampledTexture(
+                                 3, vertex, m_locatorVertices.get(), m_sampler.get()),
+                             QRhiShaderResourceBinding::sampledTexture(
+                                 4, vertex, m_locatorTriangles.get(), m_sampler.get()),
+                             QRhiShaderResourceBinding::sampledTexture(
+                                 6, vertex, m_locatorLeaves.get(), m_sampler.get()),
+                             QRhiShaderResourceBinding::sampledTexture(
+                                 18, vertex, m_locatorTables.get(), m_sampler.get())});
+        if (create && !(*bed)->create())
             return false;
-    } else {
-        m_bedFarBindings->setBindings(first->cbeginBindings(), first->cendBindings());
-        m_bedFarBindings->updateResources();
+        if (!create)
+            (*bed)->updateResources();
     }
     // Bed fix B-F: the forward paint's copies, one per draw, likewise (it alternates with the
     // locator's pipeline).
@@ -1749,7 +1773,7 @@ bool MeshPass::ensureBedPipeline(QRhi *rhi, const FrameContext &frame)
         pipeline->setShaderStages(
             {{QRhiShaderStage::Vertex, stage}, {QRhiShaderStage::Fragment, frag}});
         pipeline->setVertexInputLayout(leafListLayout());
-        pipeline->setShaderResourceBindings(m_locatorBindings.front().get());
+        pipeline->setShaderResourceBindings(m_bedBindings.get());
         pipeline->setRenderPassDescriptor(frame.descriptor);
         pipeline->setSampleCount(sampleCount);
         pipeline->setDepthTest(true);
@@ -1930,7 +1954,8 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
         if (!m_visibleDepthBindings->create())
             return without("its depth bindings did not build");
     }
-    // The paint's bindings: each locator draw's, with the ids.
+    // The paint's bindings: each locator draw's, the fragment stage's alone (m_visibleLists),
+    // with the ids.
     const bool remake = fresh || m_visibleBindings.size() != m_locatorBindings.size();
     if (remake || m_visibleBindingsSeen != m_locatorBindingsUpdates) {
         if (remake) {
@@ -1938,9 +1963,7 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
             m_visiblePipeline.reset();
         }
         for (std::size_t d = 0; d < m_locatorBindings.size(); ++d) {
-            const QRhiShaderResourceBindings *source = m_locatorBindings[d].get();
-            std::vector<QRhiShaderResourceBinding> list(source->cbeginBindings(),
-                                                        source->cendBindings());
+            std::vector<QRhiShaderResourceBinding> list = m_visibleLists[d];
             list.push_back(QRhiShaderResourceBinding::sampledTexture(
                 19, fragment, m_visibleIds.get(), m_sampler.get()));
             if (remake) {
@@ -1966,7 +1989,7 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
         pipeline->setShaderStages(
             {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
         pipeline->setVertexInputLayout(leafListLayout());
-        pipeline->setShaderResourceBindings(m_locatorBindings.front().get());
+        pipeline->setShaderResourceBindings(m_bedBindings.get());
         pipeline->setRenderPassDescriptor(m_visibleDescriptor.get());
         pipeline->setDepthTest(true);
         pipeline->setDepthOp(QRhiGraphicsPipeline::GreaterOrEqual);
@@ -2292,7 +2315,7 @@ void MeshPass::recordBefore(QRhiCommandBuffer *commands, const FrameContext &fra
                                            float(frame.pixelSize.height())));
         const QRhiCommandBuffer::DynamicOffset offset(0, quint32(locatorDraws()) *
                                                              m_locatorUniformStride);
-        commands->setShaderResources(m_locatorBindings.front().get(), 1, &offset);
+        commands->setShaderResources(m_bedBindings.get(), 1, &offset);
         const QRhiCommandBuffer::VertexInput list(
             m_leafList.get(), quint32(m_drawnLeaves.size() * sizeof(quint32))); // the near run
         commands->setVertexInput(0, 1, &list);
@@ -2396,10 +2419,10 @@ void MeshPass::recordBed(QRhiCommandBuffer *commands, const FrameContext &frame)
         ++m_stats.draws;
         m_stats.trianglesSubmitted += 1;
     } else if (nearCount > 0) {
-        draw(m_bedPipeline.get(), m_locatorBindings.front().get(), quint32(leaves),
+        draw(m_bedPipeline.get(), m_bedBindings.get(), quint32(leaves),
              3 * MeshLocatorSnapshot::kLeafTriangles, nearCount);
         if (m_wallCount > 0) // rim walls: their run after the near one, six vertices a wall
-            draw(m_bedPipeline.get(), m_locatorBindings.front().get(), quint32(leaves) + nearCount,
+            draw(m_bedPipeline.get(), m_bedBindings.get(), quint32(leaves) + nearCount,
                  6 * m_maxWalls, m_wallCount);
         m_stats.trianglesSubmitted += m_drawnRecords + 2 * m_drawnWalls;
         m_stats.bedTriangles += m_drawnRecords;
