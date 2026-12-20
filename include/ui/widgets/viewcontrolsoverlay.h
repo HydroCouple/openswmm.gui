@@ -134,6 +134,9 @@ public:
     [[nodiscard]] QRect compassRect() const;
     /*! \brief The row's card, or the pill's when collapsed, in this widget. */
     [[nodiscard]] QRect rowRect() const;
+    /*! \brief The map these controls cover, in this widget: the compass, the row and an open
+     *         popover's card. Empty while nothing shows. */
+    [[nodiscard]] QRect coveredRect() const;
     /*! \brief The compass needle's angle, degrees clockwise: north on screen. */
     [[nodiscard]] double needleAngle() const;
 
@@ -145,6 +148,8 @@ public:
 signals:
     /*! \brief Esc in the controls: the map should take the focus back. */
     void escaped();
+    /*! \brief coveredRect() may have changed. */
+    void coveredRectChanged();
 
 protected:
     void paintEvent(QPaintEvent *event) override;

@@ -195,6 +195,8 @@ QJsonObject LegendNode::toJson() const
             r[QStringLiteral("highAtTop")] = rampSettings.highAtTop == 1;
         if (rampSettings.endCaps >= 0)
             r[QStringLiteral("endCaps")] = rampSettings.endCaps == 1;
+        if (rampSettings.valueLabels >= 0)
+            r[QStringLiteral("evenValues")] = rampSettings.valueLabels == 1;
         j[QStringLiteral("rampBar")] = r;
     }
     if (headingFont)
@@ -244,6 +246,7 @@ LegendNode LegendNode::fromJson(const QJsonObject &j)
     n.rampSettings.tickCount = std::max(0, r.value(QStringLiteral("ticks")).toInt(0));
     n.rampSettings.highAtTop = triState(r.value(QStringLiteral("highAtTop")));
     n.rampSettings.endCaps = triState(r.value(QStringLiteral("endCaps")));
+    n.rampSettings.valueLabels = triState(r.value(QStringLiteral("evenValues")));
     if (j.value(QStringLiteral("headingFont")).isObject())
         n.headingFont =
             overlayFontFromJson(j.value(QStringLiteral("headingFont")).toObject(), QFont());

@@ -1047,7 +1047,8 @@ private slots:
         style->setTitle("Tall legend");
         style->setShowTitle(true);
         style->setAnchor(OpenSWMM::Render::LegendOverlayStyle::Anchor::TopLeft);
-        const int natural = QFontMetrics(big).height() + style->rowSpacing() + 2 * style->padding();
+        const int natural = QFontMetrics(big).height() + style->titleSpacing() +
+                            style->marginTop() + style->marginBottom();
         QVERIFY(natural > canvas.height());
         QCOMPARE(legend.height(), canvas.height() - 24); // the map less the anchor margins
 

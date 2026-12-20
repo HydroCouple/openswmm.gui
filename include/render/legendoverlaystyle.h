@@ -35,9 +35,9 @@ namespace OpenSWMM::Render
  * \brief What the map legend shows and how it looks.
  *
  *        Effective property changes emit the corresponding per-property signal and then the
- *        changed() aggregate. Setters clamp to the documented ranges. Defaults reproduce the
- *        original legend: one column, a translucent white rounded box, 8 px margins, 14 px
- *        swatches, anchored bottom-right.
+ *        changed() aggregate. Setters clamp to the documented ranges. Defaults are the "Card"
+ *        look: one column, horizontal color bars named above with their units, in a white
+ *        rounded box anchored bottom-right. The earlier default is builtinPreset(Classic).
  */
 class LegendOverlayStyle : public MapBoxStyle
 {
@@ -68,9 +68,14 @@ public:
     /** @brief Direction of the color bar. */
     enum class RampOrientation { Vertical, Horizontal };
     Q_ENUM(RampOrientation)
+    /** @brief Which values a color bar writes: its two ends, or rampTickCount() of them. */
+    enum class ValueLabels { Ends, Even };
+    Q_ENUM(ValueLabels)
     /** @brief How the color bar's values are written. */
     enum class NumberFormat { Auto, Fixed, Scientific };
     Q_ENUM(NumberFormat)
+    /** @brief The looks that come with the application. */
+    enum class BuiltinLook { Card, Classic };
 
     // ── Title ───────────────────────────────────────────────────────────
     Q_PROPERTY(bool showTitle READ showTitle WRITE setShowTitle NOTIFY showTitleChanged)
@@ -194,6 +199,24 @@ public:
                    rampShowEndCapsChanged)
     Q_PROPERTY(int rampLabelSpacing READ rampLabelSpacing WRITE setRampLabelSpacing NOTIFY
                    rampLabelSpacingChanged)
+    Q_PROPERTY(
+        bool rampShowTitle READ rampShowTitle WRITE setRampShowTitle NOTIFY rampShowTitleChanged)
+    Q_PROPERTY(
+        QFont rampTitleFont READ rampTitleFont WRITE setRampTitleFont NOTIFY rampTitleFontChanged)
+    Q_PROPERTY(QColor rampTitleColor READ rampTitleColor WRITE setRampTitleColor NOTIFY
+                   rampTitleColorChanged)
+    Q_PROPERTY(int rampTitleSpacing READ rampTitleSpacing WRITE setRampTitleSpacing NOTIFY
+                   rampTitleSpacingChanged)
+    Q_PROPERTY(bool rampUnitsInTitle READ rampUnitsInTitle WRITE setRampUnitsInTitle NOTIFY
+                   rampUnitsInTitleChanged)
+    Q_PROPERTY(ValueLabels rampValueLabels READ rampValueLabels WRITE setRampValueLabels NOTIFY
+                   rampValueLabelsChanged)
+    Q_PROPERTY(
+        QFont rampValueFont READ rampValueFont WRITE setRampValueFont NOTIFY rampValueFontChanged)
+    Q_PROPERTY(QColor rampValueColor READ rampValueColor WRITE setRampValueColor NOTIFY
+                   rampValueColorChanged)
+    Q_PROPERTY(bool rampOpenEndText READ rampOpenEndText WRITE setRampOpenEndText NOTIFY
+                   rampOpenEndTextChanged)
 
     /*!
      * \struct ItemOverride
@@ -278,9 +301,15 @@ public:
      * @return JSON object in the toJson() format, without those keys. */
     [[nodiscard]] QJsonObject presetJson() const;
     /** @brief Apply a look saved by presetJson(); the title text, items, position and size stay.
-     *  A Free anchor in the preset is not applied. Missing keys keep their values.
-     * @param preset Saved look. */
-    void applyPreset(const QJsonObject &preset);
+     *  A Free anchor in the preset is not applied. Missing keys keep their values, except in a
+     *  look saved before the Card look, where they are read as Classic.
+     * @param look Saved look. */
+    void applyPreset(const QJsonObject &look);
+    /** @brief One of the application's own looks, for applyPreset(): every presetJson() setting
+     *  except where the legend is anchored.
+     * @param look Card (the default) or Classic (vertical bars, the default before Card).
+     * @return JSON object in the toJson() format. */
+    [[nodiscard]] static QJsonObject builtinPreset(BuiltinLook look);
     /** @brief The look new legends start with, from the application settings
      *  ("legend/defaultStyle"); empty when none is set. */
     [[nodiscard]] static QJsonObject defaultPreset();
@@ -292,12 +321,14 @@ public:
      * @return JSON object; colors #AARRGGBB (an automatic color as ""), enums by name, fonts as
      *   overlayFontToJson(), row overrides as a flat "layerKey|classKey" object. */
     [[nodiscard]] QJsonObject toJson() const;
-    /** @brief Apply the fields present in @p j through the setters and replace the row
+    /** @brief Apply the fields present in @p saved through the setters and replace the row
      *  overrides. Missing fields keep their values; unknown enum names keep the current value.
      *  An older file without the sub-heading font, sub-heading color or title spacing takes
-     *  them from the item font, item color and row spacing, as that legend drew them.
-     * @param j Object written by toJson(). */
-    void fromJson(const QJsonObject &j);
+     *  them from the item font, item color and row spacing, as that legend drew them. A file
+     *  without a style version is older than the Card look: what it lacks is read as Classic,
+     *  its color bars' text as the item font and color.
+     * @param saved Object written by toJson(). */
+    void fromJson(const QJsonObject &saved);
 
     // ── Title ───────────────────────────────────────────────────────────
     /** @brief Whether the title is shown. Initially false. */
@@ -430,13 +461,14 @@ public:
     // ── Color ramps ─────────────────────────────────────────────────────
     /** @brief Continuous ramps as one bar or as sampled swatches. Initially Bar. */
     [[nodiscard]] RampDisplay rampDisplay() const noexcept { return m_rampDisplay; }
-    /** @brief Bar direction. Initially Vertical. */
+    /** @brief Bar direction. Initially Horizontal. */
     [[nodiscard]] RampOrientation rampOrientation() const noexcept { return m_rampOrientation; }
-    /** @brief Bar length along the values, logical pixels. Initially 120, 40..600. */
+    /** @brief Bar length along the values, logical pixels. Initially 240, 40..600. */
     [[nodiscard]] int rampLength() const noexcept { return m_rampLength; }
-    /** @brief Bar thickness, logical pixels. Initially 14, 4..80. */
+    /** @brief Bar thickness, logical pixels. Initially 12, 4..80. */
     [[nodiscard]] int rampThickness() const noexcept { return m_rampThickness; }
-    /** @brief Values written along the bar, ends included. Initially 5, 2..15. */
+    /** @brief Values written along the bar, ends included, when rampValueLabels() is Even.
+     *  Initially 5, 2..15. */
     [[nodiscard]] int rampTickCount() const noexcept { return m_rampTickCount; }
     /** @brief Vertical bars: high values at the top. Initially true. Horizontal bars run low to
      *  high left to right. */
@@ -445,17 +477,38 @@ public:
     [[nodiscard]] NumberFormat rampNumberFormat() const noexcept { return m_rampNumberFormat; }
     /** @brief Decimals for the Fixed and Scientific formats. Initially 2, 0..10. */
     [[nodiscard]] int rampDecimals() const noexcept { return m_rampDecimals; }
-    /** @brief Whether the bar is outlined. Initially true. */
+    /** @brief Whether the bar is outlined. Initially false. */
     [[nodiscard]] bool rampShowOutline() const noexcept { return m_rampShowOutline; }
     /** @brief Bar outline and tick mark color. Initially RGBA (80,80,80,180). */
     [[nodiscard]] QColor rampOutlineColor() const noexcept { return m_rampOutlineColor; }
-    /** @brief Whether tick marks are drawn at the values. Initially true. */
+    /** @brief Whether tick marks are drawn at the values. Initially false. */
     [[nodiscard]] bool rampShowTickMarks() const noexcept { return m_rampShowTickMarks; }
     /** @brief Whether triangles at the bar's ends show the below/above colors, when the ramp has
      *  them. Initially true. */
     [[nodiscard]] bool rampShowEndCaps() const noexcept { return m_rampShowEndCaps; }
     /** @brief Space between the bar (or its tick marks) and the values. Initially 4, 0..50. */
     [[nodiscard]] int rampLabelSpacing() const noexcept { return m_rampLabelSpacing; }
+    /** @brief Whether a bar's name is written above it. Initially true. A bar the user renamed
+     *  always has its name. */
+    [[nodiscard]] bool rampShowTitle() const noexcept { return m_rampShowTitle; }
+    /** @brief Font of the bar's name. Initially bold and larger than the application font. */
+    [[nodiscard]] QFont rampTitleFont() const { return m_rampTitleFont; }
+    /** @brief Color of the bar's name. */
+    [[nodiscard]] QColor rampTitleColor() const noexcept { return m_rampTitleColor; }
+    /** @brief Space between the bar's name and the bar. Initially 7, 0..50. */
+    [[nodiscard]] int rampTitleSpacing() const noexcept { return m_rampTitleSpacing; }
+    /** @brief Units after the bar's name ("Tracer, mg/L") instead of after each value; a bar
+     *  without a name keeps them after the values. Initially true. */
+    [[nodiscard]] bool rampUnitsInTitle() const noexcept { return m_rampUnitsInTitle; }
+    /** @brief Which values are written. Initially Ends. */
+    [[nodiscard]] ValueLabels rampValueLabels() const noexcept { return m_rampValueLabels; }
+    /** @brief Font of the values. Initially the application font, medium weight. */
+    [[nodiscard]] QFont rampValueFont() const { return m_rampValueFont; }
+    /** @brief Color of the values. */
+    [[nodiscard]] QColor rampValueColor() const noexcept { return m_rampValueColor; }
+    /** @brief Write "and above" after the top value when higher values take the top color (see
+     *  LegendRampSpec::openTop). Initially true. */
+    [[nodiscard]] bool rampOpenEndText() const noexcept { return m_rampOpenEndText; }
     /** @brief A value written the way the color bar writes it.
      * @param value Value. @return Text, without units. */
     [[nodiscard]] QString formatRampValue(double value) const;
@@ -593,6 +646,24 @@ public slots:
     void setRampShowEndCaps(bool on);
     /** @brief Set the space between the bar and its values. @param v Logical pixels, 0..50. */
     void setRampLabelSpacing(int v);
+    /** @brief Write bars' names above them or not. @param on New value. */
+    void setRampShowTitle(bool on);
+    /** @brief Set the font of bars' names. @param f New font. */
+    void setRampTitleFont(const QFont &f);
+    /** @brief Set the color of bars' names. @param c New color. */
+    void setRampTitleColor(const QColor &c);
+    /** @brief Set the space between a bar's name and the bar. @param v Logical pixels, 0..50. */
+    void setRampTitleSpacing(int v);
+    /** @brief Write units after the bar's name instead of after each value. @param on New value. */
+    void setRampUnitsInTitle(bool on);
+    /** @brief Set which values are written. @param v New value. */
+    void setRampValueLabels(OpenSWMM::Render::LegendOverlayStyle::ValueLabels v);
+    /** @brief Set the font of the values. @param f New font. */
+    void setRampValueFont(const QFont &f);
+    /** @brief Set the color of the values. @param c New color. */
+    void setRampValueColor(const QColor &c);
+    /** @brief Write "and above" after an open top value or not. @param on New value. */
+    void setRampOpenEndText(bool on);
 
 signals:
     /*! \brief One row's override changed (emitted before changed()); not emitted by
@@ -666,12 +737,24 @@ signals:
     void rampShowTickMarksChanged(bool value);         ///< @param value New value.
     void rampShowEndCapsChanged(bool value);           ///< @param value New value.
     void rampLabelSpacingChanged(int value);           ///< @param value New value.
+    void rampShowTitleChanged(bool value);             ///< @param value New value.
+    void rampTitleFontChanged(const QFont &value);     ///< @param value New value.
+    void rampTitleColorChanged(const QColor &value);   ///< @param value New value.
+    void rampTitleSpacingChanged(int value);           ///< @param value New value.
+    void rampUnitsInTitleChanged(bool value);          ///< @param value New value.
+    void rampValueLabelsChanged(OpenSWMM::Render::LegendOverlayStyle::ValueLabels value);
+    void rampValueFontChanged(const QFont &value);   ///< @param value New value.
+    void rampValueColorChanged(const QColor &value); ///< @param value New value.
+    void rampOpenEndTextChanged(bool value);         ///< @param value New value.
 
 private:
+    /** @brief Set the box settings of the Card look (MapBoxStyle's own are the time box's). */
+    void setCardBox();
+
     bool m_showTitle = false;
     QString m_title;
     QFont m_titleFont;
-    QColor m_titleColor = QColor(20, 20, 20);
+    QColor m_titleColor = QColor(10, 28, 46);
     TextAlignment m_titleAlignment = TextAlignment::Left;
     int m_titleSpacing = 2;
 
@@ -687,13 +770,13 @@ private:
     int m_explicitHeight = 0;
 
     QFont m_layerHeaderFont;
-    QColor m_layerHeaderColor = QColor(20, 20, 20);
+    QColor m_layerHeaderColor = QColor(53, 81, 107);
     TextAlignment m_layerHeaderAlignment = TextAlignment::Left;
     QFont m_subheadingFont;
-    QColor m_subheadingColor = QColor(20, 20, 20);
+    QColor m_subheadingColor = QColor(10, 28, 46);
     TextAlignment m_subheadingAlignment = TextAlignment::Left;
     QFont m_itemFont;
-    QColor m_itemColor = QColor(20, 20, 20);
+    QColor m_itemColor = QColor(10, 28, 46);
     TextAlignment m_itemAlignment = TextAlignment::Left;
     LabelOverflow m_labelOverflow = LabelOverflow::Elide;
     int m_maxLabelWidth = 220;
@@ -714,9 +797,9 @@ private:
     QColor m_patchOutlineColor; ///< invalid = darker shade of the fill
     qreal m_patchOutlineWidth = 1.0;
 
-    int m_rowSpacing = 2;
-    int m_groupSpacing = 6;
-    int m_headerSpacing = 0;
+    int m_rowSpacing = 5;
+    int m_groupSpacing = 7;
+    int m_headerSpacing = 6;
     int m_subheadingSpacing = 0;
     int m_groupIndent = 0;
     int m_subheadingIndent = 0;
@@ -727,18 +810,27 @@ private:
     bool m_showFeatureCounts = false;
 
     RampDisplay m_rampDisplay = RampDisplay::Bar;
-    RampOrientation m_rampOrientation = RampOrientation::Vertical;
-    int m_rampLength = 120;
-    int m_rampThickness = 14;
+    RampOrientation m_rampOrientation = RampOrientation::Horizontal;
+    int m_rampLength = 240;
+    int m_rampThickness = 12;
     int m_rampTickCount = 5;
     bool m_rampHighAtTop = true;
     NumberFormat m_rampNumberFormat = NumberFormat::Auto;
     int m_rampDecimals = 2;
-    bool m_rampShowOutline = true;
+    bool m_rampShowOutline = false;
     QColor m_rampOutlineColor = QColor(80, 80, 80, 180);
-    bool m_rampShowTickMarks = true;
+    bool m_rampShowTickMarks = false;
     bool m_rampShowEndCaps = true;
     int m_rampLabelSpacing = 4;
+    bool m_rampShowTitle = true;
+    QFont m_rampTitleFont;
+    QColor m_rampTitleColor = QColor(10, 28, 46);
+    int m_rampTitleSpacing = 7;
+    bool m_rampUnitsInTitle = true;
+    ValueLabels m_rampValueLabels = ValueLabels::Ends;
+    QFont m_rampValueFont;
+    QColor m_rampValueColor = QColor(53, 81, 107);
+    bool m_rampOpenEndText = true;
     LegendItemTree m_tree;
     // Row settings from an older file, keyed "<objectName>|<classKey>"; read-only.
     QHash<QString, ItemOverride> m_legacyOverrides;

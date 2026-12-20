@@ -16,6 +16,7 @@
 #include "render/symbollayer.h"
 
 #include <memory>
+#include <utility>
 
 #include <QFontMetrics>
 #include <QGuiApplication>
@@ -44,6 +45,11 @@ struct LayoutFixture : public ::testing::Test {
             new QGuiApplication(argc, argv);
         }
     }
+};
+
+// The look these tests' expected numbers were measured with.
+struct ClassicStyle : public LegendOverlayStyle {
+    ClassicStyle() { applyPreset(builtinPreset(BuiltinLook::Classic)); }
 };
 
 SymbolStyle pass(SymbolLayerKind kind, const char *key = nullptr, double value = 0)
@@ -78,7 +84,7 @@ LegendEntry row(const QString &label, const SymbolStyle &symbol, int block)
 
 TEST_F(LayoutFixture, NothingToShowHasNoSize)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     const auto layout = LegendLayout::compute({}, style);
     EXPECT_TRUE(layout.isEmpty());
     EXPECT_EQ(layout.contentSize, QSizeF());
@@ -86,7 +92,7 @@ TEST_F(LayoutFixture, NothingToShowHasNoSize)
 
 TEST_F(LayoutFixture, TitleAloneIsPaddedAndSpaced)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     style.setShowTitle(true);
     style.setTitle(QStringLiteral("Legend"));
     const QFontMetrics tfm(style.titleFont());
@@ -100,7 +106,7 @@ TEST_F(LayoutFixture, TitleAloneIsPaddedAndSpaced)
 
 TEST_F(LayoutFixture, RowsStackUnderTheirHeadingWithSymbolsBeforeLabels)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     const QFontMetrics fm(style.itemFont());
     const QFontMetrics hfm(style.layerHeaderFont());
     const QList<LegendEntry> entries = {
@@ -132,7 +138,7 @@ TEST_F(LayoutFixture, RowsStackUnderTheirHeadingWithSymbolsBeforeLabels)
 
 TEST_F(LayoutFixture, EachLayerHasItsOwnSymbolSlotWidth)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     const QList<LegendEntry> entries = {
         heading(QStringLiteral("Lines"), 1),
         row(QStringLiteral("Wide"), pass(SymbolLayerKind::SimpleLine, "width", 4), 1),
@@ -149,7 +155,7 @@ TEST_F(LayoutFixture, EachLayerHasItsOwnSymbolSlotWidth)
 
 TEST_F(LayoutFixture, NarrowFixedWidthShortensLabels)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     // Fits the 220 px label limit, but not a 120 px box.
     const QString longLabel = QStringLiteral("A longer legend label");
     const int labelW = QFontMetrics(style.itemFont()).horizontalAdvance(longLabel);
@@ -173,7 +179,7 @@ TEST_F(LayoutFixture, NarrowFixedWidthShortensLabels)
 
 TEST_F(LayoutFixture, ClickingPicksTheRowAboveTheSpaceBelowIt)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     style.setRowSpacing(6);
     const QList<LegendEntry> entries = {
         heading(QStringLiteral("A"), 1),
@@ -221,7 +227,7 @@ QList<int> headingColumns(const LegendLayoutResult &layout, const QList<LegendEn
 
 TEST_F(LayoutFixture, LayersSpreadEvenlyOverColumns)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     const auto entries = layers(6, 2);
     style.setColumnCount(2);
     auto layout = LegendLayout::compute(entries, style);
@@ -248,7 +254,7 @@ TEST_F(LayoutFixture, LayersSpreadEvenlyOverColumns)
 
 TEST_F(LayoutFixture, LayersStayWholeUnlessSplit)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     style.setColumnCount(2);
     QList<LegendEntry> entries = layers(1, 10);
     entries += layers(1, 1).mid(0); // a second, small layer (block 1 again: renumber)
@@ -269,7 +275,7 @@ TEST_F(LayoutFixture, LayersStayWholeUnlessSplit)
 
 TEST_F(LayoutFixture, EqualColumnWidthsAndSeparators)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     style.setColumnCount(2);
     QList<LegendEntry> entries = {heading(QStringLiteral("Short"), 1),
                                   row(QStringLiteral("a"), pass(SymbolLayerKind::SimpleFill), 1),
@@ -289,7 +295,7 @@ TEST_F(LayoutFixture, EqualColumnWidthsAndSeparators)
 
 TEST_F(LayoutFixture, WrappedLabelsGrowTheirRow)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     style.setLabelOverflow(LegendOverlayStyle::LabelOverflow::Wrap);
     style.setMaxLabelWidth(80);
     style.setLineSpacing(3);
@@ -324,7 +330,7 @@ TEST_F(LayoutFixture, WrappedLabelsGrowTheirRow)
 
 TEST_F(LayoutFixture, SymbolsOnTheRightAndFittedSymbols)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     const QList<LegendEntry> entries = {
         heading(QStringLiteral("L"), 1),
         row(QStringLiteral("Big"), pass(SymbolLayerKind::SimpleMarker, "size", 40), 1)};
@@ -352,7 +358,7 @@ TEST_F(LayoutFixture, SymbolsOnTheRightAndFittedSymbols)
 
 TEST_F(LayoutFixture, MarginsIndentsAndSpacing)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     style.setMarginLeft(20);
     style.setMarginTop(15);
     style.setMarginRight(5);
@@ -415,7 +421,7 @@ QStringList tickTexts(const LegendLayoutResult::Box &box)
 
 TEST_F(LayoutFixture, VerticalColorBarHasItsValuesAndEndCaps)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     const QFontMetrics fm(style.itemFont());
     auto layout = LegendLayout::compute(
         {heading(QStringLiteral("Depth"), 1), rampEntry(QString(), true)}, style);
@@ -449,9 +455,44 @@ TEST_F(LayoutFixture, VerticalColorBarHasItsValuesAndEndCaps)
     EXPECT_TRUE(low.capBelow.isEmpty());
 }
 
+TEST_F(LayoutFixture, HorizontalColorBarValuesNeverOverlap)
+{
+    // A pollutant bar: every value carries its units, on bars too short for five of them.
+    LegendEntry bar = rampEntry(QString(), false);
+    auto spec = std::make_shared<OpenSWMM::Render::LegendRampSpec>(*bar.ramp);
+    spec->lo = 0.5;
+    spec->hi = 25;
+    spec->unitsSuffix = QStringLiteral(" [MG/L]");
+    bar.ramp = spec;
+
+    ClassicStyle style;
+    style.setRampOrientation(LegendOverlayStyle::RampOrientation::Horizontal);
+    for (const int length : {40, 120, 240, 600}) {
+        style.setRampLength(length);
+        const auto layout = LegendLayout::compute({heading(QStringLiteral("2D"), 1), bar}, style);
+        const auto &box = layout.boxes[1];
+        ASSERT_GE(box.tickLabels.size(), 2) << length;
+        EXPECT_EQ(tickTexts(box).first(), QStringLiteral("0.5 [MG/L]"));
+        EXPECT_EQ(tickTexts(box).last(), QStringLiteral("25 [MG/L]"));
+        const QRectF content(QPointF(), layout.contentSize);
+        for (int i = 0; i < box.tickLabels.size(); ++i) {
+            const QRectF rect = box.tickLabels[i].first;
+            EXPECT_TRUE(content.contains(rect)) << length << " value " << i;
+            if (i > 0)
+                EXPECT_GT(rect.left(), box.tickLabels[i - 1].first.right()) << length;
+        }
+        // The ends line up with the bar's ends, and a mark goes with every value.
+        EXPECT_EQ(box.tickLabels.first().first.left(), box.barRect.left()) << length;
+        if (length >= 240)
+            EXPECT_NEAR(box.tickLabels.last().first.right(), box.barRect.right(), 1.0) << length;
+        EXPECT_EQ(box.tickMarks.size(), box.tickLabels.size()) << length;
+    }
+    EXPECT_EQ(tickTexts(LegendLayout::compute({bar}, style).boxes[0]).size(), 5); // 600 px
+}
+
 TEST_F(LayoutFixture, HorizontalColorBarNumberFormatsAndTitle)
 {
-    LegendOverlayStyle style;
+    ClassicStyle style;
     style.setRampOrientation(LegendOverlayStyle::RampOrientation::Horizontal);
     style.setRampLength(200);
     style.setRampNumberFormat(LegendOverlayStyle::NumberFormat::Fixed);
@@ -464,9 +505,13 @@ TEST_F(LayoutFixture, HorizontalColorBarNumberFormatsAndTitle)
     EXPECT_EQ(box.barRect.size(), QSizeF(200, 14));
     EXPECT_EQ(tickTexts(box).first(), QStringLiteral("0.0 m"));
     EXPECT_EQ(tickTexts(box).last(), QStringLiteral("10.0 m"));
-    // Values are centered under their ticks (their boxes have 1 px of slack).
-    EXPECT_NEAR(box.tickLabels.first().first.center().x(), box.barRect.left(), 1.0);
-    EXPECT_NEAR(box.tickLabels.last().first.center().x(), box.barRect.right(), 1.0);
+    // The end values line up with the bar's ends, the others are centered under their ticks
+    // (their boxes have 1 px of slack).
+    EXPECT_EQ(box.tickLabels.first().first.left(), box.barRect.left());
+    EXPECT_NEAR(box.tickLabels.last().first.right(), box.barRect.right(), 1.0);
+    EXPECT_EQ(tickTexts(box), (QStringList{QStringLiteral("0.0 m"), QStringLiteral("5.0 m"),
+                                           QStringLiteral("10.0 m")})); // five would touch
+    EXPECT_NEAR(box.tickLabels[1].first.center().x(), box.barRect.center().x(), 1.0);
     EXPECT_GT(box.tickLabels.first().first.top(), box.barRect.bottom());
     // The title is above the bar.
     EXPECT_EQ(box.lines, QStringList{QStringLiteral("Water depth")});
@@ -478,4 +523,185 @@ TEST_F(LayoutFixture, HorizontalColorBarNumberFormatsAndTitle)
     style.setRampNumberFormat(LegendOverlayStyle::NumberFormat::Auto);
     EXPECT_EQ(style.formatRampValue(2.5), QStringLiteral("2.5"));
     EXPECT_EQ(style.formatRampValue(123456), QStringLiteral("1.235e+05"));
+}
+
+namespace
+{
+/** A pollutant's color bar as the 2D results layer describes it, over 0.5 .. 25. */
+OpenSWMM::Render::LegendRampSpec tracerSpec()
+{
+    OpenSWMM::Render::LegendRampSpec spec = *rampEntry(QString(), false).ramp;
+    spec.lo = 0.5;
+    spec.hi = 25;
+    spec.title = QStringLiteral("Tracer");
+    spec.units = QStringLiteral("MG/L");
+    spec.unitsSuffix = QStringLiteral(" [MG/L]");
+    spec.openTop = true;
+    return spec;
+}
+
+LegendEntry barEntry(const OpenSWMM::Render::LegendRampSpec &spec, const LegendOverlayStyle &style)
+{
+    LegendEntry e = rampEntry(LegendLayout::rampTitle(spec, style), false);
+    e.ramp = std::make_shared<OpenSWMM::Render::LegendRampSpec>(spec);
+    return e;
+}
+
+QStringList barTexts(const OpenSWMM::Render::LegendRampSpec &spec, const LegendOverlayStyle &style)
+{
+    const auto box = LegendLayout::compute({barEntry(spec, style)}, style).boxes[0];
+    return box.lines + tickTexts(box);
+}
+
+void useNamedEnds(LegendOverlayStyle &style)
+{
+    style.setRampShowTitle(true);
+    style.setRampUnitsInTitle(true);
+    style.setRampValueLabels(LegendOverlayStyle::ValueLabels::Ends);
+    style.setRampOpenEndText(true);
+}
+} // namespace
+
+TEST_F(LayoutFixture, ColorBarNameHasTheUnitsOnce)
+{
+    ClassicStyle style;
+    useNamedEnds(style);
+    auto spec = tracerSpec();
+    EXPECT_EQ(barTexts(spec, style),
+              (QStringList{QStringLiteral("Tracer, mg/L"), QStringLiteral("0.5"),
+                           QStringLiteral("25 and above")}));
+
+    // Units after the values instead; and where there is no name to carry them.
+    const QStringList atValues{QStringLiteral("0.5 [MG/L]"), QStringLiteral("25 [MG/L] and above")};
+    style.setRampUnitsInTitle(false);
+    EXPECT_EQ(barTexts(spec, style), QStringList{QStringLiteral("Tracer")} + atValues);
+    style.setRampUnitsInTitle(true);
+    style.setRampShowTitle(false);
+    EXPECT_EQ(barTexts(spec, style), atValues);
+
+    // The layer's own number format with its own units: they stay on the values.
+    style.setRampShowTitle(true);
+    OpenSWMM::Render::NumberLabelFormat numbers;
+    numbers.suffix = QStringLiteral(" ppm");
+    spec.numbers = numbers;
+    EXPECT_EQ(barTexts(spec, style),
+              (QStringList{QStringLiteral("Tracer"), QStringLiteral("0.5 ppm"),
+                           QStringLiteral("25 ppm and above")}));
+    spec.numbers.reset();
+
+    // How units read in a name. "1" is how result files write "no unit".
+    for (const auto &[units, title] : {std::pair{"UG/L", "Tracer, \u00b5g/L"},
+                                       std::pair{"ft", "Tracer, ft"}, std::pair{"1", "Tracer"}}) {
+        spec.units = QString::fromLatin1(units);
+        EXPECT_EQ(barTexts(spec, style).first(), QString::fromUtf8(title));
+    }
+    spec.units.clear();
+    spec.unitsSuffix.clear();
+    EXPECT_EQ(barTexts(spec, style),
+              (QStringList{QStringLiteral("Tracer"), QStringLiteral("0.5"),
+                           QStringLiteral("25 and above")}));
+}
+
+TEST_F(LayoutFixture, AndAboveOnlyWhenHigherValuesTakeTheTopColor)
+{
+    ClassicStyle style;
+    useNamedEnds(style);
+    auto spec = tracerSpec();
+    spec.openTop = false;
+    EXPECT_EQ(barTexts(spec, style).last(), QStringLiteral("25"));
+    spec.openTop = true;
+    EXPECT_EQ(barTexts(spec, style).last(), QStringLiteral("25 and above"));
+    style.setRampOpenEndText(false);
+    EXPECT_EQ(barTexts(spec, style).last(), QStringLiteral("25"));
+
+    // On a vertical bar the text is at the high end too.
+    style.setRampOpenEndText(true);
+    style.setRampOrientation(LegendOverlayStyle::RampOrientation::Vertical);
+    const auto box = LegendLayout::compute({barEntry(spec, style)}, style).boxes[0];
+    EXPECT_EQ(box.tickLabels.last().second, QStringLiteral("25 and above"));
+    EXPECT_DOUBLE_EQ(box.tickLabels.last().first.center().y(), box.barRect.top());
+}
+
+TEST_F(LayoutFixture, EndValuesStayInsideTheBarsWidth)
+{
+    ClassicStyle style;
+    useNamedEnds(style);
+    style.setRampOrientation(LegendOverlayStyle::RampOrientation::Horizontal);
+    style.setRampLength(240);
+    style.setRampTickCount(5); // for evenly spaced values only
+    style.setRampTitleSpacing(7);
+    QFont big = style.rampTitleFont();
+    big.setPointSizeF(16);
+    big.setBold(true);
+    style.setRampTitleFont(big);
+    const auto layout = LegendLayout::compute({barEntry(tracerSpec(), style)}, style);
+    const auto &box = layout.boxes[0];
+    ASSERT_EQ(box.tickLabels.size(), 2);
+    EXPECT_EQ(box.tickLabels.first().first.left(), box.barRect.left());
+    EXPECT_NEAR(box.tickLabels.last().first.right(), box.barRect.right(), 1.0);
+    EXPECT_EQ(layout.contentSize.width(), style.marginLeft() + 240 + style.marginRight());
+    // The name is measured in its own font, the space below it is the style's.
+    EXPECT_EQ(box.barRect.top() - box.rect.top(), QFontMetrics(big).height() + 7);
+
+    // A layer's own choice wins over the legend's.
+    LegendEntry own = barEntry(tracerSpec(), style);
+    own.rampSettings.valueLabels = 1;
+    own.rampSettings.length = 600;
+    EXPECT_EQ(LegendLayout::compute({own}, style).boxes[0].tickLabels.size(), 5);
+    style.setRampValueLabels(LegendOverlayStyle::ValueLabels::Even);
+    own.rampSettings = {};
+    own.rampSettings.valueLabels = 0;
+    EXPECT_EQ(LegendLayout::compute({own}, style).boxes[0].tickLabels.size(), 2);
+
+    // A legend made narrower than the bar shortens the bar instead of cutting it off.
+    const auto narrow = LegendLayout::compute({own}, style, 180);
+    const QRectF content(QPointF(), narrow.contentSize);
+    EXPECT_EQ(narrow.boxes[0].barRect.width(), 180 - style.marginLeft() - style.marginRight());
+    EXPECT_TRUE(content.contains(narrow.boxes[0].tickLabels.last().first));
+}
+
+TEST_F(LayoutFixture, TheCardLookHoldsItsBar)
+{
+    const LegendOverlayStyle style;
+    const auto layout = LegendLayout::compute({barEntry(tracerSpec(), style)}, style);
+    const auto &box = layout.boxes[0];
+    EXPECT_EQ(box.lines + tickTexts(box),
+              (QStringList{QStringLiteral("Tracer, mg/L"), QStringLiteral("0.5"),
+                           QStringLiteral("25 and above")}));
+    EXPECT_FALSE(box.barVertical);
+    EXPECT_EQ(box.barRect.size(), QSizeF(240, 12));
+    EXPECT_TRUE(box.tickMarks.isEmpty());
+    // 14 px of card on every side (the last row's spacing is part of the bottom margin).
+    EXPECT_EQ(layout.contentSize.width(), 14 + 240 + 14);
+    EXPECT_EQ(box.rect.topLeft(), QPointF(14, 14));
+    EXPECT_EQ(layout.contentSize.height() - box.rect.bottom(), 14);
+}
+
+TEST_F(LayoutFixture, ALongBarTitleWrapsAndKeepsItsUnits)
+{
+    auto spec = tracerSpec();
+    spec.title = QStringLiteral("Groundwater — TRACER — unsaturated concentration");
+    const LegendOverlayStyle card;
+    auto layout = LegendLayout::compute({barEntry(spec, card)}, card);
+    auto lines = layout.boxes[0].lines;
+    EXPECT_GT(lines.size(), 1);
+    EXPECT_EQ(lines.join(QLatin1Char(' ')),
+              QStringLiteral("Groundwater — TRACER — unsaturated concentration, mg/L"));
+    // Never "mg/" and "L", whatever the width.
+    for (int length = 100; length <= 400; length += 5) {
+        LegendOverlayStyle sized;
+        sized.setRampLength(length);
+        sized.setMaxLabelWidth(length);
+        const auto at = LegendLayout::compute({barEntry(spec, sized)}, sized).boxes[0].lines;
+        EXPECT_TRUE(at.last().endsWith(QStringLiteral("mg/L"))) << length;
+    }
+    EXPECT_GE(layout.boxes[0].barRect.top(), layout.boxes[0].textRect.bottom());
+    EXPECT_EQ(layout.boxes[0].barRect.width(), 240);
+    // Classic shortens a renamed bar's text, as it always did.
+    const ClassicStyle classic;
+    auto renamed = barEntry(spec, classic);
+    renamed.label = QString(200, QLatin1Char('x'));
+    layout = LegendLayout::compute({renamed}, classic);
+    EXPECT_EQ(layout.boxes[0].lines.size(), 1);
+    EXPECT_TRUE(layout.boxes[0].lines.first().endsWith(QStringLiteral("…")));
 }

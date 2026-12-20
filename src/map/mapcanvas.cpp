@@ -1974,6 +1974,14 @@ MapUndoStack *MapCanvas::undoStack() const
     return m_undoStack;
 }
 
+void MapCanvas::setControlsArea(const QRect &area)
+{
+    if (area == m_controlsArea)
+        return;
+    m_controlsArea = area;
+    emit controlsAreaChanged();
+}
+
 QWidget *MapCanvas::surfaceWidget() const
 {
     return const_cast<MapCanvas *>(this);

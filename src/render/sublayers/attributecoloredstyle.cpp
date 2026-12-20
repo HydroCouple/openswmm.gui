@@ -307,13 +307,27 @@ LegendSymbolItem legendSwatch(const QString &sublayerId, const QString &classKey
     return item;
 }
 
-QString attributeLegendTitle(const AttributeColoredStyle &style, const AttributeLegendInputs &in)
+namespace
+{
+QString attributeName(const AttributeColoredStyle &style)
 {
     const MeshAttribute *attr = style.attribute();
-    QString title = attr ? attr->label : QString::fromUtf8(style.colorByAttributeKey());
-    if (attr && attr->lengthUnit && !in.depthUnitLabel.isEmpty())
-        title += QStringLiteral(" [%1]").arg(in.depthUnitLabel);
-    return title;
+    return attr ? attr->label : QString::fromUtf8(style.colorByAttributeKey());
+}
+
+/** "m" or "ft" for a length; empty for other attributes or when not known. */
+QString attributeUnits(const AttributeColoredStyle &style, const AttributeLegendInputs &in)
+{
+    const MeshAttribute *attr = style.attribute();
+    return attr && attr->lengthUnit ? in.depthUnitLabel : QString();
+}
+} // namespace
+
+QString attributeLegendTitle(const AttributeColoredStyle &style, const AttributeLegendInputs &in)
+{
+    const QString units = attributeUnits(style, in);
+    return units.isEmpty() ? attributeName(style)
+                           : QStringLiteral("%1 [%2]").arg(attributeName(style), units);
 }
 
 QList<LegendSymbolItem>
@@ -401,9 +415,12 @@ attributeLegendRows(const AttributeColoredStyle &style, const AttributeLegendInp
             }
         // The samples and the outside rows are one continuous ramp: the map legend can draw
         // them as a color bar.
-        if (effective.second > effective.first)
-            tagLegendRamp(block, 0, int(block.size()),
-                          scheme.rampSpec(effective.first, effective.second));
+        if (effective.second > effective.first) {
+            LegendRampSpec spec = scheme.rampSpec(effective.first, effective.second);
+            spec.title = attributeName(style);
+            spec.units = attributeUnits(style, in);
+            tagLegendRamp(block, 0, int(block.size()), spec);
+        }
         return block;
     }
 

@@ -609,6 +609,9 @@ private:
     void updateCursor();
     void updateMarker();
     void restack();
+    /*! \brief Tells the canvas which part of the map the view controls cover (the legend stays
+     *         clear of it); none while the 2D map shows. */
+    void updateControlsArea();
     void onCameraChanged();
     void followCanvas();
     bool navigate(QEvent *event);

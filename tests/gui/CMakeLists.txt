@@ -6390,7 +6390,8 @@ add_swmmvis_gui_test(test_legendoverlay
 swmmvis_link_full_app_deps(test_legendoverlay)
 target_compile_definitions(test_legendoverlay PRIVATE
     LEGEND_STYLING_DATA="${CMAKE_SOURCE_DIR}/tests/gui/data/legend_styling"
-    LEGEND_STYLING_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/legend_styling_2026-11-15")
+    LEGEND_STYLING_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/legend_styling_2026-11-15"
+    LEGEND_CARD_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/legend_card_2026-12-19")
 
 add_swmmvis_gui_test(test_resultssizechannel
     test_resultssizechannel.cpp

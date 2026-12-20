@@ -164,6 +164,7 @@ QList<LegendSymbolItem> GraduatedRasterRenderer::legendSymbolItems() const
         spec.lo = m_lo;
         spec.hi = m_hi;
         spec.numbers = m_scheme.numberFormat();
+        spec.openTop = m_scheme.useCustomRange(); // higher values take the top color
         constexpr int kStops = 33;
         for (int k = 0; k < kStops; ++k) {
             const double f = double(k) / (kStops - 1);
