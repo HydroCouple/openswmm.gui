@@ -772,6 +772,26 @@ public:
      */
     void clearPending2DResultsRestore() { mPending2DResultsRestore = {}; }
 
+    /*! 2D mesh-layer restore entries stashed by ProjectSerializer::applySession
+     *  (the mesh auto-load is asynchronous and runs after the sidecar applies).
+     *  Consumed once when that load adopts its layer; entries carry absolute
+     *  source paths plus the persisted display state.
+     * @param[in] entries Copied session entries, no schema/path validation here.
+     * @note Replaces cache only; no IO, layer creation, signals or dirty mark.
+ */
+    void setPendingMeshLayersRestore(const QJsonArray &entries)
+    {
+        mPendingMeshLayersRestore = entries;
+    }
+    /**
+     * @return Copy of unconsumed mesh restoration cache; does not clear or start loading.
+     */
+    [[nodiscard]] QJsonArray pendingMeshLayersRestore() const { return mPendingMeshLayersRestore; }
+    /**
+     * @brief Empty mesh restoration cache without touching loaded layers or notifying observers.
+     */
+    void clearPendingMeshLayersRestore() { mPendingMeshLayersRestore = {}; }
+
     /*! Maps each tool pointer to a stable action-object-name key so the
      *  main window can sync toolbar checked states via activeToolChanged.
      * @return Owning hash of borrowed tool pointers to action object names. Lazy null keys collide
@@ -1402,6 +1422,7 @@ private:
     QVector<mesh::CorridorSource> mCorridorSources; // adopted GIS corridor recipe
     QString mCorridorRecipeLoadError;               // prevents overwriting an unsupported recipe
     QJsonArray mPending2DResultsRestore;            // .oswp 2D results entries
+    QJsonArray mPendingMeshLayersRestore;           // .oswp 2D mesh-layer entries
 
     OpenSWMMVisMapToolPan *mPanTool = nullptr;
     OpenSWMMVisMapToolZoom *mZoomInTool = nullptr;

@@ -7423,6 +7423,18 @@ void SWMMVis::attachMesh2DLayersAsync(SWMMVisProjectWindow *window, const QStrin
                 meshLayer->setSRS(
                     new SpatialReferenceSystem(*window->modelLayer()->srs(), meshLayer),
                     /*ownsSRS=*/true);
+            // Apply the display state the project saved for this mesh (stashed by
+            // ProjectSerializer::applySession). Before attachMeshLayer(), whose
+            // connections would report the restore as a project change.
+            const QJsonArray pendingMeshes = window->pendingMeshLayersRestore();
+            for (const QJsonValue &v : pendingMeshes) {
+                const QJsonObject entry = v.toObject();
+                if (SimulationRunner::sameFilePath(
+                        entry.value(QStringLiteral("sourcePath")).toString(),
+                        meshLayer->sourcePath()))
+                    ProjectSerializer::applyMeshLayerState(entry, meshLayer);
+            }
+            window->clearPendingMeshLayersRestore();
             window->canvas()->addLayer(meshLayer, /*pushUndo=*/false);
             // Mesh edits must dirty the project, or Run's auto-save is skipped and
             // the engine re-reads the stale .inp.

@@ -180,6 +180,7 @@ const QString kMeshLayers = QStringLiteral("meshLayers");
 const QString kChannelBurn = QStringLiteral("channelBurn");
 const QString kMeshCorridors = QStringLiteral("meshCorridors");
 const QString kMeshSourcePath = QStringLiteral("sourcePath");
+const QString kMeshVisible = QStringLiteral("visible");
 const QString kMeshActive = QStringLiteral("active");
 const QString kMeshShowNodes = QStringLiteral("showMeshNodes");
 const QString kMeshShowEdges = QStringLiteral("showEdges");
@@ -878,6 +879,7 @@ QJsonObject ProjectSerializer::serializeSession(SWMMVisProjectWindow *pw, const 
             const QString rel = toRelativePath(ml->sourcePath(), oswpFile);
             if (!rel.isEmpty())
                 m[kMeshSourcePath] = rel;
+            m[kMeshVisible] = ml->isVisible();
             m[kMeshActive] = ml->isActiveMesh();
             m[kMeshShowNodes] = ml->showMeshNodes();
             m[kMeshShowEdges] = ml->showEdges();
@@ -995,6 +997,53 @@ QJsonObject ProjectSerializer::serializeSession(SWMMVisProjectWindow *pw, const 
         obj["modelLayerId"] = pw->modelLayer()->layerId();
 
     return obj;
+}
+
+void ProjectSerializer::applyMeshLayerState(const QJsonObject &m, SWMM2DMeshLayer *ml)
+{
+    if (m.contains(kMeshVisible))
+        ml->setVisible(m.value(kMeshVisible).toBool());
+    if (m.contains(kMeshActive))
+        ml->setActiveMesh(m.value(kMeshActive).toBool());
+    if (m.contains(kMeshShowNodes))
+        ml->setShowMeshNodes(m.value(kMeshShowNodes).toBool());
+    if (m.contains(kMeshShowEdges))
+        ml->setShowEdges(m.value(kMeshShowEdges).toBool());
+
+    const QJsonObject hs = m.value(kMeshHillshade).toObject();
+    if (hs.contains(kMeshHsAzimuth))
+        ml->setHillshadeAzimuth(hs.value(kMeshHsAzimuth).toDouble());
+    if (hs.contains(kMeshHsAltitude))
+        ml->setHillshadeAltitude(hs.value(kMeshHsAltitude).toDouble());
+    if (hs.contains(kMeshHsZExag))
+        ml->setHillshadeZExag(hs.value(kMeshHsZExag).toDouble());
+    if (hs.contains(kMeshHsMinLit))
+        ml->setHillshadeMinLit(hs.value(kMeshHsMinLit).toDouble());
+
+    const QJsonObject c = m.value(kMeshContours).toObject();
+    if (c.contains(kMeshContShow))
+        ml->setShowContours(c.value(kMeshContShow).toBool());
+    if (c.contains(kMeshContIntervals))
+        ml->setContourIntervalCount(c.value(kMeshContIntervals).toInt());
+    if (c.contains(kMeshContColor)) {
+        const QColor col = QColor::fromString(c.value(kMeshContColor).toString());
+        if (col.isValid())
+            ml->setContourColor(col);
+    }
+    if (c.contains(kMeshContWidth))
+        ml->setContourLineWidth(c.value(kMeshContWidth).toDouble());
+    if (c.contains(kMeshContFilled))
+        ml->setFilledContours(c.value(kMeshContFilled).toBool());
+    if (c.contains(kMeshContFilledAlpha))
+        ml->setFilledContoursOpacity(c.value(kMeshContFilledAlpha).toDouble());
+
+    // Applied last: the hand-rolled fields above and the sublayer
+    // payload both carry visibility, and the sublayer state is the
+    // richer of the two. Absent in pre-schema projects → sublayers
+    // keep their compiled defaults.
+    if (m.contains(kMeshSublayers))
+        OpenSWMM::Render::ISublayerHost::loadSublayersFromJson(
+            *ml, m.value(kMeshSublayers).toObject());
 }
 
 bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProjectWindow *pw,
@@ -1373,10 +1422,11 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
             ProjectSerializer::channelBurnFromJson(sessionObj.value(kChannelBurn).toObject()));
 
     // 2D mesh-layer display state — Slice AZ.3.7.
-    // openSingleINP has already auto-loaded the mesh layer from the .inp's
-    // [2D_MESH_FILE] reference before applySession runs. Match each saved
-    // entry to the live layer by canonical sourcePath and re-apply the
-    // display state.
+    // Match each saved entry to a live layer by canonical sourcePath and
+    // re-apply the display state. On project open the mesh is not there yet
+    // (its auto-load is asynchronous and runs AFTER applySession), so stash
+    // the other entries — with paths resolved absolute — on the project
+    // window; SWMMVis applies them when that load adopts its layer.
     if (sessionObj.contains(kMeshLayers) && pw->canvas()) {
         // Build a lookup of live mesh layers keyed by canonical source path.
         // QFileInfo::canonicalFilePath is empty for non-existing paths, so
@@ -1392,8 +1442,9 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
             bySource.insert(key, ml);
         }
 
+        QJsonArray stash;
         for (const QJsonValue &v : sessionObj.value(kMeshLayers).toArray()) {
-            const QJsonObject m = v.toObject();
+            QJsonObject m = v.toObject();
             const QString rel = m.value(kMeshSourcePath).toString();
             if (rel.isEmpty())
                 continue;
@@ -1402,51 +1453,14 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
             const QString key =
                 fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
             SWMM2DMeshLayer *ml = bySource.value(key, nullptr);
-            if (!ml)
-                continue; // mesh wasn't loaded this open — skip silently
-
-            if (m.contains(kMeshActive))
-                ml->setActiveMesh(m.value(kMeshActive).toBool());
-            if (m.contains(kMeshShowNodes))
-                ml->setShowMeshNodes(m.value(kMeshShowNodes).toBool());
-            if (m.contains(kMeshShowEdges))
-                ml->setShowEdges(m.value(kMeshShowEdges).toBool());
-
-            const QJsonObject hs = m.value(kMeshHillshade).toObject();
-            if (hs.contains(kMeshHsAzimuth))
-                ml->setHillshadeAzimuth(hs.value(kMeshHsAzimuth).toDouble());
-            if (hs.contains(kMeshHsAltitude))
-                ml->setHillshadeAltitude(hs.value(kMeshHsAltitude).toDouble());
-            if (hs.contains(kMeshHsZExag))
-                ml->setHillshadeZExag(hs.value(kMeshHsZExag).toDouble());
-            if (hs.contains(kMeshHsMinLit))
-                ml->setHillshadeMinLit(hs.value(kMeshHsMinLit).toDouble());
-
-            const QJsonObject c = m.value(kMeshContours).toObject();
-            if (c.contains(kMeshContShow))
-                ml->setShowContours(c.value(kMeshContShow).toBool());
-            if (c.contains(kMeshContIntervals))
-                ml->setContourIntervalCount(c.value(kMeshContIntervals).toInt());
-            if (c.contains(kMeshContColor)) {
-                const QColor col = QColor::fromString(c.value(kMeshContColor).toString());
-                if (col.isValid())
-                    ml->setContourColor(col);
+            if (!ml) {
+                m[kMeshSourcePath] = abs;
+                stash.append(m);
+                continue;
             }
-            if (c.contains(kMeshContWidth))
-                ml->setContourLineWidth(c.value(kMeshContWidth).toDouble());
-            if (c.contains(kMeshContFilled))
-                ml->setFilledContours(c.value(kMeshContFilled).toBool());
-            if (c.contains(kMeshContFilledAlpha))
-                ml->setFilledContoursOpacity(c.value(kMeshContFilledAlpha).toDouble());
-
-            // Applied last: the hand-rolled fields above and the sublayer
-            // payload both carry visibility, and the sublayer state is the
-            // richer of the two. Absent in pre-schema projects → sublayers
-            // keep their compiled defaults.
-            if (m.contains(kMeshSublayers))
-                OpenSWMM::Render::ISublayerHost::loadSublayersFromJson(
-                    *ml, m.value(kMeshSublayers).toObject());
+            applyMeshLayerState(m, ml);
         }
+        pw->setPendingMeshLayersRestore(stash);
     }
 
     // 2D results layers — the .h5 open is asynchronous (it rides the same

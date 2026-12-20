@@ -3641,6 +3641,19 @@ target_compile_definitions(test_extensionmodelruns PRIVATE
     SDK_MODEL_RUNS_2D_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/examples/swashes_ritter_dry_dam_break/2d_explicit.inp")
 swmmvis_link_full_app_deps(test_extensionmodelruns)
 
+# The 2D mesh layer's visibility and styling across a project save and reopen, through the
+# main window's asynchronous mesh load.
+add_swmmvis_gui_test(test_meshlayerpersistence
+    test_meshlayerpersistence.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_compile_definitions(test_meshlayerpersistence PRIVATE
+    MESH_LAYER_PERSISTENCE_OUTPUT="${PROJECT_SOURCE_DIR}/tests/output/mesh_layer_persistence"
+    MESH_LAYER_PERSISTENCE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/data/mini_2d.inp")
+swmmvis_link_full_app_deps(test_meshlayerpersistence)
+
 # R4 run participants (IRunParticipants): forcing through a participant, a throwing participant,
 # a refused prepare, the idle overhead, refusals, a context destroyed mid-run, the interval.
 add_swmmvis_gui_test(test_extensionrunparticipants
