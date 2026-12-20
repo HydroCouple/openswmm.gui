@@ -23,11 +23,13 @@
 #include "history/scenarioservice.h"
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
+#include "project/projectserializer.h"
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/applypatchdialog.h"
 #include "ui/dialogs/commitrevisiondialog.h"
 #include "ui/dialogs/newscenariodialog.h"
+#include "ui/dialogs/switchscenariodialog.h"
 #include "ui/panels/changedetailspanel.h"
 #include "ui/panels/resultdeltasbar.h"
 #include "ui/panels/scenariochangespanel.h"
@@ -49,6 +51,8 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QMenu>
+#include <QMdiArea>
+#include <QMdiSubWindow>
 #include <QMenuBar>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -152,6 +156,7 @@ private slots:
     void newScenarioFromARun();
     void commitRevision();
     void docksAndBarsAreAccessible();
+    void aSwitchAndASaveAddNoChanges();
     void applyPatch();
     void cleanupTestCase();
 
@@ -510,6 +515,62 @@ void TestScenarioConformance::docksAndBarsAreAccessible()
     QVERIFY(waitFor([bar] { return bar->isVisible(); }, 10000));
     assertA11y(bar);
     bar->closeButton()->click();
+}
+
+void TestScenarioConformance::aSwitchAndASaveAddNoChanges()
+{
+    // A project read back from its .oswp adds no empty output paths to the model, so a switch
+    // and a save leave no uncommitted changes (HydroCouple/openswmm.gui#24). A fixture of its
+    // own keeps the mocked state the other tests and the alpha test use.
+    using openswmmvis::ui::SwitchScenarioDialog;
+    const mockup_fixture::Fixture own = mockup_fixture::build(
+        kOutput + QStringLiteral("/switch_save"), QStringLiteral(SCENARIO_CONFORMANCE_MODEL));
+    QVERIFY2(own.ok(), qPrintable(own.error));
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, own.project)));
+    QPointer<SWMMVisProjectWindow> pw;
+    const auto opened = [this, &own, &pw](const QString &scenario) {
+        pw = windowFor(own.project);
+        return pw && pw->scenarioService()->state().status.scenario == scenario;
+    };
+    QVERIFY(waitFor([&opened] { return opened(QStringLiteral("Alt A")); }));
+    // Save, then read the history again: what the save wrote is what the state shows.
+    const auto saveAndRead = [this, &pw] {
+        auto *mdi = mWin->findChild<QMdiArea *>();
+        mdi->setActiveSubWindow(qobject_cast<QMdiSubWindow *>(pw->parentWidget()));
+        mWin->findChild<QAction *>(QStringLiteral("actionSave"))->trigger();
+        ScenarioService *service = pw->scenarioService();
+        QSignalSpy read(service, &ScenarioService::stateChanged);
+        service->refresh();
+        return waitFor([&read, service] { return read.count() > 0 && !service->isBusy(); });
+    };
+
+    bool committed = false;
+    pw->scenarioService()->commit(QStringLiteral("Settle the mocked changes"),
+                                  [&committed](const auto &) { committed = true; });
+    QVERIFY(waitFor([&committed] { return committed; }));
+    QVERIFY(saveAndRead());
+    QVERIFY(!pw->scenarioService()->state().status.dirty);
+    QVERIFY(QFileInfo::exists(ProjectSerializer::sidecarPathFor(own.project)));
+
+    // The switch opens the file again, with its .oswp.
+    auto *panel = mWin->findChild<openswmmvis::ui::ScenariosPanel *>();
+    QVERIFY(panel);
+    const QPointer<SWMMVisProjectWindow> before(pw);
+    emit panel->switchRequested(QStringLiteral("Alt B"));
+    SwitchScenarioDialog *dialog = nullptr;
+    QVERIFY(waitFor([this, &dialog] {
+        for (auto *d : mWin->findChildren<SwitchScenarioDialog *>())
+            if (d->isVisible())
+                dialog = d;
+        return dialog != nullptr;
+    }));
+    QCOMPARE(dialog->uncommitted(), SwitchScenarioDialog::Uncommitted::None);
+    dialog->accept();
+    QVERIFY(waitFor([&before] { return !before; }));
+    QVERIFY(waitFor([&opened] { return opened(QStringLiteral("Alt B")); }));
+    QVERIFY(saveAndRead());
+    QVERIFY2(!pw->scenarioService()->state().status.dirty,
+             qPrintable(pw->scenarioService()->statusText()));
 }
 
 void TestScenarioConformance::applyPatch()

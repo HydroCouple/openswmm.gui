@@ -1134,7 +1134,14 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
             QString value = it.value().toString();
             const auto key = it.key().toUtf8();
             if (key.endsWith("_PATH") && !value.isEmpty()) value = resolveStoredPath(value, oswpFile);
-            if (!value.isEmpty() || key.endsWith("_PATH"))
+            // An empty path clears one the model holds. Set on a model with none, it would add
+            // an empty option and so change the model (issue #24).
+            const bool clearsPath =
+                key.endsWith("_PATH") && value.isEmpty() &&
+                !openswmmvis::readEngineString([&](char *b, int n) {
+                     return swmm_options_get_ext(layer->engine(), key.constData(), b, n);
+                 }).isEmpty();
+            if (!value.isEmpty() || clearsPath)
                 swmm_options_set_ext(layer->engine(), key.constData(), value.toUtf8().constData());
             if (key == "IO_OUTPUT_PATH") settings.setValue(base + "OutputFilePath", value);
             if (key == "IO_REPORT_PATH") settings.setValue(base + "ReportFilePath", value);

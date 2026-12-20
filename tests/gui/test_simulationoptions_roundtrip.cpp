@@ -460,6 +460,80 @@ private slots:
 
 
 
+    /** @brief Require a project's empty output and report paths to leave a model without
+     * paths unchanged, and still clear a path the model holds (GUI issue #24).
+     * A model copy of its own keys the per-model settings; they are restored afterwards. */
+    void fileIoEmptyProjectPathsLeaveTheModelAlone()
+    {
+        QSettings priorSettings;
+        QMap<QString, QVariant> priorValues;
+        for (const auto &key : priorSettings.allKeys())
+            priorValues[key] = priorSettings.value(key);
+        const auto restoreSettings = qScopeGuard([&] {
+            QSettings settings;
+            settings.clear();
+            for (auto it = priorValues.begin(); it != priorValues.end(); ++it)
+                settings.setValue(it.key(), it.value());
+        });
+
+        const QString root = fixture("ui_file_io_empty_paths");
+        QVERIFY(QDir().mkpath(root));
+        const QString model = QDir(root).absoluteFilePath("model.inp");
+        QFile::remove(model);
+        QVERIFY(QFile::copy(fixture("mini_2d.inp"), model));
+        const auto option = [](SWMMVisProjectWindow *window, const char *key) {
+            return openswmmvis::readEngineString(
+                [&](char *b, int n) {
+                    return swmm_options_get_ext(window->modelLayer()->engine(), key, b, n);
+                },
+                QStringLiteral("<unset>"));
+        };
+
+        QString error;
+        auto window = openProjectWindow(model, &error);
+        QVERIFY2(window, qPrintable(error));
+        QCOMPARE(option(window.get(), "IO_OUTPUT_PATH"), QStringLiteral("<unset>"));
+        const QString project = QDir(root).absoluteFilePath("saved.oswp");
+        QVERIFY2(ProjectSerializer::saveToFile(project, window.get(), &error), qPrintable(error));
+        QFile saved(project);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QJsonObject config = QJsonDocument::fromJson(saved.readAll())
+                                       .object()
+                                       .value("sessions")
+                                       .toArray()
+                                       .first()
+                                       .toObject()
+                                       .value("outputConfiguration")
+                                       .toObject();
+        QVERIFY(config.contains("IO_OUTPUT_PATH") && config.contains("IO_REPORT_PATH"));
+        QCOMPARE(config.value("IO_OUTPUT_PATH").toString(), QString());
+        QCOMPARE(config.value("IO_REPORT_PATH").toString(), QString());
+
+        // Reading the project back adds no empty path options: the model saves as it was.
+        auto restored = openProjectWindow(model, &error);
+        QVERIFY2(restored, qPrintable(error));
+        QStringList warnings;
+        QVERIFY2(ProjectSerializer::applyFromFile(project, restored.get(), &error, &warnings),
+                 qPrintable(error));
+        QCOMPARE(option(restored.get(), "IO_OUTPUT_PATH"), QStringLiteral("<unset>"));
+        QCOMPARE(option(restored.get(), "IO_REPORT_PATH"), QStringLiteral("<unset>"));
+        const QString written = QDir(root).absoluteFilePath("restored.inp");
+        QCOMPARE(swmm_model_write(restored->modelLayer()->engine(), written.toUtf8().constData()),
+                 0);
+        QVERIFY(!readAll(written).contains("IO_OUTPUT_PATH"));
+        QVERIFY(!readAll(written).contains("IO_REPORT_PATH"));
+
+        // A path the model holds is still cleared by the project's empty one.
+        auto holding = openProjectWindow(model, &error);
+        QVERIFY2(holding, qPrintable(error));
+        QCOMPARE(
+            swmm_options_set_ext(holding->modelLayer()->engine(), "IO_OUTPUT_PATH", "old/run.out"),
+            0);
+        QVERIFY2(ProjectSerializer::applyFromFile(project, holding.get(), &error, &warnings),
+                 qPrintable(error));
+        QCOMPARE(option(holding.get(), "IO_OUTPUT_PATH"), QString());
+    }
+
     /** @brief Require native implicit-FV edits to remain pending until Apply and participate in one undo/redo command.
      * Checks cancel preservation, scientific volume tolerance 2e-11, implicit LTS
      * disablement, unchanged mesh/celerity controls and rejection of a later NaN edit.
