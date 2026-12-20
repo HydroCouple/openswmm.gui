@@ -203,13 +203,16 @@ float fieldLimit(double value)
  *        after them. Long frames (2026-12-19): each piece goes up from its own memory, in
  *        row-aligned rectangles, nothing copied here (it copied the whole table, ~849 MiB at 10M
  *        quads, on the GUI thread); the memory must last until \p updates is committed.
+ *        Long frames Step 2 (2026-12-20): only rows \p firstRow to \p firstRow + \p rowCount
+ *        (the table goes up over frames); the texture is made with its first rows.
  * \return The bytes uploaded, -1 when the texture cannot be made.
  */
 qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
                    std::unique_ptr<QRhiTexture> &texture, QRhiTexture::Format format,
                    const void *data, std::size_t texels, std::size_t texelBytes, int width,
                    const void *tail = nullptr, std::size_t tailTexels = 0,
-                   const void *tail2 = nullptr, std::size_t tail2Texels = 0)
+                   const void *tail2 = nullptr, std::size_t tail2Texels = 0, int firstRow = 0,
+                   int rowCount = std::numeric_limits<int>::max())
 {
     // The rest of the last row: zeros (the widest texel across the widest table).
     static const char kZeros[std::size_t(MeshPass::kLocatorTableWidth) * 16] = {};
@@ -217,11 +220,17 @@ qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     const std::size_t w = std::size_t(width);
     const std::size_t all = texels + tailTexels + tail2Texels;
     const int rows = std::max(1, int((all + w - 1) / w));
-    if (!texture || texture->pixelSize() != QSize(width, rows) || texture->format() != format) {
+    if (firstRow == 0 &&
+        (!texture || texture->pixelSize() != QSize(width, rows) || texture->format() != format)) {
         texture.reset(rhi->newTexture(format, QSize(width, rows)));
         if (!texture->create())
             return -1;
     }
+    if (!texture || firstRow < 0 || firstRow >= rows)
+        return -1;
+    rowCount = std::min(rowCount, rows - firstRow);
+    const std::size_t lo = std::size_t(firstRow) * w; // the rows' texels
+    const std::size_t hi = lo + std::size_t(rowCount) * w;
     std::vector<QRhiTextureUploadEntry> entries;
     std::size_t at = 0; // texels placed
     const auto put = [&](const void *source, std::size_t count) {
@@ -243,14 +252,25 @@ qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
             at += n;
         }
     };
-    put(data, texels);
-    put(tail, tailTexels);
-    put(tail2, tail2Texels); // rim walls
-    put(kZeros, w * std::size_t(rows) - all);
+    // Each source's part of the rows, at its place in the table.
+    std::size_t start = 0; // the source's first texel in the table
+    const auto part = [&](const void *source, std::size_t count) {
+        const std::size_t from = std::max(start, lo);
+        const std::size_t to = std::min(start + count, hi);
+        if (from < to) {
+            at = from;
+            put(static_cast<const char *>(source) + (from - start) * texelBytes, to - from);
+        }
+        start += count;
+    };
+    part(data, texels);
+    part(tail, tailTexels);
+    part(tail2, tail2Texels); // rim walls
+    part(kZeros, w * std::size_t(rows) - all);
     QRhiTextureUploadDescription description;
     description.setEntries(entries.cbegin(), entries.cend());
     updates->uploadTexture(texture.get(), description);
-    return qint64(w * std::size_t(rows) * texelBytes);
+    return qint64(w * std::size_t(rowCount) * texelBytes);
 }
 
 /*! \brief Quads memory: a texture's bytes by its size and format; 0 without one. */
@@ -454,6 +474,10 @@ void MeshPass::release()
     m_locatorUniformStride = 0;
     m_locatorUniformSlots = 0;
     m_locatorRevision = 0;
+    m_locatorFilling = 0; // Long frames Step 2
+    m_locatorFillTable = 0;
+    m_locatorFillRow = 0;
+    m_locatorFillBands = 0;
     m_locatorBytes = 0;
     m_bandsRevision = 0;
     m_leafTexels.clear();
@@ -560,6 +584,19 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     // Scalability S2: with this geometry's locator the decal is the locator's (one box per leaf,
     // the cells found per pixel), unless the environment keeps the prism.
     m_locate = (m_decal && !m_prismOnly && locatorFits) || m_bedLocate;
+    // Long frames Step 2 (2026-12-20): a locator's tables go up over frames (ensureLocator);
+    // until they are whole the pass draws as it does with no locator.
+    if (m_locate && m_locator->revision != m_locatorRevision) {
+        if (!ensureLocator(rhi, updates))
+            return false;
+        if (m_locator->revision != m_locatorRevision) {
+            m_bedLocate = false;
+            m_locate = false;
+            m_decal = m_decal && m_cellVertexCount > 0;
+            if (m_mesh->chunks.empty())
+                return true; // nothing draws without the locator
+        }
+    }
     m_forward = m_bedLocate && m_forwardAllowed; // Bed fix B-F
     m_visible = m_forward && m_visibilityAllowed; // Lever B: on B-F's leaf lists
     QRhiTexture *depth = m_decal ? frame.terrainDepth : nullptr;
@@ -1353,8 +1390,15 @@ bool MeshPass::ensureValues(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     // Whole rows within the budget, one at least: the cells' rows, then the vertices'.
     const qint64 rowBytes = qint64(width) * 4;
     const int total = cellRows + vertexRows;
-    const int rows = int(std::clamp<qint64>(std::max<qint64>(m_uploadBudget, rowBytes) / rowBytes,
-                                            1, total - m_valuesCursor));
+    // Long frames Step 2 (2026-12-20): the locator's tables, when they went up this frame, had
+    // the budget first; the values take what is left, or wait for the next frame.
+    const qint64 budget = m_uploadBudget - m_stats.locatorBytes;
+    if (m_stats.locatorBytes > 0 && budget < rowBytes) {
+        m_stats.uploadsPending = true;
+        return true;
+    }
+    const int rows = int(std::clamp<qint64>(std::max<qint64>(budget, rowBytes) / rowBytes, 1,
+                                            total - m_valuesCursor));
     const auto upload = [&](QRhiTexture *texture, int first, int count,
                             const std::vector<float> &texels) {
         QRhiTextureSubresourceUploadDescription run(texels.data(),
@@ -1490,37 +1534,99 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         m_stats.uploadedBytes += uploaded;
         return true;
     }
-    qint64 bytes = 0;
-    const auto add = [&](qint64 uploaded) {
-        if (uploaded < 0)
-            return false;
-        bytes += uploaded;
-        return true;
-    };
+    // Long frames Step 2 (2026-12-20): a new locator's tables (a newer one part way starts over)
+    // overwrite the old ones, whose locator is not drawn from here on, and go up over frames.
+    if (locator.revision != m_locatorFilling) {
+        m_locatorFilling = locator.revision;
+        m_locatorFillTable = 0;
+        m_locatorFillRow = 0;
+        m_locatorRevision = 0;
+        m_locatorBytes = 0;
+        m_locatorBindings.clear(); // they hold the tables
+        m_bedBindings.reset();     // likewise
+        m_bedFarBindings.reset();  // S4c: likewise
+        writeLeaves(locator);
+        writeBands();
+        m_locatorFillBands = bandsWanted;
+    }
     // Slice D: two leaf vertex entries per RGBA32F texel (QRhi has no RG32F) and two 16-bit
     // leaf-local candidates per R32UI texel (no R16UI): the builder pads both to an even count.
     // Seams: the seam points after the vertex entries, one texel each (the fragment stage has
     // no sampler to spare). Rim walls: the walls' feet after the seam points, one texel each.
     // One RGBA32UI texel per record; R32UI leafTables (the records' topology triangles, the
-    // leaves' edge tables).
-    if (!add(uploadTable(
-            rhi, updates, m_locatorVertices, QRhiTexture::RGBA32F, locator.leafVertexXY.data(),
-            locator.leafVertexXY.size() / 4, 16, kLocatorTableWidth, locator.seamPoints.data(),
-            locator.seamPoints.size() / 4, locator.wallFeet.data(), locator.wallFeet.size() / 4)) ||
-        !add(uploadTable(rhi, updates, m_locatorTriangles, QRhiTexture::RGBA32UI,
-                         locator.triangleWords.data(), locator.triangleWords.size() / 4, 16,
-                         kLocatorTableWidth)) ||
-        !add(uploadTable(rhi, updates, m_locatorBins, QRhiTexture::RG32UI, locator.bins.data(),
-                         locator.bins.size() / 2, 8, kLocatorTableWidth)) ||
-        !add(uploadTable(rhi, updates, m_locatorCandidates, QRhiTexture::R32UI,
-                         locator.candidates.data(), locator.candidates.size() / 2, 4,
-                         kLocatorTableWidth)) ||
-        !add(uploadTable(rhi, updates, m_locatorTables, QRhiTexture::R32UI,
-                         locator.leafTables.data(), locator.leafTables.size(), 4,
-                         kLocatorTableWidth)))
-        return false;
-    // The leaves: anchor and first bin; the frame's columns; the inverse's rows; the box; the
-    // height band (mesh_locate.vert); S4: the heights' offset and the triangle count (texel 11).
+    // leaves' edge tables). Then the leaves.
+    struct Table {
+        std::unique_ptr<QRhiTexture> *texture;
+        QRhiTexture::Format format;
+        const void *data;
+        std::size_t texels;
+        std::size_t texelBytes;
+        const void *tail = nullptr;
+        std::size_t tailTexels = 0;
+        const void *tail2 = nullptr;
+        std::size_t tail2Texels = 0;
+    };
+    const Table tables[] = {
+        {&m_locatorVertices, QRhiTexture::RGBA32F, locator.leafVertexXY.data(),
+         locator.leafVertexXY.size() / 4, 16, locator.seamPoints.data(),
+         locator.seamPoints.size() / 4, locator.wallFeet.data(), locator.wallFeet.size() / 4},
+        {&m_locatorTriangles, QRhiTexture::RGBA32UI, locator.triangleWords.data(),
+         locator.triangleWords.size() / 4, 16},
+        {&m_locatorBins, QRhiTexture::RG32UI, locator.bins.data(), locator.bins.size() / 2, 8},
+        {&m_locatorCandidates, QRhiTexture::R32UI, locator.candidates.data(),
+         locator.candidates.size() / 2, 4},
+        {&m_locatorTables, QRhiTexture::R32UI, locator.leafTables.data(), locator.leafTables.size(),
+         4},
+        {&m_locatorLeaves, QRhiTexture::RGBA32F, m_leafTexels.data(), locator.leaves.size() * per,
+         16},
+    };
+    constexpr int kTables = int(std::size(tables));
+    // Whole rows within the budget, one at least, the cursor across the tables.
+    const std::size_t w = std::size_t(kLocatorTableWidth);
+    qint64 bytes = 0;
+    while (m_locatorFillTable < kTables) {
+        const Table &t = tables[m_locatorFillTable];
+        const qint64 rowBytes = qint64(w * t.texelBytes);
+        if (bytes > 0 && m_uploadBudget - bytes < rowBytes)
+            break;
+        const std::size_t all = t.texels + t.tailTexels + t.tail2Texels;
+        const int rows = std::max(1, int((all + w - 1) / w));
+        const int count = int(
+            std::clamp<qint64>((m_uploadBudget - bytes) / rowBytes, 1, rows - m_locatorFillRow));
+        const qint64 uploaded = uploadTable(rhi, updates, *t.texture, t.format, t.data, t.texels,
+                                            t.texelBytes, kLocatorTableWidth, t.tail, t.tailTexels,
+                                            t.tail2, t.tail2Texels, m_locatorFillRow, count);
+        if (uploaded < 0)
+            return false;
+        bytes += uploaded;
+        m_locatorFillRow += count;
+        if (m_locatorFillRow == rows) {
+            m_locatorBytes += qint64(rows) * rowBytes;
+            ++m_locatorFillTable;
+            m_locatorFillRow = 0;
+        }
+    }
+    m_stats.uploadedLocator = true;
+    m_stats.uploadedBytes += bytes;
+    m_stats.locatorBytes += bytes;
+    if (m_locatorFillTable < kTables) {
+        m_stats.uploadsPending = true;
+        return true;
+    }
+    // Whole: the locator draws from this frame.
+    m_locatorRevision = locator.revision;
+    m_locatorFilling = 0;
+    m_bandsRevision = m_locatorFillBands;
+    m_stats.uploadedBands = m_locatorFillBands != 0;
+    return true;
+}
+
+void MeshPass::writeLeaves(const MeshLocatorSnapshot &locator)
+{
+    const std::size_t per = std::size_t(MeshLocatorSnapshot::kTexelsPerLeaf);
+    // The leaves: anchor and first bin; the frame's columns; the inverse's rows; the box (the
+    // height band is ensureLocator's writeBands; mesh_locate.vert); S4: the heights' offset and
+    // the triangle count (texel 11).
     m_leafTexels.assign(locator.leaves.size() * per * 4, 0.0f);
     qint64 records = 0;
     for (std::size_t l = 0; l < locator.leaves.size(); ++l) {
@@ -1578,20 +1684,6 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         records += leaf.triangleCount;
     }
     m_locatorRecords = records;
-    writeBands();
-    if (!add(uploadTable(rhi, updates, m_locatorLeaves, QRhiTexture::RGBA32F, m_leafTexels.data(),
-                         locator.leaves.size() * per, 16, kLocatorTableWidth)))
-        return false;
-    m_locatorRevision = locator.revision;
-    m_locatorBytes = bytes;
-    m_bandsRevision = bandsWanted;
-    m_locatorBindings.clear(); // they hold the tables
-    m_bedBindings.reset();     // likewise
-    m_bedFarBindings.reset();  // S4c: likewise
-    m_stats.uploadedLocator = true;
-    m_stats.uploadedBands = bands != nullptr;
-    m_stats.uploadedBytes += bytes;
-    return true;
 }
 
 QRhiTexture *MeshPass::locatorTableForTests(LocatorTable which) const

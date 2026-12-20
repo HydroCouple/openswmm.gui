@@ -31,6 +31,7 @@
 
 class QRhi;
 class QRhiBuffer;
+struct QRhiReadbackResult;
 class QRhiCommandBuffer;
 class QRhiGraphicsPipeline;
 class QRhiRenderPassDescriptor;
@@ -51,6 +52,9 @@ class WaterPass : public ScenePass
 {
 public:
     static constexpr double kFlowPeriod = 3.0; ///< Seconds of one flow-map phase.
+    /// Long frames Step 2 (2026-12-20): the most bytes of vertices or levels a frame writes
+    /// (as MeshPass::kUploadBudgetBytes).
+    static constexpr qint64 kUploadBudgetBytes = 16 * 1024 * 1024;
 
     /*!
      * \struct Stats
@@ -59,11 +63,15 @@ public:
     struct Stats {
         int chunks = 0;    ///< Anchors drawn.
         int triangles = 0; ///< Display triangles drawn (wet or not: the shader decides).
-        bool uploadedGeometry = false; ///< The vertex buffer was (re)made this frame.
+        bool uploadedGeometry = false; ///< Vertices were written this frame.
         bool uploadedLevels = false;   ///< The levels texture was written this frame.
         /// Long frames (2026-12-19): bytes the pass copied into its own buffers to hand to QRhi
         /// in the last prepare().
         qint64 stagedBytes = 0;
+        /// Long frames Step 2 (2026-12-20): the vertices or a step's levels are not all up yet
+        /// (another frame is needed); bytes of both written this frame.
+        bool uploadsPending = false;
+        qint64 uploadedBytes = 0;
     };
 
     WaterPass();
@@ -90,6 +98,11 @@ public:
     [[nodiscard]] const Stats &stats() const { return m_stats; }
     /*! \brief Long frames (2026-12-19): the vertex buffer (null before one is made). For tests. */
     [[nodiscard]] QRhiBuffer *verticesForTests() const { return m_vertices.get(); }
+    /*! \brief Long frames Step 2 (2026-12-20): the levels texture the water draws with (null
+     *         before one is). For tests. */
+    [[nodiscard]] QRhiTexture *levelsForTests() const { return m_levelsTexture.get(); }
+    /*! \brief Long frames Step 2: the most bytes a frame writes (kUploadBudgetBytes). For tests. */
+    void setUploadBudget(qint64 bytes) { m_uploadBudget = bytes; }
 
 private:
     /*! \brief One chunk's vertices in the shared buffer. */
@@ -102,6 +115,8 @@ private:
     };
 
     bool ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates);
+    /*! \brief Long frames Step 2 (2026-12-20): this frame's vertices, within the budget. */
+    bool fillVertices(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     bool ensureLevels(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     bool ensureUniforms(QRhi *rhi);
     bool ensurePipeline(QRhi *rhi, const FrameContext &frame);
@@ -123,6 +138,18 @@ private:
     std::unique_ptr<QRhiBuffer> m_vertices;
     std::unique_ptr<QRhiBuffer> m_uniforms;
     std::unique_ptr<QRhiTexture> m_levelsTexture; ///< RGBA32F, kWaterLevelsWidth wide.
+    /// Long frames Step 2 (2026-12-20): the next step's levels going up (swapped in when whole),
+    /// its revision (0: none) and its rows up; the bindings must take the front texture.
+    std::unique_ptr<QRhiTexture> m_levelsBack;
+    quint64 m_levelsFilling = 0;
+    int m_levelsCursor = 0;
+    bool m_levelsSwapped = false;
+    /// Long frames Step 2: the water revision whose vertices are going up (0: none), how many
+    /// are up and the chunk going up; Metal: the readback that writes a frame's vertices.
+    quint64 m_geometryFilling = 0;
+    quint32 m_filledVertices = 0;
+    std::size_t m_fillChunk = 0;
+    std::unique_ptr<QRhiReadbackResult> m_flush;
     std::unique_ptr<QRhiSampler> m_sampler;
     std::unique_ptr<QRhiShaderResourceBindings> m_bindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_pipeline;
@@ -134,6 +161,7 @@ private:
     std::vector<Range> m_ranges;
     quint32 m_vertexCount = 0;
     bool m_draw = false; ///< prepare() left something to record.
+    qint64 m_uploadBudget = kUploadBudgetBytes; ///< Long frames Step 2: bytes a frame.
     Stats m_stats;
 };
 

@@ -134,6 +134,14 @@ void WaterPass::release()
     m_vertices.reset();
     m_uniforms.reset();
     m_levelsTexture.reset();
+    m_levelsBack.reset(); // Long frames Step 2
+    m_levelsFilling = 0;
+    m_levelsCursor = 0;
+    m_levelsSwapped = false;
+    m_geometryFilling = 0;
+    m_filledVertices = 0;
+    m_fillChunk = 0;
+    m_flush.reset();
     m_sampler.reset();
     m_geometryRevision = 0;
     m_levelsRevision = 0;
@@ -167,8 +175,18 @@ bool WaterPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Frame
     // The vertex shader reads the levels as floats; a device without them draws no water.
     if (!rhi->isTextureFormatSupported(QRhiTexture::RGBA32F))
         return true;
-    if (!ensureGeometry(rhi, updates) || !ensureLevels(rhi, updates) || !ensureUniforms(rhi) ||
-        !ensurePipeline(rhi, frame))
+    // Long frames Step 2 (2026-12-20): the vertices go up first, then the levels with what the
+    // vertices left of the frame's budget; the water draws once its vertices and a whole step
+    // are up.
+    if (!ensureGeometry(rhi, updates))
+        return false;
+    const bool vertices = m_geometryRevision == m_water->revision;
+    if (vertices && !ensureLevels(rhi, updates))
+        return false;
+    m_stats.uploadsPending = !vertices || m_levelsRevision != m_levels->revision;
+    if (!vertices || m_levelsRevision == 0)
+        return true;
+    if (!ensureUniforms(rhi) || !ensurePipeline(rhi, frame))
         return false;
     writeUniforms(rhi, updates, frame);
     m_stats.chunks = int(m_ranges.size());
@@ -179,9 +197,15 @@ bool WaterPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Frame
 
 bool WaterPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
 {
-    if (m_vertices && m_geometryRevision == m_water->revision)
+    if (m_geometryRevision == m_water->revision && (m_vertices || m_vertexCount == 0))
         return true;
+    if (m_vertices && m_geometryFilling == m_water->revision)
+        return fillVertices(rhi, updates);
+    // A new surface (a newer one part way starts over); the levels shown were the old one's.
     m_geometryRevision = 0;
+    m_geometryFilling = 0;
+    m_levelsRevision = 0;
+    m_levelsFilling = 0;
     m_vertices.reset();
     m_ranges.clear();
     quint32 vertices = 0;
@@ -209,15 +233,50 @@ bool WaterPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     m_vertices.reset(rhi->newBuffer(QRhiBuffer::Immutable, usage, m_vertexCount * kVertexBytes));
     if (!m_vertices->create())
         return false;
-    // Each chunk's vertices at its place, from its own memory (they were joined into one copy
-    // on the GUI thread first).
-    for (std::size_t c = 0; c < m_ranges.size(); ++c)
-        if (m_ranges[c].vertices > 0)
-            updates->uploadStaticBuffer(m_vertices.get(), m_ranges[c].firstVertex * kVertexBytes,
-                                        m_ranges[c].vertices * kVertexBytes,
-                                        m_water->chunks[c].vertices.data());
-    m_geometryRevision = m_water->revision;
-    m_stats.uploadedGeometry = true;
+    m_geometryFilling = m_water->revision;
+    m_filledVertices = 0;
+    m_fillChunk = 0;
+    return fillVertices(rhi, updates);
+}
+
+bool WaterPass::fillVertices(QRhi *rhi, QRhiResourceUpdateBatch *updates)
+{
+    // Long frames Step 2 (2026-12-20): at most the upload budget a frame (whole vertices, one at
+    // least), each chunk's vertices at their place from the chunk's own memory (they were joined
+    // into one copy on the GUI thread first).
+    quint32 left = quint32(
+        std::clamp<qint64>(m_uploadBudget / kVertexBytes, 1, std::numeric_limits<quint32>::max()));
+    const quint32 first = m_filledVertices;
+    while (left > 0 && m_fillChunk < m_ranges.size()) {
+        const Range &range = m_ranges[m_fillChunk];
+        const quint32 done = m_filledVertices - range.firstVertex;
+        const quint32 n = std::min(left, range.vertices - done);
+        if (n > 0)
+            updates->uploadStaticBuffer(m_vertices.get(), m_filledVertices * kVertexBytes,
+                                        n * kVertexBytes,
+                                        m_water->chunks[m_fillChunk].vertices.data() + done);
+        m_filledVertices += n;
+        left -= n;
+        if (m_filledVertices == range.firstVertex + range.vertices)
+            ++m_fillChunk;
+    }
+    const quint32 written = m_filledVertices - first;
+    // Metal: Qt writes a static buffer's pieces at the buffer's first use (a bind or a readback),
+    // so without one every piece would be written in the frame that first draws the water. A
+    // 4-byte readback of this frame's last piece writes them as this frame's updates go in.
+    if (written > 0 && rhi->backend() == QRhi::Metal &&
+        rhi->isFeatureSupported(QRhi::ReadBackNonUniformBuffer)) {
+        if (!m_flush)
+            m_flush = std::make_unique<QRhiReadbackResult>();
+        updates->readBackBuffer(m_vertices.get(), (m_filledVertices - 1) * kVertexBytes, 4,
+                                m_flush.get());
+    }
+    m_stats.uploadedGeometry = written > 0;
+    m_stats.uploadedBytes += qint64(written) * kVertexBytes;
+    if (m_filledVertices == m_vertexCount) {
+        m_geometryRevision = m_water->revision;
+        m_geometryFilling = 0;
+    }
     return true;
 }
 
@@ -232,28 +291,49 @@ bool WaterPass::ensureLevels(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         if (!m_sampler->create())
             return false;
     }
-    if (!m_levelsTexture || rows != m_textureRows) {
-        m_levelsTexture.reset(
-            rhi->newTexture(QRhiTexture::RGBA32F, QSize(kWaterLevelsWidth, rows)));
-        if (!m_levelsTexture->create())
-            return false;
-        m_textureRows = rows;
-        m_levelsRevision = 0;
-        m_bindingsChanged = true;
-    }
-    if (m_levelsRevision == m_levels->revision)
+    if (m_levelsTexture && m_levelsRevision == m_levels->revision) {
+        m_levelsFilling = 0; // a step that went back to the one shown drops its rows
         return true;
-    // Whole rows: the snapshot pads its texels so (no water, the flag 0).
-    std::vector<float> texels(std::size_t(kWaterLevelsWidth) * std::size_t(rows) * 4, 0.0f);
-    std::copy_n(m_levels->texels.cbegin(), std::min(texels.size(), m_levels->texels.size()),
-                texels.begin());
-    updates->uploadTexture(
-        m_levelsTexture.get(),
-        QRhiTextureUploadEntry(0, 0,
-                               QRhiTextureSubresourceUploadDescription(
-                                   texels.data(), quint32(texels.size() * sizeof(float)))));
-    m_levelsRevision = m_levels->revision;
+    }
+    // Long frames Step 2 (2026-12-20): a step goes up over frames into the back texture, at most
+    // the upload budget a frame (whole rows, one at least), from the snapshot's own memory (whole
+    // rows: it pads its texels so, no water the flag 0); the step shown stays until it is whole,
+    // then the two swap. A newer step part way starts over: it wins. (It was copied twice on the
+    // GUI thread, 160 MB at 10M vertices, and went up whole.)
+    if (m_levelsFilling != m_levels->revision) {
+        if (!m_levelsBack || m_levelsBack->pixelSize() != QSize(kWaterLevelsWidth, rows)) {
+            m_levelsBack.reset(
+                rhi->newTexture(QRhiTexture::RGBA32F, QSize(kWaterLevelsWidth, rows)));
+            if (!m_levelsBack->create())
+                return false;
+        }
+        m_levelsFilling = m_levels->revision;
+        m_levelsCursor = 0;
+    }
+    const qint64 rowBytes = qint64(kWaterLevelsWidth) * 4 * qint64(sizeof(float));
+    // The vertices, when they went up this frame, had the budget first: whole rows of what is
+    // left, or the next frame.
+    const qint64 left = m_uploadBudget - m_stats.uploadedBytes;
+    if (m_stats.uploadedBytes > 0 && left < rowBytes)
+        return true;
+    const int count =
+        int(std::clamp<qint64>(std::max(left, rowBytes) / rowBytes, 1, rows - m_levelsCursor));
+    QRhiTextureSubresourceUploadDescription piece(QByteArray::fromRawData(
+        reinterpret_cast<const char *>(m_levels->texels.data()) + m_levelsCursor * rowBytes,
+        qsizetype(count * rowBytes)));
+    piece.setSourceSize(QSize(kWaterLevelsWidth, count));
+    piece.setDestinationTopLeft(QPoint(0, m_levelsCursor));
+    updates->uploadTexture(m_levelsBack.get(), QRhiTextureUploadEntry(0, 0, piece));
+    m_levelsCursor += count;
     m_stats.uploadedLevels = true;
+    m_stats.uploadedBytes += qint64(count) * rowBytes;
+    if (m_levelsCursor < rows)
+        return true;
+    std::swap(m_levelsTexture, m_levelsBack);
+    m_textureRows = rows;
+    m_levelsRevision = m_levels->revision;
+    m_levelsFilling = 0;
+    m_levelsSwapped = true;
     return true;
 }
 
@@ -269,19 +349,25 @@ bool WaterPass::ensureUniforms(QRhi *rhi)
             return false;
         m_bindingsChanged = true;
     }
+    const QRhiShaderResourceBinding bindings[] = {
+        QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+            0, QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage,
+            m_uniforms.get(), kUniformBytes),
+        QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::VertexStage,
+                                                  m_levelsTexture.get(), m_sampler.get())};
     if (!m_bindings || m_bindingsChanged) {
         m_bindings.reset(rhi->newShaderResourceBindings());
-        m_bindings->setBindings(
-            {QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
-                 0,
-                 QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage,
-                 m_uniforms.get(), kUniformBytes),
-             QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::VertexStage,
-                                                       m_levelsTexture.get(), m_sampler.get())});
+        m_bindings->setBindings(std::cbegin(bindings), std::cend(bindings));
         if (!m_bindings->create())
             return false;
         m_bindingsChanged = false;
+        m_levelsSwapped = false;
         m_pipeline.reset(); // Built against the bindings' layout.
+    } else if (m_levelsSwapped) {
+        // Long frames Step 2: the levels' textures swapped: the same layout, the front texture.
+        m_bindings->setBindings(std::cbegin(bindings), std::cend(bindings));
+        m_bindings->updateResources();
+        m_levelsSwapped = false;
     }
     return true;
 }

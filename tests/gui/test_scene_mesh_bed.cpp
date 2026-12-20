@@ -490,6 +490,8 @@ private slots:
     void firstDisplayInTheView();
     // Long frames (2026-12-19): the tables go up from the locator's own memory
     void theTablesUploadFromTheLocator();
+    // Long frames Step 2 (2026-12-20): the tables go up over frames
+    void theTablesUploadOverFrames();
 };
 
 void TestSceneMeshBed::initTestCase()
@@ -3092,6 +3094,156 @@ void TestSceneMeshBed::theTablesUploadFromTheLocator()
     QVERIFY2(stats.stagedBytes == 0,
              qPrintable(QStringLiteral("the pass copied %1 bytes to upload the tables")
                             .arg(stats.stagedBytes)));
+    renderer.release();
+}
+
+void TestSceneMeshBed::theTablesUploadOverFrames()
+{
+    // Long frames Step 2 (2026-12-20): a locator's tables go up over frames, at most the upload
+    // budget a frame (whole rows, one at least), and the locator draws only once every table is
+    // whole: until then the pass draws what it draws with no locator. A newer locator arriving
+    // part way starts over and is what ends up. At 10M quads the ~849 MiB went up in one frame
+    // (580 ms after Step 1).
+    Scene scene;
+    scene.quads = true;
+    scene.quadsAcross = 70;
+    scene.quadsStep = 30.0;
+    scene.quadsBedRelief = 2.0;
+    scene.plane = true;
+    scene.placement = MeshPlacement::AtBed;
+    OPEN_OR_END(scene);
+    // A newer locator of the same cells, its vertices elsewhere.
+    Scene moved;
+    moved.quads = true;
+    moved.quadsAcross = 70;
+    moved.quadsStep = 31.0;
+    moved.quadsBedRelief = 2.0;
+    moved.plane = true;
+    moved.placement = MeshPlacement::AtBed;
+    OPEN_OR_END(moved);
+    QCOMPARE(moved.locator->cellCount, scene.locator->cellCount);
+    QCOMPARE(moved.locator->triangles, scene.locator->triangles);
+    // The overview: the whole mesh in the picture.
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+
+    // The references: no locator, and the locator whole in one frame (the default budget).
+    QImage none, whole;
+    QVERIFY(scene.draw(input, 4, &none, nullptr));
+    QVERIFY(scene.draw(input, 3, &whole, nullptr));
+    QVERIFY2(differing(whole, none, 8) > 1000, "the locator adds nothing to the picture");
+
+    QRhi &rhi = *scene.device.rhi;
+    const auto readBack = [&](QRhiTexture *texture) {
+        QRhiReadbackResult result;
+        QRhiCommandBuffer *commands = nullptr;
+        if (!texture || rhi.beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
+            return QByteArray();
+        QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+        batch->readBackTexture(QRhiReadbackDescription(texture), &result);
+        commands->resourceUpdate(batch);
+        rhi.endOffscreenFrame();
+        return result.data;
+    };
+    const auto tablesOf = [&](const MeshPass &pass) {
+        std::vector<QByteArray> tables;
+        for (const MeshPass::LocatorTable table :
+             {MeshPass::LocatorTable::Vertices, MeshPass::LocatorTable::Triangles,
+              MeshPass::LocatorTable::Bins, MeshPass::LocatorTable::Candidates,
+              MeshPass::LocatorTable::Tables})
+            tables.push_back(readBack(pass.locatorTableForTests(table)));
+        return tables;
+    };
+    // A locator's tables as one frame writes them (theTablesUploadFromTheLocator checks those).
+    const auto inOneFrame = [&](const Scene &from) {
+        GlobeRenderer renderer;
+        renderer.setHeightProvider(scene.provider());
+        auto owned = std::make_unique<MeshPass>();
+        MeshPass *mesh = owned.get();
+        renderer.addPass(std::move(owned));
+        scene.configure(*mesh, 3);
+        mesh->setLocator(from.locator);
+        std::vector<QByteArray> tables;
+        if (scene.target->frame(renderer, input) >= 0.0 && !mesh->stats().uploadsPending)
+            tables = tablesOf(*mesh);
+        renderer.release();
+        return tables;
+    };
+    const std::vector<QByteArray> sceneTables = inOneFrame(scene);
+    const std::vector<QByteArray> movedTables = inOneFrame(moved);
+    QVERIFY2(sceneTables.size() == 5 && movedTables.size() == 5, "a one-frame upload failed");
+    QVERIFY2(sceneTables[0] != movedTables[0], "the newer locator's vertices are the same");
+
+    // A budget of one row of a 16-byte table.
+    constexpr qint64 kBudget = qint64(MeshPass::kLocatorTableWidth) * 16;
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(scene.provider());
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    mesh->setUploadBudget(kBudget);
+    scene.configure(*mesh, 3);
+    // Frames until the tables are whole: each within the budget, the locator undrawn until then.
+    const auto fill = [&](const char *what, int *frames) {
+        MeshPass::Stats stats;
+        *frames = 0;
+        do {
+            QImage shown;
+            QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+            stats = mesh->stats();
+            ++*frames;
+            QVERIFY2(stats.locatorBytes <= kBudget,
+                     qPrintable(QStringLiteral("%1, frame %2: %3 bytes of tables (budget %4)")
+                                    .arg(QLatin1String(what))
+                                    .arg(*frames)
+                                    .arg(stats.locatorBytes)
+                                    .arg(kBudget)));
+            if (stats.uploadsPending) {
+                QVERIFY2(!stats.locator, "the locator drew before its tables were whole");
+                QCOMPARE(differing(shown, none, 2), 0);
+            }
+        } while (stats.uploadsPending && *frames < 400);
+        QVERIFY2(!stats.uploadsPending, "the tables never became whole");
+        QVERIFY2(stats.locator, "the whole locator did not draw");
+        qInfo("%s: %d frames under the budget", what, *frames);
+    };
+
+    // Two frames of the first locator: part way, not drawn.
+    for (int frame = 1; frame <= 2; ++frame) {
+        QImage shown;
+        QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+        const MeshPass::Stats stats = mesh->stats();
+        QVERIFY2(stats.uploadsPending,
+                 qPrintable(QStringLiteral("the tables were whole after frame %1: the budget "
+                                           "sliced nothing")
+                                .arg(frame)));
+        QVERIFY2(stats.locatorBytes > 0 && stats.locatorBytes <= kBudget,
+                 qPrintable(QStringLiteral("frame %1: %2 bytes of tables (budget %3)")
+                                .arg(frame)
+                                .arg(stats.locatorBytes)
+                                .arg(kBudget)));
+        QVERIFY2(!stats.locator, "the locator drew before its tables were whole");
+        QCOMPARE(differing(shown, none, 2), 0);
+    }
+    // The newer one arrives: it starts over, and its tables are what end up.
+    mesh->setLocator(moved.locator);
+    int frames = 0;
+    fill("the newer locator", &frames);
+    if (QTest::currentTestFailed())
+        return;
+    QVERIFY2(frames >= 3, "the budget sliced nothing");
+    QVERIFY2(tablesOf(*mesh) == movedTables, "the tables are not the newer locator's");
+
+    // Back to the first: whole under the budget, it looks as it does whole in one frame.
+    mesh->setLocator(scene.locator);
+    fill("the first locator again", &frames);
+    if (QTest::currentTestFailed())
+        return;
+    QVERIFY2(tablesOf(*mesh) == sceneTables, "the tables are not the first locator's");
+    QImage shown;
+    QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+    QCOMPARE(differing(shown, whole, 2), 0);
     renderer.release();
 }
 

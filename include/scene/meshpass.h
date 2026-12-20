@@ -203,6 +203,8 @@ public:
         /// Long frames (2026-12-19): bytes the pass copied into its own buffers to hand to QRhi
         /// in the last prepare().
         qint64 stagedBytes = 0;
+        /// Long frames Step 2 (2026-12-20): bytes of the locator's tables written this frame.
+        qint64 locatorBytes = 0;
     };
 
     /*! \brief Long frames (2026-12-19): the locator's tables (setLocator). */
@@ -348,6 +350,9 @@ private:
     [[nodiscard]] qint64 ownedBytes() const;
     /*! \brief S2: the locator's tables on the GPU, uploaded once per locator revision. */
     bool ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates);
+    /*! \brief Long frames Step 2 (2026-12-20): the leaves' texels of \p locator into
+     *         m_leafTexels, all but the height bands (ensureLocator writes those). */
+    void writeLeaves(const MeshLocatorSnapshot &locator);
     /*! \brief S2: one set of bindings per locator draw (two field layers each). */
     bool ensureLocatorBindings(QRhi *rhi);
     bool ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame);
@@ -483,6 +488,12 @@ private:
     bool m_bedLocate = false;
     qint64 m_locatorRecords = 0;       ///< S4: the locator's records (its leaves' triangles).
     quint64 m_locatorRevision = 0;     ///< S2: the locator revision whose tables are uploaded.
+    /// Long frames Step 2 (2026-12-20): the locator revision whose tables are going up (0: none),
+    /// the table going up (6: all up), its next row, and the bands its leaves were written with.
+    quint64 m_locatorFilling = 0;
+    int m_locatorFillTable = 0;
+    int m_locatorFillRow = 0;
+    quint64 m_locatorFillBands = 0;
     qint64 m_locatorBytes = 0;         ///< S2: the tables' bytes.
     quint64 m_bandsRevision = 0;       ///< S2: the bands revision the leaves hold (0: their own).
     std::vector<float> m_leafTexels;   ///< S2: the leaves' texels as uploaded.

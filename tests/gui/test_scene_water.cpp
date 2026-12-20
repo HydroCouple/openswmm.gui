@@ -28,6 +28,9 @@
  *            (images in tests/output/globe3d/p5/look).
  *            Long frames (2026-12-19): theVerticesUploadChunkByChunk: the vertex buffer, read back,
  *            holds the chunks' vertices in order; the pass copied none of them.
+ *            Long frames Step 2 (2026-12-20): theVerticesUploadOverFrames and
+ *            theLevelsUploadOverFrames: under a small upload budget the vertices and a step's
+ *            levels go up over frames, each frame within it, the water drawn only once whole.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -79,6 +82,11 @@
 #include <set>
 #include <utility>
 #include <vector>
+
+#if defined(Q_OS_MACOS)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 
 using namespace openswmmvis::scene;
 
@@ -212,6 +220,30 @@ constexpr int vid(int i, int j)
 double bedOf(int i, int j)
 {
     return slopingBed(kX0 + i * kSpacing, kY0 + j * kSpacing);
+}
+
+/*!
+ * \brief Long frames Step 2 (2026-12-20): the first \p bytes a Metal buffer holds now, read from
+ *        its MTLBuffer's contents and not through QRhi (whose readback first writes the pieces
+ *        still pending); empty off Metal, or for a buffer Qt keeps once per frame in flight.
+ */
+QByteArray inMetalBuffer(QRhiBuffer *buffer, qsizetype bytes)
+{
+#if defined(Q_OS_MACOS)
+    if (!buffer)
+        return {};
+    const QRhiBuffer::NativeBuffer native = buffer->nativeBuffer();
+    if (native.slotCount != 1 || !native.objects[0])
+        return {};
+    const id object = *static_cast<const id *>(native.objects[0]);
+    const void *contents =
+        reinterpret_cast<void *(*)(id, SEL)>(objc_msgSend)(object, sel_registerName("contents"));
+    return contents ? QByteArray(static_cast<const char *>(contents), bytes) : QByteArray();
+#else
+    Q_UNUSED(buffer);
+    Q_UNUSED(bytes);
+    return {};
+#endif
 }
 
 /*! \brief Cell \p c's level as identifyCell gives it: its corner-mean bed plus \p depth. */
@@ -551,6 +583,9 @@ private slots:
     void theSurfaceStandsOnTheBed();
     void ripplesRunAcrossChunks();
     void theVerticesUploadChunkByChunk();
+    // Long frames Step 2 (2026-12-20): the vertices and a step's levels go up over frames
+    void theVerticesUploadOverFrames();
+    void theLevelsUploadOverFrames();
     void aVertexOfWetCellsTakesTheirMeanLevel();
     void aRingVertexTakesTheHighestNeighborLevel();
     void twoRingsOutThereIsNoWater();
@@ -747,6 +782,211 @@ void TestSceneWater::theVerticesUploadChunkByChunk()
     QVERIFY2(stats.stagedBytes == 0,
              qPrintable(QStringLiteral("the pass copied %1 bytes to upload the vertices")
                             .arg(stats.stagedBytes)));
+    scene.renderer.release();
+}
+
+void TestSceneWater::theVerticesUploadOverFrames()
+{
+    // Long frames Step 2 (2026-12-20): the water's vertices go up over frames, at most the upload
+    // budget a frame (whole vertices, one at least), and the water draws only once all are up:
+    // until then the frame shows no water. On Metal each frame's piece is in the buffer by the
+    // end of its frame (Qt writes a static buffer's pieces at its first use otherwise: every
+    // piece in the frame that first draws the water). At 10M quads the ~960 MB went up in one
+    // frame.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    const auto bed = [](double x, double y) {
+        return kBaseHeight + 1e-3 * (x - kX0) + 5e-4 * (y - kY0);
+    };
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const auto differing = [](const QImage &a, const QImage &b) {
+        int n = 0;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x)
+                n += colorDistance(a.pixelColor(x, y), b.pixelColor(x, y)) > 2 ? 1 : 0;
+        return n;
+    };
+
+    // The references: the water whole in one frame (the default budget), and no water.
+    WaterScene reference(grid(4, 4, 15000.0, bed), {std::vector<float>(32, 1.0f)});
+    reference.lookDown(30000.0, 30000.0, 120000.0);
+    const GlobeRenderer::FrameInput input = inputFor(reference.camera);
+    const QImage whole = offscreen.draw(reference.renderer, input);
+    reference.water->setWater(nullptr);
+    const QImage dry = offscreen.draw(reference.renderer, input);
+    QVERIFY(!whole.isNull() && !dry.isNull());
+    QVERIFY2(differing(whole, dry) > 1000, "the water adds nothing to the picture");
+    reference.renderer.release();
+
+    WaterScene scene(grid(4, 4, 15000.0, bed), {std::vector<float>(32, 1.0f)});
+    scene.lookDown(30000.0, 30000.0, 120000.0);
+    const auto water = buildWaterSnapshot(scene.layer, scene.frame, nullptr);
+    QVERIFY(water);
+    scene.water->setWater(water);
+    QByteArray want; // every chunk's vertices in order
+    for (const WaterChunk &chunk : water->chunks)
+        want.append(reinterpret_cast<const char *>(chunk.vertices.data()),
+                    qsizetype(chunk.vertices.size() * sizeof(WaterVertex)));
+    constexpr qint64 kBudget = 16 * qint64(sizeof(WaterVertex)); // 16 vertices a frame
+    scene.water->setUploadBudget(kBudget);
+    QRhi &rhi = *device.rhi;
+    // Metal with compute: the buffer is kept once and its contents can be read directly.
+    const bool direct = rhi.backend() == QRhi::Metal && rhi.isFeatureSupported(QRhi::Compute);
+    int frames = 0;
+    qint64 uploaded = 0;
+    WaterPass::Stats stats;
+    do {
+        const QImage shown = offscreen.drawOnce(scene.renderer, input);
+        QVERIFY(!shown.isNull());
+        stats = scene.water->stats();
+        ++frames;
+        if (stats.uploadedGeometry) {
+            QVERIFY2(stats.uploadedBytes > 0 && stats.uploadedBytes <= kBudget,
+                     qPrintable(QStringLiteral("frame %1 wrote %2 bytes of vertices (budget %3)")
+                                    .arg(frames)
+                                    .arg(stats.uploadedBytes)
+                                    .arg(kBudget)));
+            uploaded += stats.uploadedBytes;
+        }
+        if (stats.uploadsPending) {
+            QVERIFY2(stats.triangles == 0, "the water drew before its vertices were all up");
+            QCOMPARE(differing(shown, dry), 0);
+        }
+        if (direct && uploaded > 0)
+            QVERIFY2(inMetalBuffer(scene.water->verticesForTests(), qsizetype(uploaded)) ==
+                         want.left(qsizetype(uploaded)),
+                     qPrintable(QStringLiteral("after frame %1 the first %2 bytes are not in the "
+                                               "Metal buffer")
+                                    .arg(frames)
+                                    .arg(uploaded)));
+    } while (stats.uploadsPending && frames < 200);
+    QVERIFY2(!stats.uploadsPending, "the vertices were never all up");
+    QCOMPARE(uploaded, qint64(want.size()));
+    QVERIFY2(frames >= 3, "the budget sliced nothing");
+
+    // All up: the water draws, as it does whole in one frame.
+    const QImage shown = offscreen.drawOnce(scene.renderer, input);
+    QVERIFY(scene.water->stats().triangles > 0);
+    QCOMPARE(differing(shown, whole), 0);
+    // And the buffer holds every chunk's vertices in order.
+    QRhiReadbackResult result;
+    QRhiCommandBuffer *commands = nullptr;
+    QCOMPARE(rhi.beginOffscreenFrame(&commands), QRhi::FrameOpSuccess);
+    QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+    batch->readBackBuffer(scene.water->verticesForTests(), 0, quint32(want.size()), &result);
+    commands->resourceUpdate(batch);
+    rhi.endOffscreenFrame();
+    QVERIFY2(result.data == want, "the vertex buffer is not the chunks' vertices in order");
+    scene.renderer.release();
+}
+
+void TestSceneWater::theLevelsUploadOverFrames()
+{
+    // Long frames Step 2 (2026-12-20): a step's levels go up over frames into a second texture,
+    // at most the upload budget a frame (whole rows, one at least), from the snapshot's own
+    // memory; the step before stays shown until the new one is whole, then the two swap. A newer
+    // step arriving part way starts over and is what ends up. Before the first step is whole no
+    // water draws. At 10M vertices a step's 160 MB went up in one frame, copied twice first.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    // 64 x 64 squares of 1 km: 4,225 vertices, three rows of levels; steps 0.5, 1 and 1.5 m deep.
+    const std::size_t cells = 2 * 64 * 64;
+    WaterScene scene(
+        grid(64, 64, 1000.0,
+             [](double x, double y) { return kBaseHeight + 1e-3 * (x - kX0) + 5e-4 * (y - kY0); }),
+        {std::vector<float>(cells, 0.5f), std::vector<float>(cells, 1.0f),
+         std::vector<float>(cells, 1.5f)});
+    scene.lookDown(32000.0, 32000.0, 120000.0);
+    std::vector<std::shared_ptr<const WaterLevelsSnapshot>> steps;
+    for (int time = 0; time < 3; ++time) {
+        scene.layer.setCurrentTimeIndex(time);
+        steps.push_back(buildWaterLevels(scene.layer));
+        QVERIFY(steps.back());
+    }
+    constexpr qint64 kRow = qint64(kWaterLevelsWidth) * 4 * qint64(sizeof(float));
+    QCOMPARE(qint64(steps[0]->texels.size() * sizeof(float)), 3 * kRow);
+    QVERIFY2(steps[0]->texels != steps[1]->texels && steps[1]->texels != steps[2]->texels,
+             "the steps' levels are alike");
+    const auto bytesOf = [](const std::shared_ptr<const WaterLevelsSnapshot> &step) {
+        return QByteArray(reinterpret_cast<const char *>(step->texels.data()),
+                          qsizetype(step->texels.size() * sizeof(float)));
+    };
+    QRhi &rhi = *device.rhi;
+    const auto shownLevels = [&] {
+        QRhiReadbackResult result;
+        QRhiCommandBuffer *commands = nullptr;
+        QRhiTexture *texture = scene.water->levelsForTests();
+        if (!texture || rhi.beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
+            return QByteArray();
+        QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+        batch->readBackTexture(QRhiReadbackDescription(texture), &result);
+        commands->resourceUpdate(batch);
+        rhi.endOffscreenFrame();
+        return result.data;
+    };
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    scene.water->setUploadBudget(kRow); // one row of levels a frame
+    scene.water->setLevels(steps[0]);
+    // One frame: within the budget, nothing copied by the pass.
+    const auto frame = [&](int at) {
+        QVERIFY(!offscreen.drawOnce(scene.renderer, input).isNull());
+        const WaterPass::Stats &stats = scene.water->stats();
+        QVERIFY2(stats.uploadedBytes <= kRow,
+                 qPrintable(QStringLiteral("frame %1 wrote %2 bytes (budget %3)")
+                                .arg(at)
+                                .arg(stats.uploadedBytes)
+                                .arg(kRow)));
+        QVERIFY2(stats.stagedBytes == 0,
+                 qPrintable(QStringLiteral("frame %1: the pass copied %2 bytes")
+                                .arg(at)
+                                .arg(stats.stagedBytes)));
+    };
+
+    // The first step (after the vertices): no water until it is whole.
+    int frames = 0;
+    do {
+        frame(++frames);
+        if (QTest::currentTestFailed())
+            return;
+        if (scene.water->stats().uploadsPending)
+            QVERIFY2(scene.water->stats().triangles == 0,
+                     "the water drew before its first step was whole");
+    } while (scene.water->stats().uploadsPending && frames < 400);
+    QVERIFY2(!scene.water->stats().uploadsPending, "the first step never became whole");
+    QVERIFY(scene.water->stats().triangles > 0);
+    QVERIFY2(shownLevels() == bytesOf(steps[0]), "the levels shown are not the first step's");
+
+    // The second step: one frame in, the first still shown and the water still drawn.
+    scene.water->setLevels(steps[1]);
+    frame(1);
+    if (QTest::currentTestFailed())
+        return;
+    QVERIFY2(scene.water->stats().uploadsPending && scene.water->stats().uploadedLevels,
+             "the second step went up in one frame");
+    QVERIFY2(scene.water->stats().triangles > 0, "the water stopped drawing for the second step");
+    QVERIFY2(shownLevels() == bytesOf(steps[0]), "the first step left before the second was whole");
+
+    // The third arrives before the second is whole: the first stays shown until the third is,
+    // and what then shows is the third, no row of the second in it.
+    scene.water->setLevels(steps[2]);
+    frames = 0;
+    do {
+        frame(++frames);
+        if (QTest::currentTestFailed())
+            return;
+        if (scene.water->stats().uploadsPending) {
+            QVERIFY(scene.water->stats().triangles > 0);
+            QVERIFY2(shownLevels() == bytesOf(steps[0]), "a step showed before it was whole");
+        }
+    } while (scene.water->stats().uploadsPending && frames < 400);
+    QVERIFY2(!scene.water->stats().uploadsPending, "the third step never became whole");
+    QVERIFY2(frames >= 3, "the budget sliced nothing");
+    QVERIFY2(shownLevels() == bytesOf(steps[2]), "the levels shown are not the third step's");
     scene.renderer.release();
 }
 

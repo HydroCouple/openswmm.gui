@@ -212,9 +212,14 @@ public:
                     << s.tilesAncestor << ", bare " << s.tilesBare << ")"
                     << (s.groundDecal ? ", imagery on the mesh bed" : "")
                     << (s.pending ? ", pending" : "")
-                    << (m_mesh->stats().uploadsPending ? ", values uploading" : "");
+                    << (m_mesh->stats().uploadsPending
+                            ? (m_mesh->stats().locatorBytes > 0 ? ", locator uploading"
+                                                                : ", values uploading")
+                            : "")
+                    << (m_water->stats().uploadsPending ? ", water uploading" : "");
             // S3: a step's values go up over frames: the next frame is asked for until whole.
-            if (s.pending || m_mesh->stats().uploadsPending)
+            // Long frames Step 2 (2026-12-20): the locator's tables and the water likewise.
+            if (s.pending || m_mesh->stats().uploadsPending || m_water->stats().uploadsPending)
                 update();
         }
     }
