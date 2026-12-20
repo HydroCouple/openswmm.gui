@@ -708,23 +708,32 @@ void TestOnlineTerrain::theTickIsSaved()
 
 void TestOnlineTerrain::theSavedTerrainComesBack_data()
 {
+    QTest::addColumn<int>("rasters");
     QTest::addColumn<int>("chosen");
-    QTest::newRow("first raster") << 0;
-    QTest::newRow("second raster") << 1;
+    QTest::addColumn<bool>("byHand"); ///< The vertical unit is not the one detected.
+    QTest::newRow("first raster") << 2 << 0 << false;
+    QTest::newRow("second raster") << 2 << 1 << false;
+    QTest::newRow("one raster, unit set by hand") << 1 << 0 << true;
+    QTest::newRow("second raster, unit set by hand") << 2 << 1 << true;
 }
 
 /*! \brief An exported raster is a second terrain in the project. Opened again in the main window,
- *  the project has the terrain it was saved with, not the raster that happens to open first. */
+ *  the project has the terrain it was saved with, not the raster that happens to open first, and
+ *  the vertical unit it was saved with, not the one detected, in the Terrain tab too. */
 void TestOnlineTerrain::theSavedTerrainComesBack()
 {
+    QFETCH(int, rasters);
     QFETCH(int, chosen);
+    QFETCH(bool, byHand);
     const QString model = output(QStringLiteral("two_terrains.inp"));
     const QString sidecar = ProjectSerializer::sidecarPathFor(model);
-    const QStringList dems{westernRaster(), output(QStringLiteral("other_dem.tif"))};
-    for (const QString &old : {model, sidecar, dems[1]})
+    const QStringList files{westernRaster(), output(QStringLiteral("other_dem.tif"))};
+    const QStringList dems = files.mid(0, rasters);
+    for (const QString &old : {model, sidecar, files[1]})
         QFile::remove(old);
     QVERIFY(QFile::copy(fixture(QStringLiteral("scene_network.inp")), model));
-    QVERIFY(QFile::copy(dems[0], dems[1]));
+    QVERIFY(QFile::copy(files[0], files[1]));
+    QString unit; // as saved
     for (const bool again : {false, true}) {
         qputenv("SWMMVIS_OPEN_ON_STARTUP", model.toUtf8());
         SWMMVis app(nullptr);
@@ -741,16 +750,26 @@ void TestOnlineTerrain::theSavedTerrainComesBack()
                 window->canvas()->addLayer(layers.last(), false);
             }
             window->setActiveTerrain(layers[chosen], false);
+            if (byHand)
+                window->setTerrainVerticalUnit(
+                    layers[chosen]->detectVerticalUnit() == QLatin1String("ft")
+                        ? QStringLiteral("m")
+                        : QStringLiteral("ft"),
+                    false);
+            unit = window->terrainVerticalUnit();
             QString error;
             QVERIFY2(ProjectSerializer::saveToFile(sidecar, window, &error), qPrintable(error));
         } else {
-            QTRY_COMPARE_WITH_TIMEOUT(window->terrainDisplay()->terrainChoices().size(), 2, 20000);
+            QTRY_COMPARE_WITH_TIMEOUT(window->terrainDisplay()->terrainChoices().size(), rasters,
+                                      20000);
             QTRY_COMPARE(window->activeTerrainLayerPath(), dems[chosen]);
             QTest::qWait(kQuietMs); // Nothing takes its place afterwards.
             QCOMPARE(window->activeTerrainLayerPath(), dems[chosen]);
             auto *tab = app.findChild<TerrainToolbar *>();
             QVERIFY(tab && tab->activeTerrain());
             QCOMPARE(tab->activeTerrain()->filePath(), dems[chosen]);
+            QCOMPARE(window->terrainVerticalUnit(), unit);
+            QCOMPARE(tab->verticalUnit(), unit);
         }
         window->setHasChanges(false); // closes without asking to save
     }

@@ -41,8 +41,9 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   **A box drawn on the map**, dragged on the 2D map or the 3D view, and can fill the gaps of the
   project's terrain, so that one raster covers the whole mesh.
 - **The active terrain comes back (2026-12-20).** A project with more than one raster opened with
-  whichever of them loaded first as its terrain. It now opens with the one it was saved with, and
-  with that terrain's vertical unit.
+  whichever of them loaded first as its terrain, and a vertical unit set by hand was replaced by
+  the one detected from the raster. It now opens with the terrain and the unit it was saved with,
+  and the Terrain tab shows both.
 - **Rasters that declare their vertical unit (2026-12-19).** A raster whose band says its heights are
   in meters or feet is read that way. Until now the unit was guessed from the map's coordinate
   system, so heights in meters on a State Plane map in feet were taken for feet. Layer information

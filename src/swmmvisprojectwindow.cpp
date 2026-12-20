@@ -4556,6 +4556,7 @@ void SWMMVisProjectWindow::setTerrainVerticalUnit(const QString &unit, bool mark
     if (mTerrainVertUnit == newUnit && mTerrainVertFactor == newFactor)
         return;
 
+    const bool unitChanged = mTerrainVertUnit != newUnit;
     mTerrainVertUnit = newUnit;
     mTerrainVertFactor = newFactor;
 
@@ -4581,6 +4582,8 @@ void SWMMVisProjectWindow::setTerrainVerticalUnit(const QString &unit, bool mark
     // dialogs need — re-fire activeTerrainChanged so they re-sample.
     syncTerrainDisplaySource();
     emit activeTerrainChanged(mActiveTerrain);
+    if (unitChanged)
+        emit terrainVerticalUnitChanged(newUnit);
     if (markDirty)
         setHasChanges(true);
 }
@@ -4684,9 +4687,8 @@ void SWMMVisProjectWindow::takeAwaitedTerrain()
         if (!raster || raster->filePath() != mAwaitedTerrain)
             continue;
         mAwaitedTerrain.clear();
-        if (raster == mActiveTerrain)
-            return;
-        // The unit first, as chooseTerrainByPath() does.
+        // The unit first, as chooseTerrainByPath() does. The Terrain tab may have taken this
+        // raster already, with the unit it detects: the saved unit wins.
         setTerrainVerticalUnit(mAwaitedTerrainUnit.isEmpty() ? raster->detectVerticalUnit()
                                                              : mAwaitedTerrainUnit,
                                false);

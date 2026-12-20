@@ -8493,6 +8493,18 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
                                                   pw->terrainVerticalUnit());
                 }
             });
+    // The unit given back on opening, after the tab took the raster with the unit it detects.
+    QObject::disconnect(pw, &SWMMVisProjectWindow::terrainVerticalUnitChanged, this, nullptr);
+    connect(pw, &SWMMVisProjectWindow::terrainVerticalUnitChanged, this,
+            [this, pw](const QString &unit) {
+                if (pw != mActiveProjectWindow || !mTerrainToolbar ||
+                    mTerrainToolbar->verticalUnit() == unit)
+                    return;
+                const QSignalBlocker block(mTerrainToolbar);
+                mTerrainToolbar->restoreState(pw->activeTerrainLayerPath(),
+                                              pw->terrainNodeOffset(), pw->terrainLinkOffset(),
+                                              unit);
+            });
 
     // Loading / closing a 1D results layer changes the available choices and
     // may need an auto-default (first run becomes active; a vanished active

@@ -1173,8 +1173,8 @@ public:
      *   restoration.
      * @note Recompute even unchanged token when project SI mode changes. Factor = raster-to-meters
      *   / model-to-meters; offset remains model ft/m. Changed token/factor updates canvas unit
-     *   label, generic node/LID/link tools and emits activeTerrainChanged even if raster null. No
-     *   engine coordinates changed.
+     *   label, generic node/LID/link tools and emits activeTerrainChanged even if raster null,
+     *   and terrainVerticalUnitChanged when the token changed. No engine coordinates changed.
      */
     void setTerrainVerticalUnit(const QString &unit, bool markDirty = true);
 
@@ -1353,6 +1353,10 @@ signals:
      * @brief Terrain pointer or vertical conversion change; null permitted, no ownership transfer.
  */
     void activeTerrainChanged(GISRasterLayer *newTerrain);
+
+    /*! \brief The terrain's vertical unit ("m" or "ft") changed: set by hand, detected, or given
+     *  back on opening. The Terrain tab shows it. */
+    void terrainVerticalUnitChanged(const QString &unit);
 
     /*! Fires once during closeEvent, AFTER the user-prompt save / cancel
      *  decision is committed but BEFORE the QMdiSubWindow teardown has
