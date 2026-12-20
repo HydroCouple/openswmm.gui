@@ -49,6 +49,7 @@
 #include "ui/models/userflagsmodel.h"
 #include "ui/widgets/labelconfigeditor.h"
 #include "ui/widgets/colorcelldelegate.h"
+#include "ui/widgets/statssummarypanel.h"
 #include "ui/dialogs/rulesymbologytab.h"
 #include "ui/dialogs/statusreportdialog.h"
 #include "render/rulelist.h"
@@ -107,6 +108,8 @@
 #include <QTimer>
 #include <QScopeGuard>
 #include <QTableView>
+#include <QTabWidget>
+#include <QTableWidget>
 #include <algorithm>
 #include <QElapsedTimer>
 #include <QColorDialog>
@@ -159,11 +162,13 @@ public:
      * @param[out] out Required series object whose success flag, count, times and values are replaced. */
     void getSeriesAt(const ObjectRef &, PlotAttribute, SeriesData &out) const override
     {
+        ++reads;
         out.ok = true;
         out.periodCount = 3;
         out.timesJulian = {46023, 46023 + 1. / 1440, 46023 + 2. / 1440};
         out.values = {0, 1, 2};
     }
+    mutable int reads = 0; ///< Series read from this run.
 };
 class FeedbackRenderer : public SWMMLayerQSGRenderer
 {
@@ -585,6 +590,66 @@ private slots:
         auto *chart = dialog.findChild<QChartView *>()->chart();
         QVERIFY(chart);
         QVERIFY(chart->series().first()->isVisible());
+    }
+    /** @brief Verify Remove Run in the series tree's menu drops the run and its series and rebuilds
+     * the charts from the whole removal, never from a half-removed model (issue #27). */
+    void removeRunFromTheSeriesTree()
+    {
+        ComparisonPlotDialog dialog;
+        dialog.resize(900, 600);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        auto removed = std::make_shared<FeedbackRun>();
+        auto kept = std::make_shared<FeedbackRun>();
+        for (const auto &layer : {removed, kept}) {
+            RunSource source;
+            source.layer = layer;
+            source.label = layer == removed ? "removed" : "kept";
+            const int run = dialog.model()->addRunSource(source);
+            for (const char *node : {"J1", "O1"}) {
+                SeriesSpec spec;
+                spec.runIndex = run;
+                spec.objectRef = ObjectRef::forNode(node);
+                spec.attribute = PlotAttribute::NodeDepth;
+                dialog.model()->addSeries(spec);
+            }
+        }
+        auto *tree = dialog.findChild<QTreeWidget *>("seriesTree");
+        QVERIFY(tree);
+        QTreeWidgetItem *runItem = nullptr;
+        for (int i = 0; i < tree->topLevelItemCount() && !runItem; ++i)
+            if (tree->topLevelItem(i)->data(0, Qt::UserRole).toInt() == 0 &&
+                tree->topLevelItem(i)->data(0, Qt::UserRole + 1).toInt() < 0)
+                runItem = tree->topLevelItem(i);
+        QVERIFY(runItem);
+        auto *stats = dialog.findChild<StatsSummaryPanel *>();
+        QVERIFY(stats);
+        auto *statsTabs = stats->findChild<QTabWidget *>();
+        QVERIFY(statsTabs);
+        const auto statsRows = [statsTabs] { // the one row's table: a series a line
+            auto *table = qobject_cast<QTableWidget *>(statsTabs->widget(0));
+            return statsTabs->count() == 1 && table ? table->rowCount() : -1;
+        };
+        QCOMPARE(statsRows(), 4);
+
+        removed->reads = 0;
+        QStringList offered;
+        pickMenuAction("Remove Run", &offered);
+        emit tree->customContextMenuRequested(tree->visualItemRect(runItem).center());
+        QVERIFY2(offered.contains("Remove Run"), qPrintable(offered.join(", ")));
+        QCOMPARE(dialog.model()->runSourceCount(), 1);
+        QCOMPARE(dialog.model()->seriesCount(), 2);
+        for (int i = 0; i < 2; ++i)
+            QCOMPARE(dialog.model()->spec(i).runIndex, 0);
+        QCOMPARE(dialog.model()->runSource(0).layer, std::shared_ptr<IRunLayer>(kept));
+        // A rebuild while the model was half way through the removal read the kept run's series
+        // from the removed run, which their shifted run index then named, and rows that still held
+        // the removed series.
+        QCOMPARE(removed->reads, 0);
+        QVERIFY(kept->reads > 0);
+        QCOMPARE(tree->topLevelItemCount(), 1);
+        QCOMPARE(tree->topLevelItem(0)->childCount(), 2);
+        QCOMPARE(statsRows(), 2); // the statistics follow the removal too
     }
     /** @brief Verify an explicit Keyboard preferences category overrides a previously persisted Canvas & CRS layout selection.
      * Installs a dialog-layout event watcher temporarily and removes it after both dialogs close. */

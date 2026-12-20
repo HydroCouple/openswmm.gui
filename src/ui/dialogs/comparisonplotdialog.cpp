@@ -1441,10 +1441,20 @@ void ComparisonPlotDialog::onSeriesTreeContextMenu(const QPoint &pos)
         QAction *chosen = menu.exec(m_seriesTree->viewport()->mapToGlobal(pos));
         if (!chosen)
             return;
-        if (chosen == addSeries)
+        if (chosen == addSeries) {
             onAddSeriesClicked();
-        else if (chosen == removeRun)
-            m_model->removeRunSource(runIdx);
+        } else if (chosen == removeRun) {
+            // As when a run's layer goes: the model announces each of the run's series before it
+            // has rebuilt its rows, so the views are rebuilt once, after the whole removal (#27).
+            if (m_load && m_load->layer.lock() == m_model->runSource(runIdx).layer)
+                m_load->cancel.store(true);
+            {
+                QSignalBlocker block(m_model.get());
+                m_model->removeRunSource(runIdx);
+            }
+            onRunSourceRemoved(runIdx);
+            m_statsPanel->refresh();
+        }
     }
 }
 
