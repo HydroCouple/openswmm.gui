@@ -6397,6 +6397,7 @@ void SWMMVis::openUntitledProject(const SWMMModelLayer::NewProjectSpec &spec)
     // spinner — none apply to a pathless in-memory project.
     onLogMessage(tr("New project created (untitled, in memory). "
                     "Save As to give it a path."));
+    window->offerOnlineTerrain();
     window->completeExtensionOpen();
 }
 
@@ -7365,6 +7366,11 @@ void SWMMVis::attachMesh2DLayersAsync(SWMMVisProjectWindow *window, const QStrin
     connect(
         watcher, &QFutureWatcherBase::finished, this,
         [this, watcher, win, filePath, meshTimer, progressGuard]() {
+            // With the mesh here, or none, the project has the ground it will have.
+            const auto opened = qScopeGuard([win] {
+                if (win)
+                    win->offerOnlineTerrain();
+            });
             // The worker's parse + Phase-A build are both done by the time this
             // fires, whatever the outcome.
             if (progressGuard) {

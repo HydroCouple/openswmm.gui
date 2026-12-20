@@ -127,6 +127,8 @@ QString TerrainPopover::valueText(int row) const
 
 QString TerrainPopover::sourceText() const
 {
+    if (m_model && m_model->heightSource() == scene::HeightSource::Online)
+        return tr("Online terrain (%1)").arg(scene::onlineTerrainSource().name);
     if (!m_model || !m_model->hasTerrain())
         return tr("(none)");
     return m_model->source().name.isEmpty() ? m_model->source().path : m_model->source().name;

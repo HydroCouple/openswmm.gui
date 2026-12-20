@@ -39,14 +39,25 @@ struct TerrainSource {
     int band = 1;               ///< The height band.
     double metersPerUnit = 1.0; ///< The raster's vertical unit in meters: 1 (m) or 0.3048 (ft).
     QString name;               ///< Shown by the popover's header.
+    /*! \brief Online terrain: \ref path is an XYZ service's address ({z}, {x}, {y}), not a file. */
+    bool online = false;
 
     bool operator==(const TerrainSource &o) const
     {
         return path == o.path && band == o.band && metersPerUnit == o.metersPerUnit &&
-               name == o.name;
+               name == o.name && online == o.online;
     }
     bool operator!=(const TerrainSource &o) const { return !(*this == o); }
 };
+
+/*!
+ * \brief The online ground (2026-12-19): Mapterhorn's worldwide elevation tiles, shown only.
+ *        The one place that names the service. Its sources and their terms are in
+ *        resources/licenses/mapterhorn.txt.
+ */
+[[nodiscard]] TerrainSource onlineTerrainSource();
+/*! \brief Tests serve the tiles from this machine; an empty \p address puts the service back. */
+void setOnlineTerrainAddressForTests(const QString &address);
 
 /*! \brief A terrain the Ground can be: a raster of the document (the Terrain tab's list). */
 struct TerrainChoice {
@@ -76,6 +87,15 @@ enum class HeightSource : int {
     Terrain = 0,        ///< The active terrain (TerrainDisplayModel::source).
     MeshBed = 1,        ///< A 2D mesh's bed, the plane outside it; the terrain is not used.
     ReferencePlane = 2, ///< The flat plane at the datum (the lowest model elevation).
+    Online = 3,         ///< Online terrain (onlineTerrainSource()); never the active terrain.
+};
+
+/*! \brief What a document with no ground of its own gets (the user's preference). */
+enum class OnlineUse : int {
+    Off,    ///< The flat plane; not settled yet, or the question was put off.
+    Ask,    ///< The flat plane, and online terrain is offered (onlineOffered()).
+    Always, ///< Online terrain.
+    Never,  ///< The flat plane, also in place of an online ground there is.
 };
 
 /*! \brief Where a Ground of kind \p ground puts the network until the user says otherwise: on a
@@ -87,10 +107,11 @@ enum class HeightSource : int {
 }
 
 /*! \brief Where a Ground of kind \p ground puts the 2D mesh until the user says otherwise: on a
- *         terrain, else at its bed. */
+ *         terrain, also an online one, else at its bed. */
 [[nodiscard]] constexpr MeshPlacement defaultMeshPlacement(HeightSource ground)
 {
-    return ground == HeightSource::Terrain ? MeshPlacement::Draped : MeshPlacement::AtBed;
+    return ground == HeightSource::Terrain || ground == HeightSource::Online ? MeshPlacement::Draped
+                                                                             : MeshPlacement::AtBed;
 }
 
 /*!
@@ -133,6 +154,9 @@ public:
         bool terrainSeen = false;
         /// The same for a 2D mesh.
         bool meshSeen = false;
+        /// The user chose the Ground (setHeightSource, chooseTerrain); false when the document
+        /// came to it by itself. Online terrain only ever replaces a plane nobody chose.
+        bool groundChosen = false;
 
         bool operator==(const Display &o) const
         {
@@ -141,7 +165,7 @@ public:
                    worldBasemap == o.worldBasemap && surfaceColor == o.surfaceColor &&
                    networkPlacement == o.networkPlacement && heightSource == o.heightSource &&
                    meshPlacement == o.meshPlacement && terrainSeen == o.terrainSeen &&
-                   meshSeen == o.meshSeen;
+                   meshSeen == o.meshSeen && groundChosen == o.groundChosen;
         }
         bool operator!=(const Display &o) const { return !(*this == o); }
     };
@@ -176,7 +200,13 @@ public:
     /*! \brief Sets every display value at once (clamped), the choices as given: no default
      *         placements. One displayChanged. */
     void setDisplay(const Display &display);
-    [[nodiscard]] bool isDefaultDisplay() const { return m_display == Display(); }
+    /*! \brief Everything shown is as in a new document, whoever chose the Ground. */
+    [[nodiscard]] bool isDefaultDisplay() const
+    {
+        Display plain;
+        plain.groundChosen = m_display.groundChosen;
+        return m_display == plain;
+    }
 
     [[nodiscard]] const TerrainSource &source() const { return m_source; }
     /*!
@@ -200,6 +230,19 @@ public:
     [[nodiscard]] bool meshAvailable() const { return m_meshAvailable; }
     void setMeshAvailable(bool available);
 
+    /*! \brief Online terrain needs a place on the Earth: the map's coordinate system is a
+     *         real-world one; the document sets it. */
+    [[nodiscard]] bool onlineAvailable() const { return m_onlineAvailable; }
+    void setOnlineAvailable(bool available);
+    /*!
+     * \brief What the document gets for a ground when it has no terrain, no 2D mesh and a plane
+     *        nobody chose; the document sets it once it is open and as the preference changes.
+     *        Always makes the Ground online terrain, then and later; Never takes it away.
+     */
+    void setOnlineUse(OnlineUse use);
+    /*! \brief Online terrain waits for the user's yes: the 3D view asks. */
+    [[nodiscard]] bool onlineOffered() const { return m_onlineOffered; }
+
     /*!
      * \brief The datum: the height the exaggeration works about and the plane the model rests on
      *        without a ground. With a terrain its lowest point under the model (R6); else the
@@ -217,8 +260,9 @@ signals:
     void sourceChanged();
     void baseHeightChanged();
     void surfaceKindChanged();
-    /*! \brief terrainChoices() or meshAvailable() changed. */
+    /*! \brief terrainChoices(), meshAvailable() or onlineAvailable() changed. */
     void groundChoicesChanged();
+    void onlineOfferedChanged();
     /*! \brief chooseTerrain(): the document makes the raster at \p path its active terrain. */
     void terrainRequested(const QString &path);
 
@@ -227,6 +271,9 @@ private:
     TerrainSource m_source;
     QList<TerrainChoice> m_terrainChoices;
     bool m_meshAvailable = false;
+    bool m_onlineAvailable = false;
+    OnlineUse m_onlineUse = OnlineUse::Off;
+    bool m_onlineOffered = false;
     /*! \brief Owner 2026-12-13: the placements on a Ground of MeshBed when its last mesh went (a
      *  rerun replaces the saved 2D results' layer with a live one); that mesh's return to the
      *  plane takes them in place of the defaults. Until a mesh is there again. */

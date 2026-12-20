@@ -78,6 +78,12 @@ struct TileImage {
      *        pipeline in its over mode), as a mip chain like levels; empty while no layer is.
      */
     std::vector<QImage> overLevels;
+    /*!
+     * \brief Online terrain: the tile's heights in meters, row by row from its north-west pixel,
+     *        when its layer holds heights (BasemapTileSource::Layer::heights); such a tile has no
+     *        images. Empty in an imagery tile, and where the service has no data.
+     */
+    std::vector<float> heights;
 
     /*! \brief The mip chain of \p image, scaled to 256 x 256 first; \p mask scaled the same;
      *         \p bed, when not null, the bed's chain (bedLevels); \p over, when not null, the

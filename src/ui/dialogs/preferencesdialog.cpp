@@ -1518,6 +1518,26 @@ QWidget *PreferencesDialog::build3DViewPage()
     lf->addRow(tr("Sun brightness"), m_sunBrightnessSpin);
     outer->addWidget(lighting);
 
+    auto *ground = new QGroupBox(tr("Ground"), page);
+    auto *gf = new QFormLayout(ground);
+    m_onlineTerrainCombo = new QComboBox(ground);
+    m_onlineTerrainCombo->setObjectName(QStringLiteral("onlineTerrain"));
+    using OnlineTerrain = PreferencesManager::OnlineTerrain;
+    m_onlineTerrainCombo->addItem(tr("Ask"), int(OnlineTerrain::Ask));
+    m_onlineTerrainCombo->addItem(tr("Always"), int(OnlineTerrain::Always));
+    m_onlineTerrainCombo->addItem(tr("Never"), int(OnlineTerrain::Never));
+    m_onlineTerrainCombo->setToolTip(
+        tr("Whether the 3D view shows online terrain for a project that has no terrain and no 2D "
+           "mesh. You can also choose it for one project in the View tab's Ground list."));
+    gf->addRow(tr("Online terrain when a project has none"), m_onlineTerrainCombo);
+    auto *groundNote =
+        new QLabel(tr("Online terrain is downloaded from Mapterhorn (mapterhorn.com), which "
+                      "receives the area you view and your IP address, never your model."),
+                   ground);
+    groundNote->setWordWrap(true);
+    gf->addRow(groundNote);
+    outer->addWidget(ground);
+
     outer->addWidget(group);
     outer->addStretch(1);
     return page;
@@ -1999,6 +2019,7 @@ void PreferencesDialog::readFromManager()
     m_dragThresholdPxSpin->setValue(p->dragThresholdPx());
     m_clearOnMissBox->setChecked(p->clearSelectionOnMiss());
     m_lockPlanWhileEditingBox->setChecked(p->lockPlanWhileEditing());
+    m_onlineTerrainCombo->setCurrentIndex(m_onlineTerrainCombo->findData(int(p->onlineTerrain())));
     m_sunAzimuthSpin->setValue(p->sunAzimuth());
     m_sunAltitudeSpin->setValue(p->sunAltitude());
     m_shadingStrengthSpin->setValue(int(std::lround(p->shadingStrength() * 100.0)));
@@ -2276,6 +2297,8 @@ void PreferencesDialog::writeToManager()
     p->setDragThresholdPx(m_dragThresholdPxSpin->value());
     p->setClearSelectionOnMiss(m_clearOnMissBox->isChecked());
     p->setLockPlanWhileEditing(m_lockPlanWhileEditingBox->isChecked());
+    p->setOnlineTerrain(
+        PreferencesManager::OnlineTerrain(m_onlineTerrainCombo->currentData().toInt()));
     p->setSunAzimuth(m_sunAzimuthSpin->value());
     p->setSunAltitude(m_sunAltitudeSpin->value());
     p->setShadingStrength(m_shadingStrengthSpin->value() / 100.0);
@@ -2530,6 +2553,7 @@ void PreferencesDialog::onResetToDefaults()
     m_dragThresholdPxSpin->setValue(8);
     m_clearOnMissBox->setChecked(true);
     m_lockPlanWhileEditingBox->setChecked(false);
+    m_onlineTerrainCombo->setCurrentIndex(0); // Ask
     m_sunAzimuthSpin->setValue(315.0);
     m_sunAltitudeSpin->setValue(45.0);
     m_shadingStrengthSpin->setValue(65);

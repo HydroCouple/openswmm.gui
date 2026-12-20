@@ -145,6 +145,7 @@ private slots:
     void plotDefaultsUseFormatDecimalsAndCustomRows();
     void keyboardPageShowsTheCommandColumn();
     void lockPlanWhileEditingPersists();
+    void onlineTerrainPersists();
     void xsectGeometryDefaultPersists();
     void lightingPersists();
     void installedExtensionsWaitForApply();
@@ -758,6 +759,27 @@ void TestPreferencesDialogRoundtrip::lockPlanWhileEditingPersists()
     again->setChecked(false);
     QVERIFY(QMetaObject::invokeMethod(&reopened, "onApply", Qt::DirectConnection));
     QVERIFY(!prefs->lockPlanWhileEditing());
+}
+
+/** @brief Online terrain (2026-12-19): Ask by default; each choice reaches PreferencesManager on
+ *  Apply and shows again on reopen, so a "Never" is as easy to take back as it was to give. */
+void TestPreferencesDialogRoundtrip::onlineTerrainPersists()
+{
+    using Choice = PreferencesManager::OnlineTerrain;
+    PreferencesManager *prefs = PreferencesManager::instance();
+    QVERIFY(prefs->onlineTerrain() == Choice::Ask);
+    for (const Choice choice : {Choice::Never, Choice::Always, Choice::Ask}) {
+        PreferencesDialog dialog(nullptr);
+        auto *combo = dialog.findChild<QComboBox *>(QStringLiteral("onlineTerrain"));
+        QVERIFY(combo);
+        combo->setCurrentIndex(combo->findData(int(choice)));
+        QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+        QVERIFY(prefs->onlineTerrain() == choice);
+        PreferencesDialog reopened(nullptr);
+        auto *again = reopened.findChild<QComboBox *>(QStringLiteral("onlineTerrain"));
+        QVERIFY(again);
+        QCOMPARE(again->currentData().toInt(), int(choice));
+    }
 }
 
 /*! GUI issue #15: the new-project XSECT_GEOMETRY default, LEGACY, is a Simulation Defaults

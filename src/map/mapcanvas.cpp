@@ -2424,6 +2424,16 @@ QPixmap MapCanvas::captureMap(QString *error)
         m_sceneDirty = true;
         m_qsgFrameDirty = true;
         QPixmap image;
+        // Controls floating on the map (the Map tools bar) or on the 3D view over it are not part
+        // of the picture.
+        QList<QWidget *> hidden;
+        const auto boxes = findChildren<QWidget *>();
+        for (QWidget *box : boxes) {
+            if (box->isVisibleTo(this) && box->property(kExcludeFromCapture).toBool()) {
+                box->hide();
+                hidden.append(box);
+            }
+        }
         if (renderVisibleComposition()) {
             m_compositionWidget->repaint();
             QImage frame = m_compositionWidget->grabFramebuffer();
@@ -2436,24 +2446,15 @@ QPixmap MapCanvas::captureMap(QString *error)
             for (QObject *child : children()) {
                 auto *box = qobject_cast<QWidget *>(child);
                 if (box && box != m_compositionWidget && !box->isWindow() &&
-                    box->isVisibleTo(this) && !box->property(kExcludeFromCapture).toBool())
+                    box->isVisibleTo(this))
                     box->render(&painter, box->pos(), QRegion(),
                                 QWidget::RenderFlags(QWidget::DrawChildren));
             }
         } else {
-            // Controls floating on the map (the Map tools bar) are not part of the picture.
-            QList<QWidget *> hidden;
-            for (QObject *child : children()) {
-                auto *box = qobject_cast<QWidget *>(child);
-                if (box && box->isVisibleTo(this) && box->property(kExcludeFromCapture).toBool()) {
-                    box->hide();
-                    hidden.append(box);
-                }
-            }
             image = grab();
-            for (QWidget *box : std::as_const(hidden))
-                box->show();
         }
+        for (QWidget *box : std::as_const(hidden))
+            box->show();
         bool ready = true;
         for (auto *layer : std::as_const(m_layers)) {
             auto *flow = qobject_cast<SWMM2DResultsLayer *>(layer);

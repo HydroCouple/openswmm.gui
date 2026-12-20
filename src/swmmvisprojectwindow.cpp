@@ -64,6 +64,7 @@
 #include "map/tools/maptoolfeaturedraw.h"
 #include "map/tools/maptoolfeatureedit.h"
 #include "map/tools/maptoolpan.h"
+#include "scene/geoframe.h"
 #include "scene/globeview.h"
 #include "scene/terraindisplaymodel.h"
 #include "map/tools/maptoolzoom.h"
@@ -230,6 +231,18 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
     connect(mCanvas, &MapCanvas::layerRemoved, this, [this] { syncGroundChoices(); });
     connect(mTerrainDisplay, &openswmmvis::scene::TerrainDisplayModel::terrainRequested, this,
             &SWMMVisProjectWindow::chooseTerrainByPath);
+    // Online terrain: where the map is on the Earth, and what the user said about it.
+    const auto syncOnlineAvailable = [this] {
+        mTerrainDisplay->setOnlineAvailable(
+            openswmmvis::scene::GeoFrame(mCanvas->canvasSRS()).isGlobe());
+    };
+    connect(mCanvas, &MapCanvas::canvasSRSChanged, this, syncOnlineAvailable);
+    syncOnlineAvailable();
+    connect(PreferencesManager::instance(), &PreferencesManager::preferenceChanged, this,
+            [this](const QString &, const QString &key) {
+                if (key == QLatin1String("OnlineTerrain"))
+                    syncOnlineTerrain();
+            });
     connect(mCanvas, &MapCanvas::layerAdded, this, [this](OpenSWMMVisLayer *layer) {
         if (auto *text = qobject_cast<OpenSWMMVisAnnotationLayer *>(layer)) {
             connect(text, &OpenSWMMVisAnnotationLayer::annotationsChanged, this,
@@ -4134,6 +4147,26 @@ void SWMMVisProjectWindow::syncTerrainDisplaySource()
         source.name = mActiveTerrain->name();
     }
     mTerrainDisplay->setSource(source);
+}
+
+void SWMMVisProjectWindow::offerOnlineTerrain()
+{
+    mOnlineTerrainOffered = true;
+    syncOnlineTerrain();
+}
+
+void SWMMVisProjectWindow::syncOnlineTerrain()
+{
+    using openswmmvis::scene::OnlineUse;
+    if (!mOnlineTerrainOffered)
+        return;
+    const PreferencesManager *prefs = PreferencesManager::instance();
+    OnlineUse use = prefs->onlineTerrainDeclined() ? OnlineUse::Off : OnlineUse::Ask;
+    if (prefs->onlineTerrain() == PreferencesManager::OnlineTerrain::Always)
+        use = OnlineUse::Always;
+    else if (prefs->onlineTerrain() == PreferencesManager::OnlineTerrain::Never)
+        use = OnlineUse::Never;
+    mTerrainDisplay->setOnlineUse(use);
 }
 
 void SWMMVisProjectWindow::syncGroundChoices()

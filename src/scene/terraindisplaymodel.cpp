@@ -34,6 +34,12 @@ TerrainDisplayModel::Display clamped(TerrainDisplayModel::Display d)
     return d;
 }
 
+QString &onlineAddressForTests()
+{
+    static QString address;
+    return address;
+}
+
 /*! \brief \p d on a Ground of \p kind: a change of kind takes the kind's default placements. */
 TerrainDisplayModel::Display onGround(TerrainDisplayModel::Display d, HeightSource kind)
 {
@@ -42,10 +48,27 @@ TerrainDisplayModel::Display onGround(TerrainDisplayModel::Display d, HeightSour
     d.heightSource = kind;
     d.networkPlacement = defaultNetworkPlacement(kind);
     d.meshPlacement = defaultMeshPlacement(kind);
+    d.groundChosen = false;
     return d;
 }
 
 } // namespace
+
+TerrainSource onlineTerrainSource()
+{
+    TerrainSource source;
+    source.path = onlineAddressForTests().isEmpty()
+                      ? QStringLiteral("https://tiles.mapterhorn.com/{z}/{x}/{y}.webp")
+                      : onlineAddressForTests();
+    source.name = QStringLiteral("Mapterhorn");
+    source.online = true;
+    return source;
+}
+
+void setOnlineTerrainAddressForTests(const QString &address)
+{
+    onlineAddressForTests() = address;
+}
 
 TerrainDisplayModel::TerrainDisplayModel(QObject *parent) : QObject(parent) {}
 
@@ -100,7 +123,9 @@ void TerrainDisplayModel::setNetworkPlacement(NetworkPlacement placement)
 
 void TerrainDisplayModel::setHeightSource(HeightSource source)
 {
-    setDisplay(onGround(m_display, source));
+    Display d = onGround(m_display, source);
+    d.groundChosen = true;
+    setDisplay(d);
 }
 
 void TerrainDisplayModel::chooseTerrain(const QString &path)
@@ -131,10 +156,38 @@ void TerrainDisplayModel::setDisplay(const Display &display)
     // What is on offer now was on offer when these choices were made.
     d.terrainSeen = d.terrainSeen || hasTerrain();
     d.meshSeen = d.meshSeen || m_meshAvailable;
-    if (d == m_display)
+    const bool bare = m_onlineAvailable && !hasTerrain() && !m_meshAvailable &&
+                      d.heightSource == HeightSource::ReferencePlane && !d.groundChosen;
+    if (bare && m_onlineUse == OnlineUse::Always)
+        d = onGround(d, HeightSource::Online);
+    const bool offered = bare && m_onlineUse == OnlineUse::Ask;
+    const bool offeredChanged = offered != m_onlineOffered;
+    m_onlineOffered = offered;
+    if (d != m_display) {
+        m_display = d;
+        emit displayChanged();
+    }
+    if (offeredChanged)
+        emit onlineOfferedChanged();
+}
+
+void TerrainDisplayModel::setOnlineAvailable(bool available)
+{
+    if (available == m_onlineAvailable)
         return;
-    m_display = d;
-    emit displayChanged();
+    m_onlineAvailable = available;
+    setDisplay(m_display);
+    emit groundChoicesChanged();
+}
+
+void TerrainDisplayModel::setOnlineUse(OnlineUse use)
+{
+    if (use == m_onlineUse)
+        return;
+    m_onlineUse = use;
+    setDisplay(use == OnlineUse::Never && m_display.heightSource == HeightSource::Online
+                   ? onGround(m_display, HeightSource::ReferencePlane)
+                   : m_display);
 }
 
 void TerrainDisplayModel::setSource(const TerrainSource &source)
@@ -168,9 +221,11 @@ void TerrainDisplayModel::setMeshAvailable(bool available)
         return;
     m_meshAvailable = available;
     Display d = m_display;
-    if (available && !d.meshSeen && d.heightSource == HeightSource::ReferencePlane &&
-        !hasTerrain()) {
-        d = onGround(d, HeightSource::MeshBed); // the first mesh of a document on the plane
+    if (available && !d.meshSeen && !hasTerrain() &&
+        (d.heightSource == HeightSource::ReferencePlane ||
+         d.heightSource == HeightSource::Online)) {
+        // The first mesh of a document on the plane, or on online terrain in its place.
+        d = onGround(d, HeightSource::MeshBed);
         if (m_meshBedPlacements) { // Owner 2026-12-13: or the last one's back, as it was placed
             d.networkPlacement = m_meshBedPlacements->first;
             d.meshPlacement = m_meshBedPlacements->second;

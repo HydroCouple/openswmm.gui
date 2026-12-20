@@ -1,10 +1,10 @@
 # Privacy Statement — openswmm.gui
 
-**Version 1.0 — last updated October 3, 2026**
+**Version 1.1 — last updated December 19, 2026**
 
 This statement explains what personal information the openswmm.gui software handles, and what personal information the project keeps about the people who contribute to it. In short:
 
-- **The software collects no personal information for us.** It has no accounts, telemetry, analytics, crash reporting, advertising, or update checks, and it never contacts a project-run server. It runs on your own machine. The only network connections are ones you set up yourself, described in Section 3.
+- **The software collects no personal information for us.** It has no accounts, telemetry, analytics, crash reporting, advertising, or update checks, and it never contacts a project-run server. It runs on your own machine. The only network connections are ones you set up or agree to yourself, described in Section 3.
 - **We keep a small amount of information about contributors**, mainly GitHub identities and contributor-agreement records. Most of it is public by nature, because it lives in a public Git repository.
 - **We never sell personal information or share it for advertising.**
 
@@ -34,7 +34,7 @@ Nothing, for us. Using the software sends no information to the project, and the
 
 ## 3. This package: openswmm.gui
 
-openswmm.gui (SWMMVis) is a desktop application for building, running, and viewing OpenSWMM models. It has no accounts, telemetry, analytics, crash reporting, or update checks, and it never contacts a project-run server. **It makes no network connection when it starts or opens a model.** It connects only for the actions below.
+openswmm.gui (SWMMVis) is a desktop application for building, running, and viewing OpenSWMM models. It has no accounts, telemetry, analytics, crash reporting, or update checks, and it never contacts a project-run server. **It makes no network connection when it starts or opens a model, unless you have agreed to online terrain or the project contains an online map.** It connects only for the actions below.
 
 **Online maps you choose to add.**
 
@@ -47,6 +47,16 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
   - an identifier naming this application;
   - any user name, password, or custom HTTP headers you configured for that connection.
 - Each provider's own privacy policy applies, for example the [OpenStreetMap Foundation privacy policy](https://osmfoundation.org/wiki/Privacy_Policy).
+
+**Online terrain, if you agree to it.**
+
+- When a project has no terrain of its own, the 3D view can show the ground from [Mapterhorn](https://mapterhorn.com), a free worldwide elevation service. The application asks first. Nothing is requested until you choose *Show* or pick *Online terrain* as the ground.
+- *Show* also applies to projects you open later: those without a terrain or 2D mesh will request terrain when they open. You can change this at any time under *Preferences ▸ 3D View* (*Ask*, *Always*, or *Never*).
+- **What Mapterhorn receives** (`tiles.mapterhorn.com`, delivered through Cloudflare), directly from your computer:
+  - your IP address;
+  - the area you are viewing and the area your model covers, as tile coordinates, which usually shows roughly where your model is;
+  - an identifier naming this application and its version.
+- It does not receive your model, its file name, your name, or your email address.
 
 **Links you click.** The Welcome page and About dialog contain links to the project website (hydrocouple.org) and GitHub. They open in your web browser only when you click them.
 

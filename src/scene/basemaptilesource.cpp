@@ -333,6 +333,12 @@ void BasemapTileSource::compose(const TileId &tile, quint64 revision, QList<Laye
 {
     if (revision != m_revision.load())
         return;
+    if (!layers.isEmpty() && layers.first().heights) { // Online terrain: no picture to paint.
+        auto heights = std::make_shared<TileImage>();
+        heights->heights = layers.first().heights(layerBytes.value(0));
+        store(tile, revision, std::move(heights));
+        return;
+    }
     QImage out(kTileSize, kTileSize, QImage::Format_RGBA8888_Premultiplied);
     out.fill(Qt::transparent);
     QImage mask; // P5.3: gray where a mask layer draws; null while none does.
@@ -443,11 +449,14 @@ void BasemapTileSource::store(const TileId &tile, quint64 revision,
             m_cacheBytes -= entry.bytes;
         entry.bytes = kImageBytes * (1 + (image->bedLevels.empty() ? 0 : 1) +
                                      (image->overLevels.empty() ? 0 : 1)); // a chain each
+        const bool heights = !image->heights.empty();
+        if (heights)
+            entry.bytes = qint64(image->heights.size() * sizeof(float));
         entry.image = std::move(image);
         entry.lastUse = ++m_useClock;
         m_cacheBytes += entry.bytes;
         ++m_counters.composed;
-        while (m_cacheBytes > kCacheBytes && m_cache.size() > 1) {
+        while (m_cacheBytes > (heights ? kHeightCacheBytes : kCacheBytes) && m_cache.size() > 1) {
             auto oldest = m_cache.end();
             for (auto it = m_cache.begin(); it != m_cache.end(); ++it)
                 if (oldest == m_cache.end() || it->lastUse < oldest->lastUse)

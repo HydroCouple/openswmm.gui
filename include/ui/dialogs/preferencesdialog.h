@@ -295,6 +295,7 @@ private:
     QCheckBox *m_clearOnMissBox = nullptr;
     // 3D View
     QCheckBox *m_lockPlanWhileEditingBox = nullptr;
+    QComboBox *m_onlineTerrainCombo = nullptr;
     QDoubleSpinBox *m_sunAzimuthSpin = nullptr;  // R30
     QDoubleSpinBox *m_sunAltitudeSpin = nullptr; // R30
     QSpinBox *m_shadingStrengthSpin = nullptr;   // R30, percent

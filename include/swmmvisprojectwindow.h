@@ -156,6 +156,12 @@ public:
      *   to it and the active tool follows the view shown.
      */
     void setMapRenderer(MapRenderer renderer);
+    /*!
+     * \brief The project is open, with the ground its file and its 2D mesh give it. From now on,
+     *        while it has none, the 3D view asks for online terrain or shows it, as the user
+     *        prefers (PreferencesManager::onlineTerrain()). Nothing is downloaded before.
+     */
+    void offerOnlineTerrain();
     /** @return The 3D Scene, or null until it was first shown. Borrowed. */
     openswmmvis::scene::GlobeView *globeView() const { return mGlobe; }
     /*! \brief The document's 3D terrain display (P3): the view's terrain popover and the Terrain
@@ -1359,6 +1365,9 @@ private:
      *   handles indices.
  */
     void refreshActive2DCellHighlight();
+    /*! \brief Writes the user's choice about online terrain to mTerrainDisplay, once the project
+     *         is open (offerOnlineTerrain()). */
+    void syncOnlineTerrain();
     /*! \brief Writes the active terrain (path, band 1, unit, name) to mTerrainDisplay (P3). */
     void syncTerrainDisplaySource();
     /*! \brief Writes what the 3D view's Ground can be to mTerrainDisplay: the canvas's rasters
@@ -1372,6 +1381,7 @@ private:
     MapCanvas *mCanvas = nullptr;
     openswmmvis::scene::GlobeView *mGlobe = nullptr; ///< 3D Scene, a child of mCanvas; lazy.
     openswmmvis::scene::TerrainDisplayModel *mTerrainDisplay = nullptr; ///< Owned (P3).
+    bool mOnlineTerrainOffered = false; ///< See offerOnlineTerrain().
     MapRenderer mMapRenderer = MapRenderer::Canvas2D;
     SWMMModelLayer *mModelLayer = nullptr;
     UnitSystem *mUnits = nullptr;

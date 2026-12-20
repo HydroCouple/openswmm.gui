@@ -544,6 +544,7 @@ set(
         include/scene/surfacekind.h
         include/scene/terraindisplaymodel.h
         include/scene/terraintilesource.h
+        include/scene/losslesswebp.h
         include/scene/sceneoverlaywidget.h
         include/scene/modelmarker.h
         include/scene/sceneviewactions.h
@@ -966,6 +967,7 @@ set(
         include/ui/widgets/maptoolsoverlay.h
         include/ui/widgets/overlaychrome.h
         include/ui/widgets/viewcontrolsoverlay.h
+        include/ui/widgets/onlineterrainprompt.h
         include/ui/widgets/planlockchip.h
         include/ui/widgets/terrainpopover.h
         include/ui/widgets/sunpopover.h
@@ -1487,6 +1489,7 @@ set(
         src/scene/meshlabels.cpp
         src/scene/terraindisplaymodel.cpp
         src/scene/terraintilesource.cpp
+        src/scene/losslesswebp.cpp
         src/scene/sceneoverlaywidget.cpp
         src/scene/modelmarker.cpp
         src/scene/sceneviewactions.cpp
@@ -2081,6 +2084,7 @@ set(
         src/ui/widgets/maptoolsoverlay.cpp
         src/ui/widgets/overlaychrome.cpp
         src/ui/widgets/viewcontrolsoverlay.cpp
+        src/ui/widgets/onlineterrainprompt.cpp
         src/ui/widgets/planlockchip.cpp
         src/ui/widgets/terrainpopover.cpp
         src/ui/widgets/sunpopover.cpp

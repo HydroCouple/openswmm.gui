@@ -10,7 +10,9 @@
 #include "scene/terraintilesource.h"
 
 #include "mesh/dtmraster.h"
+#include "scene/basemaptilesource.h"
 #include "scene/geoframe.h"
+#include "scene/losslesswebp.h"
 #include "scene/scenemath.h"
 
 #include <QPointF>
@@ -86,6 +88,77 @@ bool sameBounds(const std::optional<TileBounds> &a, const std::optional<TileBoun
     if (!a || !b)
         return !a && !b;
     return a->west == b->west && a->east == b->east && a->south == b->south && a->north == b->north;
+}
+
+/*! \brief An online tile's heights, coded as Terrarium does: meters = red * 256 + green + blue /
+ *         256 - 32768. Empty when \p bytes are not such a tile. */
+std::vector<float> terrariumHeights(const QByteArray &bytes)
+{
+    constexpr int size = TerrainTileSource::kWebTileSize;
+    const QImage image = decodeLosslessWebp(bytes);
+    if (image.size() != QSize(size, size))
+        return {};
+    std::vector<float> heights(size_t(size) * size);
+    for (int y = 0; y < size; ++y) {
+        const auto *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        float *out = &heights[size_t(y) * size];
+        for (int x = 0; x < size; ++x)
+            out[x] = float(int(line[x] & 0xffffff) - (32768 << 8)) / 256.0f;
+    }
+    return heights;
+}
+
+/*! \brief A longitude and latitude as pixels of the whole world at an online zoom; a pixel's
+ *         center is a whole number. */
+double webColumn(double lon, int zoom)
+{
+    return (lon + 180.0) / 360.0 * double(TerrainTileSource::kWebTileSize << zoom) - 0.5;
+}
+double webRow(double lat, int zoom)
+{
+    return (0.5 - mercatorY(lat) / (2.0 * kPi)) * double(TerrainTileSource::kWebTileSize << zoom) -
+           0.5;
+}
+
+/*! \brief The online zoom a height tile reads. */
+int webZoomOf(const TileId &tile)
+{
+    return std::clamp(tile.z - TerrainTileSource::kWebZoomStep, 0, TerrainTileSource::kWebMaxZoom);
+}
+
+/*! \brief A tile's bounds with the apron's margin around them. */
+TileBounds withApron(const TileId &tile)
+{
+    const TileBounds b = TilePyramid::bounds(tile);
+    const double north = mercatorY(b.north);
+    const double south = mercatorY(b.south);
+    const double margin = double(kPad) / (kSize - 1);
+    const double lon = margin * (b.east - b.west);
+    const double y = margin * (north - south);
+    return {b.west - lon, latitudeOfY(south - y), b.east + lon, latitudeOfY(north + y)};
+}
+
+/*! \brief Points spread evenly over the model's extent, for the base height. */
+void extentSamples(const TileBounds &extent, std::vector<double> &lon, std::vector<double> &lat)
+{
+    constexpr int n = TerrainTileSource::kBaseSamples;
+    lon.reserve(size_t(n * n));
+    lat.reserve(size_t(n * n));
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            lon.push_back(extent.west + (i + 0.5) / n * (extent.east - extent.west));
+            lat.push_back(extent.south + (j + 0.5) / n * (extent.north - extent.south));
+        }
+}
+
+/*! \brief The lowest height of \p z; infinity when none is finite. */
+double lowestOf(const QVector<double> &z)
+{
+    double low = std::numeric_limits<double>::infinity();
+    for (double value : z)
+        if (std::isfinite(value))
+            low = std::min(low, value);
+    return low;
 }
 
 /*! \brief A tile that has no data anywhere. */
@@ -177,7 +250,45 @@ struct TerrainTileSource::Sampler {
     }
 };
 
-TerrainTileSource::TerrainTileSource(QObject *parent) : QObject(parent) {}
+/*! \brief Samples online tiles of \p zoom at lon, lat pairs, between the four pixels around each:
+ *         NaN where one of them has no data. The pixels are the whole world's, so neighboring
+ *         height tiles agree along their edge, over the antimeridian too. */
+void sampleWeb(const QHash<TileId, std::shared_ptr<const TileImage>> &tiles, int zoom,
+               const std::vector<double> &lon, const std::vector<double> &lat, QVector<double> &out)
+{
+    constexpr int size = TerrainTileSource::kWebTileSize;
+    const int world = size << zoom;
+    const auto pixel = [&](int x, int y) {
+        x = ((x % world) + world) % world;
+        y = std::clamp(y, 0, world - 1);
+        const auto tile = tiles.constFind(TileId{zoom, x / size, y / size});
+        if (tile == tiles.cend() || (*tile)->heights.empty())
+            return kNaN;
+        return double((*tile)->heights[size_t(y % size) * size + size_t(x % size)]);
+    };
+    out.resize(qsizetype(lon.size()));
+    for (size_t i = 0; i < lon.size(); ++i) {
+        const double column = webColumn(lon[i], zoom);
+        const double row = webRow(lat[i], zoom);
+        const int x = int(std::floor(column));
+        const int y = int(std::floor(row));
+        const double u = column - x;
+        const double v = row - y;
+        out[qsizetype(i)] = (1.0 - v) * ((1.0 - u) * pixel(x, y) + u * pixel(x + 1, y)) +
+                            v * ((1.0 - u) * pixel(x, y + 1) + u * pixel(x + 1, y + 1));
+    }
+}
+
+TerrainTileSource::TerrainTileSource(QObject *parent) : QObject(parent)
+{
+    m_webRetry.setSingleShot(true);
+    m_webRetry.setInterval(BasemapTileSource::kRetryAfterMs);
+    connect(&m_webRetry, &QTimer::timeout, this, [this] {
+        probeWeb();
+        if (m_webProbing)
+            emit probed();
+    });
+}
 
 TerrainTileSource::~TerrainTileSource()
 {
@@ -187,6 +298,7 @@ TerrainTileSource::~TerrainTileSource()
         m_revision.fetch_add(1);
     }
     samplePool()->waitForDone();
+    delete m_web;
 }
 
 bool TerrainTileSource::setSource(const TerrainSource &source)
@@ -210,6 +322,27 @@ bool TerrainTileSource::setSource(const TerrainSource &source)
         m_idleSamplers.clear();
     }
     m_queue.clear();
+    m_webProbing = false;
+    m_webRetry.stop();
+    if (source.online && !m_web) {
+        m_web = new BasemapTileSource(this);
+        connect(m_web, &BasemapTileSource::tileReady, this, [this] {
+            probeWeb();
+            emit tileReady(); // The next frame asks again for the tiles that waited.
+        });
+    }
+    if (m_web) {
+        QList<BasemapTileSource::Layer> layers; // None: nothing is fetched, the tiles go.
+        if (source.online) {
+            BasemapTileSource::Layer layer;
+            layer.urlTemplate = source.path;
+            layer.maxZoom = kWebMaxZoom;
+            layer.heights = terrariumHeights;
+            layers.append(layer);
+        }
+        m_web->setLayers(layers);
+        m_webFailures = m_web->counters().networkFailures;
+    }
     if (!source.path.isEmpty())
         startProbe(revision);
     emit tileReady();
@@ -248,6 +381,12 @@ TerrainTileSource::Probe TerrainTileSource::probe() const
 {
     QMutexLocker lock(&m_mutex);
     return m_probe;
+}
+
+bool TerrainTileSource::onlineUnavailable() const
+{
+    return source().online && !probe().ok &&
+           (!m_webProbing || m_web->counters().networkFailures > m_webFailures);
 }
 
 double TerrainTileSource::maxCachedHeight() const
@@ -336,6 +475,7 @@ void TerrainTileSource::scheduleFrame(const std::vector<TileId> &asks)
     // sampling is not asked for twice. A tile wholly outside the raster is stored at once.
     m_queue.clear();
     std::vector<TileId> outside;
+    bool online = false;
     {
         QMutexLocker lock(&m_mutex);
         if (!m_probe.ok)
@@ -348,6 +488,14 @@ void TerrainTileSource::scheduleFrame(const std::vector<TileId> &asks)
             else
                 m_queue.push_back(tile);
         }
+        online = m_source.online;
+    }
+    if (online) {
+        // A tile waits for the online tiles under it: their arrival brings the next frame.
+        std::erase_if(m_queue, [this](const TileId &tile) {
+            return !webTiles(withApron(tile), webZoomOf(tile), true);
+        });
+        m_web->endFrame();
     }
     const quint64 revision = m_revision.load();
     for (const TileId &tile : outside)
@@ -360,20 +508,26 @@ void TerrainTileSource::pump()
     while (!m_queue.empty() && m_inFlight < kMaxInFlight) {
         const TileId tile = m_queue.front();
         m_queue.pop_front();
-        TerrainSource source;
+        const TerrainSource source = this->source();
+        WebTiles web;
+        if (source.online) {
+            std::optional<WebTiles> found = webTiles(withApron(tile), webZoomOf(tile), false);
+            if (!found)
+                continue;
+            web = std::move(*found);
+        }
         quint64 revision = 0;
         {
             QMutexLocker lock(&m_mutex);
             if (m_sampling.contains(tile))
                 continue;
             m_sampling.insert(tile);
-            source = m_source;
             revision = m_revision.load();
             ++m_inFlight;
             ++m_sampled;
         }
-        samplePool()->start([this, tile, revision, source]() {
-            sampleTile(tile, revision, source);
+        samplePool()->start([this, tile, revision, source, web]() {
+            sampleTile(tile, revision, source, web);
             QMetaObject::invokeMethod(
                 this,
                 [this] {
@@ -419,6 +573,11 @@ void TerrainTileSource::startProbe(quint64 revision)
         QMutexLocker lock(&m_mutex);
         source = m_source;
         extent = m_extent;
+    }
+    if (source.online) {
+        m_webProbing = true;
+        QMetaObject::invokeMethod(this, &TerrainTileSource::probeWeb, Qt::QueuedConnection);
+        return;
     }
     samplePool()->start([this, revision, source, extent]() { runProbe(revision, source, extent); });
 }
@@ -481,25 +640,86 @@ void TerrainTileSource::runProbe(quint64 revision, const TerrainSource &source,
         // R6: the base height, the raster's minimum over the model's extent.
         if (probe.ok && extent) {
             std::vector<double> lon, lat;
-            lon.reserve(size_t(kBaseSamples * kBaseSamples));
-            lat.reserve(lon.capacity());
-            for (int j = 0; j < kBaseSamples; ++j)
-                for (int i = 0; i < kBaseSamples; ++i) {
-                    const double u = (i + 0.5) / kBaseSamples;
-                    const double v = (j + 0.5) / kBaseSamples;
-                    lon.push_back(extent->west + u * (extent->east - extent->west));
-                    lat.push_back(extent->south + v * (extent->north - extent->south));
-                }
+            extentSamples(*extent, lon, lat);
             QVector<double> z;
             sampler->sample(lon, lat, z);
-            double low = std::numeric_limits<double>::infinity();
-            for (double value : z)
-                if (std::isfinite(value))
-                    low = std::min(low, value);
+            const double low = lowestOf(z);
             baseHeight = std::isfinite(low) ? low * source.metersPerUnit : 0.0;
         }
     }
     giveSampler(std::move(sampler), revision);
+    finishProbe(revision, probe, baseHeight);
+}
+
+void TerrainTileSource::probeWeb()
+{
+    if (!m_webProbing)
+        return;
+    std::optional<TileBounds> extent;
+    quint64 revision = 0;
+    {
+        QMutexLocker lock(&m_mutex);
+        extent = m_extent;
+        revision = m_revision.load();
+    }
+    Probe probe;
+    probe.ok = true;
+    probe.maxDataZoom = kWebMaxZoom + kWebZoomStep;
+    probe.bounds = {-180.0, -TilePyramid::kMaxLatitude, 180.0, TilePyramid::kMaxLatitude};
+    probe.pixelMeters = 2.0 * kPi * GeoFrame::kSemiMajor / double(kWebTileSize << kWebMaxZoom);
+    double baseHeight = 0.0;
+    if (extent) {
+        // The deepest zoom that covers the model's extent with a tile or two each way.
+        int zoom = kWebMaxZoom;
+        while (zoom > 0 &&
+               std::max(webColumn(extent->east, zoom) - webColumn(extent->west, zoom),
+                        webRow(extent->south, zoom) - webRow(extent->north, zoom)) > kWebTileSize)
+            --zoom;
+        const std::optional<WebTiles> tiles = webTiles(*extent, zoom, true);
+        m_web->endFrame();
+        if (!tiles) {
+            m_webRetry.start();
+            return;
+        }
+        std::vector<double> lon, lat;
+        extentSamples(*extent, lon, lat);
+        QVector<double> z;
+        sampleWeb(*tiles, zoom, lon, lat, z);
+        const double low = lowestOf(z);
+        probe.ok = std::isfinite(low); // No data under the model: no terrain, the plane stays.
+        baseHeight = probe.ok ? low : 0.0;
+    }
+    m_webProbing = false;
+    m_webRetry.stop();
+    finishProbe(revision, probe, baseHeight);
+}
+
+std::optional<TerrainTileSource::WebTiles> TerrainTileSource::webTiles(const TileBounds &area,
+                                                                       int zoom, bool request)
+{
+    const int across = TilePyramid::tilesAcross(zoom);
+    const auto tileOf = [](double pixel) { return int(std::floor(pixel / kWebTileSize)); };
+    const int west = tileOf(std::floor(webColumn(area.west, zoom)));
+    const int east =
+        std::min(tileOf(std::floor(webColumn(area.east, zoom)) + 1), west + across - 1);
+    const int north = std::max(tileOf(std::floor(webRow(area.north, zoom))), 0);
+    const int south = std::min(tileOf(std::floor(webRow(area.south, zoom)) + 1), across - 1);
+    WebTiles tiles;
+    bool complete = true;
+    for (int y = north; y <= south; ++y)
+        for (int x = west; x <= east; ++x) {
+            const TileId tile{zoom, ((x % across) + across) % across, y};
+            std::shared_ptr<const TileImage> found = m_web->tileImage(tile, request);
+            complete = complete && found;
+            tiles.insert(tile, std::move(found));
+        }
+    if (!complete)
+        return std::nullopt;
+    return tiles;
+}
+
+void TerrainTileSource::finishProbe(quint64 revision, const Probe &probe, double baseHeight)
+{
     bool baseChanged = false;
     {
         QMutexLocker lock(&m_mutex);
@@ -518,7 +738,7 @@ void TerrainTileSource::runProbe(quint64 revision, const TerrainSource &source,
 }
 
 void TerrainTileSource::sampleTile(const TileId &tile, quint64 revision,
-                                   const TerrainSource &source)
+                                   const TerrainSource &source, const WebTiles &web)
 {
     if (revision != m_revision.load())
         return;
@@ -537,10 +757,14 @@ void TerrainTileSource::sampleTile(const TileId &tile, quint64 revision,
             lon.push_back(b.west + u * (b.east - b.west));
             lat.push_back(std::clamp(latitudeOfY(yNorth + v * (ySouth - yNorth)), -89.9, 89.9));
         }
-    std::unique_ptr<Sampler> sampler = takeSampler(revision, source);
     QVector<double> z;
-    sampler->sample(lon, lat, z);
-    giveSampler(std::move(sampler), revision);
+    if (source.online) {
+        sampleWeb(web, webZoomOf(tile), lon, lat, z);
+    } else {
+        std::unique_ptr<Sampler> sampler = takeSampler(revision, source);
+        sampler->sample(lon, lat, z);
+        giveSampler(std::move(sampler), revision);
+    }
     if (revision != m_revision.load())
         return;
 

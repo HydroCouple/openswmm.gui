@@ -18,6 +18,19 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **Online terrain in the 3D view (2026-12-19).** A project with no terrain and no 2D mesh can show
+  real relief instead of a flat plane, from Mapterhorn, a free worldwide elevation service that is
+  updated regularly. The 3D view asks first, and nothing is downloaded without a yes. **Show** turns
+  it on for this and later projects, **Not now** asks again at the next start, and either can be
+  changed at any time in the View tab's **Ground** list (**Online terrain (Mapterhorn)**) or in
+  Preferences, **3D View** page (**Ask**, **Always**, **Never**). It is shown as the ground only:
+  assigned elevations, 2D meshes and profiles use the project's own terrains, and the first terrain
+  or 2D mesh added takes its place. The view and exported pictures credit the source, the About
+  dialog lists its terms, and the privacy statement says what the service receives. SWMMVis reads
+  the tiles itself, so there is no new dependency.
+- **3D pictures without the buttons (2026-12-19).** Export Map, Copy and Print of the 3D view no
+  longer include the compass, the view buttons and the plan-lock chip. The scale bar and the
+  credits stay.
 - **A hierarchical terrain refinement method for the 2D mesher (2026-12-19).** Mesh
   generation's **Terrain refinement method** gains **Hierarchical (refinable)**: the mesher builds
   the base mesh at the target cell size, then splits the cells whose terrain error exceeds the

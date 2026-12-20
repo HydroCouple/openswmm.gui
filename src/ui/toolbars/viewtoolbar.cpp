@@ -325,6 +325,18 @@ void ViewToolbar::rebuildGroundRows()
                   tr("The bed of the 2D mesh; the flat plane outside the mesh."));
     if (ground == HeightSource::MeshBed)
         current = m_surfaceCombo->count() - 1;
+    const QString service = scene::onlineTerrainSource().name;
+    m_surfaceCombo->addItem(tr("Online terrain (%1)").arg(service), int(HeightSource::Online));
+    setRowApplies(m_surfaceCombo, m_surfaceCombo->count() - 1,
+                  m_displayModel->onlineAvailable()
+                      ? QString()
+                      : tr("The map has no real-world coordinate system."),
+                  tr("Worldwide heights downloaded from %1, shown as the ground. Elevations you "
+                     "assign and 2D meshes take theirs from the project's own terrains. The area "
+                     "you view is sent to %1.")
+                      .arg(service));
+    if (ground == HeightSource::Online)
+        current = m_surfaceCombo->count() - 1;
     m_surfaceCombo->addItem(tr("Flat plane (lowest model elevation)"),
                             int(HeightSource::ReferencePlane));
     if (ground == HeightSource::ReferencePlane)

@@ -71,6 +71,7 @@ struct FlowParticleFrame;
 
 namespace openswmmvis::ui
 {
+class OnlineTerrainPrompt;
 class PlanLockChip;
 class ViewControlsOverlay;
 class ViewReadout;
@@ -295,6 +296,12 @@ public:
     [[nodiscard]] ui::ViewControlsOverlay *viewControls() const { return m_viewControls; }
     /*! \brief The chip at the top center while plan view is locked (spec section 4). */
     [[nodiscard]] ui::PlanLockChip *planLockChip() const { return m_lockChip; }
+    /*! \brief The question whether to show online terrain, at the top center. */
+    [[nodiscard]] ui::OnlineTerrainPrompt *onlineTerrainPrompt() const { return m_onlinePrompt; }
+    /*! \brief The ground drawn is online terrain: its sources are credited. */
+    [[nodiscard]] bool showsOnlineTerrain() const;
+    /*! \brief Online terrain is the Ground but cannot be had: the flat plane is drawn. */
+    [[nodiscard]] bool onlineTerrainUnavailable() const;
     /*! \brief The scale bar, camera chip and attribution at the bottom left (spec section 5). */
     [[nodiscard]] ui::ViewReadout *readout() const { return m_readout; }
 
@@ -832,6 +839,7 @@ private:
     bool m_resultColorsDirty = true;
     ui::ViewReadout *m_readout = nullptr;
     ui::PlanLockChip *m_lockChip = nullptr;
+    ui::OnlineTerrainPrompt *m_onlinePrompt = nullptr;
     ui::ViewControlsOverlay *m_viewControls = nullptr;
     QPointer<UnitSystem> m_units;
     QPointer<TerrainDisplayModel> m_terrainDisplay;

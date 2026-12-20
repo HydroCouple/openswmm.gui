@@ -93,7 +93,7 @@ shows or hides them on every 3D map.
 With the keyboard focus in the controls, `←` and `→` move between them,
 `Enter` presses one, and `Esc` leaves. A readout gives the eye height, heading
 and tilt in **Perspective**, and the heading and tilt in **Orthographic**. It
-also credits the imagery shown.
+also credits the imagery and the online terrain shown.
 
 When the whole model is smaller than 24 pixels on the screen, a marker shows
 where it is, with a card and a **Fly to model** button.
@@ -116,6 +116,7 @@ ground of the 3D view is:
 |--------|------------|
 | **Terrain:** *name* | One row per terrain raster of the project. Choosing one also makes it the active terrain (Terrain tab, **Active Terrain**). |
 | **2D mesh bed** | The bed of the project's 2D mesh, and the flat plane outside the mesh |
+| **Online terrain (Mapterhorn)** | Worldwide terrain downloaded from the free [Mapterhorn](https://mapterhorn.com) service. It needs an internet connection and a map with a real-world coordinate system. |
 | **Flat plane (lowest model elevation)** | A level plane at the lowest elevation of the model |
 
 A choice that cannot apply is grayed, with the reason in its tooltip: without a
@@ -123,9 +124,37 @@ terrain a single **Terrain** row is grayed, and without a 2D mesh so is
 **2D mesh bed**. The first terrain added to a project becomes its ground.
 
 Changing the ground's kind also sets **Network** and **2D mesh** to that
-ground's usual placements. On a terrain, both go on the ground. On the mesh bed,
+ground's usual placements. On a terrain, also an online one, both go on the ground. On the mesh bed,
 the network goes on the ground. On the flat plane, the network goes to its
 invert elevations. Switching between two terrains keeps your placements.
+
+#### Online terrain
+
+A project with no terrain and no 2D mesh starts on the flat plane, and the 3D
+view asks: **Show online terrain? The area you view is sent to Mapterhorn.**
+
+- **Show** turns online terrain on, for this project and for every later one
+  that has no terrain of its own.
+- **Not now** keeps the flat plane. The question returns the next time SWMMVis
+  starts.
+
+Neither answer is final. Pick **Online terrain (Mapterhorn)** in the **Ground**
+picker to show it in one project, or change **Online terrain when a project has
+none** in Preferences, **3D View** page, to **Ask**, **Always** or **Never**.
+Projects that are open follow the change at once.
+
+Online terrain is shown as the ground only. Elevations you assign, 2D meshes and
+profiles use the project's own terrains. The first terrain or 2D mesh added to
+the project takes its place.
+
+Its finest detail is about 19 m at the equator and 10 m at 60° latitude. Heights
+come from different surveys around the world, so they can differ from your
+model's datum by meters. SWMMVis downloads the terrain again each time a project
+is opened and keeps no copy on disk. The service may itself serve a tile that is
+up to a week old.
+
+Without a connection the flat plane stays, and the bottom left of the view says
+**Online terrain unavailable**. SWMMVis keeps trying.
 
 **Exaggeration** stretches every height in the 3D view, from 1.0× to 50.0×.
 

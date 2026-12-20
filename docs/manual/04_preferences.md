@@ -89,6 +89,16 @@ off takes effect the next time SWMMVis starts.
 
 \fig{04_preferences_selection.png, The Selection page with the Selection Pens and Fills property tree expanded}
 
+### 3D View
+
+| Control | What it does |
+|---|---|
+| **Editing → Lock plan view while editing** | Choosing a tool that places or moves objects in the 3D view switches to plan view and locks it. Off by default |
+| **Lighting** | The sun of the 3D view: its direction and height, how strongly slopes are shaded, and the brightness |
+| **Ground → Online terrain when a project has none** | What the 3D view does for a project with no terrain and no 2D mesh: **Ask** (the default), **Always** show online terrain, or **Never**. Open projects follow a change at once |
+
+See \ref manual_3d_view.
+
 ### Canvas & CRS
 
 | Control | What it does |
@@ -413,7 +423,7 @@ work, not a window-position problem.
 
 | Scope | What **Reset to defaults** does |
 |---|---|
-| General; Selection scalars; Canvas & CRS; Rendering scalars; Simulation; Simulation Defaults (every tab); Object Defaults; Map Display; Measure Tool; Plots; Naming | Fills the widgets with the compiled-in defaults. **Nothing is written until you press Apply or OK** |
+| General; Selection scalars; 3D View; Canvas & CRS; Rendering scalars; Simulation; Simulation Defaults (every tab); Object Defaults; Map Display; Measure Tool; Plots; Naming | Fills the widgets with the compiled-in defaults. **Nothing is written until you press Apply or OK** |
 | Selection Pens & Fills; Link Pens; Node Symbols; 2D Mesh BC Edges | Untouched — these write through on edit and are not part of the reset |
 | Appearance | Untouched |
 | Keyboard | Untouched — use **Reset** / **Reset All** on that page |

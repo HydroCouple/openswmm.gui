@@ -48,6 +48,7 @@
 #include "core/preferencesmanager.h"
 #include "core/swmmunits.h"
 #include "core/unitsystem.h"
+#include "ui/widgets/onlineterrainprompt.h"
 #include "ui/widgets/planlockchip.h"
 #include "ui/widgets/viewcontrolsoverlay.h"
 #include "ui/widgets/viewreadout.h"
@@ -248,6 +249,8 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_lockChip = new ui::PlanLockChip(this, m_camera);
     connect(m_lockChip, &ui::PlanLockChip::lockRequested, this,
             [this] { m_navigation->changeMode(SceneCameraModel::Mode::Plan, true); });
+    m_onlinePrompt = new ui::OnlineTerrainPrompt(this);
+    connect(m_terrain, &TerrainTileSource::probed, m_readout, qOverload<>(&QWidget::update));
     m_viewControls = new ui::ViewControlsOverlay(this, m_camera, m_navigation);
     connect(m_viewControls, &ui::ViewControlsOverlay::escaped, this,
             [this] { setFocus(Qt::ShortcutFocusReason); });
@@ -1802,7 +1805,7 @@ void GlobeView::syncImagery()
     // day; the globe keeps the basemap, and the imagery once seen offset "through the cells" was
     // the tile selection's doing (GlobeRenderer::render reaches up to the bed's top since).
     m_imageryGround = m_heightField.kind();
-    m_imageryTerrain = m_terrainDisplay ? m_terrainDisplay->source().path : QString();
+    m_imageryTerrain = m_terrain->source().path; // what is sampled: an online ground is no DEM
     const auto surfacesOf = [&](const SceneSurface &surface, BasemapTileSource::Layer *out) {
         using Kind = SceneSurface::Kind;
         using Ground = HeightField::SurfaceKind;
@@ -1947,6 +1950,8 @@ void GlobeView::syncTerrain()
         // Terrain "(none)" does.
         if (m_terrainDisplay && m_terrainDisplay->heightSource() != HeightSource::Terrain)
             source = TerrainSource{};
+        if (m_terrainDisplay && m_terrainDisplay->heightSource() == HeightSource::Online)
+            source = onlineTerrainSource();
         extent = geodeticBounds(modelExtent(), *m_frame);
     }
     // The network's elevations come from the terrain: rebuild only when its inputs changed, not
@@ -1954,8 +1959,20 @@ void GlobeView::syncTerrain()
     // revision under the results-color tests.
     const bool extentChanged = m_terrain->setModelExtent(extent);
     const bool sourceChanged = m_terrain->setSource(source);
+    if (sourceChanged)
+        m_readout->update(); // online terrain's credit
     if (extentChanged || sourceChanged)
         invalidateNetwork();
+}
+
+bool GlobeView::showsOnlineTerrain() const
+{
+    return m_terrain->source().online && m_heightField.hasTerrain();
+}
+
+bool GlobeView::onlineTerrainUnavailable() const
+{
+    return m_terrain->onlineUnavailable();
 }
 
 void GlobeView::syncRelief()
@@ -1996,8 +2013,7 @@ void GlobeView::syncMeshBedGround()
     if (m_imageryOnTheBed != imageryOnTheBed())
         invalidateMeshColors(); // I3: the flat fill comes or goes with the Ground and the world
     // I3b: the layers' surfaces follow the Ground (a terrain becomes the Ground once probed).
-    if (m_imageryGround != m_heightField.kind() ||
-        m_imageryTerrain != (m_terrainDisplay ? m_terrainDisplay->source().path : QString()))
+    if (m_imageryGround != m_heightField.kind() || m_imageryTerrain != m_terrain->source().path)
         scheduleImagerySync();
 }
 
@@ -2293,6 +2309,7 @@ void GlobeView::setTerrainDisplay(TerrainDisplayModel *model)
         disconnect(m_terrainDisplay, nullptr, this, nullptr);
     m_terrainDisplay = model;
     m_viewControls->setTerrainModel(model);
+    m_onlinePrompt->setModel(model);
     if (model) {
         connect(model, &TerrainDisplayModel::sourceChanged, this, &GlobeView::syncTerrain);
         connect(model, &TerrainDisplayModel::displayChanged, this, &GlobeView::syncRelief);

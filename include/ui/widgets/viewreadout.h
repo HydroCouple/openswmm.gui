@@ -56,7 +56,8 @@ public:
     [[nodiscard]] bool showsScaleBar() const;
     /*! \brief The chip's text, empty when there is no chip. */
     [[nodiscard]] QString chipText() const;
-    /*! \brief The attribution, empty without a visible basemap. */
+    /*! \brief The attribution: the visible basemaps, and online terrain while it is the ground (or
+     *         that it cannot be had). Empty without either. */
     [[nodiscard]] QString attribution() const;
     /*! \brief The chip's rectangle, empty when there is none. */
     [[nodiscard]] QRect chipRect() const;

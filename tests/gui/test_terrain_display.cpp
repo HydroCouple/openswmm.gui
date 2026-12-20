@@ -703,27 +703,36 @@ void TestTerrainDisplay::groundComboListsTheChoices()
                  qPrintable(text));
     QVERIFY(!ground->toolTip().contains(QStringLiteral("Automatic")));
 
-    // Nothing in the document: the plane, the other two grayed with their reasons.
-    QCOMPARE(ground->count(), 3);
+    // Nothing in the document: the plane, the others grayed with their reasons.
+    QCOMPARE(ground->count(), 4);
     QCOMPARE(ground->itemText(0), QStringLiteral("Terrain"));
     QCOMPARE(ground->itemText(1), QStringLiteral("2D mesh bed"));
-    QCOMPARE(ground->itemText(2), QStringLiteral("Flat plane (lowest model elevation)"));
-    QCOMPARE(ground->currentIndex(), 2);
-    QVERIFY(!enabled(ground, 0) && !enabled(ground, 1) && enabled(ground, 2));
+    QCOMPARE(ground->itemText(2), QStringLiteral("Online terrain (Mapterhorn)"));
+    QCOMPARE(ground->itemText(3), QStringLiteral("Flat plane (lowest model elevation)"));
+    QCOMPARE(ground->currentIndex(), 3);
+    QVERIFY(!enabled(ground, 0) && !enabled(ground, 1) && !enabled(ground, 2) &&
+            enabled(ground, 3));
     QVERIFY2(tip(ground, 0).contains(QStringLiteral("no terrain")), qPrintable(tip(ground, 0)));
     QVERIFY2(tip(ground, 1).contains(QStringLiteral("no 2D mesh")), qPrintable(tip(ground, 1)));
+    QVERIFY2(tip(ground, 2).contains(QStringLiteral("no real-world coordinate system")),
+             qPrintable(tip(ground, 2)));
+    model.setOnlineAvailable(true);
+    QVERIFY(enabled(ground, 2));
+    QVERIFY2(tip(ground, 2).contains(QStringLiteral("sent to Mapterhorn")),
+             qPrintable(tip(ground, 2)));
     QVERIFY(enabled(mesh, int(MeshPlacement::Draped)) && enabled(mesh, int(MeshPlacement::AtBed)));
 
     // A mesh and two terrains: every row by name; the mesh bed is the Ground (the first mesh).
     model.setMeshAvailable(true);
     model.setTerrainChoices({{QStringLiteral("City DEM"), QStringLiteral("/dem/city.tif")},
                              {QStringLiteral("Lidar 2024"), QStringLiteral("/dem/lidar.tif")}});
-    QCOMPARE(ground->count(), 4);
+    QCOMPARE(ground->count(), 5);
     QCOMPARE(ground->itemText(0), QStringLiteral("Terrain: City DEM"));
     QCOMPARE(ground->itemText(1), QStringLiteral("Terrain: Lidar 2024"));
     QCOMPARE(ground->itemText(2), QStringLiteral("2D mesh bed"));
-    QCOMPARE(ground->itemText(3), QStringLiteral("Flat plane (lowest model elevation)"));
-    for (int row = 0; row < 4; ++row)
+    QCOMPARE(ground->itemText(3), QStringLiteral("Online terrain (Mapterhorn)"));
+    QCOMPARE(ground->itemText(4), QStringLiteral("Flat plane (lowest model elevation)"));
+    for (int row = 0; row < 5; ++row)
         QVERIFY2(enabled(ground, row), qPrintable(ground->itemText(row)));
     QCOMPARE(ground->currentIndex(), 2);
     // On a Ground that is the mesh's own bed the mesh cannot go "on the ground".
@@ -753,14 +762,20 @@ void TestTerrainDisplay::groundComboListsTheChoices()
     model.chooseTerrain(lidar.path);
     QCOMPARE(requested.count(), 1);
     // The plane from the combo; the mesh bed from the model.
-    ground->setCurrentIndex(3);
+    ground->setCurrentIndex(4);
     QVERIFY(model.heightSource() == HeightSource::ReferencePlane);
     QCOMPARE(toolbar.networkPlacementCombo()->currentIndex(), int(NetworkPlacement::AtInverts));
+    // Online terrain from the combo, with a terrain's placements.
+    ground->setCurrentIndex(3);
+    QVERIFY(model.heightSource() == HeightSource::Online);
+    QCOMPARE(ground->currentIndex(), 3);
+    QCOMPARE(toolbar.networkPlacementCombo()->currentIndex(), int(NetworkPlacement::OnSurface));
+    QCOMPARE(mesh->currentIndex(), int(MeshPlacement::Draped));
     model.setHeightSource(HeightSource::MeshBed);
     QCOMPARE(ground->currentIndex(), 2);
     // An active terrain the document has not listed still has its row.
     model.setTerrainChoices({});
-    QCOMPARE(ground->count(), 3);
+    QCOMPARE(ground->count(), 4);
     QCOMPARE(ground->itemText(0), QStringLiteral("Terrain: Lidar 2024"));
     QVERIFY(enabled(ground, 0));
     // The mesh gone: its row grays, the Ground moves to the terrain.

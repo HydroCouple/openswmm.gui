@@ -138,5 +138,15 @@
     "spdx": "Apache-2.0 WITH LLVM-exception (libomp)",
     "provenance": "system / Homebrew (libomp on macOS)",
     "licenseFile": ":/licenses/openmp.txt"
+  },
+  {
+    "category": "Online data",
+    "name": "Online terrain (Mapterhorn)",
+    "role": "Worldwide ground elevations for the 3D view, downloaded only if you choose online terrain.",
+    "homepage": "https://mapterhorn.com",
+    "source":   "https://github.com/mapterhorn/mapterhorn",
+    "spdx": "Per source, see mapterhorn.com/attribution",
+    "provenance": "Online service; no data is shipped with SWMMVis",
+    "licenseFile": ":/licenses/mapterhorn.txt"
   }
 ]

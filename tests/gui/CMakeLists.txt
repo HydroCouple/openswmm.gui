@@ -4229,6 +4229,12 @@ swmmvis_link_full_app_deps(test_scene_meshlabels)
 target_compile_definitions(test_scene_meshlabels PRIVATE
     SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d")
 
+# Online terrain (2026-12-19): the reader of its lossless WebP tiles against pictures written by
+# libwebp (data/lossless_webp/make_fixtures.py), and damaged files.
+add_swmmvis_gui_test(test_lossless_webp test_lossless_webp.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/losslesswebp.h
+    ${CMAKE_SOURCE_DIR}/src/scene/losslesswebp.cpp)
+
 # 3D globe viewer P3.2: height tiles. TerrainTileSource samples synthetic GeoTIFFs (written to
 # tests/output/globe3d/p3/tiles) at a tile's vertices, feathers edges and nodata, probes the pixel
 # size and the base height; the renderer lifts the surface by the heights (Metal, offscreen).
@@ -4240,9 +4246,13 @@ add_swmmvis_gui_test(test_terrain_tiles test_terrain_tiles.cpp ${SWMMVIS_SCENE_M
     ${CMAKE_SOURCE_DIR}/src/scene/terraindisplaymodel.cpp
     ${CMAKE_SOURCE_DIR}/include/scene/terraintilesource.h
     ${CMAKE_SOURCE_DIR}/src/scene/terraintilesource.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/basemaptilesource.h
+    ${CMAKE_SOURCE_DIR}/src/scene/basemaptilesource.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/losslesswebp.h
+    ${CMAKE_SOURCE_DIR}/src/scene/losslesswebp.cpp
     ${CMAKE_SOURCE_DIR}/include/mesh/dtmraster.h
     ${CMAKE_SOURCE_DIR}/src/mesh/dtmraster.cpp)
-target_link_libraries(test_terrain_tiles PRIVATE GDAL::GDAL Qt6::GuiPrivate)
+target_link_libraries(test_terrain_tiles PRIVATE GDAL::GDAL Qt6::Network Qt6::GuiPrivate)
 target_include_directories(test_terrain_tiles PRIVATE ${GDAL_INCLUDE_DIRS})
 target_compile_definitions(test_terrain_tiles PRIVATE
     SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p3/tiles")
@@ -4280,6 +4290,20 @@ add_swmmvis_gui_test(test_terrain_display
 swmmvis_link_full_app_deps(test_terrain_display)
 target_compile_definitions(test_terrain_display PRIVATE
     SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p3")
+
+# Online terrain (2026-12-19) as the 3D view's Ground in a real project window: the question, the
+# preference, saved projects and the credit, against a tile server on this machine. Projects,
+# pictures and settings go to tests/output/globe3d/online.
+add_swmmvis_gui_test(test_online_terrain
+    test_online_terrain.cpp
+    heighttileserver.h
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_online_terrain)
+target_compile_definitions(test_online_terrain PRIVATE
+    SWMMVIS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    SWMMVIS_ONLINE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/online")
 
 # 3D globe viewer P3.5: the document's polygon fills and rasters draped on the globe's imagery,
 # read from the view's composed tiles in a real project window. Fixtures the test writes go to
@@ -4389,8 +4413,21 @@ target_compile_definitions(globe3d_measure PRIVATE
     SWMMVIS_GLOBE_MEASURE_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p2/measure")
 set_tests_properties(globe3d_measure PROPERTIES LABELS "capture" TIMEOUT 900)
 
-# Both draw the real scene and map: the app's globe and 2D shaders, as SWMMVis compiles them.
-foreach(capture globe3d_fidelity_capture globe3d_measure)
+# Online terrain (2026-12-19) against the real service: places, heights and frame times. It uses the
+# internet, so it is labeled "capture" and only runs when asked for:
+#   QT_QPA_PLATFORM=cocoa ctest --test-dir build -R online_terrain_live_check
+add_swmmvis_gui_test(online_terrain_live_check
+    online_terrain_live_check.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(online_terrain_live_check)
+target_compile_definitions(online_terrain_live_check PRIVATE
+    SWMMVIS_ONLINE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/online")
+set_tests_properties(online_terrain_live_check PROPERTIES LABELS "capture" TIMEOUT 600)
+
+# These draw the real scene and map: the app's globe and 2D shaders, as SWMMVis compiles them.
+foreach(capture globe3d_fidelity_capture globe3d_measure online_terrain_live_check)
     qt_add_shaders(${capture} "${capture}_globe_shaders"
         GLSL "300es,330"
         PREFIX "/scene"

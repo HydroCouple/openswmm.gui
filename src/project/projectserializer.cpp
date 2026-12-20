@@ -15,6 +15,7 @@
 #include "project/projectserializer.h"
 #include "plugins/extensionstateregistry.h"
 #include "core/enginestring.h"
+#include "core/preferencesmanager.h"
 #include <QSettings>
 #include "project/profilesectionstore.h"
 #include "project/groundwaterrecipestore.h"
@@ -1782,6 +1783,7 @@ bool ProjectSerializer::writeRootJson(const QString &oswpPath,
             terrainObj[QStringLiteral("heightSource")] =
                 d.heightSource == HeightSource::Terrain   ? QStringLiteral("terrain")
                 : d.heightSource == HeightSource::MeshBed ? QStringLiteral("mesh")
+                : d.heightSource == HeightSource::Online  ? QStringLiteral("online")
                                                           : QStringLiteral("reference");
             // Mesh drape: where the 2D mesh goes.
             using openswmmvis::scene::MeshPlacement;
@@ -1792,6 +1794,8 @@ bool ProjectSerializer::writeRootJson(const QString &oswpPath,
             // this block must not be taken for the document's first.
             terrainObj[QStringLiteral("terrainSeen")] = d.terrainSeen;
             terrainObj[QStringLiteral("meshSeen")] = d.meshSeen;
+            // A plane nobody chose may become online terrain when the project is opened again.
+            terrainObj[QStringLiteral("groundChosen")] = d.groundChosen;
             canvasObj[kTerrainDisplay] = terrainObj;
         }
         if (!canvasObj.isEmpty())
@@ -2168,11 +2172,23 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
                 d.heightSource = HeightSource::MeshBed;
             else if (source == QLatin1String("reference"))
                 d.heightSource = HeightSource::ReferencePlane;
+            // An older file's ground stays as it is.
+            d.groundChosen = terrainObj.value(QStringLiteral("groundChosen")).toBool(true);
+            // Opening a project downloads terrain only for a user who agreed to that; for others
+            // it is a project without a ground, and the 3D view asks (or does not).
+            const bool withheld = source == QLatin1String("online") &&
+                                  PreferencesManager::instance()->onlineTerrain() !=
+                                      PreferencesManager::OnlineTerrain::Always;
+            if (source == QLatin1String("online"))
+                d.heightSource = withheld ? HeightSource::ReferencePlane : HeightSource::Online;
+            if (withheld)
+                d.groundChosen = false;
             // A placement an older file left to Automatic is its Ground's default.
             using openswmmvis::scene::NetworkPlacement;
             d.networkPlacement = openswmmvis::scene::defaultNetworkPlacement(d.heightSource);
             const QString placement =
-                terrainObj.value(QStringLiteral("networkPlacement")).toString();
+                withheld ? QString()
+                         : terrainObj.value(QStringLiteral("networkPlacement")).toString();
             if (placement == QLatin1String("surface"))
                 d.networkPlacement = NetworkPlacement::OnSurface;
             else if (placement == QLatin1String("inverts"))
@@ -2181,11 +2197,16 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
                 d.networkPlacement = NetworkPlacement::AtInvertsSeeThrough;
             using openswmmvis::scene::MeshPlacement;
             d.meshPlacement = openswmmvis::scene::defaultMeshPlacement(d.heightSource);
-            const QString mesh = terrainObj.value(QStringLiteral("meshPlacement")).toString();
+            const QString mesh =
+                withheld ? QString() : terrainObj.value(QStringLiteral("meshPlacement")).toString();
             if (mesh == QLatin1String("draped"))
                 d.meshPlacement = MeshPlacement::Draped;
             else if (mesh == QLatin1String("bed"))
                 d.meshPlacement = MeshPlacement::AtBed;
+            terrain->setDisplay(d);
+        } else if (terrain) {
+            auto d = terrain->display(); // An older file without the block: the same.
+            d.groundChosen = true;
             terrain->setDisplay(d);
         }
     }
