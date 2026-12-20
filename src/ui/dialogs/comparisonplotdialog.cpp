@@ -1195,6 +1195,9 @@ void ComparisonPlotDialog::onRunSourceRemoved(int /*runIndex*/)
 {
     rebuildSeriesTree();
     rebuildCharts();
+    // A removal made with the model's signals blocked reaches the statistics only here (#28).
+    if (m_statsPanel)
+        m_statsPanel->refresh();
 }
 void ComparisonPlotDialog::onSeriesAdded(int /*seriesIndex*/)
 {
@@ -1453,7 +1456,6 @@ void ComparisonPlotDialog::onSeriesTreeContextMenu(const QPoint &pos)
                 m_model->removeRunSource(runIdx);
             }
             onRunSourceRemoved(runIdx);
-            m_statsPanel->refresh();
         }
     }
 }

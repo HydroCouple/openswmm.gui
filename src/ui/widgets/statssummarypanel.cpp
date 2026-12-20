@@ -207,7 +207,13 @@ void StatsSummaryPanel::refresh()
 
 void StatsSummaryPanel::rebuildTabs()
 {
-    m_tabs->clear();
+    // QTabWidget::clear() only takes the pages out; the old tables would stay as hidden children
+    // until the panel closes (issue #28). deleteLater, as a header menu of one may be open.
+    while (m_tabs->count() > 0) {
+        QWidget *page = m_tabs->widget(0);
+        m_tabs->removeTab(0);
+        page->deleteLater();
+    }
     if (!m_model)
         return;
     const auto &rows = m_model->rows();

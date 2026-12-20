@@ -40,6 +40,8 @@
 #include "plot/utctimeaxis.h"
 #include "core/swmmdatetime.h"
 #include "ui/widgets/interactivechartview.h"
+#include "ui/widgets/statssummarypanel.h"
+#include "project/openswmmvisworkspace.h"
 #include "project/profilesectionstore.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/profileplotdialog.h"
@@ -75,6 +77,7 @@
 #include <QMdiArea>
 #include <QSignalSpy>
 #include <QTableView>
+#include <QTableWidget>
 #include <cmath>
 #include <QQmlEngine>
 #include <QSettings>
@@ -435,6 +438,63 @@ private slots:
                                    QStringLiteral("/time_series_plot_%1.png").arg(width));
         }
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    /** @brief The statistics panel drops a run whose layer is deleted or whose project closes, and
+     * holds only its current tables (issue #28). */
+    void statisticsFollowARunThatGoes()
+    {
+        for (auto *name : {"stats-kept.out", "stats-deleted.out"}) {
+            QFile::remove(path(name));
+            QVERIFY(QFile::copy(path("run.out"), path(name)));
+        }
+        ComparisonPlotDialog view;
+        view.resize(900, 600);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        SWMMModelLayer model(path("first.inp"));
+        QList<QString> warnings, errors;
+        QVERIFY(model.loadModel(warnings, errors));
+        SWMMResultsLayer kept(path("stats-kept.out"), &model);
+        QVERIFY(kept.openResults(warnings, errors));
+        auto *deleted = new SWMMResultsLayer(path("stats-deleted.out"), &model);
+        QVERIFY(deleted->openResults(warnings, errors));
+        auto *workspace = OpenSWMMVisWorkspace::newInstance(QString(), nullptr);
+        QVERIFY(workspace);
+        std::unique_ptr<SWMMVisProjectWindow> project(
+            new SWMMVisProjectWindow(workspace, path("first.inp"), nullptr));
+        QVERIFY(project->loadModel(warnings, errors));
+        SWMMResultsLayer *closed = results(project.get());
+        QVERIFY(closed);
+        for (SWMMResultsLayer *layer : {&kept, deleted, closed}) {
+            const int run = view.ensureRunSourceForLayer(layer);
+            QVERIFY(run >= 0);
+            QVERIFY(view.addSeries(run, ObjectRef::forNode("J"), PlotAttribute::NodeDepth) >= 0);
+        }
+        QCOMPARE(view.model()->runSourceCount(), 3);
+        auto *stats = view.findChild<StatsSummaryPanel *>();
+        QVERIFY(stats);
+        auto *tabs = stats->findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        const auto statsRows = [tabs] { // the one row's table: a series a line
+            auto *table = qobject_cast<QTableWidget *>(tabs->widget(0));
+            return tabs->count() == 1 && table ? table->rowCount() : -1;
+        };
+        const auto tables = [stats] {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            return stats->findChildren<QTableWidget *>().size();
+        };
+        QCOMPARE(statsRows(), 3);
+        QCOMPARE(tables(), 1);
+
+        delete deleted; // its results layer goes
+        QCOMPARE(view.model()->runSourceCount(), 2);
+        QCOMPARE(statsRows(), 2);
+
+        view.removeProjectSources(project.get()); // as when its project closes
+        QCOMPARE(view.model()->runSourceCount(), 1);
+        QCOMPARE(statsRows(), 1);
+        QCOMPARE(tables(), 1);
     }
 
     void timeSeriesStartsAtItsOwnClockAndKeepsLayoutChoices()
