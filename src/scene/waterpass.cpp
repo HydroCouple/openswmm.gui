@@ -184,27 +184,38 @@ bool WaterPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     m_geometryRevision = 0;
     m_vertices.reset();
     m_ranges.clear();
-    std::vector<WaterVertex> vertices;
+    quint32 vertices = 0;
     for (const WaterChunk &chunk : m_water->chunks) {
         Range range;
         range.anchor = chunk.anchor;
         range.up = chunk.up;
         range.planar = chunk.planar;
-        range.firstVertex = quint32(vertices.size());
+        range.firstVertex = vertices;
         range.vertices = quint32(chunk.vertices.size());
-        vertices.insert(vertices.end(), chunk.vertices.cbegin(), chunk.vertices.cend());
+        vertices += range.vertices;
         m_ranges.push_back(range);
     }
-    m_vertexCount = quint32(vertices.size());
+    m_vertexCount = vertices;
     if (m_vertexCount == 0) {
         m_geometryRevision = m_water->revision;
         return true;
     }
-    m_vertices.reset(rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
-                                    m_vertexCount * kVertexBytes));
+    // Long frames (2026-12-19): Qt's Metal backend keeps a vertex buffer once per frame in flight
+    // and writes each copy at its first bind (two frames of ~960 MB copies at 10M quads); a
+    // storage buffer it keeps once. Written once, before its first draw, so one is enough.
+    QRhiBuffer::UsageFlags usage = QRhiBuffer::VertexBuffer;
+    if (rhi->backend() == QRhi::Metal && rhi->isFeatureSupported(QRhi::Compute))
+        usage |= QRhiBuffer::StorageBuffer;
+    m_vertices.reset(rhi->newBuffer(QRhiBuffer::Immutable, usage, m_vertexCount * kVertexBytes));
     if (!m_vertices->create())
         return false;
-    updates->uploadStaticBuffer(m_vertices.get(), vertices.data());
+    // Each chunk's vertices at its place, from its own memory (they were joined into one copy
+    // on the GUI thread first).
+    for (std::size_t c = 0; c < m_ranges.size(); ++c)
+        if (m_ranges[c].vertices > 0)
+            updates->uploadStaticBuffer(m_vertices.get(), m_ranges[c].firstVertex * kVertexBytes,
+                                        m_ranges[c].vertices * kVertexBytes,
+                                        m_water->chunks[c].vertices.data());
     m_geometryRevision = m_water->revision;
     m_stats.uploadedGeometry = true;
     return true;

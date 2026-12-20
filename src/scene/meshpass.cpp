@@ -200,7 +200,9 @@ float fieldLimit(double value)
  * \brief Scalability S2: a locator table of \p texels texels of \p texelBytes each in a texture
  *        \p width wide (rows of the texture, the last padded), made when its size or format
  *        changes and uploaded whole; seams (owner 2026-12-12): \p tailTexels more from \p tail
- *        after them.
+ *        after them. Long frames (2026-12-19): each piece goes up from its own memory, in
+ *        row-aligned rectangles, nothing copied here (it copied the whole table, ~849 MiB at 10M
+ *        quads, on the GUI thread); the memory must last until \p updates is committed.
  * \return The bytes uploaded, -1 when the texture cannot be made.
  */
 qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
@@ -209,26 +211,46 @@ qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
                    const void *tail = nullptr, std::size_t tailTexels = 0,
                    const void *tail2 = nullptr, std::size_t tail2Texels = 0)
 {
+    // The rest of the last row: zeros (the widest texel across the widest table).
+    static const char kZeros[std::size_t(MeshPass::kLocatorTableWidth) * 16] = {};
+    Q_ASSERT(width <= MeshPass::kLocatorTableWidth && texelBytes <= 16);
+    const std::size_t w = std::size_t(width);
     const std::size_t all = texels + tailTexels + tail2Texels;
-    const int rows = std::max(1, int((all + std::size_t(width) - 1) / std::size_t(width)));
+    const int rows = std::max(1, int((all + w - 1) / w));
     if (!texture || texture->pixelSize() != QSize(width, rows) || texture->format() != format) {
         texture.reset(rhi->newTexture(format, QSize(width, rows)));
         if (!texture->create())
             return -1;
     }
-    std::vector<char> padded(std::size_t(width) * std::size_t(rows) * texelBytes, 0);
-    if (texels > 0)
-        std::memcpy(padded.data(), data, texels * texelBytes);
-    if (tailTexels > 0)
-        std::memcpy(padded.data() + texels * texelBytes, tail, tailTexels * texelBytes);
-    if (tail2Texels > 0) // rim walls
-        std::memcpy(padded.data() + (texels + tailTexels) * texelBytes, tail2,
-                    tail2Texels * texelBytes);
-    updates->uploadTexture(
-        texture.get(),
-        QRhiTextureUploadEntry(
-            0, 0, QRhiTextureSubresourceUploadDescription(padded.data(), quint32(padded.size()))));
-    return qint64(padded.size());
+    std::vector<QRhiTextureUploadEntry> entries;
+    std::size_t at = 0; // texels placed
+    const auto put = [&](const void *source, std::size_t count) {
+        const char *bytes = static_cast<const char *>(source);
+        while (count > 0) {
+            // The rest of a started row, else the whole rows, else the start of the last row.
+            const std::size_t x = at % w;
+            const std::size_t whole = x == 0 ? count / w : 0;
+            const QSize size =
+                whole > 0 ? QSize(width, int(whole)) : QSize(int(std::min(count, w - x)), 1);
+            const std::size_t n = std::size_t(size.width()) * std::size_t(size.height());
+            QRhiTextureSubresourceUploadDescription piece(
+                QByteArray::fromRawData(bytes, qsizetype(n * texelBytes)));
+            piece.setSourceSize(size);
+            piece.setDestinationTopLeft(QPoint(int(x), int(at / w)));
+            entries.emplace_back(0, 0, piece);
+            bytes += n * texelBytes;
+            count -= n;
+            at += n;
+        }
+    };
+    put(data, texels);
+    put(tail, tailTexels);
+    put(tail2, tail2Texels); // rim walls
+    put(kZeros, w * std::size_t(rows) - all);
+    QRhiTextureUploadDescription description;
+    description.setEntries(entries.cbegin(), entries.cend());
+    updates->uploadTexture(texture.get(), description);
+    return qint64(w * std::size_t(rows) * texelBytes);
 }
 
 /*! \brief Quads memory: a texture's bytes by its size and format; 0 without one. */
@@ -1570,6 +1592,23 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     m_stats.uploadedBands = bands != nullptr;
     m_stats.uploadedBytes += bytes;
     return true;
+}
+
+QRhiTexture *MeshPass::locatorTableForTests(LocatorTable which) const
+{
+    switch (which) {
+    case LocatorTable::Vertices:
+        return m_locatorVertices.get();
+    case LocatorTable::Triangles:
+        return m_locatorTriangles.get();
+    case LocatorTable::Bins:
+        return m_locatorBins.get();
+    case LocatorTable::Candidates:
+        return m_locatorCandidates.get();
+    case LocatorTable::Tables:
+        return m_locatorTables.get();
+    }
+    return nullptr;
 }
 
 bool MeshPass::ensureLocatorBindings(QRhi *rhi)

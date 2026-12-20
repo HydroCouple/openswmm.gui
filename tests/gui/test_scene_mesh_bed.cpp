@@ -59,6 +59,8 @@
  *            the bed's, the far grids' and the visibility buffer's draws, rerun under Metal's
  *            API validation in a child, raise no error: no sampler past slot 15, and the decal
  *            target's depth in the frame's format.
+ *            theTablesUploadFromTheLocator (long frames, 2026-12-19): the locator's tables, read
+ *            back, hold each table, its tails and zeros to the row's end; the pass copied none.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -486,6 +488,8 @@ private slots:
     void bedScale();
     // Scalability S5b (2026-12-12): the GUI thread at the view's first display, at scale
     void firstDisplayInTheView();
+    // Long frames (2026-12-19): the tables go up from the locator's own memory
+    void theTablesUploadFromTheLocator();
 };
 
 void TestSceneMeshBed::initTestCase()
@@ -2992,6 +2996,103 @@ void TestSceneMeshBed::firstDisplayInTheView()
         file.write(QJsonDocument(report).toJson(QJsonDocument::Indented));
     QVERIFY2(geometryMs >= 0.0 && colorsMs >= 0.0 && locatorMs >= 0.0,
              "the first display did not complete within 600 s");
+}
+
+void TestSceneMeshBed::theTablesUploadFromTheLocator()
+{
+    // Long frames (2026-12-19): the locator's tables go to their textures from the snapshot's
+    // own memory, row-aligned pieces of each table, with nothing copied by the pass (at 10M
+    // quads it copied ~849 MiB into padded buffers on the GUI thread, most of a 1.5 s frame).
+    // Every texel arrives as before: each table, then (the vertices) the seam points and the
+    // walls' feet, then zeros to the end of the last row.
+    Scene scene;
+    scene.quads = true;
+    scene.quadsAcross = 70;
+    scene.quadsStep = 30.0;
+    scene.quadsBedRelief = 2.0;
+    scene.plane = true;
+    scene.placement = MeshPlacement::AtBed;
+    OPEN_OR_END(scene);
+    const MeshLocatorSnapshot &locator = *scene.locator;
+    constexpr std::size_t kWidth = std::size_t(MeshPass::kLocatorTableWidth);
+    QVERIFY2(!locator.seamPoints.empty() && !locator.wallFeet.empty(),
+             "no seam points or walls' feet: the tails are not tested");
+    QVERIFY2((locator.leafVertexXY.size() / 4) % kWidth != 0,
+             "the seam points start a row: the piece within a row is not tested");
+
+    GlobeRenderer renderer;
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    scene.configure(*mesh, 3); // the bare geometry and the locator, at the bed
+    QVERIFY(scene.target->frame(renderer, scene.frameInput()) >= 0.0);
+    const MeshPass::Stats stats = mesh->stats();
+    QVERIFY2(stats.locator && stats.uploadedLocator, "the first frame did not write the tables");
+
+    // What a texture must hold: the pieces one after another, zeros to the end of the row.
+    const auto expected = [&](std::size_t texelBytes,
+                              std::initializer_list<std::pair<const void *, std::size_t>> pieces) {
+        std::size_t bytes = 0;
+        for (const auto &piece : pieces)
+            bytes += piece.second;
+        const std::size_t texels = bytes / texelBytes;
+        const std::size_t rows = std::max<std::size_t>(1, (texels + kWidth - 1) / kWidth);
+        QByteArray want(qsizetype(rows * kWidth * texelBytes), '\0');
+        std::size_t at = 0;
+        for (const auto &piece : pieces) {
+            std::memcpy(want.data() + at, piece.first, piece.second);
+            at += piece.second;
+        }
+        return want;
+    };
+    QRhi &rhi = *scene.device.rhi;
+    const auto readBack = [&](QRhiTexture *texture) {
+        QRhiReadbackResult result;
+        QRhiCommandBuffer *commands = nullptr;
+        if (!texture || rhi.beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
+            return QByteArray();
+        QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+        batch->readBackTexture(QRhiReadbackDescription(texture), &result);
+        commands->resourceUpdate(batch);
+        rhi.endOffscreenFrame();
+        return result.data;
+    };
+    const auto bytesOf = [](const auto &v) {
+        return std::pair<const void *, std::size_t>(v.data(), v.size() * sizeof(v[0]));
+    };
+    const struct {
+        const char *name;
+        MeshPass::LocatorTable table;
+        QByteArray want;
+    } textures[] = {
+        {"vertices", MeshPass::LocatorTable::Vertices,
+         expected(16, {bytesOf(locator.leafVertexXY), bytesOf(locator.seamPoints),
+                       bytesOf(locator.wallFeet)})},
+        {"triangles", MeshPass::LocatorTable::Triangles,
+         expected(16, {bytesOf(locator.triangleWords)})},
+        {"bins", MeshPass::LocatorTable::Bins, expected(8, {bytesOf(locator.bins)})},
+        {"candidates", MeshPass::LocatorTable::Candidates,
+         expected(4, {bytesOf(locator.candidates)})},
+        {"tables", MeshPass::LocatorTable::Tables, expected(4, {bytesOf(locator.leafTables)})},
+    };
+    for (const auto &texture : textures) {
+        const QByteArray got = readBack(mesh->locatorTableForTests(texture.table));
+        QVERIFY2(got.size() == texture.want.size(),
+                 qPrintable(QStringLiteral("%1: %2 bytes read back, want %3")
+                                .arg(QLatin1String(texture.name))
+                                .arg(got.size())
+                                .arg(texture.want.size())));
+        const auto differs = std::mismatch(got.cbegin(), got.cend(), texture.want.cbegin());
+        QVERIFY2(differs.first == got.cend(),
+                 qPrintable(QStringLiteral("%1: the first difference at byte %2")
+                                .arg(QLatin1String(texture.name))
+                                .arg(differs.first - got.cbegin())));
+    }
+    // And the pass copied none of it.
+    QVERIFY2(stats.stagedBytes == 0,
+             qPrintable(QStringLiteral("the pass copied %1 bytes to upload the tables")
+                            .arg(stats.stagedBytes)));
+    renderer.release();
 }
 
 #include "test_scene_mesh_bed.moc"

@@ -61,6 +61,9 @@ public:
         int triangles = 0; ///< Display triangles drawn (wet or not: the shader decides).
         bool uploadedGeometry = false; ///< The vertex buffer was (re)made this frame.
         bool uploadedLevels = false;   ///< The levels texture was written this frame.
+        /// Long frames (2026-12-19): bytes the pass copied into its own buffers to hand to QRhi
+        /// in the last prepare().
+        qint64 stagedBytes = 0;
     };
 
     WaterPass();
@@ -85,6 +88,8 @@ public:
 
     /*! \brief What the last prepare() found. */
     [[nodiscard]] const Stats &stats() const { return m_stats; }
+    /*! \brief Long frames (2026-12-19): the vertex buffer (null before one is made). For tests. */
+    [[nodiscard]] QRhiBuffer *verticesForTests() const { return m_vertices.get(); }
 
 private:
     /*! \brief One chunk's vertices in the shared buffer. */

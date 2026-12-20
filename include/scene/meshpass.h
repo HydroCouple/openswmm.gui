@@ -200,7 +200,13 @@ public:
         /// Step F (2026-12-17): the locator's paints ran with the decal target's stencil, the
         /// first paint of each draw taking a pixel (FrameContext::decalStencil).
         bool stencil = false;
+        /// Long frames (2026-12-19): bytes the pass copied into its own buffers to hand to QRhi
+        /// in the last prepare().
+        qint64 stagedBytes = 0;
     };
+
+    /*! \brief Long frames (2026-12-19): the locator's tables (setLocator). */
+    enum class LocatorTable { Vertices, Triangles, Bins, Candidates, Tables };
 
     MeshPass();
     ~MeshPass() override;
@@ -256,6 +262,9 @@ public:
     /*! \brief Rim walls (G-D2b R, 2026-12-16): off, the near leaves at their bed leave their rim
      *         to the old skirt (the mesh pipeline, exact positions). On by default. */
     void setRimWallsForTests(bool on) { m_rimWallsAllowed = on; }
+    /*! \brief Long frames (2026-12-19): the texture \p which table went to (null before one
+     *         did). For tests. */
+    [[nodiscard]] QRhiTexture *locatorTableForTests(LocatorTable which) const;
     /*!
      * \brief S3 (2026-12-12): the results' values of the step (buildMeshValues), read by the
      *        locator's VertexDepth and CellDepth field layers; null, or another cell count's,

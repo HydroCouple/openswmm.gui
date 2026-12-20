@@ -26,6 +26,8 @@
  *            water hides at least the minimum opacity of the bed; the foam band is measured from
  *            the minimum depth. GLOBE_WATER_LOOK_H5=<a .2d.h5> renders a real run before and after
  *            (images in tests/output/globe3d/p5/look).
+ *            Long frames (2026-12-19): theVerticesUploadChunkByChunk: the vertex buffer, read back,
+ *            holds the chunks' vertices in order; the pass copied none of them.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -548,6 +550,7 @@ class TestSceneWater : public QObject
 private slots:
     void theSurfaceStandsOnTheBed();
     void ripplesRunAcrossChunks();
+    void theVerticesUploadChunkByChunk();
     void aVertexOfWetCellsTakesTheirMeanLevel();
     void aRingVertexTakesTheHighestNeighborLevel();
     void twoRingsOutThereIsNoWater();
@@ -696,6 +699,55 @@ void TestSceneWater::ripplesRunAcrossChunks()
     const bool shared = std::any_of(chunksOf.begin(), chunksOf.end(),
                                     [](const auto &entry) { return entry.second.size() > 1; });
     QVERIFY2(shared, "no vertex is held by two chunks: the test proves nothing");
+}
+
+void TestSceneWater::theVerticesUploadChunkByChunk()
+{
+    // Long frames (2026-12-19): the water's vertex buffer is filled from each chunk's own
+    // vertices at its place, with nothing copied by the pass (at 10M quads it first joined every
+    // chunk into one ~960 MB vector on the GUI thread, most of a 2.1 s frame). The buffer holds
+    // the chunks' vertices in order, as before.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    // 60 km across in squares of 15 km, a gentle bed: several chunks (ripplesRunAcrossChunks),
+    // every cell 1 m deep.
+    WaterScene scene(
+        grid(4, 4, 15000.0,
+             [](double x, double y) { return kBaseHeight + 1e-3 * (x - kX0) + 5e-4 * (y - kY0); }),
+        {std::vector<float>(32, 1.0f)});
+    const auto water = buildWaterSnapshot(scene.layer, scene.frame, nullptr);
+    QVERIFY(water);
+    QVERIFY2(water->chunks.size() >= 2,
+             qPrintable(QStringLiteral("%1 chunk: the test needs more").arg(water->chunks.size())));
+    scene.water->setWater(water);
+    scene.lookDown(30000.0, 30000.0, 120000.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    QVERIFY(!offscreen.drawOnce(scene.renderer, inputFor(scene.camera)).isNull());
+    const WaterPass::Stats stats = scene.water->stats();
+    QVERIFY2(stats.uploadedGeometry, "the first frame did not make the vertex buffer");
+
+    // The buffer, read back, holds every chunk's vertices in order.
+    QByteArray want;
+    for (const WaterChunk &chunk : water->chunks)
+        want.append(reinterpret_cast<const char *>(chunk.vertices.data()),
+                    qsizetype(chunk.vertices.size() * sizeof(WaterVertex)));
+    QRhi &rhi = *device.rhi;
+    QRhiReadbackResult result;
+    QRhiCommandBuffer *commands = nullptr;
+    QCOMPARE(rhi.beginOffscreenFrame(&commands), QRhi::FrameOpSuccess);
+    QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+    batch->readBackBuffer(scene.water->verticesForTests(), 0, quint32(want.size()), &result);
+    commands->resourceUpdate(batch);
+    rhi.endOffscreenFrame();
+    QCOMPARE(result.data.size(), want.size());
+    QVERIFY2(result.data == want, "the vertex buffer is not the chunks' vertices in order");
+    // And the pass copied none of it.
+    QVERIFY2(stats.stagedBytes == 0,
+             qPrintable(QStringLiteral("the pass copied %1 bytes to upload the vertices")
+                            .arg(stats.stagedBytes)));
+    scene.renderer.release();
 }
 
 void TestSceneWater::aVertexOfWetCellsTakesTheirMeanLevel()
