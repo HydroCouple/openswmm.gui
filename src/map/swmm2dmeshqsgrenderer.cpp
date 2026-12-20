@@ -1224,7 +1224,10 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
 
                 const bool useRamp = fillStyle->useElevationRamp();
                 const QColor flat = fillStyle->fillColor();
-                const quint8 alpha = quint8(qBound(0, int(kFillAlpha * rowOp + 0.5f), 255));
+                // Groundwater cells take their legend's exact colors: opaque and unshaded.
+                const bool plain = useRamp && fillStyle->colorByAttributeKey().startsWith("gw.");
+                const quint8 alpha =
+                    quint8(qBound(0, int((plain ? 255 : kFillAlpha) * rowOp + 0.5f), 255));
 
                 // ---- Color source: bed elevation (historic) or a per-cell
                 //      attribute from mesh::cellParamSpecs(). Hillshade always
@@ -1455,7 +1458,9 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                             // hillshadeStrength double-counted the strength — it
                             // already feeds the formula through zExaggeration — and
                             // washed the relief out to ~30%.)
-                            const float lit = qBound(kLitMin, nx * kLx + ny * kLy + nz * kLz, 1.0f);
+                            const float lit =
+                                plain ? 1.0f
+                                      : qBound(kLitMin, nx * kLx + ny * kLy + nz * kLz, 1.0f);
 
                             const quint8 r = quint8(qBound(0, int(float(cr) * lit), 255));
                             const quint8 g = quint8(qBound(0, int(float(cg) * lit), 255));

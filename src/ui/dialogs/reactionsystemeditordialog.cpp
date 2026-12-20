@@ -12,12 +12,19 @@
 #include "ui/dialogs/reactionsystemeditordialog.h"
 #include "ui/precisenumericvalue.h"
 
+#include "ui/panels/groundwaterpanelwidgets.h"
+#include "ui/theme/themehelpers.h"
+#include "ui/widgets/overlaychrome.h"
 #include "ui/widgets/reactionexpressionedit.h"
 #include "ui/util/tableclipboard.h"
 
+#include <openswmm/engine/openswmm_2d.h>
+#include <openswmm/engine/openswmm_gw2d.h>
+#include <openswmm/engine/openswmm_gw_transport.h>
 #include <openswmm/engine/openswmm_process_components.h>
 #include <openswmm/engine/openswmm_reactions.h>
 
+#include <QButtonGroup>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -27,6 +34,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -38,13 +46,20 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <functional>
 #include <vector>
 
 namespace OpenSWMMVis
 {
 
+using openswmmvis::assignment::SubsurfaceLaw;
+
 namespace
 {
+
+/// Columns of the groundwater law table.
+enum LawColumn { LawSpecies, LawZone, LawSoil, LawForm, LawExpression, LawColumns };
 
 constexpr const char *kReactionsId = "org.hydrocouple.openswmm.reactions";
 
@@ -175,6 +190,126 @@ QDoubleSpinBox *makeValueSpin(QWidget *parent, double lo = 0.0, double hi = 1.0e
     return s;
 }
 
+/*! Plain text at rest, a combo box of the column's current choices while edited. */
+class ChoiceDelegate final : public QStyledItemDelegate
+{
+public:
+    /// \p typed also takes text that is not in the list; the table then judges it.
+    ChoiceDelegate(std::function<QStringList()> choices, bool typed, QObject *parent)
+        : QStyledItemDelegate(parent), m_choices(std::move(choices)), m_typed(typed)
+    {
+    }
+    QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &,
+                          const QModelIndex &) const override
+    {
+        auto *combo = new QComboBox(parent); // its text is the cell's text
+        combo->setEditable(m_typed);
+        combo->addItems(m_choices());
+        return combo;
+    }
+
+private:
+    std::function<QStringList()> m_choices;
+    bool m_typed;
+};
+
+/// A groundwater law's cells, zone and soil layer as the table names them.
+QString zoneText(const SubsurfaceLaw &law)
+{
+    return law.scope == 1   ? law.tag
+           : law.scope == 2 ? ReactionSystemEditorDialog::tr("Cell %1").arg(law.cell + 1)
+                            : ReactionSystemEditorDialog::tr("All cells");
+}
+QString layerText(int layer)
+{
+    return ReactionSystemEditorDialog::tr("Soil layer %1").arg(layer);
+}
+QString soilText(const SubsurfaceLaw &law)
+{
+    return law.zone == SubsurfaceLaw::Layer         ? layerText(law.layer)
+           : law.zone == SubsurfaceLaw::Unsaturated ? ReactionSystemEditorDialog::tr("Unsaturated")
+                                                    : ReactionSystemEditorDialog::tr("Saturated");
+}
+const QStringList &formTokens()
+{
+    static const QStringList tokens{QStringLiteral("RATE"), QStringLiteral("EQUIL"),
+                                    QStringLiteral("FORMULA")};
+    return tokens;
+}
+QStringList formNames()
+{
+    return {ReactionSystemEditorDialog::tr("Rate"), ReactionSystemEditorDialog::tr("Equilibrium"),
+            ReactionSystemEditorDialog::tr("Formula")};
+}
+
+/// Dissolved species, the only ones the engine lets react in groundwater.
+QStringList bulkSpecies(SWMM_Engine engine)
+{
+    QStringList names;
+    for (int i = 0; engine && i < swmm_reaction_species_count(engine); ++i) {
+        char name[128]{}, units[32]{};
+        int wall = 0;
+        double atol = 0, rtol = 0;
+        if (swmm_reaction_species_get(engine, i, name, sizeof name, &wall, units, sizeof units,
+                                      &atol, &rtol) == SWMM_OK &&
+            !wall)
+            names << QString::fromUtf8(name);
+    }
+    return names;
+}
+
+/// Selected rows, last first, so each can be removed without moving the rest.
+QList<int> selectedRows(const QTableWidget *table)
+{
+    QList<int> rows;
+    for (const QModelIndex &index : table->selectionModel()->selectedRows())
+        rows.append(index.row());
+    std::sort(rows.begin(), rows.end(), std::greater<int>());
+    return rows;
+}
+
+/*! The window's look in the theme's tokens, matching the groundwater windows: a raised tab strip,
+ *  tables as rounded cards with a sunken header, the scope switch, variable chips and footer. */
+QString windowSheet(const openswmmvis::ui::ThemeColors &c)
+{
+    const auto hex = [](const QColor &color) { return color.name(QColor::HexRgb); };
+    return QStringLiteral(
+               "QTabWidget#rx_tabs::pane { border: none; }\n"
+               "QTabWidget#rx_tabs > QTabBar { background: %1; border-bottom: 1px solid %2;"
+               " font-weight: 600; }\n"
+               "QTabWidget#rx_tabs > QTabBar::tab { background: transparent; color: %5;"
+               " border: none; border-bottom: 2px solid transparent; padding: 0px 4px;"
+               " margin-right: 22px; min-height: 32px; }\n"
+               "QTabWidget#rx_tabs > QTabBar::tab:first { margin-left: 18px; }\n"
+               "QTabWidget#rx_tabs > QTabBar::tab:hover:!selected { color: %4; }\n"
+               "QTabWidget#rx_tabs > QTabBar::tab:selected { color: %6;"
+               " border-bottom: 2px solid %7; }\n"
+               "QTableView { background: %1; border: 1px solid %2; border-radius: 8px;"
+               " gridline-color: %2; }\n"
+               "QTableView::item { padding: 0px 7px; }\n"
+               "QTableView QHeaderView { background: transparent; }\n"
+               "QTableView QHeaderView::section:horizontal { background: %3; color: %4;"
+               " font-weight: 600; border: none; border-right: 1px solid %2;"
+               " border-bottom: 1px solid %2; padding: 0px 10px; min-height: 31px; }\n"
+               "QTableView QHeaderView::section:horizontal:first"
+               " { border-top-left-radius: 7px; }\n"
+               "QTableView QHeaderView::section:horizontal:last { border-right: none;"
+               " border-top-right-radius: 7px; }\n"
+               "QWidget#rx_scopeSwitch { background: %3; border-radius: 8px; }\n"
+               "QWidget#rx_scopeSwitch QPushButton { background: transparent; color: %5;"
+               " border: none; border-radius: 6px; padding: 0px 16px; min-height: 28px; }\n"
+               "QWidget#rx_scopeSwitch QPushButton:checked { background: %1; color: %6; }\n"
+               "QWidget#rx_scopeSwitch QPushButton:focus { border: 2px solid %8;"
+               " padding: 0px 14px; min-height: 24px; }\n"
+               "QLabel#rx_variable { background: %3; border-radius: 6px; padding: 3px 8px; }\n"
+               "QWidget#rx_footer { background: %1; border-top: 1px solid %2; }\n"
+               "QPushButton { padding-left: 11px; padding-right: 11px; }\n"
+               "QPushButton::menu-indicator { image: none; width: 0px; }\n"
+               "QWidget#rx_footer QPushButton { min-width: 54px; }\n")
+        .arg(hex(c.surfaceRaised), hex(c.border), hex(c.surfaceSunken), hex(c.text),
+             hex(c.hintText), hex(c.accentInk), hex(c.accent), hex(c.focusRing));
+}
+
 } // namespace
 
 ReactionSystemEditorDialog::ReactionSystemEditorDialog(SWMM_Engine engine, QWidget *parent)
@@ -183,7 +318,7 @@ ReactionSystemEditorDialog::ReactionSystemEditorDialog(SWMM_Engine engine, QWidg
     setWindowTitle(tr("Reaction System"));
     setObjectName(QStringLiteral("reactionSystemEditorDialog"));
     setAttribute(Qt::WA_DeleteOnClose, false);
-    resize(760, 560);
+    resize(1000, 520);
     buildUi();
     reloadAll();
     refreshBinding();
@@ -209,9 +344,17 @@ void ReactionSystemEditorDialog::invalidateEngine()
 void ReactionSystemEditorDialog::buildUi()
 {
     auto *vlay = new QVBoxLayout(this);
+    vlay->setContentsMargins(0, 0, 0, 0);
+    vlay->setSpacing(0);
 
     m_tabs = new QTabWidget(this);
     m_tabs->setObjectName(QStringLiteral("rx_tabs"));
+    m_tabs->setDocumentMode(true);
+    m_tabs->tabBar()->setDrawBase(false);
+    m_tabs->tabBar()->setAttribute(Qt::WA_StyledBackground); // the strip spans the window
+    QFont semibold = font();
+    semibold.setWeight(QFont::DemiBold);
+    m_tabs->tabBar()->setFont(semibold);
     m_tabs->addTab(buildOptionsTab(), tr("Options"));
     m_tabs->addTab(buildSpeciesTab(), tr("Species"));
     m_tabs->addTab(buildCoefficientsTab(), tr("Coefficients"));
@@ -225,20 +368,21 @@ void ReactionSystemEditorDialog::buildUi()
         srcIdx,
         tr("Edit sources, patterns, parameter overrides, wall areas and output selection."));
     connect(m_tabs, &QTabWidget::currentChanged, this, &ReactionSystemEditorDialog::onTabChanged);
+    for (int i = 0; i < m_tabs->count(); ++i)
+        m_tabs->widget(i)->layout()->setContentsMargins(18, 16, 18, 16);
     vlay->addWidget(m_tabs, 1);
 
-    m_statusLabel = new QLabel(this);
+    auto *footer = new QWidget(this);
+    footer->setObjectName(QStringLiteral("rx_footer"));
+    footer->setAttribute(Qt::WA_StyledBackground);
+    auto *btnRow = new QHBoxLayout(footer);
+    btnRow->setContentsMargins(16, 14, 16, 14);
+    btnRow->setSpacing(8);
+    m_statusLabel = new QLabel(footer);
     m_statusLabel->setObjectName(QStringLiteral("rx_status"));
     m_statusLabel->setWordWrap(true);
-    vlay->addWidget(m_statusLabel);
-
-    auto *btnRow = new QHBoxLayout;
-    m_saveBtn = new QPushButton(tr("&Save to File"), this);
-    m_saveBtn->setObjectName(QStringLiteral("rx_saveBtn"));
-    connect(m_saveBtn, &QPushButton::clicked, this, &ReactionSystemEditorDialog::onSave);
-    btnRow->addWidget(m_saveBtn);
-    btnRow->addStretch();
-    auto *closeBtn = new QPushButton(tr("&Close"), this);
+    btnRow->addWidget(m_statusLabel, 1);
+    auto *closeBtn = new QPushButton(tr("&Close"), footer);
     closeBtn->setObjectName(QStringLiteral("rx_closeBtn"));
     connect(closeBtn, &QPushButton::clicked, this, [this]() {
         if (m_tabs->currentIndex() == m_fileTabIndex && !applyFileTab())
@@ -248,7 +392,32 @@ void ReactionSystemEditorDialog::buildUi()
         accept();
     });
     btnRow->addWidget(closeBtn);
-    vlay->addLayout(btnRow);
+    m_saveBtn = new QPushButton(tr("&Save to File"), footer);
+    m_saveBtn->setObjectName(QStringLiteral("rx_saveBtn"));
+    m_saveBtn->setProperty("chromePrimary", true);
+    connect(m_saveBtn, &QPushButton::clicked, this, &ReactionSystemEditorDialog::onSave);
+    btnRow->addWidget(m_saveBtn);
+    vlay->addWidget(footer);
+
+    // Enter in a name field adds that name. No button takes Enter from the rest of the window:
+    // Save writes a file.
+    for (auto *button : findChildren<QPushButton *>())
+        button->setAutoDefault(false);
+    connect(m_newSpeciesName, &QLineEdit::returnPressed, this,
+            &ReactionSystemEditorDialog::onAddSpecies);
+    connect(m_newCoeffName, &QLineEdit::returnPressed, this,
+            &ReactionSystemEditorDialog::onAddCoefficient);
+    connect(m_newTermName, &QLineEdit::returnPressed, this,
+            &ReactionSystemEditorDialog::onAddTerm);
+
+    applyTheme();
+    connect(openswmmvis::ui::ThemeManager::instance(), &openswmmvis::ui::ThemeManager::themeChanged,
+            this, &ReactionSystemEditorDialog::applyTheme);
+}
+
+void ReactionSystemEditorDialog::applyTheme()
+{
+    setStyleSheet(windowSheet(openswmmvis::ui::ThemeManager::instance()->colors()));
 }
 
 QWidget *ReactionSystemEditorDialog::buildOptionsTab()
@@ -459,18 +628,51 @@ QWidget *ReactionSystemEditorDialog::buildExpressionsTab()
 {
     auto *w = new QWidget(this);
     auto *lay = new QVBoxLayout(w);
-    auto *hint = new QLabel(tr("One row per species and scope. RATE integrates dφ/dt = expr; "
-                               "EQUIL solves 0 = expr; FORMULA assigns φ = expr."),
-                            w);
-    hint->setWordWrap(true);
-    lay->addWidget(hint);
+    lay->setSpacing(12);
+
+    auto *track = new QWidget(w);
+    track->setObjectName(QStringLiteral("rx_scopeSwitch"));
+    track->setAttribute(Qt::WA_StyledBackground);
+    auto *segments = new QHBoxLayout(track);
+    segments->setContentsMargins(2, 2, 2, 2);
+    segments->setSpacing(2);
+    m_scopeButtons = new QButtonGroup(this);
+    const struct {
+        int scope;
+        const char *name;
+        QString text;
+    } scopes[] = {{SWMM_RXN_SCOPE_PIPE, "rx_scopePipe", tr("Pipes and 2D surface")},
+                  {SWMM_RXN_SCOPE_TANK, "rx_scopeTank", tr("Tanks")},
+                  {SWMM_RXN_SCOPE_SUBSURFACE, "rx_scopeGroundwater", tr("Groundwater")}};
+    for (const auto &scope : scopes) {
+        auto *button = new QPushButton(scope.text, track);
+        button->setObjectName(QString::fromLatin1(scope.name));
+        button->setCheckable(true);
+        m_scopeButtons->addButton(button, scope.scope);
+        segments->addWidget(button);
+    }
+    m_scopeButtons->button(SWMM_RXN_SCOPE_PIPE)->setChecked(true);
+    auto *switchRow = new QHBoxLayout;
+    switchRow->addWidget(track);
+    switchRow->addStretch(1);
+    lay->addLayout(switchRow);
+
+    m_scopeText = new QLabel(w);
+    m_scopeText->setObjectName(QStringLiteral("rx_scopeText"));
+    m_scopeText->setWordWrap(true);
+    lay->addWidget(m_scopeText);
 
     m_exprTable = new QTableWidget(0, 4, w);
     m_exprTable->setObjectName(QStringLiteral("rx_exprTable"));
     m_exprTable->setHorizontalHeaderLabels(
         {tr("Species"), tr("Scope"), tr("Form"), tr("Expression")});
     m_exprTable->verticalHeader()->setVisible(false);
-    m_exprTable->horizontalHeader()->setStretchLastSection(false);
+    const QString formTip = tr("Rate integrates dφ/dt = expression; Equilibrium solves "
+                               "0 = expression; Formula assigns φ = expression.");
+    m_exprTable->horizontalHeaderItem(2)->setToolTip(formTip);
+    m_exprTable->setColumnHidden(1, true); // the switch above names the scope
+    m_exprTable->setColumnWidth(0, 174);
+    m_exprTable->setColumnWidth(2, 154);
     auto *del =
         new openswmmvis::ui::ReactionExpressionDelegate(m_engine, SWMM_RXN_SCOPE_PIPE, m_exprTable);
     m_exprTable->setItemDelegateForColumn(3, del);
@@ -505,7 +707,76 @@ QWidget *ReactionSystemEditorDialog::buildExpressionsTab()
         }
     });
     openswmmvis::ui::TableClipboard::install(m_exprTable);
-    lay->addWidget(m_exprTable, 1);
+    lay->addWidget(m_exprTable);
+
+    m_groundwaterTable = new QTableWidget(0, LawColumns, w);
+    m_groundwaterTable->setObjectName(QStringLiteral("rx_groundwaterTable"));
+    m_groundwaterTable->setHorizontalHeaderLabels(
+        {tr("Species"), tr("Zone"), tr("Soil"), tr("Form"), tr("Expression")});
+    m_groundwaterTable->horizontalHeaderItem(LawForm)->setToolTip(formTip);
+    m_groundwaterTable->verticalHeader()->setVisible(false);
+    m_groundwaterTable->setColumnWidth(LawSpecies, 116);
+    m_groundwaterTable->setColumnWidth(LawZone, 174);
+    m_groundwaterTable->setColumnWidth(LawSoil, 174);
+    m_groundwaterTable->setColumnWidth(LawForm, 106);
+    m_groundwaterTable->horizontalHeaderItem(LawZone)->setToolTip(
+        tr("All cells, a cell tag of the mesh, or one cell typed as Cell 12."));
+    for (int column = LawSpecies; column <= LawForm; ++column)
+        m_groundwaterTable->setItemDelegateForColumn(
+            column, new ChoiceDelegate([this, column] { return groundwaterChoices(column); },
+                                       column == LawZone, m_groundwaterTable));
+    auto *lawDelegate = new openswmmvis::ui::ReactionExpressionDelegate(
+        m_engine, SWMM_RXN_SCOPE_SUBSURFACE, m_groundwaterTable);
+    m_groundwaterTable->setItemDelegateForColumn(LawExpression, lawDelegate);
+    connect(lawDelegate, &openswmmvis::ui::ReactionExpressionDelegate::validationChanged, this,
+            [this](bool ok, const QString &msg, int) { setStatus(ok ? QString() : msg, !ok); });
+    connect(m_groundwaterTable, &QTableWidget::cellChanged, this,
+            &ReactionSystemEditorDialog::editGroundwaterLaw);
+    openswmmvis::ui::TableClipboardOptions lawClip;
+    lawClip.appendRow = [this] { return appendGroundwaterLaw(); };
+    openswmmvis::ui::TableClipboard::install(m_groundwaterTable, lawClip);
+    lay->addWidget(m_groundwaterTable);
+
+    for (auto *table : {m_exprTable, m_groundwaterTable}) {
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setAccessibleName(tr("Reaction expressions"));
+        table->verticalHeader()->setDefaultSectionSize(28);
+        table->horizontalHeader()->setStretchLastSection(true);
+        table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        // The card ends with its last row, as long as that fits.
+        table->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
+        table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
+        table->setMinimumHeight(34); // the header alone
+    }
+
+    auto *actions = new QHBoxLayout;
+    actions->setSpacing(8);
+    m_addExpression = new QPushButton(
+        openswmmvis::ui::strokeIcon(openswmmvis::ui::gwglyph::kPlus), tr("Add Row"), w);
+    m_addExpression->setIconSize(openswmmvis::ui::kButtonIcon);
+    m_addExpression->setObjectName(QStringLiteral("rx_addExpression"));
+    m_removeExpressions = new QPushButton(tr("Remove Rows"), w);
+    m_removeExpressions->setObjectName(QStringLiteral("rx_removeExpressions"));
+    m_speciesMenu = new QMenu(m_addExpression);
+    actions->addWidget(m_addExpression);
+    actions->addWidget(m_removeExpressions);
+    actions->addStretch(1);
+    lay->addLayout(actions);
+    connect(m_addExpression, &QPushButton::clicked, this, [this] {
+        if (m_scopeButtons->checkedId() == SWMM_RXN_SCOPE_SUBSURFACE)
+            addExpressionRow(-1);
+    });
+    connect(m_removeExpressions, &QPushButton::clicked, this,
+            &ReactionSystemEditorDialog::removeExpressionRows);
+
+    m_variables = new QHBoxLayout;
+    m_variables->setSpacing(6);
+    lay->addLayout(m_variables);
+    lay->addStretch(1);
+    connect(m_scopeButtons, &QButtonGroup::idToggled, this, [this](int, bool on) {
+        if (on)
+            showExpressionScope();
+    });
     return w;
 }
 
@@ -701,6 +972,7 @@ void ReactionSystemEditorDialog::reloadAll()
     loadSpecies();
     loadCoefficients();
     loadTerms();
+    loadGroundwaterLaws();
     loadExpressions();
     loadInitialQuality();
     loadFileTab();
@@ -829,16 +1101,18 @@ void ReactionSystemEditorDialog::loadExpressions()
             auto *spItem = new QTableWidgetItem(names[s]);
             spItem->setFlags(spItem->flags() & ~Qt::ItemIsEditable);
             m_exprTable->setItem(row, 0, spItem);
-            auto *scItem = new QTableWidgetItem(half == 0 ? tr("Pipes") : tr("Tanks"));
+            auto *scItem =
+                new QTableWidgetItem(half == 0 ? tr("Pipes and 2D surface") : tr("Tanks"));
             scItem->setFlags(scItem->flags() & ~Qt::ItemIsEditable);
             m_exprTable->setItem(row, 1, scItem);
 
             auto *formCombo = new QComboBox(m_exprTable);
             formCombo->setObjectName(QStringLiteral("rx_form_%1_%2").arg(s).arg(half));
             formCombo->addItem(tr("None"), SWMM_RXN_FORM_NONE);
-            formCombo->addItem(QStringLiteral("RATE"), SWMM_RXN_FORM_RATE);
-            formCombo->addItem(QStringLiteral("EQUIL"), SWMM_RXN_FORM_EQUIL);
-            formCombo->addItem(QStringLiteral("FORMULA"), SWMM_RXN_FORM_FORMULA);
+            formCombo->setFrame(false); // reads as the cell's text
+            formCombo->addItem(tr("Rate"), SWMM_RXN_FORM_RATE);
+            formCombo->addItem(tr("Equilibrium"), SWMM_RXN_FORM_EQUIL);
+            formCombo->addItem(tr("Formula"), SWMM_RXN_FORM_FORMULA);
             const int fi = formCombo->findData(form);
             if (fi >= 0)
                 formCombo->setCurrentIndex(fi);
@@ -854,6 +1128,11 @@ void ReactionSystemEditorDialog::loadExpressions()
                         if (rc == SWMM_OK) {
                             bumpWrites();
                             setStatus(QString(), false);
+                            if (nf == SWMM_RXN_FORM_NONE) { // the law is gone, and so is its row
+                                const QSignalBlocker block(m_exprTable);
+                                cell->setText(QString());
+                                showExpressionScope();
+                            }
                         } else if (nf != SWMM_RXN_FORM_NONE && expr.isEmpty()) {
                             setStatus(tr("Enter an expression for the new "
                                          "form."),
@@ -867,10 +1146,329 @@ void ReactionSystemEditorDialog::loadExpressions()
 
             auto *exprItem = new QTableWidgetItem(QString::fromUtf8(expr));
             exprItem->setData(openswmmvis::ui::ReactionExpressionDelegate::ScopeRole, scope);
+            exprItem->setFont(openswmmvis::ui::overlayFixedFont(12.5));
             m_exprTable->setItem(row, 3, exprItem);
         }
     }
     m_loading = false;
+    showExpressionScope();
+}
+
+void ReactionSystemEditorDialog::showExpressionScope()
+{
+    const int scope = m_scopeButtons->checkedId();
+    const bool groundwater = scope == SWMM_RXN_SCOPE_SUBSURFACE;
+    m_scopeText->setText(
+        groundwater ? tr("Runs in the aquifer under the mesh. Pipe and tank reactions are never "
+                         "used here.")
+        : scope == SWMM_RXN_SCOPE_TANK
+            ? tr("Runs in storage nodes.")
+            : tr("Runs in every conduit, and in every wet cell when the 2D surface carries "
+                 "reaction species."));
+    m_exprTable->setVisible(!groundwater);
+    m_groundwaterTable->setVisible(groundwater);
+
+    // The table holds every species twice, pipes then tanks. Show the ones with a law here and
+    // offer the rest under Add Row.
+    m_speciesMenu->clear();
+    for (int row = 0; row < m_exprTable->rowCount(); ++row) {
+        const bool here = (row % 2 == 1) == (scope == SWMM_RXN_SCOPE_TANK);
+        const auto *form = qobject_cast<QComboBox *>(m_exprTable->cellWidget(row, 2));
+        const bool none = form && form->currentData().toInt() == SWMM_RXN_FORM_NONE;
+        m_exprTable->setRowHidden(row, !here || none);
+        if (here && none)
+            m_speciesMenu->addAction( // queued: the new row's editor opens once the menu is gone
+                m_exprTable->item(row, 0)->text(), this, [this, row] { addExpressionRow(row); },
+                Qt::QueuedConnection);
+    }
+    const bool readable = m_lawError.isEmpty();
+    m_addExpression->setMenu(groundwater ? nullptr : m_speciesMenu);
+    m_addExpression->setEnabled(groundwater ? readable && !bulkSpecies(m_engine).isEmpty()
+                                            : !m_speciesMenu->isEmpty());
+    m_addExpression->setToolTip(
+        m_addExpression->isEnabled() ? QString()
+        : groundwater && !readable   ? m_lawError
+        : groundwater                ? tr("Add a dissolved (BULK) species first.")
+        : m_exprTable->rowCount()    ? tr("Every species has an expression here.")
+                                     : tr("Add a species first."));
+    m_removeExpressions->setEnabled(m_engine && (!groundwater || readable));
+    m_groundwaterTable->setEnabled(readable);
+    if (groundwater && !readable)
+        setStatus(m_lawError, true);
+
+    // The variables the engine accepts in this scope, asked of the engine itself.
+    while (auto *item = m_variables->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    QWidget *page = m_scopeText->parentWidget();
+    auto *caption = new QLabel(tr("Variables you can use"), page);
+    openswmmvis::ui::theme::applyHintRole(caption);
+    m_variables->addWidget(caption);
+    QFont fixed = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    fixed.setPointSizeF(font().pointSizeF() > 0 ? font().pointSizeF() * 0.92 : 11.0);
+    QList<QLabel *> chips;
+    for (int i = 0; m_engine && i < swmm_reaction_hydvar_count(); ++i) {
+        char name[32]{}, description[256]{}, error[64]{};
+        int column = -1;
+        if (swmm_reaction_hydvar_get(i, name, sizeof name, description, sizeof description) !=
+                SWMM_OK ||
+            swmm_reaction_validate_expression(m_engine, scope, name, error, sizeof error,
+                                              &column) != SWMM_OK)
+            continue;
+        auto *chip = new QLabel(QString::fromUtf8(name), page);
+        chip->setObjectName(QStringLiteral("rx_variable"));
+        chip->setFont(fixed);
+        chip->setToolTip(QString::fromUtf8(description));
+        chips.append(chip);
+    }
+    // The soil variables lead; they are what only groundwater has.
+    std::stable_partition(chips.begin(), chips.end(), [](const QLabel *chip) {
+        return chip->text().startsWith(QLatin1String("GW_"));
+    });
+    for (auto *chip : chips)
+        m_variables->addWidget(chip);
+    if (scope == SWMM_RXN_SCOPE_PIPE) {
+        // AV is offered only with wall areas on; the 2D surface has no walls.
+        const bool area = std::any_of(chips.cbegin(), chips.cend(), [](const QLabel *chip) {
+            return chip->text() == QLatin1String("AV");
+        });
+        auto *note = new QLabel(area ? tr("HRT is 0 here. AV is 0 on the 2D surface.")
+                                     : tr("HRT is 0 here."),
+                                page);
+        openswmmvis::ui::theme::applyHintRole(note);
+        m_variables->addWidget(note);
+    }
+    m_variables->addStretch(1);
+}
+
+void ReactionSystemEditorDialog::addExpressionRow(int row)
+{
+    if (row < 0) {
+        if (!appendGroundwaterLaw())
+            return;
+        const int added = m_groundwaterTable->rowCount() - 1;
+        m_groundwaterTable->selectRow(added);
+        m_groundwaterTable->editItem(m_groundwaterTable->item(added, LawExpression));
+    } else {
+        auto *form = qobject_cast<QComboBox *>(m_exprTable->cellWidget(row, 2));
+        if (!form)
+            return;
+        {
+            const QSignalBlocker block(form); // the engine takes the form with the expression
+            form->setCurrentIndex(form->findData(SWMM_RXN_FORM_RATE));
+        }
+        showExpressionScope();
+        m_exprTable->selectRow(row);
+        m_exprTable->editItem(m_exprTable->item(row, 3));
+    }
+    setStatus(tr("Enter an expression to add this reaction."), false);
+}
+
+void ReactionSystemEditorDialog::removeExpressionRows()
+{
+    if (!m_engine)
+        return;
+    if (m_scopeButtons->checkedId() == SWMM_RXN_SCOPE_SUBSURFACE) {
+        auto laws = m_laws;
+        for (int row : selectedRows(m_groundwaterTable))
+            laws.removeAt(row);
+        writeGroundwaterLaws(laws);
+        return;
+    }
+    QString refused;
+    for (int row : selectedRows(m_exprTable)) {
+        if (m_exprTable->isRowHidden(row) || m_exprTable->item(row, 3)->text().isEmpty())
+            continue;
+        if (swmm_reaction_expr_set(m_engine, m_scopeButtons->checkedId(), row / 2,
+                                   SWMM_RXN_FORM_NONE, "") == SWMM_OK)
+            bumpWrites();
+        else
+            refused = tr("The engine kept the expression of %1.")
+                          .arg(m_exprTable->item(row, 0)->text());
+    }
+    loadExpressions();
+    setStatus(refused, !refused.isEmpty());
+}
+
+void ReactionSystemEditorDialog::loadGroundwaterLaws()
+{
+    m_laws = m_engine ? openswmmvis::assignment::subsurfaceLaws(engineText(m_engine), &m_lawError)
+                      : QVector<SubsurfaceLaw>();
+    fillGroundwaterTable();
+}
+
+void ReactionSystemEditorDialog::fillGroundwaterTable()
+{
+    const bool loading = m_loading;
+    m_loading = true;
+    m_groundwaterTable->setRowCount(int(m_laws.size()));
+    for (int row = 0; row < m_laws.size(); ++row) {
+        const SubsurfaceLaw &law = m_laws[row];
+        const QString form = formNames().value(formTokens().indexOf(law.form), law.form);
+        const QString texts[LawColumns] = {law.species, zoneText(law), soilText(law), form,
+                                           law.expression};
+        for (int column = 0; column < LawColumns; ++column) {
+            auto *item = m_groundwaterTable->item(row, column);
+            if (!item) {
+                item = new QTableWidgetItem;
+                if (column == LawExpression)
+                    item->setFont(openswmmvis::ui::overlayFixedFont(12.5));
+                else if (column == LawSpecies) {
+                    QFont semibold = font();
+                    semibold.setWeight(QFont::DemiBold);
+                    item->setFont(semibold);
+                }
+                m_groundwaterTable->setItem(row, column, item);
+            }
+            item->setText(texts[column]);
+        }
+    }
+    m_loading = loading;
+}
+
+bool ReactionSystemEditorDialog::appendGroundwaterLaw()
+{
+    const QStringList species = bulkSpecies(m_engine);
+    if (species.isEmpty() || !m_lawError.isEmpty())
+        return false;
+    SubsurfaceLaw law;
+    law.zone = SubsurfaceLaw::Unsaturated;
+    law.species = species.first();
+    m_laws.append(law);
+    fillGroundwaterTable();
+    return true;
+}
+
+QStringList ReactionSystemEditorDialog::groundwaterChoices(int column) const
+{
+    if (!m_engine)
+        return {};
+    switch (column) {
+    case LawSpecies:
+        return bulkSpecies(m_engine);
+    case LawZone: {
+        int cells = 0;
+        if (swmm_2d_cell_count(m_engine, &cells) != SWMM_OK)
+            cells = 0;
+        QSet<QString> seen;
+        for (int cell = 0; cell < cells; ++cell) {
+            char tag[1024]{};
+            if (swmm_2d_get_triangle_tag(m_engine, cell, tag, sizeof tag) == SWMM_OK && tag[0])
+                seen.insert(QString::fromUtf8(tag));
+        }
+        for (const SubsurfaceLaw &law : m_laws) // cells and tags already used by a law
+            if (law.scope != 0)
+                seen.insert(zoneText(law));
+        QStringList tags(seen.cbegin(), seen.cend());
+        tags.sort(Qt::CaseInsensitive);
+        return QStringList{zoneText({})} + tags;
+    }
+    case LawSoil: {
+        QStringList soils{tr("Unsaturated"), tr("Saturated")};
+        // Laws of one layer run only where the chemistry keeps separate soil layers.
+        char chemistry[64]{}, count[64]{};
+        int layers = 0;
+        if (swmm_gw_transport_option_get(m_engine, "UNSAT_TRANSPORT", chemistry,
+                                         sizeof chemistry) == SWMM_OK &&
+            qstrcmp(chemistry, "LAYERED") == 0 &&
+            swmm_gw2d_option_get(m_engine, "M_LAYERS", count, sizeof count) == SWMM_OK)
+            layers = QByteArray(count).toInt();
+        for (const SubsurfaceLaw &law : m_laws)
+            if (law.zone == SubsurfaceLaw::Layer)
+                layers = std::max(layers, law.layer);
+        for (int layer = 1; layer <= layers; ++layer)
+            soils << layerText(layer);
+        return soils;
+    }
+    case LawForm:
+        return formNames();
+    default:
+        return {};
+    }
+}
+
+void ReactionSystemEditorDialog::editGroundwaterLaw(int row, int column)
+{
+    if (m_loading || !m_engine || row >= m_laws.size())
+        return;
+    const QString text = m_groundwaterTable->item(row, column)->text().trimmed();
+    auto laws = m_laws;
+    SubsurfaceLaw &law = laws[row];
+    const auto numberIn = [&text](const QString &pattern) { // the n of "Cell n", "Soil layer n"
+        const QString head = pattern.section(QLatin1String("%1"), 0, 0);
+        const QString tail = pattern.section(QLatin1String("%1"), 1);
+        return text.startsWith(head, Qt::CaseInsensitive) &&
+                       text.endsWith(tail, Qt::CaseInsensitive)
+                   ? text.mid(head.size(), text.size() - head.size() - tail.size()).toInt()
+                   : 0;
+    };
+    bool known = true;
+    switch (column) {
+    case LawSpecies:
+        law.species = text;
+        known = bulkSpecies(m_engine).contains(text);
+        break;
+    case LawZone: {
+        const bool tag = text != zoneText({}) && groundwaterChoices(LawZone).contains(text);
+        const int cell = numberIn(tr("Cell %1"));
+        law.scope = cell > 0 ? 2 : tag ? 1 : 0;
+        law.cell = cell - 1;
+        law.tag = law.scope == 1 ? text : QString();
+        known = law.scope != 0 || text == zoneText({});
+        break;
+    }
+    case LawSoil: {
+        law.layer = numberIn(tr("Soil layer %1"));
+        law.zone = law.layer > 0                ? SubsurfaceLaw::Layer
+                   : text == tr("Unsaturated") ? SubsurfaceLaw::Unsaturated
+                                                : SubsurfaceLaw::Saturated;
+        known = law.layer > 0 || text == soilText(law);
+        if (law.layer <= 0)
+            law.layer = -1;
+        break;
+    }
+    case LawForm: {
+        const auto form = std::max(formNames().indexOf(text), formTokens().indexOf(text));
+        known = form >= 0;
+        law.form = formTokens().value(form);
+        break;
+    }
+    default:
+        law.expression = text;
+        break;
+    }
+    if (!known) {
+        setStatus(tr("\"%1\" is not a choice in this column.").arg(text), true);
+        fillGroundwaterTable();
+        return;
+    }
+    writeGroundwaterLaws(laws);
+}
+
+bool ReactionSystemEditorDialog::writeGroundwaterLaws(const QVector<SubsurfaceLaw> &laws)
+{
+    const auto complete = [](QVector<SubsurfaceLaw> all) {
+        all.removeIf([](const SubsurfaceLaw &law) { return law.expression.isEmpty(); });
+        return all;
+    };
+    const auto wanted = complete(laws);
+    if (wanted != complete(m_laws)) {
+        const QString text =
+            openswmmvis::assignment::withSubsurfaceLaws(engineText(m_engine), wanted);
+        char error[1024] = {};
+        if (swmm_reactions_apply_text(m_engine, text.toUtf8().constData(), error, sizeof(error)) !=
+            SWMM_OK) {
+            setStatus(QString::fromUtf8(error), true);
+            fillGroundwaterTable(); // the engine kept the old laws
+            return false;
+        }
+        bumpWrites();
+    }
+    m_laws = laws;
+    fillGroundwaterTable();
+    setStatus(QString(), false);
+    return true;
 }
 
 void ReactionSystemEditorDialog::loadInitialQuality()
@@ -1440,17 +2038,17 @@ void ReactionSystemEditorDialog::refreshBinding()
         char id[128], cfg[512], res[512];
         if (swmm_process_component_get(m_engine, i, id, 128, cfg, 512, res, 512) == SWMM_OK) {
             const QString path = QString::fromUtf8(*res ? res : cfg);
-            setWindowTitle(tr("Reaction System — %1").arg(QFileInfo(path).fileName()));
+            setWindowTitle(tr("Reaction System: %1").arg(QFileInfo(path).fileName()));
             return;
         }
     }
-    setWindowTitle(tr("Reaction System — (no file bound)"));
+    setWindowTitle(tr("Reaction System: (no file bound)"));
 }
 
 void ReactionSystemEditorDialog::setStatus(const QString &msg, bool error)
 {
     m_statusLabel->setText(msg);
-    m_statusLabel->setStyleSheet(error ? QStringLiteral("color: palette(link);") : QString());
+    m_statusLabel->setStyleSheet(error ? openswmmvis::ui::theme::errorTextStyle() : QString());
 }
 
 } // namespace OpenSWMMVis

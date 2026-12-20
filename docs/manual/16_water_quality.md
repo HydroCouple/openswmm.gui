@@ -237,7 +237,7 @@ values survive. See \ref manual_2d_mesh.
 
 **Model → Reaction System…** opens a non-modal, tabbed editor for a
 multispecies reaction system: species you declare, coefficients they use, named
-intermediate terms, and one kinetic expression per species and scope. Every
+intermediate terms, and kinetic expressions for each place they run. Every
 structured edit applies to the engine immediately and is validated there; a
 rejected edit is rolled back and the reason appears in the status line at the
 bottom of the dialog, so the model can never reach a state that will not
@@ -273,21 +273,36 @@ Removal is refused while an expression still references the name.
 can reuse in the kinetic expressions, edited in the same expression cell as the
 expressions themselves. An invalid term is refused and the previous one is kept.
 
-\fig{16_reaction_expressions.png, The Expressions tab — one row per species and scope with its rate expression}
+\fig{16_reaction_expressions.png, The Expressions tab — the reactions of the place chosen at the top}
 
-**Expressions** tab — writes `[REACTION_PIPES]` and `[REACTION_TANKS]`. There
-are two rows per species, one for each scope:
+**Expressions** tab — a switch at the top chooses where the reactions run, and
+the table below lists the ones there:
+
+| Switch | Where the reactions run | Writes |
+| --- | --- | --- |
+| **Pipes and 2D surface** | Every conduit, and every wet mesh cell when the 2D surface carries reaction species | `[REACTION_PIPES]` |
+| **Tanks** | Storage nodes | `[REACTION_TANKS]` |
+| **Groundwater** | The aquifer under the mesh. Pipe and tank reactions are never used there | `[REACTION_SUBSURFACE]` |
+
+**Add Row** adds a reaction and **Remove Rows** removes the selected ones. Pipes
+and tanks take one reaction for each species, so **Add Row** offers the species
+that have none.
 
 | Column | What it does |
 | --- | --- |
-| **Species** | Row label; read-only |
-| **Scope** | **Pipes** (flowing conduits) or **Tanks** (storage units) |
-| **Form** | `None`, `RATE`, `EQUIL` or `FORMULA` |
+| **Species** | The species the expression is for. Only `BULK` species react in groundwater |
+| **Zone** (groundwater) | **All cells**, a cell tag of the mesh, or one cell typed as *Cell 12* |
+| **Soil** (groundwater) | **Unsaturated**, **Saturated** or one soil layer |
+| **Form** | **Rate**, **Equilibrium** or **Formula** |
 | **Expression** | The right-hand side |
 
-`RATE` integrates dφ/dt = *expr*; `EQUIL` solves *expr* = 0 for the species;
-`FORMULA` assigns φ = *expr* directly. Choosing a form with an empty expression
-cell is refused with a prompt to enter one first.
+**Rate** integrates dφ/dt = *expr*; **Equilibrium** solves *expr* = 0 for the
+species; **Formula** assigns φ = *expr* directly. The file writes them as `RATE`,
+`EQUIL` and `FORMULA`. A new row is stored once it has an expression. The line
+under the table names the variables an expression can use in that place.
+
+Groundwater reactions can also be set zone by zone in the **Groundwater** panel
+(\ref manual_2d_mesh). Both edit the same rows.
 
 The expression cell is a completing editor whose vocabulary comes from the
 engine, not from a hard-coded list, so it cannot drift from what actually
@@ -295,12 +310,14 @@ compiles. It highlights and completes:
 
 - **species, coefficients, terms and pollutant names** from the live model
   (matched case-sensitively — the compiler matches them exactly);
-- **hydraulic variables** `D` (depth, ft), `Q` (flow, cfs), `U` (velocity,
-  ft/s), `RE` (Reynolds number), `US` (shear velocity, ft/s), `FF`
-  (Darcy–Weisbach friction factor), `AV` (wetted surface area per volume,
-  1/ft), `HRT` (hydraulic residence time, s), `DT` (reaction step, s) and
-  `TEMP` (water temperature, °C — the `TEMPERATURE` option when heat transport
-  is off). Variable names are matched case-insensitively;
+- **hydraulic variables**, matched case-insensitively. Everywhere: `DT`
+  (reaction step, s) and `TEMP` (water temperature, °C — the `TEMPERATURE`
+  option when heat transport is off). In pipes and tanks: `HRT` (hydraulic
+  residence time, s; 0 in pipes) and, with `WALL_GEOMETRY YES`, `AV` (wetted
+  area per liter, in the area units). In groundwater: `GW_THETA` (water
+  content), `GW_POROSITY`, `GW_SE` (effective saturation) and `GW_DEPTH_M`
+  (depth, m). The engine knows the names `D`, `Q`, `U`, `RE`, `US` and `FF`
+  but refuses an expression that uses one, because no solver supplies them yet;
 - **functions** `EXP`, `LOG`, `LOG10`, `SQRT`, `ABS`, `SGN`, `STEP`, `SIN`,
   `COS`, `TAN` (one argument) and `MIN`, `MAX`, `POW` (two arguments).
 

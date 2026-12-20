@@ -553,8 +553,9 @@ void SWMMVis::initializeCompactToolbar()
         {"actionMeshAssignFromRaster", QT_TR_NOOP("From\nRaster")},
         {"actionMeshAssignFromVector", QT_TR_NOOP("From\nShapefile")},
         {"actionMeshAssignInfilToSelection", QT_TR_NOOP("Infiltration\nto Selection")},
-        {"actionAssignGroundwater", QT_TR_NOOP("Assign Groundwater")},
-        {"actionMesh2DGWParams", QT_TR_NOOP("Aquifer Properties")},
+        {"actionAssignGroundwater", QT_TR_NOOP("Assign Spatial Values")},
+        {"actionMesh2DGWParams", QT_TR_NOOP("Groundwater\nPanel")},
+        {"actionMesh2DGWSettings", QT_TR_NOOP("Model Settings")},
         {"actionMesh2DGWInitCond", QT_TR_NOOP("State")},
         {"actionMesh2DGWEdgeBoundaries", QT_TR_NOOP("Edge Boundaries")},
         {"actionMesh2DGWNodeBeds", QT_TR_NOOP("Node Beds")},
@@ -990,8 +991,8 @@ QMenu *SWMMVis::createPopupMenu()
     auto *menu = new QMenu(this);
     for (const char *name :
          {"actionToggleDockToolbox", "actionToggleDockLayers", "actionToggleDockObjectBrowser",
-          "actionToggleDockProperties", "actionToggleDockSectionView", "actionToggleDockAttributeTable",
-          "actionToggleDockLegend", "actionToggleDockSimulationStatus", "actionToggleDockMessageLogs"}) {
+          "actionToggleDockProperties", "actionToggleDockSectionView", "actionToggleDockGroundwater",
+          "actionToggleDockAttributeTable", "actionToggleDockLegend", "actionToggleDockSimulationStatus", "actionToggleDockMessageLogs"}) {
         if (auto *act = findChild<QAction *>(QLatin1String(name)))
             menu->addAction(act);
     }

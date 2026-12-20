@@ -150,8 +150,8 @@ candidates for your own bindings. The list, by menu path:
   Surface Quality, Snow, Heat); Auto-couple, Remap 1D↔2D, Burn Channels…;
   Select 2D Cells, Select Edge, Select Vertex, Clear Selection, Edit in Table;
   Assign Infiltration to Selection…, Review Ownership…;
-  Assign Groundwater…, Aquifer…, State & Diagnostics…, Aquifer Edge
-  Boundaries…, Aquifer Node Beds…; Surface Quality…, Assign Surface Quality…,
+  Groundwater Panel, Assign Groundwater…, Groundwater Model Settings…, State &
+  Diagnostics…, Aquifer Edge Boundaries…, Aquifer Node Beds…; Surface Quality…, Assign Surface Quality…,
   Assign snow…, Heat Properties from Raster…; From Raster…, From Shapefile…,
   Mesh Profile. Every **Mesh 2D** ribbon command has a home here; **Burn
   Channels…**, **Assign Groundwater…**, **Assign Surface Quality…** and

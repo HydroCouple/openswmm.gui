@@ -23,7 +23,7 @@ the `.inp` — inline, or into a sibling `.2dm` file referenced by
 | **Select 2D Cells** / **Select Edge** / **Select Vertex** | **Model → Mesh →**; **Mesh 2D** tab, **Select** group (faces **Cells** / **Edges** / **Vertices**) |
 | **From Raster…** / **From Shapefile…** (Cell Data) | **Model → Mesh →**; ribbon **Mesh 2D** tab |
 | **Assign Infiltration to Selection…** | **Model → Mesh →**; **Mesh 2D** tab, **Infiltration** process group (enabled while cells are selected) |
-| **Aquifer…** / **State & Diagnostics…** (2D groundwater) | **Model → Mesh →**; **Mesh 2D** tab, **Groundwater** process group (faces **Aquifer Properties** / **State**) |
+| **Groundwater Panel** / **Groundwater Model Settings…** / **State & Diagnostics…** (2D groundwater) | **Model → Mesh →**; **Mesh 2D** tab, **Groundwater** process group (faces **Groundwater Panel** / **Model Settings** / **State**) |
 | **Assign Groundwater…** | **Model** menu and **Model → Mesh →**; **Mesh 2D** tab, **Groundwater** process group |
 | Active terrain raster, vertical unit, invert offsets | The Terrain toolbar |
 | **Terrain Profile** | **Model → Terrain Profile**; ribbon **Model** tab |
@@ -624,7 +624,7 @@ select. Every command is also under **Model → Mesh →**.
 | **Mesh** | **Mesh:** the active mesh every other command acts on · **Auto-couple Nodes** · **Remap 1D↔2D** · **Burn Channels**. The elevation under the cursor is shown in the status bar |
 | **Process** | **Surface Flow**, **Infiltration**, **Groundwater**, **Surface Quality**, **Snow** or **Heat**. The next group shows that process's commands when it has any. Surface Flow values are edited in Properties or the Attribute Table, so it has no command group. A process that is switched off reads, for example, "Snow — off", and its tooltip says where to switch it on. **Model → Mesh → Process** offers the same choice |
 | **Select** | **Cells**, **Edges** and **Vertices** tools · **Clear Selection** · **Edit in Table**, which opens the Attribute Table on the selected element kind |
-| *Process group* | **Infiltration:** Infiltration to Selection…, Review Ownership… · **Groundwater:** Assign Groundwater…, Aquifer Properties…, State…, Edge Boundaries…, Node Beds… · **Surface Quality:** Surface Quality…, Assign Surface Quality… · **Snow:** Assign Snow… · **Heat:** Heat Properties from Raster… |
+| *Process group* | **Infiltration:** Infiltration to Selection…, Review Ownership… · **Groundwater:** Groundwater Panel, Assign Spatial Values, Model Settings, State · **Surface Quality:** Surface Quality…, Assign Surface Quality… · **Snow:** Assign Snow… · **Heat:** Heat Properties from Raster… |
 | **Cell Data** | **From Raster…**, **From Shapefile…** |
 | **Profile** | **Mesh Profile**, the bed and terrain profile tracer |
 
@@ -642,8 +642,7 @@ process's records cannot be changed from any route:
 
 - **Assign Groundwater…** and **Assign Surface Quality…** are disabled, and
   their tooltip names the switch.
-- **Aquifer Properties…**, **Edge Boundaries…**, **Node Beds…** and **Surface
-  Quality…** still open, read-only, with the same explanation at the top, so
+- The **Groundwater** panel and **Surface Quality…** still open, read-only, with the same explanation at the top, so
   the records stay visible. **State…** is unaffected.
 - The **Edit…** button of the Properties **Groundwater** group and the
   attribute table's **Edit groundwater parameters…** are disabled with the
@@ -1143,13 +1142,67 @@ coordinate of exactly (0,0) as unlocated.
 
 ### 2D groundwater
 
-**Aquifer Properties** and **State** in the **Mesh 2D** tab's **Groundwater**
-process group (or **Model → Mesh → Aquifer…** / **State & Diagnostics…**) open the
-operational groundwater editor. It edits aquifer properties and initial water
-state, preserving global, tag and cell inheritance. Values are checked before
-Apply; invalid or stale edits do not partially overwrite the model.
+The aquifer is edited in the **Groundwater** panel, beside the map. Open it with
+**Groundwater Panel** in the **Mesh 2D** tab's **Groundwater** process group,
+**Model → Mesh → Groundwater Panel**, or **View → Panels → Groundwater**. While it
+is open a click on the map picks mesh cells, and the line at the bottom of the map
+says what a click does. Every edit applies at once and is one undo step. A value
+that is not allowed is refused with the reason, and the stored value stays.
 
-The **Options** tab includes **Groundwater time stepping**:
+The panel has three parts:
+
+| Part | What you do there |
+|---|---|
+| **Zones** | One entry for each set of aquifer values, with its color on the map and the number of cells it governs. Choose a zone to outline its cells, or click a cell to choose its zone. The soil column shows the unsaturated soil in sand, its layers as dashed lines, and the saturated soil in blue. Drag the water table or the base in it, or type the values below. |
+| **Features** | Wells, edge boundaries, node beds and conduit links. Pick a kind, choose the button under it, then click the map. A drawing shows which way the water goes. |
+| **Chemistry** | For the zone chosen at the top: click the unsaturated or the saturated soil to see its reactions, then set starting values, sorption, decay and dispersivities. A grey value comes from all cells, a cell tag or all soil layers; its tooltip says which. |
+
+**Color map by** colors the cells by zone, or by one property such as
+conductivity or initial water table. The cells show the exact colors of the list,
+without the terrain color showing through; lower the opacity of the coloring's row in
+the Layers panel to see what is under it. The 2D map leaves hillshade out. In the 3D
+view the sun shades sloping cells while its hillshade is on. The coloring goes away
+when the panel is closed.
+
+**To make a zone**, click or drag across cells on the map and choose **New Zone**.
+**Give them a new tag** writes one row for the zone and tags its cells; infiltration,
+land use and water quality rows use the same tags. **Keep the cells' tags** writes one
+row for each cell and changes nothing else. The panel starts on the choice that
+changes nothing else. **Add Cells** moves the selected cells into the chosen zone.
+**Delete** removes a zone, and its cells take the values of the next row that covers
+them: a cell row comes before a tag row, and a tag row before the row for all cells.
+
+**Features stand on the map** as round markers while the panel is open, and edges
+with a boundary are drawn in red. Click a marker to open its feature. Boundary edges
+that touch and have equal values are listed as one group, and an edit sets all of
+them. Water that can enter through an edge needs a concentration for every species, so
+the panel adds 0 where there is none. **More settings** holds the rest, such as a
+well's coordinates or a bed's receiving cell.
+
+**Reactions** in groundwater are separate from the pipe reactions. A species without
+a groundwater reaction is carried and does not react. **Add** starts a reaction of
+the chosen species; its left side opens a menu with the form of the law and
+**Remove**. One soil layer can have its own reactions and starting values when the
+zone is solved in **Soil layers** and **Unsaturated chemistry** in **Groundwater Model
+Settings** is **Separate soil layers**.
+
+The **Groundwater** process group opens the rest:
+
+- **Assign Spatial Values** (**Model → Assign Groundwater…**) sets a property from a
+  raster, a shapefile or a constant, for the selected cells or the chosen zone.
+- **Model Settings** opens **Groundwater Model Settings**, with the settings that
+  apply to the whole model: soil and flow, pipes and nodes, time stepping, transport,
+  and soil heat.
+- **State** (**Model → Mesh → State & Diagnostics…**) reports the aquifer during and
+  after a run.
+
+**Edit as Table** in the panel opens **Groundwater Tables**, with every row of the
+aquifer for paste and bulk work. **Show on Map** selects the cells, nodes or conduits
+of the chosen rows and zooms to them. Opened from edge boundaries, the window offers
+**Set for Eligible Edges…** for the edges selected on the map. Edits in the settings
+and the tables wait for **Apply**.
+
+The **Time stepping** page of **Groundwater Model Settings** has:
 
 | Setting | Default | Use |
 |---|---|---|
@@ -1174,8 +1227,8 @@ the current model. Spatial variation comes from aquifer properties and surface
 coverage; the ET policy and wilting suction apply to the whole mesh.
 
 Groundwater temperature transport carries water temperature. Porous soil heat
-storage and conduction are opt-in: select **Porous soil heat storage** under
-**Transport and thermal settings**, and enable groundwater and the required
+storage and conduction are opt-in: select **Porous soil heat storage** on the
+**Soil heat** page of **Groundwater Model Settings**, and enable groundwater and the required
 temperature/heat processes. Thermal boundaries, material mixing and fixed
 thermal resolution are edited there. SIGMA chemistry and thermal layers may
 use different resolutions. These thermal profiles retain first-order coupling.

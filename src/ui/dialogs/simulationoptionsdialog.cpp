@@ -293,7 +293,6 @@ void SimulationOptionsDialog::buildUi()
             openswmmvis::ui::Mesh2DGroundwaterDialog groundwater(
                 m_engine, this, openswmmvis::ui::Mesh2DGroundwaterDialog::Page::Options,
                 m_projectWindow ? m_projectWindow->unitSystem() : nullptr);
-            groundwater.setThermalOptionsOnly(true);
             bool applied = false;
             connect(&groundwater,
                     &openswmmvis::ui::Mesh2DGroundwaterDialog::changesMayHaveBeenApplied, this,

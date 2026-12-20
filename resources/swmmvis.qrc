@@ -214,6 +214,7 @@
         <!-- Groundwater (2D) group — pending engine [2D_AQUIFER] support. -->
         <file alias="GW2DParams">images/gw2d_params.svg</file>
         <file alias="GW2DInit">images/gw2d_init.svg</file>
+        <file alias="GW2DSettings">images/gw2d_settings.svg</file>
         <!-- Layer-tree icons for 2D mesh and 2D output sublayers (workplans/sublayer-icons). -->
         <file alias="MeshTerrain">images/mesh_terrain.svg</file>
         <file alias="MeshEdges">images/mesh_edges.svg</file>

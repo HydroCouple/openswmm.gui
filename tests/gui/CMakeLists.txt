@@ -2142,7 +2142,16 @@ add_swmmvis_gui_test(test_reactionsystemeditor
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/reactionsystemeditordialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/widgets/reactionexpressionedit.h
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/reactionexpressionedit.cpp
+    ${CMAKE_SOURCE_DIR}/include/assignment/groundwaterreactionlaws.h
+    ${CMAKE_SOURCE_DIR}/src/assignment/groundwaterreactionlaws.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/groundwaterpanelwidgets.h
+    ${CMAKE_SOURCE_DIR}/src/ui/panels/groundwaterpanelwidgets.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/overlaychrome.cpp
+    ${CMAKE_SOURCE_DIR}/src/layers/speciesattributes.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
 )
+target_link_libraries(test_reactionsystemeditor PRIVATE Qt6::Svg)
 
 # The reaction-expression editing stack itself (completer vocabulary, the
 # drift guard against the engine grammar, the validation signal). The plan
@@ -2875,6 +2884,12 @@ add_swmmvis_gui_test(test_mesh2dgroundwaterdialog
     test_mesh2dgroundwaterdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/mesh2dgroundwaterdialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/mesh2dgroundwaterdialog.h
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/groundwaterpanelwidgets.h
+    ${CMAKE_SOURCE_DIR}/src/ui/panels/groundwaterpanelwidgets.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/overlaychrome.cpp
+    ${CMAKE_SOURCE_DIR}/src/layers/speciesattributes.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
     # GG1: the dialog now drives the [2D_AQUIFER_NODE] bed table through this
     # model, and labels its fields in the project's units, so both link here.
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/mesh2daquifermodel.cpp
@@ -2890,7 +2905,7 @@ target_sources(test_mesh2dgroundwaterdialog PRIVATE
     ${CMAKE_SOURCE_DIR}/include/io/mesh2dh5reader.h
 )
 target_include_directories(test_mesh2dgroundwaterdialog PRIVATE ${HDF5_INCLUDE_DIRS})
-target_link_libraries(test_mesh2dgroundwaterdialog PRIVATE ${HDF5_C_LIBRARIES})
+target_link_libraries(test_mesh2dgroundwaterdialog PRIVATE ${HDF5_C_LIBRARIES} Qt6::Svg)
 
 # Per-cell 2D parameter registry — the single table the mesh toolbar, the
 # Cell Data dialog and the cell property adapter all read. Layer-free by
@@ -6613,6 +6628,34 @@ target_compile_definitions(test_spatialassignment PRIVATE
     SWMMVIS_SPATIAL_ASSIGNMENT_OUTPUT="${SWMMVIS_SPATIAL_ASSIGNMENT_OUTPUT_DIR}")
 set_property(TEST test_groundwaterassigndialog APPEND PROPERTY ENVIRONMENT
     "SWMMVIS_SPATIAL_ASSIGNMENT_OUTPUT=${SWMMVIS_SPATIAL_ASSIGNMENT_OUTPUT_DIR}")
+
+# Groundwater dock: zones equal the engine's rows, coloring, two-way selection, drags, undo, save and
+# reopen. Every file lands in one reviewable folder.
+add_swmmvis_gui_test(test_groundwaterpanel
+    test_groundwaterpanel.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_groundwaterpanel)
+set_property(TEST test_groundwaterpanel APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_GROUNDWATER_PANEL_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/groundwater_panel_2026-12-19")
+
+# Opt-in timing of the dock on a real mesh (SWMMVIS_GROUNDWATER_LARGE_MODEL); skips otherwise.
+add_swmmvis_gui_test(test_groundwaterpanel_large
+    test_groundwaterpanel_large.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_groundwaterpanel_large)
+set_property(TEST test_groundwaterpanel_large APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_GROUNDWATER_PANEL_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/groundwater_panel_2026-12-19")
+
+# Features and Chemistry of the dock write the rows the 2D Groundwater tables write.
+add_swmmvis_gui_test(test_groundwaterpages
+    test_groundwaterpages.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_groundwaterpages)
+set_property(TEST test_groundwaterpages APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_GROUNDWATER_PANEL_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/groundwater_panel_2026-12-19")
 
 # 2D result sublayers (2026-10-31, workplans/BELLINGE_GW_QUALITY_RESULT_SUBLAYERS_BRIEF_2026-10-31.md):
 # every catalog variable becomes a hidden sublayer grouped under Surface /

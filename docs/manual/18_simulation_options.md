@@ -712,10 +712,10 @@ while the dialog is open.
 
 **Groundwater (subsurface)** — the process *enables* for the two-zone
 subsurface column under every mesh cell. The aquifer *parameters* are edited
-in the 2D groundwater editor, opened with **Aquifer Properties** in the **Mesh
+in the **Groundwater** panel, opened with **Groundwater Panel** in the **Mesh
 2D** tab's **Groundwater** process group (pick **Groundwater** in the **Process**
-picker) or **Model → Mesh ▸ Aquifer…**. That editor and this page write the same
-`[2D_AQUIFER_OPTIONS]` values.
+picker) or **Model → Mesh ▸ Groundwater Panel**. **Model Settings** in the same
+group and this page write the same `[2D_AQUIFER_OPTIONS]` values.
 
 | Control | Options | Writes |
 | --- | --- | --- |

@@ -418,6 +418,8 @@ set(
         include/ui/dialogs/groundwaterassigndialog.h
         include/project/groundwaterrecipestore.h
         include/assignment/groundwaterassignment.h
+        include/assignment/groundwaterreactionlaws.h
+        include/assignment/groundwaterzones.h
         include/assignment/raingageassignment.h
         include/assignment/meshassignmentsampling.h
         include/assignment/rasterfluxintegration.h
@@ -826,6 +828,12 @@ set(
         include/ui/panels/particletracedock.h
         include/ui/panels/particletracepanel.h
         include/ui/panels/sectionviewpanel.h
+        include/ui/panels/groundwaterchemistrypage.h
+        include/ui/panels/groundwaterfeaturespage.h
+        include/ui/panels/groundwaterpanel.h
+        include/ui/panels/groundwaterundo.h
+        include/ui/panels/groundwaterpanelwidgets.h
+        include/ui/sectionview/aquifercolumnview.h
         include/ui/panels/attributetablepanel.h
         include/ui/panels/layertreepanel.h
         include/ui/panels/layertreecategories.h
@@ -1007,6 +1015,7 @@ set(
         include/ui/widgets/corridorsourceswidget.h
         # Interface modernization V6 — the Welcome tab's page (a view; SWMMVis feeds it).
         include/ui/widgets/welcomepage.h
+        include/ui/widgets/flowlayout.h
 
         # ── Dialogs ──────────────────────────────────────────────────────────
         # Shared confirm → convert → summary flow for node/link type changes.
@@ -1349,6 +1358,8 @@ set(
         src/ui/dialogs/groundwaterassigndialog.cpp
         src/project/groundwaterrecipestore.cpp
         src/assignment/groundwaterassignment.cpp
+        src/assignment/groundwaterreactionlaws.cpp
+        src/assignment/groundwaterzones.cpp
         src/assignment/raingageassignment.cpp
         src/assignment/meshassignmentsampling.cpp
         src/assignment/rasterfluxintegration.cpp
@@ -1788,6 +1799,11 @@ set(
         src/ui/panels/particletracedock.cpp
         src/ui/panels/particletracepanel.cpp
         src/ui/panels/sectionviewpanel.cpp
+        src/ui/panels/groundwaterchemistrypage.cpp
+        src/ui/panels/groundwaterfeaturespage.cpp
+        src/ui/panels/groundwaterpanelwidgets.cpp
+        src/ui/panels/groundwaterpanel.cpp
+        src/ui/sectionview/aquifercolumnview.cpp
 
         # ── Section view (Slice SP) ──────────────────────────────────────────
         src/ui/sectionview/xsectsampler.cpp

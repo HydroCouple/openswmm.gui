@@ -128,6 +128,7 @@ class ObjectBrowserPanel;
 class PropertiesPanel;
 namespace openswmmvis::ui
 {
+class GroundwaterPanel;
 class SectionViewPanel;
 }
 class AttributeTablePanel;
@@ -1898,7 +1899,13 @@ private:
         const openswmmvis::plot::ObjectRef &ref,
         const QVector<openswmmvis::plot::ResultDescriptor> &descriptors);
     /**
-     * @brief Open the 2D aquifer editor on \p page, targeted at \p edges of the active mesh.
+     * @brief Show the Groundwater dock on one part of the aquifer input.
+     * @param part GroundwaterPanel::Part value.
+     */
+    void showGroundwaterPanel(int part);
+    /**
+     * @brief Open the groundwater settings, tables or state window on \p page, targeted at
+     *   \p edges of the active mesh.
      * @param page Mesh2DGroundwaterDialog::Page value (the enum is nested, so not declarable
      *   here).
      * @param edges Zero-based (cell, local edge) pairs; the Edge boundaries page opens on them.
@@ -2022,6 +2029,8 @@ private:
     PropertiesPanel *mPropertiesPanel = nullptr;
     // Slice SP.4 — dockable vector section / profile view of the selection.
     openswmmvis::ui::SectionViewPanel *mSectionViewPanel = nullptr;
+    // Aquifer zones of the active mesh, edited beside the map.
+    openswmmvis::ui::GroundwaterPanel *mGroundwaterPanel = nullptr;
     AttributeTablePanel *mAttributeTablePanel = nullptr;
     // Editable feature layers — the Features dock and its host dock widget
     // (MESH_DIALOG_TABS_AND_FEATURE_LAYERS_PLAN §5.1). Tabified behind the

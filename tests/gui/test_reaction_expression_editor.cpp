@@ -44,6 +44,8 @@
 #include <QSignalSpy>
 #include <QStringList>
 #include <QTest>
+#include <QTextBlock>
+#include <QTextLayout>
 
 using openswmmvis::ui::ReactionExpressionEdit;
 using openswmmvis::ui::ReactionSyntaxHighlighter;
@@ -97,6 +99,19 @@ class TestReactionExpressionEditor : public QObject
     Q_OBJECT
 
 private slots:
+
+    /*! A switch between the light and the dark theme recolors text that is already there. */
+    void textFollowsThePalette()
+    {
+        ReactionExpressionEdit edit(nullptr, SWMM_RXN_SCOPE_PIPE);
+        edit.setExpression("2");
+        QPalette palette = edit.palette();
+        palette.setColor(QPalette::Text, Qt::magenta);
+        edit.setPalette(palette);
+        const auto formats = edit.document()->firstBlock().layout()->formats();
+        QCOMPARE(formats.size(), 1);
+        QCOMPARE(formats.first().format.foreground().color(), QColor(Qt::magenta));
+    }
 
     /*! The context half: the completer's vocabulary is pulled from the LIVE
      *  model, and re-pulled on demand. A ctor-time snapshot would pass the
