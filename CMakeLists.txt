@@ -152,6 +152,7 @@ include(FetchHydroCoupleOgc)
 include(GuiExtensionSdk)
 include(FetchOpenSWMMData)
 include(FetchSwmmvisAutomation)
+include(FetchOpenSWMMMentor)
 # MeshKit: the pinned release (cmake/FetchMeshKit.cmake); a sibling ../MeshKit
 # checkout while developing it alongside.
 include(FetchMeshKit)
@@ -2660,6 +2661,57 @@ else()
         VERBATIM)
 endif()
 
+# OpenSWMM Mentor (cmake/FetchOpenSWMMMentor.cmake): one module beside the Data
+# plugin, and its LICENSE. Its catalogue is compiled into the module.
+if(APPLE)
+    set(_mentor_license_dir "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/openswmm-mentor")
+else()
+    set(_mentor_license_dir "$<TARGET_FILE_DIR:SWMMVis>/licenses/openswmm-mentor")
+endif()
+if(TARGET openswmm_mentor)
+    # As for the Data plugin, a rebuilt plugin runs deployment and signing again.
+    set(_mentor_stamp "${CMAKE_CURRENT_BINARY_DIR}/bundled-mentor/$<CONFIG>/plugin-revision.cpp")
+    add_custom_command(OUTPUT "${_mentor_stamp}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory
+                "${CMAKE_CURRENT_BINARY_DIR}/bundled-mentor/$<CONFIG>"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${_mentor_stamp}"
+        DEPENDS openswmm_mentor
+        COMMENT "Refresh bundled OpenSWMM Mentor deployment"
+        VERBATIM)
+    target_sources(SWMMVis PRIVATE "${_mentor_stamp}")
+    add_dependencies(SWMMVis openswmm_mentor)
+    add_custom_command(TARGET SWMMVis POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:openswmm_mentor>"
+                "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/$<TARGET_FILE_NAME:openswmm_mentor>"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_mentor_license_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${openswmmmentor_SOURCE_DIR}/LICENSE" "${_mentor_license_dir}"
+        COMMENT "Bundle OpenSWMM Mentor in the GUI extension search directory"
+        VERBATIM)
+    if(NOT APPLE)
+        install(TARGETS openswmm_mentor
+            LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}/plugins/gui" COMPONENT Runtime
+            RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/plugins/gui" COMPONENT Runtime)
+        install(FILES "${openswmmmentor_SOURCE_DIR}/LICENSE"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/openswmm-mentor" COMPONENT Runtime)
+        if(UNIX)
+            set_target_properties(openswmm_mentor PROPERTIES
+                SKIP_BUILD_RPATH FALSE
+                BUILD_WITH_INSTALL_RPATH TRUE
+                INSTALL_RPATH "$ORIGIN/../..;$ORIGIN/../../../${CMAKE_INSTALL_LIBDIR}")
+        endif()
+    endif()
+else()
+    # Reconfiguring an existing build without the plugin must not ship the copy
+    # an earlier build deployed.
+    add_custom_command(TARGET SWMMVis POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E rm -f
+                "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/${CMAKE_SHARED_MODULE_PREFIX}openswmm_mentor${CMAKE_SHARED_MODULE_SUFFIX}"
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_mentor_license_dir}"
+        VERBATIM)
+endif()
+
 if(APPLE)
     find_program(MACDEPLOYQT_EXECUTABLE macdeployqt
         HINTS "${Qt6_DIR}/../../../bin"
@@ -2680,6 +2732,12 @@ if(APPLE)
                 "-executable=$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/$<TARGET_FILE_NAME:swmmvis_python>")
             string(APPEND _data_mac_install_arg
                 " \"-executable=\${CMAKE_INSTALL_PREFIX}/SWMMVis.app/Contents/MacOS/plugins/gui/$<TARGET_FILE_NAME:swmmvis_python>\"")
+        endif()
+        if(TARGET openswmm_mentor)
+            list(APPEND _data_mac_deploy_args
+                "-executable=$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/$<TARGET_FILE_NAME:openswmm_mentor>")
+            string(APPEND _data_mac_install_arg
+                " \"-executable=\${CMAKE_INSTALL_PREFIX}/SWMMVis.app/Contents/MacOS/plugins/gui/$<TARGET_FILE_NAME:openswmm_mentor>\"")
         endif()
         # Capture a real dSYM BEFORE macdeployqt + codesign run, so the
         # debug-map links (N_OSO STABS) to per-.o DWARF are still intact.
