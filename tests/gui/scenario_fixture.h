@@ -167,7 +167,7 @@ public:
     /// model text of that ref, which the next save starts from.
     bool switchTo(const QString &ref, const QString &text)
     {
-        const auto r = openswmmvis::history::engine::switchTo(mGpkg, ref, SWMM_SCN_REFUSE);
+        const auto r = openswmmvis::history::engine::switchTo(mGpkg, ref, SWMM_SCN_REFUSE, {});
         if (!r.ok()) {
             mError = QStringLiteral("switch: ") + r.error;
             return false;

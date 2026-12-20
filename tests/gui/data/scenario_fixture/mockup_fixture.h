@@ -214,7 +214,7 @@ inline Fixture build(const QString &dir, const QString &baseInp)
         return f;
     }
     const auto switched =
-        engine::switchTo(f.patchProject, QStringLiteral("Alt B"), SWMM_SCN_REFUSE);
+        engine::switchTo(f.patchProject, QStringLiteral("Alt B"), SWMM_SCN_REFUSE, modeler());
     if (!switched.ok())
         f.error = QStringLiteral("switch to Alt B: ") + switched.error;
     return f;

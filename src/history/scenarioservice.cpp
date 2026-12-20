@@ -216,8 +216,10 @@ void ScenarioService::commit(const QString &message, Done done)
 void ScenarioService::switchTo(const QString &ref, int onDirty, Done done)
 {
     const QString path = mPath;
+    const Actor who = mActor;
     write(
-        tr("Switch"), [path, ref, onDirty] { return engine::switchTo(path, ref, onDirty); },
+        tr("Switch"),
+        [path, ref, onDirty, who] { return engine::switchTo(path, ref, onDirty, who); },
         std::move(done), true);
 }
 

@@ -252,8 +252,8 @@ namespace engine
 {
 State readState(const QString &path);
 Result commit(const QString &path, const QString &message, const Actor &who);
-/// @p onDirty: SWMM_SCN_REFUSE, SWMM_SCN_PARK or SWMM_SCN_DISCARD.
-Result switchTo(const QString &path, const QString &ref, int onDirty);
+/// @p onDirty: SWMM_SCN_REFUSE, SWMM_SCN_PARK or SWMM_SCN_DISCARD. Parked changes are by @p who.
+Result switchTo(const QString &path, const QString &ref, int onDirty, const Actor &who);
 /// Undo revision @p ref as a new revision of kind revert; an empty @p message takes the engine's
 /// Revert "<first line>". The value is the new revision, or the base when nothing changed.
 Result revert(const QString &path, const QString &ref, const QString &message, const Actor &who);

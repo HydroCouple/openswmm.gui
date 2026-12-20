@@ -137,6 +137,7 @@ private slots:
     void serviceReadsAnObjectsHistory();
     void serviceRevertsOneObject();
     void serviceJournal();
+    void serviceParksAsItsAuthor();
     void serviceNeedsAGeoPackage();
 
 private:
@@ -1056,6 +1057,56 @@ void TestScenarioModels::serviceJournal()
     });
     QTRY_VERIFY_WITH_TIMEOUT(done, 20000);
     QCOMPARE(draft.value, QStringLiteral("Undo Move J7; Move J7"));
+}
+
+void TestScenarioModels::serviceParksAsItsAuthor()
+{
+    // A park names the service's author, as a commit does, also when the journal's newest entry
+    // is someone else's (HydroCouple/openswmm.gui#25).
+    const QString dir = kOutput + QStringLiteral("/park");
+    QDir(dir).removeRecursively();
+    QVERIFY(QDir().mkpath(dir));
+    const QString project = dir + QStringLiteral("/project.gpkg");
+    QVERIFY(QFile::copy(mProject, project));
+
+    ScenarioService service;
+    QSignalSpy failed(&service, &ScenarioService::operationFailed);
+    service.setActor({QStringLiteral("Ben Reviewer"), {}, QStringLiteral("test_scenario_models")});
+    service.setProjectPath(project);
+    service.journalAppend(QStringLiteral("Move J7"),
+                          QStringLiteral("[{\"kind\":\"node\",\"id\":\"J7\"}]"));
+    service.setActor({QStringLiteral("Ada Modeler"), {}, QStringLiteral("test_scenario_models")});
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+    QVERIFY(service.state().status.dirty);
+
+    Result parked;
+    bool done = false;
+    service.switchTo(QStringLiteral("Baseline"), SWMM_SCN_PARK, [&](const Result &r) {
+        parked = r;
+        done = true;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(done, 20000);
+    QVERIFY2(parked.ok(), qPrintable(parked.error));
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+    QCOMPARE(failed.count(), 0);
+    QCOMPARE(service.state().status.scenario, QStringLiteral("Baseline"));
+
+    SWMM_Gpkg g = swmm_gpkg_open(project.toUtf8().constData());
+    QVERIFY(g);
+    char author[64] = "";
+    const int found = swmm_gpkg_query_text(
+        g, "SELECT author FROM prov_revisions WHERE message = 'Parked changes of Alt A'", author,
+        int(sizeof author));
+    char actor[64] = "";
+    swmm_gpkg_query_text(g,
+                         "SELECT j.actor FROM prov_journal j JOIN prov_revisions r ON "
+                         "r.revision_id = j.revision_id WHERE r.message LIKE 'Parked%' AND "
+                         "j.description = 'Move J7'",
+                         actor, int(sizeof actor));
+    swmm_gpkg_close(g);
+    QVERIFY(found >= 0);
+    QCOMPARE(QString::fromUtf8(author), QStringLiteral("Ada Modeler"));
+    QCOMPARE(QString::fromUtf8(actor), QStringLiteral("Ben Reviewer"));
 }
 
 void TestScenarioModels::serviceNeedsAGeoPackage()

@@ -480,12 +480,15 @@ Result commit(const QString &path, const QString &message, const Actor &who)
     return r;
 }
 
-Result switchTo(const QString &path, const QString &ref, int onDirty)
+Result switchTo(const QString &path, const QString &ref, int onDirty, const Actor &who)
 {
     Project p(path);
     if (!p)
         return notOpened(path);
-    const int rc = swmm_scn_switch(p.get(), ref.toUtf8().constData(), onDirty);
+    // With no author known, the engine names one: the journal's newest, else itself.
+    CActor actor(who);
+    const int rc = swmm_scn_switch_as(p.get(), ref.toUtf8().constData(), onDirty,
+                                      who.author.isEmpty() ? nullptr : &actor.actor);
     if (rc < 0)
         return p.fail(rc);
     return {};
