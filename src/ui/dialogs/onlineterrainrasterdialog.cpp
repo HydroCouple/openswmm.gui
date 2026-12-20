@@ -34,7 +34,7 @@ namespace openswmmvis::ui
 namespace
 {
 
-enum Area { ModelArea, ViewArea };
+enum Area { ModelArea, ViewArea, DrawnArea };
 
 QLabel *textLabel(const char *name, QWidget *parent)
 {
@@ -62,7 +62,7 @@ OnlineTerrainRasterDialog::OnlineTerrainRasterDialog(const Context &context, QWi
 {
     setObjectName(QStringLiteral("OnlineTerrainRasterDialog")); // DialogLayoutWatcher: its size
     setWindowTitle(tr("Save Online Terrain as Raster"));
-    resize(560, 340);
+    resize(560, 380);
     const QString unit = context.metric ? tr("m") : tr("ft");
 
     m_choices = new QWidget(this);
@@ -75,7 +75,16 @@ OnlineTerrainRasterDialog::OnlineTerrainRasterDialog(const Context &context, QWi
     if (!context.model.isNull())
         m_area->addItem(tr("The model and a margin"), ModelArea);
     m_area->addItem(tr("What the 2D map shows"), ViewArea);
-    form->addRow(tr("&Area:"), m_area);
+    m_area->addItem(tr("A box drawn on the map"), DrawnArea);
+    m_draw = new QPushButton(tr("Draw…"), m_choices);
+    m_draw->setObjectName(QStringLiteral("onlineRasterDraw"));
+    m_draw->setAutoDefault(false);
+    m_draw->setToolTip(tr("Drag a box on the map. This window comes back with it."));
+    auto *areaRow = new QHBoxLayout;
+    areaRow->addWidget(m_area, 1);
+    areaRow->addWidget(m_draw);
+    form->addRow(tr("&Area:"), areaRow);
+    qobject_cast<QLabel *>(form->labelForField(areaRow))->setBuddy(m_area);
 
     m_margin = new QDoubleSpinBox(m_choices);
     m_margin->setObjectName(QStringLiteral("onlineRasterMargin"));
@@ -85,6 +94,17 @@ OnlineTerrainRasterDialog::OnlineTerrainRasterDialog(const Context &context, QWi
     m_margin->setValue(context.metric ? 500.0 : 1500.0);
     m_margin->setSuffix(QLatin1Char(' ') + unit);
     form->addRow(tr("&Margin:"), m_margin);
+
+    if (!context.terrain.path.isEmpty()) {
+        m_contents = new QComboBox(m_choices);
+        m_contents->setObjectName(QStringLiteral("onlineRasterContents"));
+        m_contents->addItem(tr("Online terrain only"));
+        m_contents->addItem(tr("%1, with online terrain in its gaps").arg(context.terrain.name));
+        m_contents->setToolTip(tr("The second makes one raster to mesh from: your terrain, read at "
+                                  "the cell size chosen here, and online terrain where it has no "
+                                  "data."));
+        form->addRow(tr("&Contents:"), m_contents);
+    }
 
     m_detail = new QComboBox(m_choices);
     m_detail->setObjectName(QStringLiteral("onlineRasterDetail"));
@@ -97,8 +117,8 @@ OnlineTerrainRasterDialog::OnlineTerrainRasterDialog(const Context &context, QWi
     m_add->setDecimals(3);
     m_add->setRange(-30000.0, 30000.0);
     m_add->setSuffix(QLatin1Char(' ') + unit);
-    m_add->setToolTip(tr("Added to every height, to bring the online terrain to your model's "
-                         "vertical datum."));
+    m_add->setToolTip(tr("Added to every online height, to bring the online terrain to your "
+                         "model's vertical datum. Your own terrain is not changed."));
     form->addRow(tr("Add to &heights:"), m_add);
 
     auto *pathRow = new QHBoxLayout;
@@ -137,6 +157,14 @@ OnlineTerrainRasterDialog::OnlineTerrainRasterDialog(const Context &context, QWi
     layout->addWidget(buttons);
 
     connect(m_area, &QComboBox::currentIndexChanged, this, &OnlineTerrainRasterDialog::refresh);
+    connect(m_area, &QComboBox::activated, this, [this] {
+        if (m_area->currentData().toInt() == DrawnArea && m_drawn.isNull())
+            emit drawRequested();
+    });
+    connect(m_draw, &QPushButton::clicked, this, [this] {
+        m_area->setCurrentIndex(m_area->findData(DrawnArea));
+        emit drawRequested();
+    });
     connect(m_margin, &QDoubleSpinBox::valueChanged, this, &OnlineTerrainRasterDialog::refresh);
     connect(m_detail, &QComboBox::currentIndexChanged, this, &OnlineTerrainRasterDialog::refresh);
     connect(browse, &QPushButton::clicked, this, [this] {
@@ -168,10 +196,25 @@ void OnlineTerrainRasterDialog::reject()
     QDialog::reject();
 }
 
+void OnlineTerrainRasterDialog::setDrawnArea(const MapExtent &box)
+{
+    if (!box.isNull())
+        m_drawn = box;
+    refresh();
+}
+
+scene::TerrainSource OnlineTerrainRasterDialog::filled() const
+{
+    return m_contents && m_contents->currentIndex() == 1 ? m_context.terrain
+                                                         : scene::TerrainSource{};
+}
+
 MapExtent OnlineTerrainRasterDialog::area() const
 {
     if (m_area->currentData().toInt() == ViewArea)
         return m_context.view;
+    if (m_area->currentData().toInt() == DrawnArea)
+        return m_drawn;
     const auto grown = [this](double by) {
         const MapExtent &e = m_context.model;
         return MapExtent(e.xMin() - by, e.yMin() - by, e.xMax() + by, e.yMax() + by);
@@ -207,6 +250,10 @@ void OnlineTerrainRasterDialog::refresh()
     m_size->setStyleSheet(m_plan.problem.isEmpty() ? QString() : theme::errorTextStyle());
     m_save->setEnabled(m_plan.problem.isEmpty());
     showStatus({}, false);
+    if (m_area->currentData().toInt() == DrawnArea && m_drawn.isNull()) {
+        m_size->setText(tr("Draw a box on the map."));
+        m_size->setStyleSheet({});
+    }
 }
 
 void OnlineTerrainRasterDialog::save()
@@ -220,7 +267,8 @@ void OnlineTerrainRasterDialog::save()
     setBusy(true);
     showStatus(tr("Downloading from Mapterhorn…"), false);
     m_raster.start(m_plan, m_context.wkt,
-                   m_add->value() * (m_context.metric ? 1.0 : core::units::kFtToM), m_path);
+                   m_add->value() * (m_context.metric ? 1.0 : core::units::kFtToM), m_path,
+                   filled());
 }
 
 void OnlineTerrainRasterDialog::setBusy(bool busy)

@@ -14,6 +14,7 @@
 #include "ui/widgets/overlaychrome.h" // overlayFixedFont: the spin box's fixed font (spec section 8)
 
 #include <QAction>
+#include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -100,6 +101,11 @@ ViewToolbar::ViewToolbar(const QString &title, QWidget *parent) : QToolBar(title
     m_surfaceCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_surfaceCombo->setFixedHeight(kRibbonStackRowHeight);
     m_groupDisplay->addLabeledWidget(tr("Ground"), m_surfaceCombo);
+
+    m_beyondCheck = new QCheckBox(tr("Online terrain"), this);
+    m_beyondCheck->setObjectName(QStringLiteral("viewOnlineBeyondCheck"));
+    m_beyondCheck->setFixedHeight(kRibbonStackRowHeight);
+    m_groupDisplay->addLabeledWidget(tr("Beyond the terrain"), m_beyondCheck);
 
     // Owner 2026-12-12: how much the ground hides what lies under it; NetworkPass draws the hidden
     // network at 1 - it. The Terrain tab's slider edits the same value.
@@ -209,6 +215,10 @@ ViewToolbar::ViewToolbar(const QString &title, QWidget *parent) : QToolBar(title
         else
             m_displayModel->setHeightSource(kind);
     });
+    connect(m_beyondCheck, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_syncingDisplay && m_displayModel)
+            m_displayModel->setOnlineBeyond(on);
+    });
     connect(m_networkCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (!m_syncingDisplay && m_displayModel && index >= 0)
             m_displayModel->setNetworkPlacement(scene::NetworkPlacement(index));
@@ -278,6 +288,7 @@ void ViewToolbar::syncDisplayFromModel()
     m_exaggerationSpin->setValue(m_displayModel->exaggeration());
     m_opacitySlider->setValue(qRound(m_displayModel->opacity() * 100.0));
     rebuildGroundRows();
+    syncOnlineBeyond();
     m_networkCombo->setCurrentIndex(int(m_displayModel->networkPlacement()));
     m_meshCombo->setCurrentIndex(int(m_displayModel->meshPlacement()));
     // The mesh on a ground that is its own bed is the mesh at its bed.
@@ -289,6 +300,22 @@ void ViewToolbar::syncDisplayFromModel()
     m_surfaceAction->setIcon(surfaceSwatch(m_displayModel->surfaceColor()));
     m_followMapAction->setChecked(!m_displayModel->surfaceColor().isValid());
     m_syncingDisplay = false;
+}
+
+void ViewToolbar::syncOnlineBeyond()
+{
+    const bool terrain = m_displayModel->heightSource() == scene::HeightSource::Terrain &&
+                         m_displayModel->hasTerrain();
+    m_beyondCheck->setChecked(m_displayModel->onlineBeyond());
+    m_beyondCheck->setEnabled(terrain && m_displayModel->onlineAvailable());
+    m_beyondCheck->setToolTip(
+        !terrain ? tr("Applies when the ground is a terrain of the project.")
+        : !m_displayModel->onlineAvailable()
+            ? tr("The map has no real-world coordinate system.")
+            : tr("Where the terrain has no data, show worldwide heights downloaded from %1. "
+                 "Elevations you assign and 2D meshes still take theirs from the project's own "
+                 "terrains. The places you view that the terrain does not cover are sent to %1.")
+                  .arg(scene::onlineTerrainSource().name));
 }
 
 void ViewToolbar::rebuildGroundRows()

@@ -135,6 +135,13 @@ void TerrainDisplayModel::chooseTerrain(const QString &path)
     setHeightSource(HeightSource::Terrain);
 }
 
+void TerrainDisplayModel::setOnlineBeyond(bool on)
+{
+    Display d = m_display;
+    d.onlineBeyond = on;
+    setDisplay(d);
+}
+
 void TerrainDisplayModel::setMeshPlacement(MeshPlacement placement)
 {
     Display d = m_display;
@@ -185,9 +192,13 @@ void TerrainDisplayModel::setOnlineUse(OnlineUse use)
     if (use == m_onlineUse)
         return;
     m_onlineUse = use;
-    setDisplay(use == OnlineUse::Never && m_display.heightSource == HeightSource::Online
-                   ? onGround(m_display, HeightSource::ReferencePlane)
-                   : m_display);
+    Display d = m_display;
+    if (use == OnlineUse::Never) {
+        d.onlineBeyond = false;
+        if (d.heightSource == HeightSource::Online)
+            d = onGround(d, HeightSource::ReferencePlane);
+    }
+    setDisplay(d);
 }
 
 void TerrainDisplayModel::setSource(const TerrainSource &source)

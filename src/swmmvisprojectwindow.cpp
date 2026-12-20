@@ -241,6 +241,9 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
     });
     // The canvas has already dropped the layer from layers() when this fires.
     connect(mCanvas, &MapCanvas::layerRemoved, this, [this] { syncGroundChoices(); });
+    // Queued: after the Terrain tab, which takes the first raster that opens.
+    connect(mCanvas, &MapCanvas::layerAdded, this, &SWMMVisProjectWindow::takeAwaitedTerrain,
+            Qt::QueuedConnection);
     connect(mTerrainDisplay, &openswmmvis::scene::TerrainDisplayModel::terrainRequested, this,
             &SWMMVisProjectWindow::chooseTerrainByPath);
     // Online terrain: where the map is on the Earth, and what the user said about it.
@@ -4666,6 +4669,30 @@ void SWMMVisProjectWindow::restoreTerrainState(const QString &absoluteLayerPath,
     const QString unit =
         vertUnit.isEmpty() ? (found ? found->detectVerticalUnit() : QStringLiteral("m")) : vertUnit;
     setTerrainVerticalUnit(unit, false);
+
+    mAwaitedTerrain =
+        !found && QFileInfo::exists(absoluteLayerPath) ? absoluteLayerPath : QString();
+    mAwaitedTerrainUnit = vertUnit;
+}
+
+void SWMMVisProjectWindow::takeAwaitedTerrain()
+{
+    if (mAwaitedTerrain.isEmpty())
+        return;
+    for (OpenSWMMVisLayer *layer : mCanvas->layers()) {
+        auto *raster = qobject_cast<GISRasterLayer *>(layer);
+        if (!raster || raster->filePath() != mAwaitedTerrain)
+            continue;
+        mAwaitedTerrain.clear();
+        if (raster == mActiveTerrain)
+            return;
+        // The unit first, as chooseTerrainByPath() does.
+        setTerrainVerticalUnit(mAwaitedTerrainUnit.isEmpty() ? raster->detectVerticalUnit()
+                                                             : mAwaitedTerrainUnit,
+                               false);
+        setActiveTerrain(raster, false);
+        return;
+    }
 }
 
 void SWMMVisProjectWindow::activateAddLidTool()

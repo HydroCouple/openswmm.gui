@@ -11,6 +11,9 @@
  *            - cities: heights.json holds the sampled heights of one tile at each of seven cities;
  *              tests/gui/data/online_terrain/compare_heights.py decodes the same tiles with another
  *              reader and compares.
+ *            - beyondTheTerrain: a crop of SWMMVIS_LIVE_DEM (a raster that covers Bellinge, such as
+ *              output_SRTMGL1.tif) as the project's terrain, with online terrain around it: in the
+ *              3D view and saved as one raster. Skipped without that variable.
  *            - frames: frame times of the online ground and of a DEM made of the same tile, by
  *              turns.
  *            Everything is written to tests/output/globe3d/online/live.
@@ -39,7 +42,9 @@
 #include "ui/widgets/onlineterrainprompt.h"
 #include "ui/widgets/viewreadout.h"
 
+#include <cpl_string.h>
 #include <gdal_priv.h>
+#include <gdal_utils.h>
 #include <ogr_spatialref.h>
 
 #include <QAction>
@@ -360,6 +365,77 @@ private slots:
                                 QJsonArray{QJsonObject{{QStringLiteral("city"), name},
                                                        {QStringLiteral("samples"), samples}}}}}));
         }
+    }
+
+    void beyondTheTerrain()
+    {
+        const QString dem = qEnvironmentVariable("SWMMVIS_LIVE_DEM");
+        if (dem.isEmpty())
+            QSKIP("SWMMVIS_LIVE_DEM is not set");
+        const double lon = 10.32, lat = 55.34, half = 1500.0;
+        GDALAllRegister();
+        // The project's terrain: 3 km around the model.
+        const QString survey = output(QStringLiteral("survey.tif"));
+        const GDALDatasetUniquePtr whole(
+            GDALDataset::Open(qUtf8Printable(dem), GDAL_OF_RASTER | GDAL_OF_READONLY));
+        QVERIFY(whole);
+        // In degrees, whatever the raster's own coordinate system is.
+        const double north = half / 111320.0;
+        const double east = north / std::cos(lat * kDegree);
+        CPLStringList arguments;
+        arguments.AddString("-projwin_srs");
+        arguments.AddString("EPSG:4326");
+        arguments.AddString("-projwin");
+        for (const double edge : {lon - east, lat + north, lon + east, lat - north})
+            arguments.AddString(qUtf8Printable(QString::number(edge, 'f', 6)));
+        GDALTranslateOptions *options = GDALTranslateOptionsNew(arguments.List(), nullptr);
+        const GDALDatasetH crop = GDALTranslate(
+            qUtf8Printable(survey), GDALDataset::ToHandle(whole.get()), options, nullptr);
+        GDALTranslateOptionsFree(options);
+        QVERIFY(crop);
+        GDALClose(crop);
+
+        Window w;
+        QVERIFY(w.open(modelAt(QStringLiteral("bellinge"), lon, lat)));
+        auto *layer = new GISRasterLayer(survey, w.ws);
+        w.window->canvas()->addLayer(layer, false);
+        w.window->setActiveTerrain(layer, false);
+        layer->setVisible(false); // The ground itself, without its colors.
+        TerrainDisplayModel *ground = w.window->terrainDisplay();
+        QCOMPARE(ground->heightSource(), HeightSource::Terrain);
+        w.look(9000.0, 318.0, 60.0);
+        QVERIFY(w.settle());
+        QVERIFY(!w.globe->showsOnlineTerrain());
+        QVERIFY(w.window->grab().save(output(QStringLiteral("beyond_off.png"))));
+        QElapsedTimer clock;
+        clock.start();
+        ground->setOnlineBeyond(true);
+        QTRY_VERIFY_WITH_TIMEOUT(w.globe->showsOnlineTerrain(), 30000);
+        const qint64 first = clock.elapsed();
+        QTRY_VERIFY_WITH_TIMEOUT(w.settle(1000), 30000);
+        QTest::qWait(2000); // For the finer tiles, seen in the picture only.
+        QVERIFY(w.window->grab().save(output(QStringLiteral("beyond_on.png"))));
+
+        const GeoFrame map(w.window->canvas()->canvasSRS());
+        double x = 0.0, y = 0.0;
+        QVERIFY(map.geodeticToCanvas(lon, lat, x, y));
+        const OnlineRasterPlan plan = planOnlineRaster(
+            MapExtent(x - 6000.0, y - 6000.0, x + 6000.0, y + 6000.0), map, 12);
+        QVERIFY2(plan.problem.isEmpty(), qPrintable(plan.problem));
+        const QString path = output(QStringLiteral("beyond_filled.tif"));
+        QFile::remove(path);
+        OnlineTerrainRaster raster;
+        QSignalSpy finished(&raster, &OnlineTerrainRaster::finished);
+        clock.start();
+        raster.start(plan, w.window->canvas()->canvasSRS()->toWkt(), 0.0, path, ground->source());
+        QVERIFY(!finished.isEmpty() || finished.wait(120000));
+        QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+        QVERIFY(writeJson(QStringLiteral("beyond.json"),
+                          {{QStringLiteral("firstOnlineMs"), first},
+                           {QStringLiteral("savedMs"), clock.elapsed()},
+                           {QStringLiteral("columns"), plan.columns},
+                           {QStringLiteral("rows"), plan.rows}}));
+        w.window->setHasChanges(false);
     }
 
     /*! \brief The command in the main window, on the 2D map, with the service's finest detail. */

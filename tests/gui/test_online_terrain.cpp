@@ -7,6 +7,9 @@
  *            promise no download count the server's requests, and each also makes the same window
  *            download once, so that a count of zero means something.
  *
+ *            Online terrain beyond the project's own (2026-12-20): off until ticked, saved with the
+ *            project, shown only.
+ *
  *            Projects, pictures and settings are written to tests/output/globe3d/online.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
@@ -26,9 +29,12 @@
 #include "scene/geoframe.h"
 #include "scene/globeview.h"
 #include "scene/terraindisplaymodel.h"
+#include "scene/terraintilesource.h"
+#include "scene/tilepyramid.h"
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/preferencesdialog.h"
+#include "ui/toolbars/terraintoolbar.h"
 #include "ui/toolbars/viewtoolbar.h"
 #include "ui/widgets/onlineterrainprompt.h"
 #include "ui/widgets/viewcontrolsoverlay.h"
@@ -36,6 +42,7 @@
 
 #include <openswmm/engine/openswmm_nodes.h>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -47,6 +54,8 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTest>
+
+#include <gdal_priv.h>
 
 #include <memory>
 
@@ -141,6 +150,59 @@ bool pickGround(TerrainDisplayModel *model, HeightSource kind)
     return true;
 }
 
+constexpr double kDem = 300.0; ///< The project's own terrain, flat and well above hill().
+
+/*! \brief A flat raster over the west of scene_network.inp: J1 is on it, J2 and O1 are not. */
+QString westernRaster()
+{
+    GDALAllRegister();
+    const QString path = output(QStringLiteral("western_dem.tif"));
+    constexpr int n = 200;
+    GDALDataset *ds = GetGDALDriverManager()->GetDriverByName("GTiff")->Create(
+        path.toUtf8().constData(), n, n, 1, GDT_Float32, nullptr);
+    if (!ds)
+        return {};
+    double transform[6] = {1161150.0 - n * 10.0, 10.0, 0.0, 7430000.0 + n * 5.0, 0.0, -10.0};
+    ds->SetGeoTransform(transform);
+    const std::unique_ptr<SpatialReferenceSystem> srs(
+        SpatialReferenceSystem::fromAuthCode(QStringLiteral("EPSG"), 3857));
+    ds->SetProjection(srs->toWkt().toUtf8().constData());
+    ds->GetRasterBand(1)->SetUnitType("m");
+    const bool ok = ds->GetRasterBand(1)->Fill(kDem) == CE_None;
+    GDALClose(ds);
+    return ok ? path : QString();
+}
+
+/*! \brief Gives the window's project westernRaster() as its terrain. */
+GISRasterLayer *addTerrain(Window &w)
+{
+    auto *layer = new GISRasterLayer(westernRaster(), w.ws);
+    w.window->canvas()->addLayer(layer, false);
+    w.window->setActiveTerrain(layer, false);
+    return layer;
+}
+
+/*! \brief The 3D ground's height at a place on the map, in meters. Offscreen no frame is drawn, so
+ *  this asks for the place's finest tile as a frame would. */
+double groundAt(const Window &w, double x, double y)
+{
+    double lon = 0.0, lat = 0.0;
+    if (!w.globe->frame()->canvasToGeodetic(x, y, lon, lat))
+        return std::nan("");
+    TerrainTileSource *terrain = w.globe->terrain();
+    terrain->heightTile(TilePyramid::tileAt(lon, lat, terrain->maxDataZoom()), true);
+    terrain->endFrame();
+    return w.globe->heightField().groundAt(lon, lat).value_or(std::nan(""));
+}
+
+/*! \brief What the service says at a place on the map. */
+double hillAt(const Window &w, double x, double y)
+{
+    double lon = 0.0, lat = 0.0;
+    w.globe->frame()->canvasToGeodetic(x, y, lon, lat);
+    return hill(lon, lat);
+}
+
 } // namespace
 
 class TestOnlineTerrain : public QObject
@@ -166,6 +228,11 @@ private slots:
     void everyOpenDownloadsAgain();
     void anUnreachableServiceLeavesThePlane();
     void theModelNeverUsesIt();
+    void beyondTheProjectsTerrain();
+    void theTickIsSaved_data();
+    void theTickIsSaved();
+    void theSavedTerrainComesBack_data();
+    void theSavedTerrainComesBack();
     void thePromptFitsNarrowMaps();
     void picturesCarryTheCredit();
     void theApplicationAsks_data();
@@ -548,6 +615,145 @@ void TestOnlineTerrain::theModelNeverUsesIt()
     QVERIFY(pickGround(w.ground, HeightSource::ReferencePlane));
     QCOMPARE(w.window->activeTerrain(), nullptr);
     QCOMPARE(inverts(), before);
+}
+
+/*! \brief The owner, 2026-12-20: with a terrain of its own the project gets online terrain where
+ *  that has no data, only when ticked; the project's terrain stays its terrain. */
+void TestOnlineTerrain::beyondTheProjectsTerrain()
+{
+    PreferencesManager::instance()->setOnlineTerrain(Choice::Never); // No standing yes is needed.
+    Window w;
+    QVERIFY(w.open());
+    openswmmvis::ui::ViewToolbar toolbar(QStringLiteral("View"));
+    toolbar.setDisplayModel(w.ground);
+    QCheckBox *tick = toolbar.onlineBeyondCheck();
+    QVERIFY2(!tick->isEnabled() && !tick->toolTip().isEmpty(), "there is no terrain yet");
+    GISRasterLayer *dem = addTerrain(w);
+    QVERIFY(w.ground->heightSource() == HeightSource::Terrain);
+    QVERIFY(tick->isEnabled() && !tick->isChecked());
+    QTRY_VERIFY(std::abs(groundAt(w, 1161000.0, 7430000.0) - kDem) < 0.1);
+    (void)groundAt(w, 1161500.0, 7430000.0);
+    QTest::qWait(kQuietMs);
+    QVERIFY2(m_server->requests.isEmpty(), qPrintable(m_server->requests.join(u' ')));
+    QCOMPARE(w.credit(), QString());
+
+    tick->click();
+    QVERIFY(w.ground->onlineBeyond());
+    const double service = hillAt(w, 1161500.0, 7430000.0);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        std::abs(groundAt(w, 1161500.0, 7430000.0) - service) < 2.0, 20000);
+    QTRY_VERIFY(w.globe->showsOnlineTerrain());
+    QCOMPARE(w.credit(), QStringLiteral("Terrain © Mapterhorn, Copernicus"));
+    QTRY_VERIFY(std::abs(groundAt(w, 1161000.0, 7430000.0) - kDem) < 0.1);
+    QCOMPARE(w.window->activeTerrain(), dem);
+    QVERIFY(w.ground->source().beyond.isEmpty()); // What assigns elevations reads the raster.
+
+    tick->click();
+    QTRY_VERIFY(!w.globe->showsOnlineTerrain());
+    QTRY_VERIFY(std::abs(groundAt(w, 1161000.0, 7430000.0) - kDem) < 0.1);
+    QCOMPARE(w.credit(), QString());
+    // Never, chosen in Preferences while it is on, takes it away as it does an online ground.
+    PreferencesManager::instance()->setOnlineTerrain(Choice::Ask);
+    tick->click();
+    QVERIFY(w.ground->onlineBeyond());
+    QVERIFY(chooseInPreferences(Choice::Never));
+    QVERIFY(!w.ground->onlineBeyond() && !tick->isChecked());
+    // On another ground the box does not apply.
+    QVERIFY(pickGround(w.ground, HeightSource::ReferencePlane));
+    QVERIFY(!tick->isEnabled());
+}
+
+void TestOnlineTerrain::theTickIsSaved_data()
+{
+    QTest::addColumn<int>("choice"); ///< The preference when the project is opened.
+    QTest::addColumn<bool>("on");
+    QTest::newRow("always") << int(Choice::Always) << true;
+    QTest::newRow("ask") << int(Choice::Ask) << false;
+    QTest::newRow("never") << int(Choice::Never) << false;
+}
+
+void TestOnlineTerrain::theTickIsSaved()
+{
+    QFETCH(int, choice);
+    QFETCH(bool, on);
+    const QString project = output(QStringLiteral("saved_beyond.oswp"));
+    QString error;
+    {
+        Window w;
+        QVERIFY(w.open());
+        addTerrain(w);
+        w.ground->setOnlineBeyond(true);
+        QVERIFY2(ProjectSerializer::saveToFile(project, w.window, &error), qPrintable(error));
+    }
+    PreferencesManager::instance()->setOnlineTerrain(Choice(choice));
+    QTest::qWait(kQuietMs);
+    m_server->requests.clear();
+    Window w;
+    QVERIFY(w.open(project));
+    QTRY_VERIFY_WITH_TIMEOUT(w.ground->hasTerrain(), 20000);
+    QVERIFY(w.ground->heightSource() == HeightSource::Terrain);
+    QCOMPARE(w.ground->onlineBeyond(), on);
+    QTRY_VERIFY(std::abs(groundAt(w, 1161000.0, 7430000.0) - kDem) < 0.1);
+    const double service = hillAt(w, 1161500.0, 7430000.0);
+    const auto online = [&] {
+        return std::abs(groundAt(w, 1161500.0, 7430000.0) - service) < 2.0 &&
+               w.globe->showsOnlineTerrain();
+    };
+    if (on)
+        QTRY_VERIFY_WITH_TIMEOUT(online(), 20000);
+    QTest::qWait(kQuietMs);
+    QCOMPARE(online(), on);
+    QCOMPARE(!m_server->requests.isEmpty(), on);
+}
+
+void TestOnlineTerrain::theSavedTerrainComesBack_data()
+{
+    QTest::addColumn<int>("chosen");
+    QTest::newRow("first raster") << 0;
+    QTest::newRow("second raster") << 1;
+}
+
+/*! \brief An exported raster is a second terrain in the project. Opened again in the main window,
+ *  the project has the terrain it was saved with, not the raster that happens to open first. */
+void TestOnlineTerrain::theSavedTerrainComesBack()
+{
+    QFETCH(int, chosen);
+    const QString model = output(QStringLiteral("two_terrains.inp"));
+    const QString sidecar = ProjectSerializer::sidecarPathFor(model);
+    const QStringList dems{westernRaster(), output(QStringLiteral("other_dem.tif"))};
+    for (const QString &old : {model, sidecar, dems[1]})
+        QFile::remove(old);
+    QVERIFY(QFile::copy(fixture(QStringLiteral("scene_network.inp")), model));
+    QVERIFY(QFile::copy(dems[0], dems[1]));
+    for (const bool again : {false, true}) {
+        qputenv("SWMMVIS_OPEN_ON_STARTUP", model.toUtf8());
+        SWMMVis app(nullptr);
+        qunsetenv("SWMMVIS_OPEN_ON_STARTUP");
+        app.resize(1200, 800);
+        app.show();
+        QTRY_COMPARE_WITH_TIMEOUT(app.findChildren<SWMMVisProjectWindow *>().size(), 1, 20000);
+        auto *window = app.findChildren<SWMMVisProjectWindow *>().first();
+        if (!again) {
+            QTRY_VERIFY_WITH_TIMEOUT(window->terrainDisplay()->onlineOffered(), 20000);
+            QList<GISRasterLayer *> layers;
+            for (const QString &dem : dems) {
+                layers.append(new GISRasterLayer(dem));
+                window->canvas()->addLayer(layers.last(), false);
+            }
+            window->setActiveTerrain(layers[chosen], false);
+            QString error;
+            QVERIFY2(ProjectSerializer::saveToFile(sidecar, window, &error), qPrintable(error));
+        } else {
+            QTRY_COMPARE_WITH_TIMEOUT(window->terrainDisplay()->terrainChoices().size(), 2, 20000);
+            QTRY_COMPARE(window->activeTerrainLayerPath(), dems[chosen]);
+            QTest::qWait(kQuietMs); // Nothing takes its place afterwards.
+            QCOMPARE(window->activeTerrainLayerPath(), dems[chosen]);
+            auto *tab = app.findChild<TerrainToolbar *>();
+            QVERIFY(tab && tab->activeTerrain());
+            QCOMPARE(tab->activeTerrain()->filePath(), dems[chosen]);
+        }
+        window->setHasChanges(false); // closes without asking to save
+    }
 }
 
 /*! \brief The question stays inside the map and keeps its whole text, wrapped when narrow. */

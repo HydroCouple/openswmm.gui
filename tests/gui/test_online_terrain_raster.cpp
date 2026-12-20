@@ -1,7 +1,9 @@
 /**
  * @file      test_online_terrain_raster.cpp
  * @brief     Save Online Terrain as Raster (plan 2026-12-19): what is written equals the 3D ground,
- *            nothing is written when a tile is missing, and a 2D mesh can be made from it.
+ *            nothing is written when a tile is missing, and a 2D mesh can be made from it. With a
+ *            terrain of the project (2026-12-20) the file is that terrain with its gaps filled; the
+ *            area can be a box drawn on the map.
  * @details   Against a server on this machine (HeightTileServer); the internet is never used. The
  *            rasters, projects and settings are written to tests/output/globe3d/online/raster.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
@@ -17,8 +19,10 @@
 #include "map/mapcanvas.h"
 #include "map/mapextent.h"
 #include "map/spatialreferencesystem.h"
+#include "map/tools/maptool.h"
 #include "mesh/dtmraster.h"
 #include "scene/geoframe.h"
+#include "scene/globeview.h"
 #include "scene/heightfield.h"
 #include "scene/onlineterrainraster.h"
 #include "scene/terraindisplaymodel.h"
@@ -91,7 +95,8 @@ QString wktOf(int epsg)
 
 /*! \brief Saves and waits. \return What finished() said, or an empty pair when it never came. */
 std::pair<bool, QString> save(const MapExtent &area, int epsg, int zoom, double addMeters,
-                              const QString &path, int timeout = 20000)
+                              const QString &path, int timeout = 20000,
+                              const TerrainSource &terrain = {})
 {
     const QString wkt = wktOf(epsg);
     const SpatialReferenceSystem srs(wkt, nullptr);
@@ -100,7 +105,7 @@ std::pair<bool, QString> save(const MapExtent &area, int epsg, int zoom, double 
         return {false, plan.problem};
     OnlineTerrainRaster raster;
     QSignalSpy finished(&raster, &OnlineTerrainRaster::finished);
-    raster.start(plan, wkt, addMeters, path);
+    raster.start(plan, wkt, addMeters, path, terrain);
     if (finished.isEmpty() && !finished.wait(timeout))
         return {};
     return {finished.first().at(0).toBool(), finished.first().at(1).toString()};
@@ -113,6 +118,55 @@ double heightAt(mesh::DTMRaster &raster, double x, double y)
     raster.sampleMany({QPointF(x, y)}, &z);
     return z.value(0, std::nan(""));
 }
+
+/*! \brief The project's own terrain: over the west half of kArea, in another coordinate system
+ *  (EPSG:25832), in feet, at 5 m; a plane that rises to the east, 1 % up to its edge. */
+struct OwnTerrain {
+    static constexpr double kPixel = 5.0;
+    static constexpr int kColumns = 800;
+    static constexpr int kRows = 1000;
+
+    SpatialReferenceSystem utm{wktOf(25832), nullptr};
+    SpatialReferenceSystem mercator{wktOf(3857), nullptr};
+    GeoFrame utmFrame{&utm};
+    GeoFrame mapFrame{&mercator};
+    double edge = 0.0; ///< The east edge's easting.
+    TerrainSource source;
+
+    bool make(const QString &name)
+    {
+        double north = 0.0;
+        if (!toUtm(kX + 2000.0, kY + 1500.0, edge, north))
+            return false;
+        source.path = freshOutput(name);
+        source.metersPerUnit = 0.3048;
+        source.name = QStringLiteral("Survey");
+        GDALDataset *ds = GetGDALDriverManager()->GetDriverByName("GTiff")->Create(
+            qUtf8Printable(source.path), kColumns, kRows, 1, GDT_Float32, nullptr);
+        if (!ds)
+            return false;
+        double transform[6] = {
+            edge - kColumns * kPixel, kPixel, 0.0, north + kRows * kPixel / 2.0, 0.0, -kPixel};
+        ds->SetGeoTransform(transform);
+        ds->SetProjection(qUtf8Printable(wktOf(25832)));
+        std::vector<float> row(kColumns);
+        for (int c = 0; c < kColumns; ++c)
+            row[size_t(c)] = float(meters(edge + (c + 0.5 - kColumns) * kPixel) / 0.3048);
+        bool ok = true;
+        for (int r = 0; r < kRows; ++r)
+            ok = ok && ds->GetRasterBand(1)->RasterIO(GF_Write, 0, r, kColumns, 1, row.data(),
+                                                      kColumns, 1, GDT_Float32, 0, 0) == CE_None;
+        GDALClose(ds);
+        return ok;
+    }
+    [[nodiscard]] double meters(double easting) const { return 200.0 + 0.01 * (easting - edge); }
+    bool toUtm(double x, double y, double &east, double &north) const
+    {
+        double lon = 0.0, lat = 0.0;
+        return mapFrame.canvasToGeodetic(x, y, lon, lat) &&
+               utmFrame.geodeticToCanvas(lon, lat, east, north);
+    }
+};
 
 } // namespace
 
@@ -134,10 +188,15 @@ private slots:
     void anUnreachableServiceWritesNothing();
     void cancelLeavesNothing();
     void anExistingFileIsKept();
+    void theProjectsTerrainIsFilled();
+    void whatTheProjectCoversIsNotMissed();
     void aMeshIsMadeFromIt();
     void aMeshIsMadeFromADownload();
     void theDialogDownloadsOnlyOnSave();
+    void theDialogOffersTheProjectsTerrain();
     void theCommandAddsTheLayer();
+    void aBoxIsDrawnOnTheMap_data();
+    void aBoxIsDrawnOnTheMap();
 
 private:
     static MeshGenerationDialog::PipelineResult meshOver(const QString &raster, double x, double y);
@@ -383,6 +442,82 @@ void TestOnlineTerrainRaster::anExistingFileIsKept()
     QCOMPARE(file.readAll(), QByteArray("the user's"));
 }
 
+/*! \brief One raster to mesh from: the project's terrain where it has data, in meters on the map's
+ *  cells, online terrain where it has none, and between them a slope instead of a cliff. The added
+ *  height moves the online part only. */
+void TestOnlineTerrainRaster::theProjectsTerrainIsFilled()
+{
+    OwnTerrain own;
+    QVERIFY(own.make(QStringLiteral("own_terrain.tif")));
+    const QString path = freshOutput(QStringLiteral("filled.tif"));
+    const double added = 2.5;
+    const auto [saved, message] = save(kArea, 3857, 12, added, path, 20000, own.source);
+    QVERIFY2(saved, qPrintable(message));
+    mesh::DTMRaster raster;
+    QVERIFY2(raster.open(path), qPrintable(raster.errorMsg()));
+    const double blend = TerrainTileSource::kApronCells * 12.0; // Cells of 10.9 m on the ground.
+    int mine = 0, online = 0, between = 0;
+    double worstMine = 0.0, worstOnline = 0.0, steepest = 0.0;
+    for (int j = 1; j < 30; ++j) {
+        double last = std::nan("");
+        for (int i = 4; i < 396; ++i) {
+            const double x = kX + i * 10.0;
+            const double y = kY + j * 100.0;
+            double east = 0.0, north = 0.0, lon = 0.0, lat = 0.0;
+            QVERIFY(own.toUtm(x, y, east, north) && own.mapFrame.canvasToGeodetic(x, y, lon, lat));
+            const double z = heightAt(raster, x, y);
+            QVERIFY(std::isfinite(z));
+            if (east < own.edge - blend - 12.0) {
+                ++mine;
+                worstMine = std::max(worstMine, std::abs(z - own.meters(east)));
+            } else if (east > own.edge + 24.0) {
+                ++online;
+                worstOnline = std::max(worstOnline, std::abs(z - (hills(lon, lat) + added)));
+            } else {
+                ++between;
+            }
+            if (std::isfinite(last))
+                steepest = std::max(steepest, std::abs(z - last));
+            last = z;
+        }
+    }
+    QVERIFY(mine > 1000 && online > 1000 && between > 100);
+    QVERIFY2(worstMine < 0.05, qPrintable(QStringLiteral("own off by %1 m").arg(worstMine)));
+    QVERIFY2(worstOnline < 0.05, qPrintable(QStringLiteral("online off by %1").arg(worstOnline)));
+    // The two are about 130 m apart here; a step of 10 map units is half a cell.
+    QVERIFY2(steepest < 30.0, qPrintable(QStringLiteral("a step of %1 m").arg(steepest)));
+    const GISRasterLayer layer(path);
+    QCOMPARE(layer.detectVerticalUnit(), QStringLiteral("m"));
+    QString about;
+    for (const auto &[name, value] : layer.extendedMetadata())
+        about += name + QStringLiteral(": ") + value + QLatin1Char('\n');
+    for (const char *word : {"Survey", "Mapterhorn", "2.5 m was added to every online height"})
+        QVERIFY2(about.contains(QLatin1String(word)), qPrintable(about));
+}
+
+/*! \brief A tile the service lacks matters only where the project has no terrain either. */
+void TestOnlineTerrainRaster::whatTheProjectCoversIsNotMissed()
+{
+    OwnTerrain own;
+    QVERIFY(own.make(QStringLiteral("own_terrain.tif")));
+    const MapExtent west(kX + 100, kY + 500, kX + 1500, kY + 2500);
+    const QString covered = freshOutput(QStringLiteral("filled_covered.tif"));
+    m_server->answer = HeightTileServer::Answer::NotFound;
+    const auto [saved, message] = save(west, 3857, 12, 0.0, covered, 20000, own.source);
+    QVERIFY2(saved, qPrintable(message));
+    const QString open = freshOutput(QStringLiteral("filled_open.tif"));
+    const auto [also, why] = save(kArea, 3857, 12, 0.0, open, 20000, own.source);
+    QVERIFY(!also);
+    QVERIFY2(why.contains(QStringLiteral("Nothing was saved")), qPrintable(why));
+    QVERIFY(!QFile::exists(open) && !QFile::exists(open + QStringLiteral(".partial")));
+    // A terrain whose file is gone is said, not left out.
+    own.source.path = output(QStringLiteral("gone.tif"));
+    m_server->answer = HeightTileServer::Answer::Tile;
+    const auto [gone, told] = save(kArea, 3857, 12, 0.0, open, 20000, own.source);
+    QVERIFY(!gone);
+    QVERIFY2(told.contains(QStringLiteral("gone.tif")), qPrintable(told));
+}
+
 /*! \brief The mesher's own pipeline on an 800 m square of \p raster from (x, y), EPSG:3857. */
 MeshGenerationDialog::PipelineResult TestOnlineTerrainRaster::meshOver(const QString &raster,
                                                                        double x, double y)
@@ -492,7 +627,7 @@ void TestOnlineTerrainRaster::theDialogDownloadsOnlyOnSave()
     auto *saveButton = child((QPushButton *)nullptr, "onlineRasterSave");
     QVERIFY(area && margin && detail && add && path && size && status && saveButton);
 
-    QCOMPARE(area->count(), 2);
+    QCOMPARE(area->count(), 3);
     QCOMPARE(detail->currentData().toInt(), 12);
     QCOMPARE(add->value(), 0.0);
     QVERIFY(saveButton->isEnabled() && margin->isEnabled());
@@ -537,7 +672,59 @@ void TestOnlineTerrainRaster::theDialogDownloadsOnlyOnSave()
     // Without a network, only what the map shows.
     context.model = MapExtent();
     OnlineTerrainRasterDialog empty(context);
-    QCOMPARE(empty.findChild<QComboBox *>(QStringLiteral("onlineRasterArea"))->count(), 1);
+    QCOMPARE(empty.findChild<QComboBox *>(QStringLiteral("onlineRasterArea"))->count(), 2);
+}
+
+/*! \brief With a terrain in the project the dialog asks what the file holds, online terrain alone
+ *  unless told otherwise; and the area can be a box drawn on the map. */
+void TestOnlineTerrainRaster::theDialogOffersTheProjectsTerrain()
+{
+    OwnTerrain own;
+    QVERIFY(own.make(QStringLiteral("own_terrain.tif")));
+    OnlineTerrainRasterDialog::Context context;
+    context.view = MapExtent(kX, kY, kX + 100000.0, kY + 100000.0);
+    context.wkt = wktOf(3857);
+    context.folder = output(QString());
+    QVERIFY(!OnlineTerrainRasterDialog(context).findChild<QComboBox *>(
+        QStringLiteral("onlineRasterContents")));
+    context.terrain = own.source;
+    OnlineTerrainRasterDialog dialog(context);
+    dialog.show();
+    auto *contents = dialog.findChild<QComboBox *>(QStringLiteral("onlineRasterContents"));
+    auto *area = dialog.findChild<QComboBox *>(QStringLiteral("onlineRasterArea"));
+    auto *size = dialog.findChild<QLabel *>(QStringLiteral("onlineRasterSize"));
+    auto *saveButton = dialog.findChild<QPushButton *>(QStringLiteral("onlineRasterSave"));
+    QVERIFY(contents && contents->count() == 2 && contents->currentIndex() == 0);
+    QVERIFY(contents->itemText(1).contains(own.source.name));
+
+    QSignalSpy asked(&dialog, &OnlineTerrainRasterDialog::drawRequested);
+    QTest::mouseClick(dialog.findChild<QPushButton *>(QStringLiteral("onlineRasterDraw")),
+                      Qt::LeftButton);
+    QCOMPARE(asked.count(), 1);
+    QVERIFY(!saveButton->isEnabled()); // There is no box yet.
+    dialog.setDrawnArea(MapExtent());
+    QVERIFY2(!saveButton->isEnabled() && size->text().contains(QStringLiteral("Draw")),
+             qPrintable(size->text()));
+    dialog.setDrawnArea(kArea);
+    QVERIFY(saveButton->isEnabled());
+    const QString told = size->text();
+    dialog.setDrawnArea(MapExtent()); // Another try given up keeps the box.
+    QCOMPARE(size->text(), told);
+    QCOMPARE(area->currentIndex(), area->count() - 1);
+
+    contents->setCurrentIndex(1);
+    QVERIFY(dialog.grab().save(output(QStringLiteral("dialog_filled.png"))));
+    const QString target = freshOutput(QStringLiteral("filled_from_dialog.tif"));
+    dialog.findChild<QLineEdit *>(QStringLiteral("onlineRasterPath"))->setText(target);
+    QSignalSpy saved(&dialog, &OnlineTerrainRasterDialog::saved);
+    QTest::mouseClick(saveButton, Qt::LeftButton);
+    QVERIFY(saved.count() == 1 || saved.wait(20000));
+    mesh::DTMRaster raster;
+    QVERIFY2(raster.open(target), qPrintable(raster.errorMsg()));
+    double east = 0.0, north = 0.0;
+    QVERIFY(own.toUtm(kX + 1000, kY + 1500, east, north));
+    QVERIFY(std::abs(heightAt(raster, kX + 1000, kY + 1500) - own.meters(east)) < 0.05);
+    QVERIFY(std::isfinite(heightAt(raster, kX + 3500, kY + 1500)));
 }
 
 /*! \brief The real main window: the Terrain tab's command saves a raster beside the project, which
@@ -604,6 +791,108 @@ void TestOnlineTerrainRaster::theCommandAddsTheLayer()
     opened.findChild<CompactToolbarController *>()->setCurrentTab(QStringLiteral("terrain"));
     QTest::qWait(300);
     QVERIFY(opened.grab().save(output(QStringLiteral("terrain_tab.png"))));
+    window->setHasChanges(false); // closes without asking to save
+}
+
+void TestOnlineTerrainRaster::aBoxIsDrawnOnTheMap_data()
+{
+    QTest::addColumn<bool>("in3D");
+    QTest::newRow("2D map") << false;
+    QTest::newRow("3D view") << true;
+}
+
+/*! \brief The dialog steps aside for a box on the map, in either view, and comes back with it; the
+ *  map has its own tool again. Escape or another tool brings it back without one. */
+void TestOnlineTerrainRaster::aBoxIsDrawnOnTheMap()
+{
+    QFETCH(bool, in3D);
+    const QString model = output(QStringLiteral("box.inp"));
+    QFile::remove(model);
+    QVERIFY(QFile::copy(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+                            .filePath(QStringLiteral("scene_network.inp")),
+                        model));
+    qputenv("SWMMVIS_OPEN_ON_STARTUP", model.toUtf8());
+    SWMMVis app(nullptr);
+    qunsetenv("SWMMVIS_OPEN_ON_STARTUP");
+    app.resize(1200, 800);
+    app.show();
+    QTRY_COMPARE_WITH_TIMEOUT(app.findChildren<SWMMVisProjectWindow *>().size(), 1, 20000);
+    auto *window = app.findChildren<SWMMVisProjectWindow *>().first();
+    auto *command = app.findChild<QAction *>(QStringLiteral("actionSaveOnlineTerrain"));
+    QTRY_VERIFY_WITH_TIMEOUT(command->isEnabled(), 20000);
+    window->setMapRenderer(in3D ? SWMMVisProjectWindow::MapRenderer::Scene3D
+                                : SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    MapCanvas *canvas = window->canvas();
+    auto *map = in3D ? static_cast<QWidget *>(window->globeView()) : canvas;
+    IMapSurface *surface = in3D ? static_cast<IMapSurface *>(window->globeView()) : canvas;
+    QTRY_VERIFY(map->isVisible() && map->width() > 200 && map->height() > 200);
+    QTest::qWait(300);
+    OpenSWMMVisMapTool *before = canvas->activeTool();
+
+    command->trigger();
+    OnlineTerrainRasterDialog *dialog = nullptr;
+    QTRY_VERIFY((dialog = app.findChild<OnlineTerrainRasterDialog *>()) != nullptr);
+    auto *draw = dialog->findChild<QPushButton *>(QStringLiteral("onlineRasterDraw"));
+    auto *size = dialog->findChild<QLabel *>(QStringLiteral("onlineRasterSize"));
+    const auto drawing = [&] {
+        return !dialog->isVisible() && canvas->activeTool() &&
+               canvas->activeTool()->toolName() == QStringLiteral("Draw Box");
+    };
+    QTest::mouseClick(draw, Qt::LeftButton);
+    QTRY_VERIFY(drawing());
+    const QPoint middle = map->rect().center();
+    const QPoint from = middle - QPoint(60, 40);
+    const QPoint to = middle + QPoint(60, 40);
+    QTest::mousePress(map, Qt::LeftButton, {}, from);
+    QTest::mouseMove(map, middle);
+    QTest::mouseMove(map, to);
+    QTest::qWait(50);
+    QVERIFY(map->grab().save(output(in3D ? QStringLiteral("box_3d.png")
+                                         : QStringLiteral("box_2d.png"))));
+    QVERIFY(drawing());
+    double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
+    surface->toMapCoords(from.x(), from.y(), x0, y0);
+    surface->toMapCoords(to.x(), to.y(), x1, y1);
+    QTest::mouseRelease(map, Qt::LeftButton, {}, to);
+    QTRY_VERIFY(dialog->isVisible());
+    QCOMPARE(canvas->activeTool(), before);
+    const SpatialReferenceSystem srs(canvas->canvasSRS()->toWkt(), nullptr);
+    const OnlineRasterPlan plan =
+        planOnlineRaster(MapExtent(std::min(x0, x1), std::min(y0, y1), std::max(x0, x1),
+                                   std::max(y0, y1)),
+                         GeoFrame(&srs), 12);
+    QVERIFY2(plan.problem.isEmpty(), qPrintable(plan.problem));
+    const QString expected = QStringLiteral("%1 × %2 cells")
+                                 .arg(QLocale().toString(plan.columns))
+                                 .arg(QLocale().toString(plan.rows));
+    QVERIFY2(size->text().startsWith(expected), qPrintable(size->text() + u' ' + expected));
+
+    QTest::mouseClick(draw, Qt::LeftButton);
+    QTRY_VERIFY(drawing());
+    QTest::keyClick(map, Qt::Key_Escape);
+    QTRY_VERIFY(dialog->isVisible());
+    QCOMPARE(canvas->activeTool(), before);
+    QVERIFY(size->text().startsWith(expected));
+
+    QTest::mouseClick(draw, Qt::LeftButton);
+    QTRY_VERIFY(drawing());
+    command->trigger(); // Chosen again: the same dialog, not a second one.
+    QTRY_VERIFY(dialog->isVisible());
+    QCOMPARE(canvas->activeTool(), before);
+    QCOMPARE(app.findChildren<OnlineTerrainRasterDialog *>().size(), 1);
+
+    QTest::mouseClick(draw, Qt::LeftButton);
+    QTRY_VERIFY(drawing());
+    canvas->setActiveTool(nullptr); // The user takes another tool.
+    QTRY_VERIFY(dialog->isVisible());
+    QVERIFY(!canvas->activeTool());
+    QVERIFY(m_server->requests.isEmpty());
+    // Closed while it waits for a box, the dialog gives the map back.
+    canvas->setActiveTool(before);
+    QTest::mouseClick(draw, Qt::LeftButton);
+    QTRY_VERIFY(drawing());
+    delete dialog;
+    QCOMPARE(canvas->activeTool(), before);
     window->setHasChanges(false); // closes without asking to save
 }
 

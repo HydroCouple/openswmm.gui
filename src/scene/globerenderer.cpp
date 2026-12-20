@@ -984,22 +984,28 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
         return slot;
     };
 
-    // P3 helper: puts a ready height tile on the GPU; a few dozen a frame.
+    // P3 helper: puts a ready height tile on the GPU; a few dozen a frame. A slot whose tile
+    // waited for online terrain is asked for until the whole tile takes its place.
     int heightUploads = 0;
     const auto uploadHeights = [&](const TileId &tile, bool request,
                                    std::shared_ptr<const HeightTile> &heights) -> int {
         if (!m_heightProvider)
             return -1;
+        int slot = heightSlotFor(tile);
+        if (slot >= 0 && !m_heightSlots[size_t(slot)].waiting)
+            return slot;
         heights = m_heightProvider->heightTile(tile, request);
-        if (!heights)
-            return -1;
+        if (!heights || (slot >= 0 && heights->waiting))
+            return slot;
         if (heightUploads >= kHeightUploadsPerFrame) {
             m_stats.pending = true;
-            return -1;
+            return slot;
         }
-        const int slot = allocateHeightSlot(tile);
+        if (slot < 0)
+            slot = allocateHeightSlot(tile);
         if (slot < 0)
             return -1;
+        m_heightSlots[size_t(slot)].waiting = heights->waiting;
         updates->uploadTexture(m_heights.get(),
                                QRhiTextureUploadDescription(QRhiTextureUploadEntry(
                                    slot, 0,
@@ -1064,16 +1070,12 @@ bool GlobeRenderer::render(QRhi *rhi, QRhiCommandBuffer *commands, QRhiRenderTar
             Draw d{tile, tile, 0, tile, 0, nullptr};
             if (heightZoom >= 0) {
                 const TileId wanted = ancestorAt(tile, heightZoom);
-                int slot = heightSlotFor(wanted);
-                if (slot < 0)
-                    slot = uploadHeights(wanted, true, d.heights);
+                int slot = uploadHeights(wanted, true, d.heights);
                 TileId source = wanted;
                 // Parent while loading: an ancestor already sampled (never asked for).
                 while (slot < 0 && source.z > 0) {
                     source = TilePyramid::parent(source);
-                    slot = heightSlotFor(source);
-                    if (slot < 0)
-                        slot = uploadHeights(source, false, d.heights);
+                    slot = uploadHeights(source, false, d.heights);
                 }
                 if (slot >= 0) {
                     m_heightSlots[size_t(slot)].lastFrame = m_frame;

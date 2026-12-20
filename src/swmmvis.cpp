@@ -114,6 +114,7 @@
 #include "timeseries/timeseriesstore.h"
 #include "ui/dialogs/timeseriesassignmentdialog.h"
 #include "map/featurecommands.h"
+#include "map/tools/maptooldrawbox.h"
 #include "map/tools/maptoolfeaturedraw.h"
 #include "map/tools/maptoolfeatureedit.h"
 #include "ui/dialogs/newfeaturelayerdialog.h"
@@ -13490,10 +13491,14 @@ void SWMMVis::onSaveOnlineTerrain()
     if (!window || !window->terrainDisplay()->onlineAvailable())
         return;
     MapCanvas *canvas = window->canvas();
+    // Chosen again while a box is drawn: the dialog that waits for it comes back.
+    if (auto *drawing = qobject_cast<OpenSWMMVisMapToolDrawBox *>(canvas->activeTool()))
+        return drawing->cancel();
     OnlineTerrainRasterDialog::Context context;
     if (window->modelLayer())
         context.model = canvas->layerExtentInCanvasCRS(window->modelLayer());
     context.view = canvas->extent();
+    context.terrain = window->terrainDisplay()->source();
     context.wkt = canvas->canvasSRS()->toWkt();
     context.metric = UnitSystem::instance()->isSI();
     const QString model = window->modelFilePath();
@@ -13504,6 +13509,19 @@ void SWMMVis::onSaveOnlineTerrain()
             [this, canvas = QPointer<MapCanvas>(canvas)](const QString &path) {
                 openRasterLayer(canvas, path, false, [] {});
             });
+    auto *box = new OpenSWMMVisMapToolDrawBox(canvas, dialog);
+    connect(dialog, &OnlineTerrainRasterDialog::drawRequested, this, [this, dialog, box] {
+        dialog->hide();
+        statusBar()->showMessage(tr("Drag a box on the map. Esc goes back."));
+        box->start();
+    });
+    connect(box, &OpenSWMMVisMapToolDrawBox::finished, dialog, [this, dialog](const MapExtent &b) {
+        statusBar()->clearMessage();
+        dialog->setDrawnArea(b);
+        dialog->open();
+    });
+    // While a box is drawn the project can be closed.
+    connect(canvas, &QObject::destroyed, dialog, &QObject::deleteLater);
     dialog->open();
 }
 

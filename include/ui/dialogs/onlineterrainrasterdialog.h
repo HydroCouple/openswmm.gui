@@ -42,6 +42,7 @@ public:
     struct Context {
         MapExtent model; ///< The model's extent in map coordinates; null without a network.
         MapExtent view;  ///< What the 2D map shows.
+        scene::TerrainSource terrain; ///< The project's active terrain; without a path, none.
         QString wkt;     ///< The map's coordinate system.
         bool metric = true;
         QString folder; ///< Where the file goes, the project's.
@@ -49,10 +50,16 @@ public:
 
     explicit OnlineTerrainRasterDialog(const Context &context, QWidget *parent = nullptr);
 
+    /*! \brief The box drawn on the map, after drawRequested(); a null one keeps the last. */
+    void setDrawnArea(const MapExtent &box);
+
     /*! \brief Cancels a running download. */
     void reject() override;
 
 signals:
+    /*! \brief The user wants to draw the area: who opened the dialog hides it, has a box drawn on
+     *         the map and opens it again with setDrawnArea(). */
+    void drawRequested();
     /*! \brief The raster is written and the dialog closes. */
     void saved(const QString &path);
 
@@ -62,6 +69,8 @@ private:
     void setBusy(bool busy);
     void showStatus(const QString &text, bool isError);
     [[nodiscard]] MapExtent area() const;
+    /*! \brief The project's terrain when it is to be filled, else none. */
+    [[nodiscard]] scene::TerrainSource filled() const;
 
     Context m_context;
     SpatialReferenceSystem m_srs;
@@ -72,6 +81,9 @@ private:
 
     QWidget *m_choices = nullptr;
     QComboBox *m_area = nullptr;
+    QPushButton *m_draw = nullptr;
+    MapExtent m_drawn;
+    QComboBox *m_contents = nullptr; ///< Null when the project has no terrain.
     QDoubleSpinBox *m_margin = nullptr;
     QComboBox *m_detail = nullptr;
     QDoubleSpinBox *m_add = nullptr;

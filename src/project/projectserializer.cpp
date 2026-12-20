@@ -1817,6 +1817,7 @@ bool ProjectSerializer::writeRootJson(const QString &oswpPath,
             terrainObj[QStringLiteral("meshSeen")] = d.meshSeen;
             // A plane nobody chose may become online terrain when the project is opened again.
             terrainObj[QStringLiteral("groundChosen")] = d.groundChosen;
+            terrainObj[QStringLiteral("onlineBeyond")] = d.onlineBeyond;
             canvasObj[kTerrainDisplay] = terrainObj;
         }
         if (!canvasObj.isEmpty())
@@ -2197,9 +2198,11 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
             d.groundChosen = terrainObj.value(QStringLiteral("groundChosen")).toBool(true);
             // Opening a project downloads terrain only for a user who agreed to that; for others
             // it is a project without a ground, and the 3D view asks (or does not).
-            const bool withheld = source == QLatin1String("online") &&
-                                  PreferencesManager::instance()->onlineTerrain() !=
-                                      PreferencesManager::OnlineTerrain::Always;
+            const bool agreed = PreferencesManager::instance()->onlineTerrain() ==
+                                PreferencesManager::OnlineTerrain::Always;
+            d.onlineBeyond =
+                agreed && terrainObj.value(QStringLiteral("onlineBeyond")).toBool(false);
+            const bool withheld = source == QLatin1String("online") && !agreed;
             if (source == QLatin1String("online"))
                 d.heightSource = withheld ? HeightSource::ReferencePlane : HeightSource::Online;
             if (withheld)

@@ -23,10 +23,12 @@
 
 #include <cpl_string.h>
 #include <gdal_priv.h>
+#include <gdal_utils.h>
 
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <optional>
 
 namespace openswmmvis::scene
@@ -97,18 +99,81 @@ bool rowPositions(const OnlineRasterPlan &plan, const GeoFrame &frame, double ro
     return true;
 }
 
+/*! \brief The project's terrain on the cells of a plan. */
+struct Resampled {
+    GDALDatasetUniquePtr file;
+    GDALDatasetUniquePtr cells; ///< Reads \ref file as it is read itself; NaN without data.
+};
+
+Resampled resample(const TerrainSource &terrain, const OnlineRasterPlan &plan, const QString &wkt)
+{
+    Resampled out;
+    out.file.reset(GDALDataset::Open(terrain.path.toUtf8().constData(),
+                                     GDAL_OF_RASTER | GDAL_OF_READONLY));
+    if (!out.file)
+        return out;
+    CPLStringList arguments;
+    const auto add = [&arguments](const QString &argument) {
+        arguments.AddString(argument.toUtf8().constData());
+    };
+    const auto number = [](double value) { return QString::number(value, 'g', 17); };
+    for (const char *fixed : {"-of", "VRT", "-ot", "Float32", "-r", "bilinear", "-dstnodata", "nan",
+                              "-novshift", "-et", "0.01", "-b"})
+        arguments.AddString(fixed);
+    add(QString::number(terrain.band));
+    if (!out.file->GetSpatialRef()) { // As the 3D ground takes it.
+        arguments.AddString("-s_srs");
+        arguments.AddString("EPSG:4326");
+    }
+    arguments.AddString("-t_srs");
+    add(wkt);
+    arguments.AddString("-te");
+    for (const double edge : {plan.left, plan.top - plan.rows * plan.cell,
+                              plan.left + plan.columns * plan.cell, plan.top})
+        add(number(edge));
+    arguments.AddString("-ts");
+    add(QString::number(plan.columns));
+    add(QString::number(plan.rows));
+    GDALWarpAppOptions *options = GDALWarpAppOptionsNew(arguments.List(), nullptr);
+    GDALDatasetH file = GDALDataset::ToHandle(out.file.get());
+    if (options)
+        out.cells.reset(
+            GDALDataset::FromHandle(GDALWarp("", nullptr, 1, &file, options, nullptr)));
+    GDALWarpAppOptionsFree(options);
+    return out;
+}
+
+/*! \brief Why part of an area cannot be saved. */
+QString noTerrain(int zoom)
+{
+    return zoom > TerrainTileSource::kWebMaxZoom
+               ? OnlineTerrainRaster::tr("Mapterhorn has no terrain this fine for part of the "
+                                         "area. Choose coarser detail. Nothing was saved.")
+               : OnlineTerrainRaster::tr("Mapterhorn has no terrain for part of the area. Nothing "
+                                         "was saved.");
+}
+
 /*! \brief What the file says about itself (its TIFF and GDAL tags). */
-void describe(GDALDataset *out, const OnlineRasterPlan &plan, double addMeters)
+void describe(GDALDataset *out, const OnlineRasterPlan &plan, double addMeters,
+              const TerrainSource &terrain)
 {
     const QDateTime now = QDateTime::currentDateTime();
+    const bool filled = !terrain.path.isEmpty();
     const QString added = addMeters == 0.0
                               ? QString()
-                              : QStringLiteral(" %1 m was added to every height.").arg(addMeters);
+                              : QStringLiteral(" %1 m was added to every %2height.")
+                                    .arg(addMeters)
+                                    .arg(filled ? QStringLiteral("online ") : QString());
+    const QString what =
+        filled ? QStringLiteral("%1, resampled, with online terrain from Mapterhorn in its gaps")
+                     .arg(terrain.name)
+               : QStringLiteral("Online terrain from Mapterhorn");
     const QString about =
         QStringLiteral(
-            "Online terrain from Mapterhorn, zoom %1, downloaded %2. Heights in meters.%3 "
+            "%1, zoom %2, downloaded %3. Heights in meters.%4 "
             "For rough models only: much of the world is a 30 m surface model, with "
             "buildings and trees, and heights may be meters off another datum.")
+            .arg(what)
             .arg(plan.zoom)
             .arg(now.toString(QStringLiteral("yyyy-MM-dd")), added);
     const auto tag = [out](const char *name, const QString &value) {
@@ -121,15 +186,25 @@ void describe(GDALDataset *out, const OnlineRasterPlan &plan, double addMeters)
     tag("TIFFTAG_DATETIME", now.toString(QStringLiteral("yyyy:MM:dd HH:mm:ss")));
     tag("ONLINE_TERRAIN_ZOOM", QString::number(plan.zoom));
     tag("ONLINE_TERRAIN_ADDED_METERS", QString::number(addMeters));
+    if (filled)
+        tag("ONLINE_TERRAIN_FILLS", terrain.name);
 }
 
 /*! \brief Writes the raster to a partial file and renames it. \return What went wrong. */
 QString writeRaster(const OnlineRasterPlan &plan, const TerrainTileSource::WebTiles &tiles,
                     const QString &wkt, double addMeters, const QString &path,
-                    const std::atomic_bool &canceled, const std::function<void(int)> &progress)
+                    const TerrainSource &terrain, const std::atomic_bool &canceled,
+                    const std::function<void(int)> &progress)
 {
     const QString cannot = OnlineTerrainRaster::tr("The file cannot be written: %1").arg(path);
     GDALAllRegister();
+    Resampled own;
+    if (!terrain.path.isEmpty()) {
+        own = resample(terrain, plan, wkt);
+        if (!own.cells)
+            return OnlineTerrainRaster::tr("The project's terrain cannot be read: %1")
+                .arg(terrain.path);
+    }
     GDALDriver *driver = GetGDALDriverManager()->GetDriverByName("GTiff");
     if (!driver)
         return cannot;
@@ -148,7 +223,7 @@ QString writeRaster(const OnlineRasterPlan &plan, const TerrainTileSource::WebTi
               out->SetProjection(wkt.toUtf8().constData()) == CE_None;
     band->SetUnitType("m"); // A map in feet does not make these feet.
     band->SetDescription("Elevation");
-    describe(out, plan, addMeters);
+    describe(out, plan, addMeters, terrain);
 
     const SpatialReferenceSystem srs(wkt, nullptr);
     const GeoFrame frame(&srs); // This thread's own: its PROJ objects are not shared.
@@ -157,10 +232,17 @@ QString writeRaster(const OnlineRasterPlan &plan, const TerrainTileSource::WebTi
     std::vector<double> lon(columns), lat(columns);
     std::vector<float> block(columns * kBlock);
     QVector<double> z;
+    QVector<double> online; // The block's heights, with the rows that its blend looks at.
+    QVector<double> mine;
     bool holes = false;
     ok = ok && rowPositions(plan, frame, 0.0, lon1, lat1);
     for (int top = 0; ok && !holes && !canceled && top < plan.rows; top += kBlock) {
         const int rows = std::min(kBlock, plan.rows - top);
+        const int above = own.cells ? std::min(TerrainTileSource::kApronCells, top) : 0;
+        const int below =
+            own.cells ? std::min(TerrainTileSource::kApronCells, plan.rows - top - rows) : 0;
+        online.fill(std::numeric_limits<double>::quiet_NaN(),
+                    qsizetype(above + rows + below) * plan.columns);
         for (int r = 0; ok && r < rows; ++r) {
             if (r % kStep == 0) {
                 lon0.swap(lon1);
@@ -175,11 +257,24 @@ QString writeRaster(const OnlineRasterPlan &plan, const TerrainTileSource::WebTi
             for (size_t c = 0; c < columns; ++c)
                 lat[c] = lat0[c] + t * (lat1[c] - lat0[c]);
             TerrainTileSource::sampleWeb(tiles, plan.zoom, lon, lat, z);
-            float *to = &block[size_t(r) * columns];
+            double *to = &online[qsizetype(above + r) * plan.columns];
             for (size_t c = 0; c < columns; ++c)
-                to[c] = float(z[qsizetype(c)] + addMeters);
-            holes =
-                holes || !std::all_of(to, to + columns, [](float v) { return std::isfinite(v); });
+                to[c] = z[qsizetype(c)] + addMeters;
+        }
+        if (ok && own.cells) {
+            mine.resize(online.size());
+            ok = own.cells->GetRasterBand(1)->RasterIO(
+                     GF_Read, 0, top - above, plan.columns, above + rows + below, mine.data(),
+                     plan.columns, above + rows + below, GDT_Float64, 0, 0) == CE_None;
+            for (double &height : mine)
+                height *= terrain.metersPerUnit;
+            TerrainTileSource::fillGaps(mine, online, plan.columns);
+            online.swap(mine);
+        }
+        const double *from = &online[qsizetype(above) * plan.columns];
+        for (size_t k = 0; k < columns * size_t(rows); ++k) {
+            block[k] = float(from[k]);
+            holes = holes || !std::isfinite(block[k]);
         }
         ok = ok && band->RasterIO(GF_Write, 0, top, plan.columns, rows, block.data(), plan.columns,
                                   rows, GDT_Float32, 0, 0) == CE_None;
@@ -188,9 +283,7 @@ QString writeRaster(const OnlineRasterPlan &plan, const TerrainTileSource::WebTi
     ok = GDALClose(out) == CE_None && ok;
     if (!ok || holes || canceled || QFileInfo::exists(path) || !QFile::rename(partial, path)) {
         QFile::remove(partial);
-        return holes
-                   ? OnlineTerrainRaster::tr("Part of the area has no terrain. Nothing was saved.")
-                   : cannot;
+        return holes ? noTerrain(plan.zoom) : cannot;
     }
     return {};
 }
@@ -265,13 +358,14 @@ OnlineTerrainRaster::~OnlineTerrainRaster()
 }
 
 void OnlineTerrainRaster::start(const OnlineRasterPlan &plan, const QString &wkt, double addMeters,
-                                const QString &path)
+                                const QString &path, const TerrainSource &terrain)
 {
     cancel();
     m_plan = plan;
     m_wkt = wkt;
     m_addMeters = addMeters;
     m_path = path;
+    m_terrain = terrain;
     m_running = true;
     if (!plan.problem.isEmpty())
         return finish(false, plan.problem);
@@ -318,12 +412,8 @@ void OnlineTerrainRaster::fetch()
         std::shared_ptr<const TileImage> image = m_web->tileImage(tile, true);
         if (!image)
             continue;
-        if (image->heights.empty())
-            return finish(false, m_plan.zoom > TerrainTileSource::kWebMaxZoom
-                                     ? tr("Mapterhorn has no terrain this fine for part of the "
-                                          "area. Choose coarser detail. Nothing was saved.")
-                                     : tr("Mapterhorn has no terrain for part of the area. Nothing "
-                                          "was saved."));
+        if (image->heights.empty() && m_terrain.path.isEmpty()) // Else the project's may cover it.
+            return finish(false, noTerrain(m_plan.zoom));
         m_tiles.insert(tile, std::move(image)); // Held here: the source drops older ones.
     }
     m_web->endFrame();
@@ -346,10 +436,11 @@ void OnlineTerrainRaster::write()
     m_canceled = std::make_shared<std::atomic_bool>(false);
     m_writer.setFuture(QtConcurrent::run([plan = m_plan, tiles = std::exchange(m_tiles, {}),
                                           wkt = m_wkt, add = m_addMeters, path = m_path,
+                                          terrain = m_terrain,
                                           canceled = m_canceled](QPromise<QString> &promise) {
         promise.setProgressRange(0, 100);
         promise.addResult(
-            writeRaster(plan, tiles, wkt, add, path, *canceled,
+            writeRaster(plan, tiles, wkt, add, path, terrain, *canceled,
                         [&promise](int percent) { promise.setProgressValue(percent); }));
     }));
 }

@@ -41,11 +41,14 @@ struct TerrainSource {
     QString name;               ///< Shown by the popover's header.
     /*! \brief Online terrain: \ref path is an XYZ service's address ({z}, {x}, {y}), not a file. */
     bool online = false;
+    /*! \brief Of a raster: the XYZ service shown where the raster has no data; empty: none. Only
+     *         the 3D view sets it (Display::onlineBeyond); the active terrain never has one. */
+    QString beyond;
 
     bool operator==(const TerrainSource &o) const
     {
         return path == o.path && band == o.band && metersPerUnit == o.metersPerUnit &&
-               name == o.name && online == o.online;
+               name == o.name && online == o.online && beyond == o.beyond;
     }
     bool operator!=(const TerrainSource &o) const { return !(*this == o); }
 };
@@ -157,6 +160,9 @@ public:
         /// The user chose the Ground (setHeightSource, chooseTerrain); false when the document
         /// came to it by itself. Online terrain only ever replaces a plane nobody chose.
         bool groundChosen = false;
+        /// Owner 2026-12-20: online terrain where a Ground of Terrain has no data. The user's tick
+        /// is the yes to download for this document; never on by itself.
+        bool onlineBeyond = false;
 
         bool operator==(const Display &o) const
         {
@@ -165,7 +171,8 @@ public:
                    worldBasemap == o.worldBasemap && surfaceColor == o.surfaceColor &&
                    networkPlacement == o.networkPlacement && heightSource == o.heightSource &&
                    meshPlacement == o.meshPlacement && terrainSeen == o.terrainSeen &&
-                   meshSeen == o.meshSeen && groundChosen == o.groundChosen;
+                   meshSeen == o.meshSeen && groundChosen == o.groundChosen &&
+                   onlineBeyond == o.onlineBeyond;
         }
         bool operator!=(const Display &o) const { return !(*this == o); }
     };
@@ -194,6 +201,8 @@ public:
     /*! \brief Chooses the terrain at \p path as the Ground: asks the document to make it the
      *         active terrain (terrainRequested) when it is not, then setHeightSource(Terrain). */
     void chooseTerrain(const QString &path);
+    [[nodiscard]] bool onlineBeyond() const { return m_display.onlineBeyond; }
+    void setOnlineBeyond(bool on);
     [[nodiscard]] MeshPlacement meshPlacement() const { return m_display.meshPlacement; }
     void setMeshPlacement(MeshPlacement placement);
     [[nodiscard]] const Display &display() const { return m_display; }
@@ -237,7 +246,8 @@ public:
     /*!
      * \brief What the document gets for a ground when it has no terrain, no 2D mesh and a plane
      *        nobody chose; the document sets it once it is open and as the preference changes.
-     *        Always makes the Ground online terrain, then and later; Never takes it away.
+     *        Always makes the Ground online terrain, then and later; Never takes it away, also
+     *        from beyond a terrain (onlineBeyond()).
      */
     void setOnlineUse(OnlineUse use);
     /*! \brief Online terrain waits for the user's yes: the 3D view asks. */

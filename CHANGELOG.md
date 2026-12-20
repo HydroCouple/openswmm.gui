@@ -34,6 +34,15 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   levels of detail (10 to 19 m cells worldwide, finer where the service has it) and one value to add
   to the heights for the model's datum. If any tile is missing, nothing is written. The Terrain tab
   now also appears while the 3D ground is online terrain.
+- **Online terrain beyond the project's own (2026-12-20).** With a terrain of the project as the 3D
+  ground, the View tab's **Beyond the terrain** check box shows online terrain where that raster has
+  no data, outside it and in its holes, blended over the raster's last cells. It is off until
+  checked, saved with the project, and shown only. **Save Online Terrain as Raster…** can also save
+  **A box drawn on the map**, dragged on the 2D map or the 3D view, and can fill the gaps of the
+  project's terrain, so that one raster covers the whole mesh.
+- **The active terrain comes back (2026-12-20).** A project with more than one raster opened with
+  whichever of them loaded first as its terrain. It now opens with the one it was saved with, and
+  with that terrain's vertical unit.
 - **Rasters that declare their vertical unit (2026-12-19).** A raster whose band says its heights are
   in meters or feet is read that way. Until now the unit was guessed from the map's coordinate
   system, so heights in meters on a State Plane map in feet were taken for feet. Layer information

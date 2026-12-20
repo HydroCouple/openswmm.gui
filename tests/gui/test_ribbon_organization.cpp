@@ -316,6 +316,9 @@ private slots:
         QVERIFY(terrain->findChild<QSlider *>(QStringLiteral("terrainDisplayOpacitySlider")));
         // Owner 2026-12-12: the ground opacity also sits on View, beside the Ground.
         QVERIFY(view->findChild<QSlider *>(QStringLiteral("viewGroundOpacitySlider")));
+        // 2026-12-20: online terrain beyond the project's own, off until it is checked.
+        auto *beyond = view->findChild<QCheckBox *>(QStringLiteral("viewOnlineBeyondCheck"));
+        QVERIFY(beyond && !beyond->isChecked());
         const QStringList homeNames = namesOf(home);
         for (const char *name :
              {"actionView3DLighting", "actionPanelsMenu", "actionLayerStylingDock",

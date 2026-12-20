@@ -1954,6 +1954,8 @@ void GlobeView::syncTerrain()
             source = TerrainSource{};
         if (m_terrainDisplay && m_terrainDisplay->heightSource() == HeightSource::Online)
             source = onlineTerrainSource();
+        else if (!source.path.isEmpty() && m_terrainDisplay->onlineBeyond())
+            source.beyond = onlineTerrainSource().path;
         extent = geodeticBounds(modelExtent(), *m_frame);
     }
     // The network's elevations come from the terrain: rebuild only when its inputs changed, not
@@ -1969,7 +1971,7 @@ void GlobeView::syncTerrain()
 
 bool GlobeView::showsOnlineTerrain() const
 {
-    return m_terrain->source().online && m_heightField.hasTerrain();
+    return m_terrain->showsOnline();
 }
 
 bool GlobeView::onlineTerrainUnavailable() const

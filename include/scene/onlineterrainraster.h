@@ -5,6 +5,8 @@
  *            meshes, profiles and assigned elevations read rasters of the project. This makes one:
  *            every tile of the area at one zoom, read and sampled by the 3D ground's own code
  *            (TerrainTileSource), written in the map's coordinate system with heights in meters.
+ *            With a terrain of the project (2026-12-20) the file holds that terrain, resampled to
+ *            its cells, and online terrain only in its gaps, blended as in the 3D ground.
  *            It is all or nothing: a missing tile, a failure or Cancel leaves no file.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
@@ -74,10 +76,11 @@ public:
      * \brief Starts the download from onlineTerrainSource(). Asks the service for nothing when the
      *        plan has a problem or \p path exists: finished() then comes at once.
      * \param wkt       The map's coordinate system, the plan's.
-     * \param addMeters Added to every height.
+     * \param addMeters Added to every online height.
+     * \param terrain   The project's terrain to fill the gaps of; without a path, none.
      */
     void start(const OnlineRasterPlan &plan, const QString &wkt, double addMeters,
-               const QString &path);
+               const QString &path, const TerrainSource &terrain = {});
     /*! \brief Stops without a file and without finished(). */
     void cancel();
     [[nodiscard]] bool isRunning() const { return m_running; }
@@ -95,6 +98,7 @@ private:
     QString m_wkt;
     double m_addMeters = 0.0;
     QString m_path;
+    TerrainSource m_terrain;
     bool m_running = false;
     bool m_writing = false; ///< The tiles are there and m_writer is this job's.
     std::unique_ptr<BasemapTileSource> m_web;

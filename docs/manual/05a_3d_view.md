@@ -148,6 +148,15 @@ profiles use the project's own terrains. The first terrain or 2D mesh added to
 the project takes its place. To make a rough 2D mesh from it, save it first; see
 \ref manual_save_online_terrain.
 
+**Beyond the project's own terrain.** When the ground is a terrain of the
+project, check **Online terrain** under **Beyond the terrain**, next to the
+**Ground** picker, to show online terrain where that raster has no data: outside
+it and in its holes. Your raster is unchanged where it has data, and over its
+last 4 cells it blends into the online terrain. The box is off until you check
+it, and only the places your raster does not cover are requested. It is saved
+with the project; a project opened by someone whose preference is not **Always**
+opens with it off. Your raster is drawn at once and never waits for the download.
+
 Its finest detail is about 19 m at the equator and 10 m at 60° latitude. Heights
 come from different surveys around the world, so they can differ from your
 model's datum by meters. SWMMVis downloads the terrain again each time a project

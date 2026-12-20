@@ -87,15 +87,22 @@ mesher then samples like any other. It is in the **Model** menu and on the
 
 | Choice | What it does |
 |---|---|
-| **Area** | **The model and a margin**, or **What the 2D map shows** |
+| **Area** | **The model and a margin**, **What the 2D map shows**, or **A box drawn on the map**. **Draw…** hides the dialog until you have dragged a box on the 2D map or the 3D view; `Esc` goes back without one. |
+| **Contents** | Shown when the project has an active terrain. **Online terrain only**, or your terrain **with online terrain in its gaps**: one raster to mesh from |
 | **Detail** | Cells as large as the 3D view's online terrain (10 to 19 m, worldwide), or half or a quarter of that where the service has finer data |
-| **Add to heights** | One value added to every height, to bring the terrain to your model's vertical datum |
+| **Add to heights** | One value added to every online height, to bring the terrain to your model's vertical datum. Your own terrain is not changed. |
 | **File** | A GeoTIFF, beside the project by default. An existing file is never replaced. |
 
 The dialog shows the raster's size and the number of tiles before anything is
 downloaded; one raster can take up to 256 tiles. **Save** is also your yes to
 that download, whatever the preference for online terrain says. If any part of
 the area is missing or the download fails, no file is written.
+
+With **Contents** set to fill your terrain, the raster has your terrain where it
+has data, read at the cell size of **Detail**, so a fine DTM loses detail. Around
+each gap the two blend over 4 cells. Keep your own DTM for the parts that
+need its detail. The new raster joins the DEM list on the **Terrain** tab; choose
+it there to use it.
 
 Use it for rough models only. Much of the world comes from a 30 m *surface*
 model, so buildings and trees are in the heights, and they can be meters off

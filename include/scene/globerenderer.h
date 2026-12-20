@@ -110,6 +110,9 @@ struct HeightTile {
     float minHeight = 0.0f;             ///< Of the weighted heights.
     float maxHeight = 0.0f;
     bool anyValid = false; ///< Some texel has data.
+    /*! \brief Its gaps wait for online terrain: the provider replaces it once that is there, as
+     *         long as frames ask for it. */
+    bool waiting = false;
 
     [[nodiscard]] float height(int i, int j) const
     {
@@ -327,6 +330,7 @@ private:
         TileId tile;
         quint64 lastFrame = 0;
         quint64 revision = 0; ///< Imagery: the provider's revision its image came from.
+        bool waiting = false; ///< Heights: HeightTile::waiting of the tile it holds.
     };
 
     bool ensureResources(QRhiRenderPassDescriptor *descriptor);

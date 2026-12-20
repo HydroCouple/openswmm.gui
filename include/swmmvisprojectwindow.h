@@ -1190,7 +1190,9 @@ public:
      *   canonicalization/load, offsets validation or dirty reset.
      * @note If both pointer and unit/factor are already identical, setters return early and newly
      *   copied offsets are not repropagated to tools; intended initial session restoration. Missing
-     *   raster clears terrain, default unit m unless explicitly supplied.
+     *   raster clears terrain, default unit m unless explicitly supplied. A project's rasters open
+     *   after its session is applied: one whose file is there becomes the terrain, with its saved
+     *   unit, when it joins the map (takeAwaitedTerrain).
      */
     void restoreTerrainState(const QString &absoluteLayerPath, double nodeOffset, double linkOffset,
                              const QString &vertUnit = QString());
@@ -1572,6 +1574,9 @@ private:
     double mTerrainLinkOffset = 0.0;
     QString mTerrainVertUnit = QStringLiteral("m"); // raster vertical unit
     double mTerrainVertFactor = 1.0;                // rasterUnit → modelUnit
+    QString mAwaitedTerrain; ///< The saved terrain's path while its raster still opens.
+    QString mAwaitedTerrainUnit;
+    void takeAwaitedTerrain();
 };
 
 #endif // SWMMVISPROJECTWINDOW_H
