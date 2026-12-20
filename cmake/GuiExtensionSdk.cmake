@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 include(CMakePackageConfigHelpers)
 
-set(OPENSWMMVIS_SDK_API_VERSION "1.13")
+set(OPENSWMMVIS_SDK_API_VERSION "1.14")
 set(_sdk_engine_tag "")
 set(_sdk_engine_header_root "")
 if(TARGET OpenSWMMEngine::openswmm_engine)

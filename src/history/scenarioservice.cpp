@@ -1,0 +1,630 @@
+/**
+ * @file      scenarioservice.cpp
+ * @brief     One project's history: the engine calls and the models the views share.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#include "history/scenarioservice.h"
+
+#include "history/changesetmodel.h"
+#include "history/revisiongraphmodel.h"
+#include "history/scenariolistmodel.h"
+#include "version.h"
+
+#include <openswmm/engine/openswmm_scenario.h>
+
+#include <QFileInfo>
+#include <QFutureWatcher>
+#include <QSet>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QUuid>
+#include <QtConcurrent/QtConcurrentRun>
+
+#include <memory>
+
+namespace openswmmvis::history
+{
+
+namespace
+{
+
+/// Settings key of the kept baseline runs: project file -> (scenario -> run ID).
+const QString kBaselineRuns = QStringLiteral("history/baselineRuns");
+
+Actor defaultActor()
+{
+    Actor a;
+    a.author = qEnvironmentVariable("OPENSWMM_AUTHOR");
+    if (a.author.isEmpty())
+        a.author = qEnvironmentVariable("USER");
+    if (a.author.isEmpty())
+        a.author = qEnvironmentVariable("USERNAME");
+    // The full version, as the status bar shows it: an alpha build is not its release.
+    a.app = QStringLiteral("SWMMVis " SWMM_VERSION_FULL);
+    return a;
+}
+
+} // namespace
+
+ScenarioService::ScenarioService(QObject *parent)
+    : QObject(parent),
+      mSession(
+          QStringLiteral("swmmvis-%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces))),
+      mActor(defaultActor()), mScenarios(new ScenarioListModel(this)),
+      mRevisions(new RevisionGraphModel(this)), mChanges(new ChangeSetModel(this))
+{
+    // One worker: history calls on one file run in the order they were made.
+    mWorker.setMaxThreadCount(1);
+}
+
+ScenarioService::~ScenarioService()
+{
+    mWorker.waitForDone();
+}
+
+void ScenarioService::setProjectPath(const QString &path)
+{
+    if (path == mPath)
+        return;
+    mPath = path;
+    mCompareFrom.clear();
+    mCompareTo.clear();
+    setState(State{});
+    refresh();
+}
+
+bool ScenarioService::isAvailable() const
+{
+    return unavailableReason().isEmpty();
+}
+
+QString ScenarioService::unavailableReason() const
+{
+    const QFileInfo file(mPath);
+    if (mPath.isEmpty() || file.suffix().compare(QLatin1String("gpkg"), Qt::CaseInsensitive) != 0)
+        return tr("History is kept in a GeoPackage project. Save the model as a .gpkg file to "
+                  "use scenarios and revisions.");
+    if (!file.exists())
+        return tr("Save the project to start its history.");
+    return {};
+}
+
+void ScenarioService::enqueue(std::function<Result()> work,
+                              std::function<void(const Result &)> then)
+{
+    if (++mPending == 1)
+        emit busyChanged(true);
+    auto *watcher = new QFutureWatcher<Result>(this);
+    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, then] {
+        const Result r = watcher->result();
+        watcher->deleteLater();
+        if (then)
+            then(r);
+        if (--mPending == 0)
+            emit busyChanged(false);
+    });
+    watcher->setFuture(QtConcurrent::run(&mWorker, std::move(work)));
+}
+
+QString ScenarioService::statusText() const
+{
+    if (!isAvailable() || mState.path.isEmpty() || !mState.ok())
+        return {};
+    const Status &st = mState.status;
+    if (st.baseRevisionId.isEmpty() && mState.revisions.isEmpty())
+        return tr("No revisions yet");
+    QStringList parts;
+    parts << (st.scenario.isEmpty() ? tr("No scenario") : st.scenario);
+    if (st.dirty) {
+        const int n = mState.changedObjects();
+        parts << (n == 1 ? tr("1 uncommitted change") : tr("%1 uncommitted changes").arg(n));
+    }
+    const QString base = mState.revisionLabel(st.baseRevisionId);
+    if (!base.isEmpty())
+        parts << tr("base %1").arg(base);
+    return parts.join(QStringLiteral(" · "));
+}
+
+void ScenarioService::refresh()
+{
+    if (!isAvailable()) {
+        setState(State{});
+        return;
+    }
+    // A refresh still waiting for the worker reads the file late enough; one already reading
+    // may miss what was written since, so queue another.
+    if (mQueuedRefresh && !mQueuedRefresh->load())
+        return;
+    auto started = std::make_shared<std::atomic_bool>(false);
+    mQueuedRefresh = started;
+    auto state = std::make_shared<State>();
+    const QString path = mPath;
+    enqueue(
+        [path, state, started] {
+            started->store(true);
+            *state = engine::readState(path);
+            return Result{};
+        },
+        [this, state, started](const Result &) {
+            if (mQueuedRefresh == started)
+                mQueuedRefresh.reset();
+            if (!state->ok())
+                emit operationFailed(tr("Read history"), state->error);
+            setState(*state);
+        });
+}
+
+void ScenarioService::setState(const State &state)
+{
+    mState = state;
+    mScenarios->setState(mState);
+    mRevisions->setState(mState);
+    if (mCompareFrom.isEmpty() && mCompareTo.isEmpty()) {
+        const QString base = mState.revisionLabel(mState.status.baseRevisionId);
+        mChanges->setChanges(mState.changes,
+                             base.isEmpty() ? tr("Base") : tr("%1 (base)").arg(base),
+                             tr("Working copy"), mState.patch);
+        emit compareChanged();
+    } else {
+        compare(mCompareFrom, mCompareTo);
+    }
+    emit stateChanged();
+}
+
+void ScenarioService::write(const QString &operation, std::function<Result()> work, Done done,
+                            bool replacesWorkingCopy)
+{
+    if (!isAvailable()) {
+        Result r;
+        r.code = -1;
+        r.error = unavailableReason();
+        emit operationFailed(operation, r.error);
+        if (done)
+            done(r);
+        return;
+    }
+    enqueue(std::move(work), [this, operation, done, replacesWorkingCopy](const Result &r) {
+        if (!r.ok())
+            emit operationFailed(operation, r.error);
+        else if (replacesWorkingCopy)
+            emit workingCopyReplaced();
+        if (done)
+            done(r);
+        if (r.ok())
+            refresh();
+    });
+}
+
+void ScenarioService::commit(const QString &message, Done done)
+{
+    const QString path = mPath;
+    const Actor who = mActor;
+    write(
+        tr("Commit"), [path, message, who] { return engine::commit(path, message, who); },
+        [this, done](const Result &r) {
+            if (r.ok() && r.code != SWMM_SCN_NOTHING_TO_COMMIT)
+                emit committed(r.value);
+            if (done)
+                done(r);
+        });
+}
+
+void ScenarioService::switchTo(const QString &ref, int onDirty, Done done)
+{
+    const QString path = mPath;
+    write(
+        tr("Switch"), [path, ref, onDirty] { return engine::switchTo(path, ref, onDirty); },
+        std::move(done), true);
+}
+
+void ScenarioService::createScenario(const QString &name, const QString &fromRef,
+                                     const QString &description, Done done)
+{
+    const QString path = mPath;
+    write(
+        tr("New scenario"),
+        [path, name, fromRef, description] {
+            return engine::createScenario(path, name, fromRef, description);
+        },
+        std::move(done));
+}
+
+void ScenarioService::adoptHistory(Done done)
+{
+    const QString path = mPath;
+    write(tr("Adopt history"), [path] { return engine::adoptHistory(path); }, std::move(done));
+}
+
+QString ScenarioService::baselineRun(const QString &scenario) const
+{
+    const QVariantMap projects = QSettings().value(kBaselineRuns).toMap();
+    return projects.value(QFileInfo(mPath).absoluteFilePath()).toMap().value(scenario).toString();
+}
+
+void ScenarioService::setBaselineRun(const QString &scenario, const QString &runId)
+{
+    QSettings settings;
+    QVariantMap projects = settings.value(kBaselineRuns).toMap();
+    const QString project = QFileInfo(mPath).absoluteFilePath();
+    QVariantMap runs = projects.value(project).toMap();
+    if (runId.isEmpty())
+        runs.remove(scenario);
+    else
+        runs.insert(scenario, runId);
+    if (runs.isEmpty())
+        projects.remove(project);
+    else
+        projects.insert(project, runs);
+    settings.setValue(kBaselineRuns, projects);
+}
+
+namespace
+{
+/// Runs of @p revisionId, newest first; with @p snapshots also the runs of uncommitted changes
+/// that started from it (their own revisions are on no scenario's line).
+QStringList runsAt(const State &state, const QString &revisionId, bool snapshots)
+{
+    QStringList ids;
+    for (auto it = state.runs.crbegin(); it != state.runs.crend(); ++it)
+        if (it->revisionId == revisionId ||
+            (snapshots && it->parentRevisionId == revisionId && !state.revision(it->revisionId)))
+            ids << it->id;
+    return ids;
+}
+} // namespace
+
+QString ScenarioService::baselineFor(const QString &runId) const
+{
+    const Run *run = mState.run(runId);
+    if (!run || run->revisionId.isEmpty())
+        return {};
+    const QString kept = baselineRun(mState.status.scenario);
+    if (!kept.isEmpty() && kept != runId && mState.run(kept))
+        return kept;
+    QSet<QString> seen;
+    for (QString at = run->parentRevisionId; !at.isEmpty() && !seen.contains(at);) {
+        seen.insert(at);
+        QStringList runs = runsAt(mState, at, false);
+        runs.removeAll(runId);
+        if (!runs.isEmpty())
+            return runs.first();
+        const Revision *r = mState.revision(at);
+        at = r ? r->parents.value(0) : QString();
+    }
+    return {};
+}
+
+QString ScenarioService::latestRun() const
+{
+    QSet<QString> seen;
+    for (QString at = mState.status.baseRevisionId; !at.isEmpty() && !seen.contains(at);) {
+        seen.insert(at);
+        const QStringList runs = runsAt(mState, at, true);
+        if (!runs.isEmpty())
+            return runs.first();
+        const Revision *r = mState.revision(at);
+        at = r ? r->parents.value(0) : QString();
+    }
+    return {};
+}
+
+void ScenarioService::readRunSummaries(
+    const QString &baselineRun, const QString &comparedRun, const QString &objectType,
+    const QString &variable, const QStringList &ids,
+    std::function<void(const Result &, const QHash<QString, double> &,
+                       const QHash<QString, double> &)>
+        done)
+{
+    if (!isAvailable()) {
+        if (done)
+            done(Result{SWMM_SCN_ERR, {}, unavailableReason()}, {}, {});
+        return;
+    }
+    const QString path = mPath;
+    auto baseline = std::make_shared<QHash<QString, double>>();
+    auto compared = std::make_shared<QHash<QString, double>>();
+    enqueue(
+        [path, baselineRun, comparedRun, objectType, variable, ids, baseline, compared] {
+            const Result r = engine::readRunSummary(path, baselineRun, objectType, variable, ids,
+                                                    baseline.get());
+            return r.ok() ? engine::readRunSummary(path, comparedRun, objectType, variable, ids,
+                                                   compared.get())
+                          : r;
+        },
+        [baseline, compared, done](const Result &r) {
+            if (done)
+                done(r, *baseline, *compared);
+        });
+}
+
+void ScenarioService::revert(const QString &ref, const QString &message, Done done)
+{
+    const QString path = mPath;
+    const Actor who = mActor;
+    write(
+        tr("Undo revision"),
+        [path, ref, message, who] { return engine::revert(path, ref, message, who); },
+        [this, done](const Result &r) {
+            if (r.ok() && r.code != SWMM_SCN_NOTHING_TO_COMMIT)
+                emit workingCopyReplaced();
+            if (done)
+                done(r);
+        });
+}
+
+void ScenarioService::tagMilestone(const QString &name, const QString &ref, const QString &note,
+                                   Done done)
+{
+    const QString path = mPath;
+    write(
+        tr("Milestone"),
+        [path, name, ref, note] { return engine::tagMilestone(path, name, ref, note); },
+        std::move(done));
+}
+
+void ScenarioService::compare(const QString &fromRef, const QString &toRef, Done done)
+{
+    mCompareFrom = fromRef;
+    mCompareTo = toRef;
+    if (!isAvailable())
+        return;
+    const QString path = mPath;
+    auto changes = std::make_shared<QVector<Change>>();
+    auto patch = std::make_shared<QString>();
+    enqueue([path, fromRef, toRef, changes,
+             patch] { return engine::compare(path, fromRef, toRef, changes.get(), patch.get()); },
+            [this, fromRef, toRef, changes, patch, done](const Result &r) {
+                if (!r.ok()) {
+                    emit operationFailed(tr("Compare"), r.error);
+                } else {
+                    const auto label = [this](const QString &ref, const QString &none) {
+                        if (ref.isEmpty())
+                            return none;
+                        const QString rev = mState.revisionLabel(ref);
+                        return rev.isEmpty() ? ref : rev;
+                    };
+                    const QString base = mState.revisionLabel(mState.status.baseRevisionId);
+                    mChanges->setChanges(*changes, label(fromRef, tr("%1 (base)").arg(base)),
+                                         label(toRef, tr("Working copy")), *patch);
+                    emit compareChanged();
+                }
+                if (done)
+                    done(r);
+            });
+}
+
+void ScenarioService::readChanges(
+    const QString &fromRef, const QString &toRef,
+    std::function<void(const Result &, const QVector<Change> &, const QString &)> done)
+{
+    if (!isAvailable())
+        return;
+    const QString path = mPath;
+    auto changes = std::make_shared<QVector<Change>>();
+    auto patch = std::make_shared<QString>();
+    enqueue([path, fromRef, toRef, changes,
+             patch] { return engine::compare(path, fromRef, toRef, changes.get(), patch.get()); },
+            [this, changes, patch, done](const Result &r) {
+                if (!r.ok())
+                    emit operationFailed(tr("Compare"), r.error);
+                if (done)
+                    done(r, *changes, *patch);
+            });
+}
+
+QString ScenarioService::compareFromRevision() const
+{
+    if (mCompareFrom.isEmpty())
+        return mState.status.baseRevisionId;
+    for (const ScenarioRef &ref : mState.refs)
+        if (ref.name == mCompareFrom)
+            return ref.revisionId;
+    for (const Revision &r : mState.revisions)
+        if (r.id.startsWith(mCompareFrom))
+            return r.id;
+    return {};
+}
+
+void ScenarioService::objectHistory(
+    const QString &kind, const QString &id, const QString &revisionId,
+    std::function<void(const QVector<QPair<QString, QString>> &)> done)
+{
+    if (!isAvailable() || revisionId.isEmpty()) {
+        if (done)
+            done({});
+        return;
+    }
+    // The first-parent line, newest first, from what the state already holds.
+    QVector<QPair<QString, QString>> chain;
+    QSet<QString> seen;
+    for (QString at = revisionId; !at.isEmpty() && !seen.contains(at);) {
+        seen.insert(at);
+        const Revision *r = mState.revision(at);
+        if (!r)
+            break;
+        const QString parent = r->parents.value(0);
+        chain.push_back({at, parent});
+        at = parent;
+    }
+    const QString path = mPath;
+    auto out = std::make_shared<QVector<QPair<QString, QString>>>();
+    enqueue([path, chain, kind, id,
+             out] { return engine::objectHistory(path, chain, kind, id, out.get()); },
+            [this, out, done](const Result &r) {
+                if (!r.ok())
+                    emit operationFailed(tr("Read history"), r.error);
+                if (done)
+                    done(r.ok() ? *out : QVector<QPair<QString, QString>>());
+            });
+}
+
+void ScenarioService::revertObject(const QString &kind, const QString &id, Done done)
+{
+    const QString path = mPath;
+    write(
+        tr("Revert change"),
+        [path, kind, id] {
+            // The one-object patch is a step of the call: it goes when the call ends.
+            QTemporaryDir scratch;
+            if (!scratch.isValid()) {
+                Result r;
+                r.code = SWMM_SCN_ERR;
+                r.error = QStringLiteral("No folder for the patch: %1").arg(scratch.errorString());
+                return r;
+            }
+            return engine::revertObject(path, kind, id, scratch.path());
+        },
+        std::move(done), true);
+}
+
+void ScenarioService::inspectPatch(const QString &patchPath,
+                                   std::function<void(const Result &, const PatchInfo &)> done)
+{
+    auto info = std::make_shared<PatchInfo>();
+    enqueue([patchPath, info] { return engine::inspectPatch(patchPath, info.get()); },
+            [done, info](const Result &r) {
+                if (done)
+                    done(r, *info);
+            });
+}
+
+void ScenarioService::checkPatch(const QString &patchPath, int mode,
+                                 const QVector<PatchResolution> &resolutions, PatchDone done)
+{
+    auto report = std::make_shared<PatchReport>();
+    const QString path = mPath;
+    if (!isAvailable()) {
+        Result r;
+        r.code = -1;
+        r.error = unavailableReason();
+        if (done)
+            done(r, *report);
+        return;
+    }
+    enqueue(
+        [path, patchPath, mode, resolutions, report] {
+            return engine::checkPatch(path, patchPath, mode, resolutions, report.get());
+        },
+        [done, report](const Result &r) {
+            if (done)
+                done(r, *report);
+        });
+}
+
+void ScenarioService::applyPatch(const QString &patchPath, int mode,
+                                 const QVector<PatchResolution> &resolutions,
+                                 const QString &message, PatchDone done)
+{
+    auto report = std::make_shared<PatchReport>();
+    const QString path = mPath;
+    const Actor who = mActor;
+    write(
+        tr("Apply patch"),
+        [path, patchPath, mode, resolutions, message, who, report] {
+            return engine::applyPatch(path, patchPath, mode, resolutions, message, who,
+                                      report.get());
+        },
+        [this, done, report](const Result &r) {
+            if (r.ok() && report->written > 0)
+                emit workingCopyReplaced();
+            if (done)
+                done(r, *report);
+        });
+}
+
+void ScenarioService::exportPatch(const QString &fromRef, const QString &toRef,
+                                  const QString &title, const QString &outPath, Done done)
+{
+    const QString path = mPath;
+    const Actor who = mActor;
+    if (!isAvailable()) {
+        Result r;
+        r.code = -1;
+        r.error = unavailableReason();
+        emit operationFailed(tr("Export patch"), r.error);
+        if (done)
+            done(r);
+        return;
+    }
+    enqueue([path, fromRef, toRef, title, who,
+             outPath] { return engine::exportPatch(path, fromRef, toRef, title, who, outPath); },
+            [this, done](const Result &r) {
+                if (!r.ok())
+                    emit operationFailed(tr("Export patch"), r.error);
+                if (done)
+                    done(r);
+            });
+}
+
+void ScenarioService::journalAppend(const QString &description, const QString &objectRefsJson)
+{
+    if (!isAvailable() || mActor.author.isEmpty())
+        return;
+    const QString path = mPath, session = mSession;
+    const Actor who = mActor;
+    enqueue(
+        [path, session, description, objectRefsJson, who] {
+            return engine::journalAppend(path, session, description, objectRefsJson, who);
+        },
+        [this](const Result &r) {
+            if (!r.ok())
+                emit operationFailed(tr("Journal"), r.error);
+        });
+}
+
+void ScenarioService::journalUndo(const QString &description)
+{
+    if (!isAvailable() || mActor.author.isEmpty())
+        return;
+    const QString path = mPath, session = mSession, undo = tr("Undo %1").arg(description);
+    const Actor who = mActor;
+    enqueue(
+        [path, session, undo, who] {
+            const Result r = engine::journalUndo(path, session);
+            // Nothing uncommitted stands: the undo is an edit of its own.
+            if (r.ok() && r.value == QLatin1String("0"))
+                return engine::journalAppend(path, session, undo, {}, who);
+            return r;
+        },
+        [this](const Result &r) {
+            if (!r.ok())
+                emit operationFailed(tr("Journal"), r.error);
+        });
+}
+
+void ScenarioService::journalRedo(const QString &description)
+{
+    if (!isAvailable() || mActor.author.isEmpty())
+        return;
+    const QString path = mPath, session = mSession;
+    const Actor who = mActor;
+    enqueue(
+        [path, session, description, who] {
+            const Result r = engine::journalRedo(path, session);
+            // No undone entry is left (a commit stamped it): record the redo anew.
+            if (r.ok() && r.value == QLatin1String("0"))
+                return engine::journalAppend(path, session, description, {}, who);
+            return r;
+        },
+        [this](const Result &r) {
+            if (!r.ok())
+                emit operationFailed(tr("Journal"), r.error);
+        });
+}
+
+void ScenarioService::journalDraft(Done done)
+{
+    if (!isAvailable()) {
+        if (done)
+            done(Result{});
+        return;
+    }
+    const QString path = mPath;
+    enqueue([path] { return engine::journalDraft(path); }, std::move(done));
+}
+
+} // namespace openswmmvis::history

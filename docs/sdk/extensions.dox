@@ -56,6 +56,7 @@
  * sdk/IRunParticipants.hpp | SDK 1.13 extension code called on a native run's thread around its steps.
  * sdk/IModelFiles.hpp | SDK 1.13 opening a model or project file in the application, as File > Open does.
  * sdk/IStatusBarItems.hpp | SDK 1.13 an extension's own short text items in the status bar.
+ * sdk/IScenarioService.hpp | SDK 1.14 a new scenario for an extension's edit, committed as one revision.
  * sdk/ITimeSeriesLayers.hpp | SDK 1.6 cancellable file-backed native observation import and bounded collection queries.
  * sdk/IProgress.hpp | SDK 1.7 scoped shared-status progress for asynchronous extension operations.
  * sdk/IPreviewLayers.hpp | SDK 1.8 native preview-layer attachment and feature-order FIDs for selection sync.
@@ -1863,6 +1864,53 @@
  *
  * The installed examples/extensions/statusbar consumer has Count, which shows or
  * updates one item ("Counted 3"), and Clear, which removes it.
+ *
+ * @subsection sdk_scenarios SDK 1.14 scenarios for an extension's edit
+ *
+ * Discover OpenSWMM::Sdk::IScenarioService through ExtensionHost::lifetime(). All
+ * calls are GUI-thread only. scenarioState() says whether the model's project keeps
+ * history (a GeoPackage project with at least one revision), the current scenario,
+ * the revision the working copy started from, whether there are unsaved or
+ * uncommitted changes, and every scenario's name. When scenarios are unavailable,
+ * reason says why.
+ *
+ * createScenario() creates a scenario at the revision the working copy started from
+ * and makes it current. The model is not reloaded: the session and load generation
+ * stay the same, so the extension can make its edit next. Unsaved changes are saved
+ * first. If the saved working copy still differs from its revision, the reply fails
+ * with "The model has uncommitted changes: commit or park them first." and nothing
+ * else changes. The call returns false at once, with its reason, for a generation
+ * that is no longer current, a project without history, an empty name, a name a
+ * scenario or milestone already has, or a failed save.
+ *
+ * commit() saves the model and commits it as one revision of the current scenario.
+ * The message is the summary, then the details, then a last line the host adds:
+ * "Made with <tool> (<extension id>).", or "Made with the <extension id> extension."
+ * when no tool is named. Replies arrive later on the GUI thread and are dropped
+ * once their context object is destroyed.
+ *
+ * @code{.cpp}
+ * auto *scenarios = qobject_cast<IScenarioService *>(host->lifetime());
+ * if (scenarios && scenarios->scenarioState(session).available) {
+ *     QString error;
+ *     if (!scenarios->createScenario(session, generation, "Design storm, 100-year, 24 h",
+ *             {}, this, [=](const ScenarioResult &created) {
+ *                 if (!created.ok)
+ *                     return report(created.error);
+ *                 applyStorm(); // the usual IModelInstance::edit() and commit
+ *                 scenarios->commit(session, generation, "Apply design storm DS100", {},
+ *                                   "Design storm builder", this,
+ *                                   [=](const ScenarioResult &done) {
+ *                                       report(done.ok ? done.revision : done.error);
+ *                                   });
+ *             }, &error))
+ *         report(error);
+ * }
+ * @endcode
+ *
+ * The Data plugin's design storm builder and the application's **Use in model…**
+ * dialog offer "Apply in a new scenario" this way. tests/gui/test_tool_scenarios.cpp
+ * checks the host side against a real project.
  *
  * @section sdk_current_scope Current contract and remaining qualification
  *

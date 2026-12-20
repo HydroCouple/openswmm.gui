@@ -38,6 +38,7 @@
 #include "plugins/extensionviewaccess.h"
 #include "plot/swmmoutrunlayer.h"
 #include "plot/profilerouter.h"
+#include "history/scenarioservice.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QApplication>
@@ -298,6 +299,22 @@ void SWMMVis::initializeExtensions()
             bridge.openModelFile = [this](const QString &path, QString *error) {
                 return openModelFile(path, error);
             };
+            bridge.scenarioState = [this](const QUuid &sessionId) {
+                return scenarioStateForSession(sessionId);
+            };
+            bridge.createScenario =
+                [this](const QUuid &sessionId, const QString &name, const QString &description,
+                       std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done,
+                       QString *error) {
+                    return createScenarioForSession(sessionId, name, description, std::move(done),
+                                                    error);
+                };
+            bridge.commitScenario =
+                [this](const QUuid &sessionId, const QString &message,
+                       std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done,
+                       QString *error) {
+                    return commitScenarioForSession(sessionId, message, std::move(done), error);
+                };
             bridge.plotVariables = [](IModelInstance *instance, const QString &category) {
                 QList<QVariantMap> values;
                 auto *window = modelWindow(instance);
@@ -464,6 +481,96 @@ void SWMMVis::initializeExtensions()
             return host;
         },
         safe);
+}
+
+SWMMVisProjectWindow *SWMMVis::projectWindowForSession(const QUuid &sessionId) const
+{
+    auto *registry = openswmmvis::ExtensionStateRegistry::instance();
+    auto *window = registry
+                       ? qobject_cast<SWMMVisProjectWindow *>(registry->ownerForSession(sessionId))
+                       : nullptr;
+    return window && isAncestorOf(window) && !window->isClosing() ? window : nullptr;
+}
+
+OpenSWMM::Sdk::ScenarioState SWMMVis::scenarioStateForSession(const QUuid &sessionId) const
+{
+    OpenSWMM::Sdk::ScenarioState out;
+    auto *window = projectWindowForSession(sessionId);
+    if (!window) {
+        out.reason = tr("No open model has this session.");
+        return out;
+    }
+    const auto *service = window->scenarioService();
+    const openswmmvis::history::State &state = service->state();
+    out.scenario = state.status.scenario;
+    out.baseRevision = state.status.baseRevisionId;
+    out.uncommitted = window->hasChanges() || state.status.dirty;
+    for (const auto &ref : state.refs)
+        if (ref.isScenario())
+            out.scenarios << ref.name;
+    if (!service->isAvailable())
+        out.reason = service->unavailableReason();
+    else if (!state.ok())
+        out.reason = state.error;
+    else if (state.status.baseRevisionId.isEmpty())
+        out.reason = tr("The project has no revision yet: commit it first.");
+    out.available = out.reason.isEmpty();
+    return out;
+}
+
+bool SWMMVis::createScenarioForSession(
+    const QUuid &sessionId, const QString &name, const QString &description,
+    std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done, QString *error)
+{
+    auto *window = projectWindowForSession(sessionId);
+    if (!window) {
+        if (error)
+            *error = tr("No open model has this session.");
+        return false;
+    }
+    const QString base = window->scenarioService()->state().status.baseRevisionId;
+    const QString trimmed = name.trimmed();
+    return window->startToolScenario(
+        trimmed, description,
+        [trimmed, base, done](const openswmmvis::history::Result &r) {
+            OpenSWMM::Sdk::ScenarioResult out;
+            out.ok = r.ok();
+            out.error = r.error;
+            if (out.ok) {
+                out.scenario = trimmed;
+                out.revision = base;
+            }
+            if (done)
+                done(out);
+        },
+        error);
+}
+
+bool SWMMVis::commitScenarioForSession(
+    const QUuid &sessionId, const QString &message,
+    std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done, QString *error)
+{
+    auto *window = projectWindowForSession(sessionId);
+    if (!window) {
+        if (error)
+            *error = tr("No open model has this session.");
+        return false;
+    }
+    const QPointer<SWMMVisProjectWindow> owner(window);
+    return window->commitToolEdit(
+        message,
+        [owner, done](const openswmmvis::history::Result &r) {
+            OpenSWMM::Sdk::ScenarioResult out;
+            out.ok = r.ok();
+            out.error = r.error;
+            if (out.ok)
+                out.revision = r.value;
+            if (owner)
+                out.scenario = owner->scenarioService()->state().status.scenario;
+            if (done)
+                done(out);
+        },
+        error);
 }
 
 QUuid SWMMVis::attachResultsFile(const QUuid &sessionId, quint64 loadGeneration,

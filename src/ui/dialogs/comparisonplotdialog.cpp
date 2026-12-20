@@ -1030,6 +1030,25 @@ int ComparisonPlotDialog::ensureRunSourceForLayer(SWMMResultsLayer *layer, bool 
     return idx;
 }
 
+int ComparisonPlotDialog::ensureRunSource(std::shared_ptr<IRunLayer> source, bool makeBaseline)
+{
+    if (!source)
+        return -1;
+    const QString key = source->persistenceKey();
+    int idx = -1;
+    for (int i = 0; i < m_model->runSourceCount() && idx < 0; ++i)
+        if (m_model->runSource(i).layer && m_model->runSource(i).layer->persistenceKey() == key)
+            idx = i;
+    if (idx < 0) {
+        RunSource rs;
+        rs.layer = std::move(source);
+        rs.isBaseline = makeBaseline;
+        idx = m_model->addRunSource(std::move(rs));
+    }
+    if (makeBaseline)
+        m_model->setBaseline(idx);
+    return idx;
+}
 
 bool ComparisonPlotDialog::confirmObservationClockMappings()
 {

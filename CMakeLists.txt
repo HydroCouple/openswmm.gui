@@ -221,6 +221,18 @@ set(
         include/selection/gisselectionbridge.h
         include/selection/selectbylocation.h
         include/selection/selectionops.h
+        # Scenario management: scenarios, revisions and changes of a GeoPackage project.
+        include/history/scenariohistory.h
+        include/history/revisiongraphmodel.h
+        include/history/scenariolistmodel.h
+        include/history/changesetmodel.h
+        include/history/patchdigest.h
+        include/history/scenarioservice.h
+        include/history/lanecolors.h
+        include/history/journalrecorder.h
+        include/history/engineobjectdescriber.h
+        include/history/patchapplymodel.h
+        include/history/resultdeltamodel.h
 
         # ── Animation ────────────────────────────────────────────────────────
         include/animation/animationcontroller.h
@@ -450,6 +462,7 @@ set(
         include/plot/comparisonplotmodel.h
         include/plot/seriesdataexport.h
         include/plot/swmmoutrunlayer.h
+        include/plot/gpkgrunlayer.h
         include/plot/mesh2drunlayer.h
         include/plot/gwnetworkexchangesource.h
         include/results/gwledgermodel.h
@@ -854,6 +867,14 @@ set(
         include/ui/panels/plotpanelview.h
         include/ui/panels/plotdock.h
         include/ui/panels/legenddock.h
+        include/ui/panels/scenariospanel.h
+        include/ui/panels/changestyle.h
+        include/ui/panels/scenariochangespanel.h
+        include/ui/panels/changedetailspanel.h
+        include/ui/panels/scenariocomparebar.h
+        include/map/scenariochangesoverlay.h
+        include/ui/panels/resultdeltasbar.h
+        include/map/resultdeltasoverlay.h
         # Slice Z.18 — always-open layer-styling editor dock.
         include/ui/panels/layerstylingdock.h
         # I2 — an imagery layer's Symbology: where it is draped in 3D.
@@ -1178,6 +1199,7 @@ set(
         # App
         src/swmmvis.cpp
         src/swmmvisactions.cpp
+        src/swmmvishistory.cpp
         src/swmmvisapplication.cpp
         src/swmmvisprojectwindow.cpp
         src/swmmvissplashscreen.cpp
@@ -1208,6 +1230,18 @@ set(
         src/selection/gisselectionbridge.cpp
         src/selection/selectbylocation.cpp
         src/selection/selectionops.cpp
+
+        # Scenario management
+        src/history/scenariohistory.cpp
+        src/history/revisiongraphmodel.cpp
+        src/history/scenariolistmodel.cpp
+        src/history/changesetmodel.cpp
+        src/history/patchdigest.cpp
+        src/history/scenarioservice.cpp
+        src/history/journalrecorder.cpp
+        src/history/engineobjectdescriber.cpp
+        src/history/patchapplymodel.cpp
+        src/history/resultdeltamodel.cpp
 
         # Animation
         src/animation/animationcontroller.cpp
@@ -1391,6 +1425,7 @@ set(
         src/plot/seriesdataexport.cpp
         src/plot/resultdescriptor.cpp
         src/plot/swmmoutrunlayer.cpp
+        src/plot/gpkgrunlayer.cpp
         src/plot/swmmoutrunlayer_codes.cpp
         src/plot/mesh2drunlayer.cpp
         src/plot/gwnetworkexchangesource.cpp
@@ -1776,7 +1811,21 @@ set(
         src/simulation/modelcheck.cpp
         include/simulation/modelcheck.h
         src/ui/dialogs/modelcheckdialog.cpp
+        src/ui/dialogs/commitrevisiondialog.cpp
+        src/ui/dialogs/milestonedialog.cpp
+        src/ui/dialogs/switchscenariodialog.cpp
+        src/ui/dialogs/newscenariodialog.cpp
+        src/ui/dialogs/applypatchdialog.cpp
+        src/ui/dialogs/exportpatchdialog.cpp
+        src/ui/widgets/patchpreviewview.cpp
         include/ui/dialogs/modelcheckdialog.h
+        include/ui/dialogs/commitrevisiondialog.h
+        include/ui/dialogs/milestonedialog.h
+        include/ui/dialogs/switchscenariodialog.h
+        include/ui/dialogs/newscenariodialog.h
+        include/ui/dialogs/applypatchdialog.h
+        include/ui/dialogs/exportpatchdialog.h
+        include/ui/widgets/patchpreviewview.h
         src/project/modelsnapshot.cpp
         include/project/modelsnapshot.h
         src/simulation/hotstartdocument.cpp
@@ -1850,6 +1899,13 @@ set(
         src/ui/panels/plotpanelview.cpp
         src/ui/panels/plotdock.cpp
         src/ui/panels/legenddock.cpp
+        src/ui/panels/scenariospanel.cpp
+        src/ui/panels/scenariochangespanel.cpp
+        src/ui/panels/changedetailspanel.cpp
+        src/ui/panels/scenariocomparebar.cpp
+        src/map/scenariochangesoverlay.cpp
+        src/ui/panels/resultdeltasbar.cpp
+        src/map/resultdeltasoverlay.cpp
         # Slice Z.18 — always-open layer-styling editor dock.
         src/ui/panels/layerstylingdock.cpp
         # I2 — an imagery layer's Symbology: where it is draped in 3D.

@@ -23,6 +23,7 @@
 #include <QList>
 #include <QPointF>
 #include <QPointer>
+#include <QRectF>
 #include <QJsonObject>
 #include <QString>
 #include <QVector>
@@ -64,6 +65,16 @@ namespace openswmmvis
 class OutputStatsRegistry;
 class ExtensionStateRegistry;
 } // Slice QA.2
+namespace openswmmvis::history
+{
+class ScenarioService;
+struct Result;
+}
+namespace openswmmvis::ui
+{
+class ResultDeltasBar;
+class ScenarioCompareBar;
+}
 
 namespace openswmmvis::scene
 {
@@ -169,6 +180,61 @@ public:
      *   destruction and may have no engine.
      */
     SWMMModelLayer *modelLayer() const;
+    /**
+     * @return Borrowed history service of this project (scenarios, revisions, changes); nonnull
+     *   for the window's lifetime. It tracks the saved file: a .gpkg project has history.
+     */
+    openswmmvis::history::ScenarioService *scenarioService() const { return mScenarioService; }
+    /**
+     * @return Borrowed compare bar floating over the top of the map (History › Compare with…,
+     *   design screen 01); hidden until shown. It owns the map's change overlay.
+     */
+    openswmmvis::ui::ScenarioCompareBar *compareBar() const { return mCompareBar; }
+    /** @brief Show the compare bar and its change overlay over the map. */
+    void showCompareBar();
+    /**
+     * @return Borrowed result deltas bar floating over the top of the map (History › Result
+     *   deltas, G11); hidden until shown. It owns the map's deltas overlay.
+     */
+    openswmmvis::ui::ResultDeltasBar *resultDeltasBar() const { return mDeltasBar; }
+    /**
+     * @brief Show the result deltas bar and its overlay over the map, on the newest run against
+     *   its baseline; it takes the compare bar's place.
+     */
+    void showResultDeltas();
+    /**
+     * @brief Why a tool cannot start a scenario of its own (scenario management G12).
+     * @return Empty when the project has history and a revision.
+     */
+    QString toolScenarioRefusal() const;
+    /**
+     * @brief Start scenario @p name where the working copy is and make it current. Unsaved
+     *   changes are saved first; uncommitted changes then fail the call. The working copy is
+     *   clean, so the model loaded is the new scenario's: nothing is reloaded.
+     * @param[in] done Called once with the switch's result, or the failure, when the call was
+     *   started.
+     * @param[out] error Refusal text.
+     * @return False, with @p error, for a refusal (toolScenarioRefusal(), an empty or taken name, a
+     *   failed save); @p done never runs then.
+     */
+    bool startToolScenario(const QString &name, const QString &description,
+                           std::function<void(const openswmmvis::history::Result &)> done,
+                           QString *error);
+    /**
+     * @brief Save the model and commit it to the current scenario as one revision.
+     * @param[in] done Called once with the new revision, or the failure; nothing to commit fails.
+     * @param[out] error Refusal text.
+     * @return False, with @p error, when the project has no history, the window is closing or
+     *   the save failed; @p done never runs then.
+     */
+    bool commitToolEdit(const QString &message,
+                        std::function<void(const openswmmvis::history::Result &)> done,
+                        QString *error);
+    /**
+     * @brief Zoom the map shown to @p modelRect, a rectangle in the model's coordinates, with a
+     *   margin; a point or line gets a small square around it.
+     */
+    void zoomToModelRect(const QRectF &modelRect);
     /**
      * @return Borrowed project-owned unit labels/conversion service, nonnull during normal project
      *   lifetime.
@@ -1335,6 +1401,16 @@ private:
      *   margin and raise it. Missing canvas/panel no-op; no clamping to small viewport.
      */
     void repositionMeasurePanel();
+    /** @brief The compare bar across the top of the map, at its preferred height, raised. */
+    void repositionCompareBar();
+    /** @brief Create the compare bar and bind its overlay, model and selection to this window. */
+    void setupScenarioCompare();
+    /** @brief The result deltas bar across the top of the map, at its preferred height, raised. */
+    void repositionDeltasBar();
+    /** @brief Create the result deltas bar and bind its overlay and model to this window. */
+    void setupResultDeltas();
+    /** @brief Model coordinates to the canvas CRS, through the model layer's transform. */
+    std::function<QPointF(const QPointF &)> modelToCanvas() const;
     /**
      * @brief Replace distance/area names in enum order and select current tool unit under signal
      *   block, without changing tool mode/unit. Missing combo/tool no-op.
@@ -1395,6 +1471,10 @@ private:
     MapRenderer mMapRenderer = MapRenderer::Canvas2D;
     SWMMModelLayer *mModelLayer = nullptr;
     UnitSystem *mUnits = nullptr;
+    openswmmvis::history::ScenarioService *mScenarioService = nullptr; ///< Owned (Qt parent).
+    openswmmvis::ui::ScenarioCompareBar *mCompareBar = nullptr;        ///< A child of mCanvas.
+    openswmmvis::ui::ResultDeltasBar *mDeltasBar = nullptr;            ///< A child of mCanvas.
+    bool mSyncingChangeSelection = false; ///< The map's and the changes' selections echo.
     SelectionManager *mSelectionManager = nullptr;
     bool mCanvasCRSAdopted = false; // true after first successful loadModel
     bool mHasChanges = false;

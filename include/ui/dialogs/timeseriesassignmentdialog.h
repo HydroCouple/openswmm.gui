@@ -105,6 +105,9 @@ private:
     void poll();
     /** @brief Commit the prepared values to the original surviving model and close on success. */
     void apply();
+    /** @brief Start the named scenario, apply @p prepared there and commit it as one revision
+     *  (scenario management G12); closes on success, reports a refusal or failure otherwise. */
+    void applyInNewScenario(const OpenSWMM::TimeSeries::PreparedAssignment &prepared);
     QPointer<SWMMVisProjectWindow> m_project; ///< Exact destination; becomes null when the project closes.
     std::shared_ptr<const OpenSWMM::TimeSeries::TimeSeriesDataset> m_dataset; ///< Shared immutable source metadata.
     OpenSWMM::TimeSeries::SeriesInfo m_series; ///< Copied source descriptor used to present choices.
@@ -136,5 +139,8 @@ private:
     QPushButton *m_prepare = nullptr; ///< Dialog-owned preparation action; runs no model mutations.
     QPushButton *m_apply = nullptr; ///< Dialog-owned commit action enabled only for the current valid preview.
     QTableWidget *m_preview = nullptr; ///< Dialog-owned bounded first/last sample preview, never the source store.
+    QCheckBox *m_newScenario =
+        nullptr; ///< Apply in a new scenario; only for a project with history.
+    QLineEdit *m_scenarioName = nullptr; ///< The new scenario's name; only with m_newScenario.
 };
 }

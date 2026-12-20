@@ -9,6 +9,8 @@
 #include "core/swmmunits.h"
 #include "ui/dialogs/timeseriesassignmentdialog.h"
 #include "swmmvisprojectwindow.h"
+#include "history/scenariohistory.h"
+#include "history/scenarioservice.h"
 #include "layers/swmmmodellayer.h"
 #include "plugins/extensionmodelaccess.h"
 #include "sdk/IEditScope.hpp"
@@ -166,6 +168,22 @@ TimeSeriesAssignmentDialog::TimeSeriesAssignmentDialog(SWMMVisProjectWindow *pro
     form->addRow(m_daily); form->addRow(tr("Expected interval"),m_interval); form->addRow(m_irregular); form->addRow(m_quality);
     form->addRow(tr("Stage datum offset"),m_datum); form->addRow(m_datumConfirmed);
     form->addRow(tr("Rainfall format"),m_rainFormat); form->addRow(tr("Rainfall interval"),m_rainInterval);
+    // A project with history: the copy can go into a scenario of its own (scenario management
+    // G12), so it can be compared with the scenario it started from.
+    if (const auto *service = project ? project->scenarioService() : nullptr;
+        service && service->isAvailable() && !service->state().status.baseRevisionId.isEmpty()) {
+        m_newScenario = new QCheckBox(tr("Apply in a new scenario"), this);
+        m_newScenario->setObjectName("useNewScenario");
+        m_newScenario->setChecked(true);
+        m_scenarioName = new QLineEdit(
+            tr("Observed %1").arg(m_series.title.isEmpty() ? m_series.siteId : m_series.title),
+            this);
+        m_scenarioName->setObjectName("newScenarioName");
+        m_scenarioName->setAccessibleName(tr("Scenario name"));
+        connect(m_newScenario, &QCheckBox::toggled, m_scenarioName, &QWidget::setEnabled);
+        form->addRow(m_newScenario);
+        form->addRow(tr("Scenario name"), m_scenarioName);
+    }
     layout->addLayout(form);
     m_preview = new QTableWidget(0,2,this); m_preview->setHorizontalHeaderLabels({tr("Model time"),tr("Value")});
     openswmmvis::ui::TableClipboard::install(m_preview, {.copyOnly = true});
@@ -276,9 +294,65 @@ void TimeSeriesAssignmentDialog::apply()
         invalidate(); m_status->setText(tr("The destination changed. Prepare a new preview.")); return;
     }
     const auto prepared = m_prepared; // modelEdited invalidates this dialog during the checked commit.
+    if (m_newScenario && m_newScenario->isChecked()) {
+        applyInNewScenario(prepared);
+        return;
+    }
     QString error;
     if (!applyPreparedTimeSeries(m_project,prepared,&error)) { m_status->setText(error); return; }
     accept();
+}
+void TimeSeriesAssignmentDialog::applyInNewScenario(const PreparedAssignment &prepared)
+{
+    using openswmmvis::history::Result;
+    const QString name = m_scenarioName->text().trimmed();
+    const QString title = m_series.title.isEmpty() ? m_series.siteId : m_series.title;
+    const QPointer<TimeSeriesAssignmentDialog> self(this);
+    const auto report = [self](const QString &text) {
+        if (!self)
+            return;
+        self->m_status->setText(text);
+        self->m_prepare->setEnabled(true);
+        // A model edit cleared the preview; otherwise it can still be applied.
+        self->m_apply->setEnabled(self->m_prepared.ok());
+    };
+    const auto committed = [self, report, name](const Result &r) {
+        if (!self)
+            return;
+        if (!r.ok()) {
+            report(tr("Applied in %1, but the commit failed: %2").arg(name, r.error));
+            return;
+        }
+        self->accept();
+    };
+    const auto started = [self, report, committed, prepared, name, title](const Result &r) {
+        if (!self || !self->m_project)
+            return;
+        if (!r.ok()) {
+            report(r.error);
+            return;
+        }
+        QString error;
+        if (!applyPreparedTimeSeries(self->m_project, prepared, &error)) {
+            report(tr("Switched to %1, but the copy was not applied: %2").arg(name, error));
+            return;
+        }
+        const QString message = tr("Use %1 in the model").arg(prepared.options.modelSeriesName) +
+                                QStringLiteral("\n\n") + tr("Copied from %1.").arg(title) +
+                                QStringLiteral("\n\n") + tr("Made with Use in model.");
+        if (!self->m_project->commitToolEdit(message, committed, &error))
+            report(tr("Applied in %1, but the commit failed: %2").arg(name, error));
+    };
+    QString error;
+    m_apply->setEnabled(false);
+    m_prepare->setEnabled(false);
+    if (!m_project->startToolScenario(name, tr("%1, used in the model.").arg(title), started,
+                                      &error))
+        report(tr("%1 Or clear \"Apply in a new scenario\" to apply the copy to the working "
+                  "copy.")
+                   .arg(error));
+    else
+        m_status->setText(tr("Starting %1…").arg(name));
 }
 
 bool TimeSeriesAssignmentDialog::prepareForEditor(std::shared_ptr<const TimeSeriesDataset> dataset,

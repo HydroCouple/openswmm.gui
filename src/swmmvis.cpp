@@ -167,6 +167,7 @@
 #include "render/renderers/graduatedrenderer.h"
 #include "render/renderers/singlesymbolrenderer.h"
 #include "render/timeoverlaystyle.h"
+#include "history/scenarioservice.h"
 #include "swmmvisprojectwindow.h"
 #include "core/crsreproject.h"
 #include "ui/dialogs/crsselectiondialog.h"
@@ -502,6 +503,7 @@ SWMMVis::SWMMVis(QWidget *parent) : QMainWindow(parent), ui(new Ui::SWMMVis)
     initializeWelcomeScreen();
     initializeDockWidgets();
     openswmmvis::ui::ensureToolboxPanel(this);
+    initializeHistory();
     initializeMenus();
     // After the docks (the actions capture mFeatureLayerPanel) and before
     // registerActions(), which sweeps the catalog by objectName.
@@ -2872,6 +2874,21 @@ void SWMMVis::initializeStatusBar()
             });
     ui->statusBar->addPermanentWidget(mComboBoxFlowUnits);
     addSep();
+
+    // Scenario of a GeoPackage project (scenario management, design screen 01). Shown only
+    // while the active project has history (updateHistoryStatus).
+    mScenarioStatusCaption = new QLabel(tr("Scenario"), ui->statusBar);
+    ui->statusBar->addPermanentWidget(mScenarioStatusCaption);
+    mScenarioStatusLabel = new QLabel(ui->statusBar);
+    mScenarioStatusLabel->setObjectName(QStringLiteral("statusBarScenario"));
+    mScenarioStatusLabel->setAccessibleName(tr("Scenario"));
+    mScenarioStatusLabel->setTextFormat(Qt::PlainText);
+    ui->statusBar->addPermanentWidget(mScenarioStatusLabel);
+    mScenarioStatusSeparator = addSep();
+    for (QWidget *w : {static_cast<QWidget *>(mScenarioStatusCaption),
+                       static_cast<QWidget *>(mScenarioStatusLabel),
+                       static_cast<QWidget *>(mScenarioStatusSeparator)})
+        w->setVisible(false);
 
     // Progress: a stage label ("Parsing 2D mesh…") followed by the bar.
     // Both are driven exclusively through applyProgressBarState(), which
@@ -5820,6 +5837,9 @@ void SWMMVis::initializeMenus()
              "actionFocusDockTerrainProfiles"},
             {mLegendDock, "actionToggleDockLegend", "actionFocusDockLegend"},
             {mParticleTraceDock, "actionToggleDockParticleTracer", "actionFocusDockParticleTracer"},
+            {mScenariosDock, "actionToggleDockScenarios", "actionFocusDockScenarios"},
+            {mChangesDock, "actionToggleDockChanges", "actionFocusDockChanges"},
+            {mChangeDetailsDock, "actionToggleDockChangeDetails", "actionFocusDockChangeDetails"},
             {ui->dockWidgetSimulationStatus, "actionToggleDockSimulationStatus",
              "actionFocusDockSimulationStatus"},
             {ui->dockWidgetLogs, "actionToggleDockMessageLogs", "actionFocusDockMessageLogs"},
@@ -8348,6 +8368,7 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         applyProjectOpenToActions(false);
         rebindUndoRedoActions(nullptr);
         updateContextualTabs();
+        bindHistory(nullptr);
         mActiveProjectWindow = nullptr;
         return;
     }
@@ -8363,6 +8384,7 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         if (dock)
             dock->setActiveContext(pw);
     rebindUndoRedoActions(pw);
+    bindHistory(pw);
     updateContextualTabs();
 
     // Animation toolbar + analysis tools follow the active project tab. Each
@@ -11954,6 +11976,19 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
             onLogMessage(
                 tr("Run participants were not called for %1: %2.").arg(instanceName, reason),
                 OpenSWMMVisLogMessage::Warning);
+    }
+    // A native run of the project's own GeoPackage, once it has history, is kept in that
+    // history (scenario management, G11): another input or an out-of-process run is not.
+    if (auto *history = pw->scenarioService();
+        history && history->isAvailable() && !history->state().status.baseRevisionId.isEmpty() &&
+        !componentRun && liveInput && outOfProcessRunReason(pw).isEmpty() &&
+        QFileInfo(runInpPath).absoluteFilePath() ==
+            QFileInfo(history->projectPath()).absoluteFilePath()) {
+        const openswmmvis::history::Actor who = history->actor();
+        runner->setRunRecording(history->projectPath(), who.author, who.agentSession, who.app);
+        // The History docks and the result deltas list the run once it is kept.
+        connect(runner, &SimulationRunner::finished, history,
+                &openswmmvis::history::ScenarioService::refresh);
     }
     mActiveRunners.insert(jobId, runner);
     transferredToRunner = true;

@@ -1134,6 +1134,34 @@ void SimulationRunner::start()
                 return {false, rc, msg, 0.0, 0.0}; // engineGuard closes + destroys
             }
 
+            // Keep the run in its project's history: who started it, and its results and report
+            // written into the project too, the model unchanged. A refusal costs only that.
+            if (!rawSelf->m_recordProject.isEmpty()) {
+                const QByteArray project = rawSelf->m_recordProject.toUtf8();
+                const char *writer = openswmmvis::engineInputPluginFor(rawSelf->m_recordProject);
+                int recordRc =
+                    swmm_engine_set_run_actor(eng, rawSelf->m_recordAuthor.toUtf8().constData(),
+                                              rawSelf->m_recordAgentSession.toUtf8().constData(),
+                                              rawSelf->m_recordApp.toUtf8().constData());
+                if (recordRc == SWMM_OK)
+                    recordRc =
+                        swmm_engine_set_run_writers(eng, writer, writer, project.constData());
+                if (recordRc == SWMM_OK) {
+                    runLog->line(QStringLiteral("run kept in %1").arg(rawSelf->m_recordProject));
+                } else {
+                    const QString notice =
+                        SimulationRunner::tr("This run is not kept in the project's history: %1")
+                            .arg(QString::fromUtf8(swmm_get_last_error_msg(eng)).trimmed());
+                    runLog->line(notice);
+                    QMetaObject::invokeMethod(
+                        rawSelf,
+                        [rawSelf, notice] {
+                            emit rawSelf->warningReceived(rawSelf->m_jobId, 0, notice);
+                        },
+                        Qt::QueuedConnection);
+                }
+            }
+
             QString backendNotice;
             rc = openswmmvis::simulation::applyTwoDBackendPolicy(eng, backendNotice);
             if (!backendNotice.isEmpty()) {

@@ -1,0 +1,1048 @@
+/**
+ * @file      swmmvishistory.cpp
+ * @brief     SWMMVis: the scenario management surfaces of the main window.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ *
+ * The History actions, ribbon bar and menu, the Scenarios, Changes and Change details docks and
+ * the status bar's Scenario item (HydroCouple/openswmm.gui#20, design screen 01). They show the
+ * history of the active project, which its ScenarioService reads from the saved GeoPackage.
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#include "swmmvis.h"
+#include "ui_swmmvis.h"
+
+#include "history/changesetmodel.h"
+#include "history/engineobjectdescriber.h"
+#include "history/lanecolors.h"
+#include "history/patchapplymodel.h"
+#include "history/revisiongraphmodel.h"
+#include "history/scenariolistmodel.h"
+#include "history/scenarioservice.h"
+#include "layers/swmmmodellayer.h"
+#include "plot/gpkgrunlayer.h"
+#include "project/modelsnapshot.h"
+#include "simulation/modelcheck.h"
+#include "swmmvisprojectwindow.h"
+#include "selection/selectionmanager.h"
+#include "ui/actionregistry.h"
+#include "ui/dialogs/applypatchdialog.h"
+#include "ui/dialogs/commitrevisiondialog.h"
+#include "ui/dialogs/comparisonplotdialog.h"
+#include "ui/dialogs/exportpatchdialog.h"
+#include "ui/dialogs/milestonedialog.h"
+#include "ui/dialogs/modelcheckdialog.h"
+#include "ui/dialogs/newscenariodialog.h"
+#include "ui/dialogs/switchscenariodialog.h"
+#include "ui/editors/dataobjectdraftsession.h"
+#include "ui/panels/changedetailspanel.h"
+#include "ui/panels/plotdock.h"
+#include "ui/panels/propertiespanel.h"
+#include "ui/panels/resultdeltasbar.h"
+#include "ui/panels/scenariochangespanel.h"
+#include "ui/panels/scenariocomparebar.h"
+#include "ui/panels/scenariospanel.h"
+#include "ui/theme/thememanager.h"
+#include "ui/theme/themetokens.h"
+
+#include <openswmm/engine/openswmm_scenario.h>
+
+#include <QAction>
+#include <QComboBox>
+#include <QDockWidget>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFrame>
+#include <QFutureWatcher>
+#include <QLabel>
+#include <QMenu>
+#include <QPointer>
+#include <QStatusBar>
+#include <QTimer>
+#include <QToolBar>
+#include <QtConcurrent/QtConcurrentRun>
+
+#include <algorithm>
+#include <memory>
+
+using openswmmvis::history::ScenarioService;
+
+namespace
+{
+
+/// The History commands, in ribbon order; a null name starts a new menu section.
+struct HistoryCommand {
+    const char *id;
+    const char *name;
+    const char *text;
+    const char *tip;
+};
+
+const HistoryCommand kHistoryCommands[] = {
+    {"history.newScenario", "actionNewScenario", QT_TRANSLATE_NOOP("SWMMVis", "New scenario…"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Start a scenario from a revision or a run")},
+    {"history.switchScenario", "actionSwitchScenario",
+     QT_TRANSLATE_NOOP("SWMMVis", "Switch scenario…"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Load another scenario into the working copy")},
+    {"history.milestone", "actionMilestone", QT_TRANSLATE_NOOP("SWMMVis", "Milestone…"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Name a revision, for example the one sent for a permit")},
+    {"history.updateFromBaseline", "actionUpdateFromBaseline",
+     QT_TRANSLATE_NOOP("SWMMVis", "Update from Baseline…"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Bring Baseline's newer revisions into other scenarios")},
+    {nullptr, nullptr, nullptr, nullptr},
+    {"history.commit", "actionCommitRevision", QT_TRANSLATE_NOOP("SWMMVis", "Commit…"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Record the saved working copy as a revision of its scenario")},
+    {"history.undoRevision", "actionUndoRevision", QT_TRANSLATE_NOOP("SWMMVis", "Undo revision…"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Record a revision that reverses an earlier one")},
+    {nullptr, nullptr, nullptr, nullptr},
+    {"history.compareWith", "actionCompareWith", QT_TRANSLATE_NOOP("SWMMVis", "Compare with…"),
+     QT_TRANSLATE_NOOP("SWMMVis",
+                       "Show the changes between two revisions on the map and in a table")},
+    {"history.combineInto", "actionCombineInto", QT_TRANSLATE_NOOP("SWMMVis", "Combine into…"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Combine one scenario's changes into another")},
+    {nullptr, nullptr, nullptr, nullptr},
+    {"history.exportPatch", "actionExportPatch", QT_TRANSLATE_NOOP("SWMMVis", "Export patch…"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Save the changes between two revisions as a patch file")},
+    {"history.applyPatch", "actionApplyPatch", QT_TRANSLATE_NOOP("SWMMVis", "Apply patch…"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Apply a patch file to this project")},
+    {nullptr, nullptr, nullptr, nullptr},
+    {"history.resultDeltas", "actionResultDeltas", QT_TRANSLATE_NOOP("SWMMVis", "Result deltas"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Color the map by how results changed from the baseline run")},
+    {"history.plotVsBaseline", "actionPlotVsBaseline",
+     QT_TRANSLATE_NOOP("SWMMVis", "Plot vs baseline"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Plot the selected objects against the baseline run")},
+};
+
+/// Commands that need merging, which comes in a later version (plan, phase 3).
+bool needsMerge(const char *name)
+{
+    return qstrcmp(name, "actionUpdateFromBaseline") == 0 ||
+           qstrcmp(name, "actionCombineInto") == 0;
+}
+
+/// "Alt A: upsized trunk": the scenario and its description, as the Scenarios dock shows it.
+QString scenarioTitle(const openswmmvis::history::State &state, const QString &scenario)
+{
+    for (const auto &ref : state.refs)
+        if (ref.isScenario() && ref.name == scenario && !ref.description.isEmpty())
+            return scenario + QStringLiteral(": ") + ref.description;
+    return scenario;
+}
+
+} // namespace
+
+void SWMMVis::initializeHistory()
+{
+    mToolBarHistory = new QToolBar(tr("History"), this);
+    mToolBarHistory->setObjectName(QStringLiteral("toolBarHistory"));
+
+    auto *menu = new QMenu(tr("Histor&y"), this);
+    menu->setObjectName(QStringLiteral("menuHistory"));
+    for (const HistoryCommand &c : kHistoryCommands) {
+        if (!c.name) {
+            menu->addSeparator();
+            continue;
+        }
+        auto *act = new QAction(tr(c.text), this);
+        act->setObjectName(QLatin1String(c.name));
+        act->setToolTip(tr(c.tip));
+        act->setStatusTip(tr(c.tip));
+        act->setEnabled(false);
+        menu->addAction(act);
+    }
+    ui->menubarMain->insertMenu(ui->menuTools->menuAction(), menu);
+
+    // The Scenarios dock sits beside the Object Browser; Layers stays in front.
+    mScenariosPanel = new openswmmvis::ui::ScenariosPanel(this);
+    mScenariosDock = new QDockWidget(tr("Scenarios"), this);
+    mScenariosDock->setObjectName(QStringLiteral("dockWidgetScenarios"));
+    mScenariosDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+    mScenariosDock->setWidget(mScenariosPanel);
+    addDockWidget(Qt::LeftDockWidgetArea, mScenariosDock);
+    if (auto *browser = findChild<QDockWidget *>(QStringLiteral("dockWidgetObjectBrowser")))
+        tabifyDockWidget(browser, mScenariosDock);
+    if (ui->dockWidgetSWMMLayers)
+        ui->dockWidgetSWMMLayers->raise();
+
+    const auto trigger = [this](const char *name) {
+        if (auto *act = findChild<QAction *>(QLatin1String(name)); act && act->isEnabled())
+            act->trigger();
+    };
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::commitRequested, this,
+            [trigger] { trigger("actionCommitRevision"); });
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::newScenarioRequested, this,
+            [trigger] { trigger("actionNewScenario"); });
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::switchRequested, this,
+            [this](const QString &name) {
+                if (auto *act = findChild<QAction *>(QStringLiteral("actionSwitchScenario"));
+                    act && act->isEnabled())
+                    switchScenario(name);
+            });
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::newScenarioFromRunRequested, this,
+            &SWMMVis::newScenarioFromRun);
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::saveAsGeoPackageRequested, this,
+            [this] { ui->actionSaveAs->trigger(); });
+
+    // Changes (G7) sits with the Attribute Table at the bottom, Change details (G8) with
+    // Properties; both show the active project's compare and start hidden.
+    mChangesPanel = new openswmmvis::ui::ScenarioChangesPanel(this);
+    mChangesDock = new QDockWidget(tr("Changes"), this);
+    mChangesDock->setObjectName(QStringLiteral("dockWidgetChanges"));
+    mChangesDock->setWidget(mChangesPanel);
+    addDockWidget(Qt::BottomDockWidgetArea, mChangesDock);
+    if (auto *table = findChild<QDockWidget *>(QStringLiteral("dockWidgetAttributeTable")))
+        tabifyDockWidget(table, mChangesDock);
+    mChangesDock->hide();
+
+    mChangeDetailsPanel = new openswmmvis::ui::ChangeDetailsPanel(this);
+    mChangeDetailsDock = new QDockWidget(tr("Change details"), this);
+    mChangeDetailsDock->setObjectName(QStringLiteral("dockWidgetChangeDetails"));
+    mChangeDetailsDock->setWidget(mChangeDetailsPanel);
+    addDockWidget(Qt::RightDockWidgetArea, mChangeDetailsDock);
+    if (mPropertiesPanel)
+        tabifyDockWidget(mPropertiesPanel, mChangeDetailsDock);
+    mChangeDetailsDock->hide();
+
+    connect(mChangesPanel, &openswmmvis::ui::ScenarioChangesPanel::objectActivated, this, [this] {
+        if (mChangeDetailsDock) {
+            mChangeDetailsDock->show();
+            mChangeDetailsDock->raise();
+        }
+    });
+    connect(mChangeDetailsPanel, &openswmmvis::ui::ChangeDetailsPanel::zoomRequested, this,
+            [this](const QRectF &extent) {
+                if (auto *pw = activeProjectWindow(); pw && !pw->isClosing())
+                    pw->zoomToModelRect(extent);
+            });
+    connect(mChangeDetailsPanel, &openswmmvis::ui::ChangeDetailsPanel::revertRequested, this,
+            &SWMMVis::revertChange);
+
+    if (auto *commit = findChild<QAction *>(QStringLiteral("actionCommitRevision"))) {
+        commit->setProperty("historyWired", true);
+        connect(commit, &QAction::triggered, this, &SWMMVis::commitRevision);
+    }
+    if (auto *milestone = findChild<QAction *>(QStringLiteral("actionMilestone"))) {
+        milestone->setProperty("historyWired", true);
+        connect(milestone, &QAction::triggered, this, &SWMMVis::createMilestone);
+    }
+    if (auto *sw = findChild<QAction *>(QStringLiteral("actionSwitchScenario"))) {
+        sw->setProperty("historyWired", true);
+        connect(sw, &QAction::triggered, this, [this] { switchScenario(); });
+    }
+    if (auto *undo = findChild<QAction *>(QStringLiteral("actionUndoRevision"))) {
+        undo->setProperty("historyWired", true);
+        connect(undo, &QAction::triggered, this, &SWMMVis::undoRevision);
+    }
+    if (auto *compare = findChild<QAction *>(QStringLiteral("actionCompareWith"))) {
+        compare->setProperty("historyWired", true);
+        connect(compare, &QAction::triggered, this, &SWMMVis::compareWith);
+    }
+    if (auto *apply = findChild<QAction *>(QStringLiteral("actionApplyPatch"))) {
+        apply->setProperty("historyWired", true);
+        connect(apply, &QAction::triggered, this, &SWMMVis::applyPatch);
+    }
+    if (auto *exportPatch = findChild<QAction *>(QStringLiteral("actionExportPatch"))) {
+        exportPatch->setProperty("historyWired", true);
+        connect(exportPatch, &QAction::triggered, this, &SWMMVis::exportPatch);
+    }
+    if (auto *deltas = findChild<QAction *>(QStringLiteral("actionResultDeltas"))) {
+        deltas->setProperty("historyWired", true);
+        connect(deltas, &QAction::triggered, this, &SWMMVis::showResultDeltas);
+    }
+    if (auto *plot = findChild<QAction *>(QStringLiteral("actionPlotVsBaseline"))) {
+        plot->setProperty("historyWired", true);
+        connect(plot, &QAction::triggered, this, &SWMMVis::plotVsBaseline);
+    }
+
+    updateHistoryStatus();
+}
+
+void SWMMVis::commitRevision()
+{
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing())
+        return;
+    // History records the saved file, so the edits are saved first (plan C4). Save says why
+    // when it does not save.
+    if (pw->hasChanges()) {
+        onSaveProject();
+        if (pw->hasChanges())
+            return;
+    }
+    // The draft is read after the refresh the save queued, so the dialog shows the saved state.
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    service->journalDraft([this, owner](const openswmmvis::history::Result &draft) {
+        if (owner && !owner->isClosing())
+            openCommitDialog(owner, draft.ok() ? draft.value : QString());
+    });
+}
+
+void SWMMVis::openCommitDialog(SWMMVisProjectWindow *pw, const QString &draft)
+{
+    using namespace openswmmvis::history;
+    ScenarioService *service = pw->scenarioService();
+    const State &state = service->state();
+    if (!state.ok())
+        return; // the service reported the read failure
+    const Status &status = state.status;
+    const QString base = state.revisionLabel(status.baseRevisionId);
+    if (!status.dirty && !base.isEmpty()) {
+        statusBar()->showMessage(tr("Nothing to commit: the project matches %1.").arg(base), 8000);
+        return;
+    }
+
+    const QPointer<SWMMModelLayer> layer(pw->modelLayer());
+    const auto engine = [layer]() -> SWMM_Engine { return layer ? layer->engine() : nullptr; };
+    ChangeSetModel changes;
+    changes.setDescriber(engineObjectDescriber(engine));
+    changes.setFlowUnits(engineFlowUnits(engine()));
+    changes.setMapUnits(engineMapUnits(engine()));
+    changes.setChanges(state.changes, {}, {}, state.patch);
+
+    using openswmmvis::ui::CommitRevisionDialog;
+    auto *dialog = new CommitRevisionDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    // Revisions are numbered by age; the new one is the newest.
+    dialog->setTarget(scenarioTitle(state, status.scenario),
+                      tr("R%1").arg(state.revisions.size() + 1), base);
+    dialog->setChanges(changes.objectChanges());
+    dialog->setDraft(draft);
+    dialog->setActor(service->actor());
+
+    // The model check runs on a copy, as Check Model does; it informs and does not block.
+    QString error;
+    const QString snapshot = openswmmvis::project::writeModelSnapshot(
+        pw, QStringLiteral("check"), QStringLiteral("check"), &error);
+    if (!snapshot.isEmpty()) {
+        using openswmmvis::simulation::ModelCheckIssue;
+        using openswmmvis::simulation::ModelCheckResult;
+        auto *watcher = new QFutureWatcher<ModelCheckResult>(dialog);
+        connect(watcher, &QFutureWatcher<ModelCheckResult>::finished, dialog, [dialog, watcher] {
+            const ModelCheckResult result = watcher->result();
+            int errors = 0, warnings = 0;
+            for (const ModelCheckIssue &issue : result.issues)
+                ++(issue.severity == ModelCheckIssue::Severity::Error ? errors : warnings);
+            dialog->setModelCheck(errors, warnings,
+                                  result.issues.isEmpty() ? QString()
+                                                          : result.issues.first().message);
+        });
+        watcher->setFuture(QtConcurrent::run([snapshot] {
+            ModelCheckResult result = openswmmvis::simulation::checkModelFile(snapshot);
+            openswmmvis::ui::removeModelCheckSnapshot(snapshot);
+            return result;
+        }));
+    }
+
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    connect(dialog, &QDialog::accepted, this, [this, owner, dialog] {
+        if (!owner)
+            return;
+        const QString milestone = dialog->milestoneName();
+        const bool runAfter = dialog->runAfterCommit();
+        const QPointer<ScenarioService> service(owner->scenarioService());
+        service->commit(
+            dialog->message(), [this, owner, service, milestone, runAfter](const Result &r) {
+                if (!r.ok() || !service)
+                    return; // the service reported the failure
+                if (r.code == SWMM_SCN_NOTHING_TO_COMMIT) {
+                    statusBar()->showMessage(tr("Nothing to commit."), 8000);
+                    return;
+                }
+                statusBar()->showMessage(tr("Committed the working copy."), 8000);
+                if (!milestone.isEmpty())
+                    service->tagMilestone(milestone, r.value, {});
+                if (runAfter && owner && owner == activeProjectWindow())
+                    if (auto *run = findChild<QAction *>(QStringLiteral("actionExecute")))
+                        run->trigger();
+            });
+    });
+    dialog->open();
+}
+
+ScenarioService *SWMMVis::activeScenarioService() const
+{
+    return mBoundScenarioService.data();
+}
+
+void SWMMVis::bindHistory(SWMMVisProjectWindow *pw)
+{
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (mBoundScenarioService != service) {
+        if (mBoundScenarioService)
+            disconnect(mBoundScenarioService, nullptr, this, nullptr);
+        mBoundScenarioService = service;
+        if (service) {
+            connect(service, &ScenarioService::stateChanged, this, &SWMMVis::updateHistoryStatus);
+            connect(service, &ScenarioService::operationFailed, this,
+                    [this](const QString &operation, const QString &message) {
+                        statusBar()->showMessage(tr("%1 failed: %2").arg(operation, message),
+                                                 10000);
+                    });
+        }
+    }
+    if (mScenariosPanel)
+        mScenariosPanel->setService(service);
+    if (mChangesPanel)
+        mChangesPanel->setModel(service ? service->changes() : nullptr);
+    if (mChangeDetailsPanel)
+        mChangeDetailsPanel->setService(service);
+    updateHistoryStatus();
+}
+
+void SWMMVis::compareWith()
+{
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing())
+        return;
+    // The bar picks what to compare; it opens on the working copy against its base.
+    pw->showCompareBar();
+    if (auto *bar = pw->compareBar())
+        if (auto *target = bar->targetCombo())
+            target->setFocus(Qt::ShortcutFocusReason);
+    if (mChangesDock) {
+        mChangesDock->show();
+        mChangesDock->raise();
+    }
+}
+
+void SWMMVis::showResultDeltas()
+{
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing())
+        return;
+    pw->showResultDeltas();
+    if (auto *bar = pw->resultDeltasBar())
+        if (auto *quantity = bar->quantityCombo())
+            quantity->setFocus(Qt::ShortcutFocusReason);
+}
+
+void SWMMVis::plotVsBaseline()
+{
+    using openswmmvis::plot::ObjectRef;
+    using PA = openswmmvis::plot::PlotAttribute;
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing())
+        return;
+    const openswmmvis::history::State &state = service->state();
+    const QString compared = service->latestRun();
+    const QString baseline = service->baselineFor(compared);
+    if (compared.isEmpty()) {
+        statusBar()->showMessage(tr("No runs kept in this project yet: run the model first."),
+                                 8000);
+        return;
+    }
+    if (baseline.isEmpty()) {
+        statusBar()->showMessage(
+            tr("No earlier run on this line to compare with: open Result deltas to choose one."),
+            8000);
+        return;
+    }
+    // Each selected object's usual series: a node's depth, a link's flow, a subcatchment's
+    // runoff, in both runs.
+    QVector<QPair<ObjectRef, PA>> series;
+    for (const SWMMObjectRef &ref : pw->selectionManager()->selection()) {
+        switch (ref.objectType) {
+        case SWMMObjectRef::Node:
+            series.push_back({ObjectRef::forNode(ref.name), PA::NodeDepth});
+            break;
+        case SWMMObjectRef::Link:
+            series.push_back({ObjectRef::forLink(ref.name), PA::LinkFlow});
+            break;
+        case SWMMObjectRef::Subcatchment:
+            series.push_back({ObjectRef::forSubcatch(ref.name), PA::SubcatchRunoff});
+            break;
+        default:
+            break;
+        }
+    }
+    if (series.isEmpty()) {
+        statusBar()->showMessage(tr("Select nodes, links or subcatchments to plot."), 8000);
+        return;
+    }
+    std::sort(series.begin(), series.end(), [](const auto &a, const auto &b) {
+        return std::pair(int(a.first.kind), a.first.name) <
+               std::pair(int(b.first.kind), b.first.name);
+    });
+    const auto source = [&](const QString &run) {
+        const openswmmvis::history::Run *r = state.run(run);
+        return std::make_shared<openswmmvis::plot::GpkgRunLayer>(service->projectPath(), run,
+                                                                 r ? r->label : run);
+    };
+    auto *dlg = ensureComparisonPlotDialog();
+    const int baselineIndex = dlg->ensureRunSource(source(baseline), true);
+    const int comparedIndex = dlg->ensureRunSource(source(compared));
+    for (const auto &[object, attribute] : series) {
+        dlg->addSeries(baselineIndex, object, attribute);
+        dlg->addSeries(comparedIndex, object, attribute);
+    }
+    mTimeSeriesDock->reveal(dlg);
+}
+
+void SWMMVis::revertChange(const QString &kind, const QString &id)
+{
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing() || !service->comparesWorkingCopy() ||
+        !prepareWorkingCopyReplacement(pw))
+        return;
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    service->revertObject(kind, id, [this, owner, id](const openswmmvis::history::Result &r) {
+        if (!r.ok() || !owner)
+            return; // the service reported the failure
+        statusBar()->showMessage(tr("Put %1 back as the base revision has it.").arg(id), 8000);
+        reloadProjectWindow(owner);
+    });
+}
+
+void SWMMVis::updateHistoryStatus()
+{
+    ScenarioService *service = activeScenarioService();
+    const bool available = service && service->isAvailable();
+    const QString text = available ? service->statusText() : QString();
+    if (mScenarioStatusLabel) {
+        mScenarioStatusLabel->setText(text);
+        for (QWidget *w : {static_cast<QWidget *>(mScenarioStatusCaption),
+                           static_cast<QWidget *>(mScenarioStatusLabel),
+                           static_cast<QWidget *>(mScenarioStatusSeparator)})
+            if (w)
+                w->setVisible(!text.isEmpty());
+    }
+
+    // A command is enabled once a slice has wired it (property "historyWired") and the project
+    // has history; a disabled command says why.
+    auto *registry = openswmmvis::ui::ActionRegistry::instance();
+    const QString reason = !service ? tr("Open a project first.")
+                                    : (available ? QString() : service->unavailableReason());
+    for (const HistoryCommand &c : kHistoryCommands) {
+        if (!c.name)
+            continue;
+        auto *act = findChild<QAction *>(QLatin1String(c.name));
+        if (!act)
+            continue;
+        const bool wired = act->property("historyWired").toBool();
+        QString why = reason;
+        if (needsMerge(c.name))
+            why = tr("Needs merging scenarios, which comes in a later version.");
+        else if (!wired && why.isEmpty())
+            why = tr("Not available yet.");
+        act->setEnabled(why.isEmpty());
+        registry->setDisabledReason(QLatin1String(c.id), why);
+    }
+}
+
+void SWMMVis::createMilestone()
+{
+    using namespace openswmmvis::history;
+    ScenarioService *service = activeScenarioService();
+    if (!service || !service->isAvailable())
+        return;
+    const State &state = service->state();
+    if (state.revisions.isEmpty()) {
+        statusBar()->showMessage(tr("Commit a revision first: a milestone names one."), 8000);
+        return;
+    }
+    auto *dialog = new openswmmvis::ui::MilestoneDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    for (const Revision &r : state.revisions) // newest first
+        dialog->addRevision(r.id, tr("%1 · %2").arg(state.revisionLabel(r.id),
+                                                    r.message.section(QLatin1Char('\n'), 0, 0)));
+    dialog->setCurrentRevision(state.status.baseRevisionId);
+    QStringList taken;
+    for (const ScenarioRef &ref : state.refs)
+        taken << ref.name;
+    dialog->setTakenNames(taken);
+
+    const QPointer<ScenarioService> guard(service);
+    connect(dialog, &QDialog::accepted, this, [this, guard, dialog] {
+        if (!guard)
+            return;
+        const QString name = dialog->name();
+        guard->tagMilestone(
+            name, dialog->revisionId(), dialog->note(), [this, name](const Result &r) {
+                if (r.ok())
+                    statusBar()->showMessage(tr("Milestone %1 created.").arg(name), 8000);
+            });
+    });
+    dialog->open();
+}
+
+bool SWMMVis::prepareWorkingCopyReplacement(SWMMVisProjectWindow *pw)
+{
+    // The model is loaded from the file again afterwards, as after a close: editors' unapplied
+    // changes are settled first. History records the saved file, so the edits are saved.
+    using openswmmvis::ui::UnappliedAction;
+    if (!openswmmvis::ui::resolveUnappliedChanges(pw->modelLayer(), UnappliedAction::Close, this))
+        return false;
+    if (pw->hasChanges()) {
+        onSaveProject();
+        if (pw->hasChanges())
+            return false;
+    }
+    return true;
+}
+
+void SWMMVis::reloadProjectWindow(SWMMVisProjectWindow *pw)
+{
+    // After the service's callback returns: closing the window ends its service.
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    const QString path = pw->modelFilePath();
+    QTimer::singleShot(0, this, [this, owner, path] {
+        if (!owner || owner->isClosing() || path.isEmpty())
+            return;
+        if (!owner->close()) {
+            statusBar()->showMessage(
+                tr("Close and open %1 again to load the new working copy.").arg(path), 15000);
+            return;
+        }
+        openSingleINP(path);
+    });
+}
+
+void SWMMVis::switchScenario(const QString &name)
+{
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing() ||
+        !prepareWorkingCopyReplacement(pw))
+        return;
+    // The draft is read after the refresh the save queued, so the dialog shows the saved state.
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    service->journalDraft([this, owner, name](const openswmmvis::history::Result &draft) {
+        if (owner && !owner->isClosing())
+            openSwitchDialog(owner, name, draft.ok() ? draft.value : QString());
+    });
+}
+
+void SWMMVis::openSwitchDialog(SWMMVisProjectWindow *pw, const QString &name, const QString &draft)
+{
+    using namespace openswmmvis::history;
+    using openswmmvis::ui::SwitchScenarioDialog;
+    ScenarioService *service = pw->scenarioService();
+    const State &state = service->state();
+    if (!state.ok())
+        return; // the service reported the read failure
+    auto *dialog = new SwitchScenarioDialog(service->scenarios(), this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setScenario(name);
+    if (state.status.dirty)
+        dialog->setUncommitted(state.changedObjects(), scenarioTitle(state, state.status.scenario),
+                               state.status.baseRevisionId, draft);
+
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    connect(dialog, &QDialog::accepted, this, [this, owner, dialog] {
+        if (!owner)
+            return;
+        const QString target = dialog->scenario();
+        const QPointer<ScenarioService> service(owner->scenarioService());
+        const auto switchTo = [this, owner, service, target](int onDirty) {
+            service->switchTo(target, onDirty, [this, owner, target](const Result &r) {
+                if (!r.ok() || !owner)
+                    return; // the service reported the failure
+                statusBar()->showMessage(tr("Switched to %1.").arg(target), 8000);
+                reloadProjectWindow(owner);
+            });
+        };
+        switch (dialog->uncommitted()) {
+        case SwitchScenarioDialog::Uncommitted::Commit:
+            service->commit(dialog->commitMessage(), [service, switchTo](const Result &r) {
+                if (r.ok() && service)
+                    switchTo(SWMM_SCN_REFUSE);
+            });
+            break;
+        case SwitchScenarioDialog::Uncommitted::Park:
+            switchTo(SWMM_SCN_PARK);
+            break;
+        case SwitchScenarioDialog::Uncommitted::Discard:
+            switchTo(SWMM_SCN_DISCARD);
+            break;
+        case SwitchScenarioDialog::Uncommitted::None:
+            switchTo(SWMM_SCN_REFUSE);
+            break;
+        }
+    });
+    dialog->open();
+}
+
+void SWMMVis::newScenarioFromRun(const QString &runId)
+{
+    using namespace openswmmvis::history;
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing() ||
+        !prepareWorkingCopyReplacement(pw))
+        return;
+    // The draft is read after the refresh the save queued, so the dialog shows the saved state.
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    const auto open = [this, owner, runId] {
+        if (!owner || owner->isClosing())
+            return;
+        owner->scenarioService()->journalDraft([this, owner, runId](const Result &draft) {
+            if (owner && !owner->isClosing())
+                openNewScenarioDialog(owner, runId, draft.ok() ? draft.value : QString());
+        });
+    };
+    const Run *run = service->state().run(runId);
+    if (!run || !run->revisionId.isEmpty()) {
+        open();
+        return;
+    }
+    // A run older than the history: its model becomes an import revision first (plan, "New
+    // scenario from an existing simulation", step 2). The refresh is queued here, ahead of the
+    // draft, so the dialog reads the new revision.
+    const QPointer<ScenarioService> guard(service);
+    service->adoptHistory([guard, open](const Result &r) {
+        if (!r.ok() || !guard)
+            return; // the service reported the failure
+        guard->refresh();
+        open();
+    });
+}
+
+void SWMMVis::openNewScenarioDialog(SWMMVisProjectWindow *pw, const QString &runId,
+                                    const QString &draft)
+{
+    using namespace openswmmvis::history;
+    using openswmmvis::ui::NewScenarioDialog;
+    ScenarioService *service = pw->scenarioService();
+    const State &state = service->state();
+    const Run *run = state.run(runId);
+    if (!state.ok() || !run)
+        return; // the service reported the read failure
+    if (run->revisionId.isEmpty()) {
+        statusBar()->showMessage(
+            tr("%1 is older than the project's history: no scenario can start from it.")
+                .arg(run->label),
+            10000);
+        return;
+    }
+    auto *dialog = new NewScenarioDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setRun(state, runId);
+    QStringList taken;
+    for (const ScenarioRef &ref : state.refs)
+        taken << ref.name;
+    dialog->setTakenNames(taken);
+    // Screen 02 names the scenario alone: "Alt A has 5 uncommitted changes".
+    if (state.status.dirty)
+        dialog->setUncommitted(state.changedObjects(), state.status.scenario,
+                               state.status.baseRevisionId, draft);
+
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    connect(dialog, &QDialog::accepted, this, [this, owner, dialog, runId] {
+        if (!owner)
+            return;
+        const QPointer<ScenarioService> service(owner->scenarioService());
+        const QString name = dialog->name();
+        const QString start = dialog->startRevision();
+        const QString description = dialog->description();
+        const QString baseline = dialog->keepRunAsBaseline() ? runId : QString();
+        const bool switchNow = dialog->switchNow();
+        // The scenario starts at the revision the dialog showed, even when a commit first moves
+        // the current scenario.
+        const auto create = [this, owner, service, name, start, description, baseline,
+                             switchNow](int onDirty) {
+            service->createScenario(
+                name, start, description,
+                [this, owner, service, name, baseline, switchNow, onDirty](const Result &r) {
+                    if (!r.ok() || !service)
+                        return; // the service reported the failure
+                    service->setBaselineRun(name, baseline);
+                    if (!switchNow) {
+                        statusBar()->showMessage(tr("Created %1.").arg(name), 8000);
+                        return;
+                    }
+                    service->switchTo(name, onDirty, [this, owner, name](const Result &s) {
+                        if (!s.ok() || !owner)
+                            return; // the service reported the failure
+                        statusBar()->showMessage(tr("Created %1 and switched to it.").arg(name),
+                                                 8000);
+                        reloadProjectWindow(owner);
+                    });
+                });
+        };
+        switch (dialog->uncommitted()) {
+        case NewScenarioDialog::Uncommitted::Commit:
+            service->commit(dialog->commitMessage(), [service, create](const Result &r) {
+                if (r.ok() && service)
+                    create(SWMM_SCN_REFUSE);
+            });
+            break;
+        case NewScenarioDialog::Uncommitted::Park:
+            create(SWMM_SCN_PARK);
+            break;
+        case NewScenarioDialog::Uncommitted::Discard:
+            create(SWMM_SCN_DISCARD);
+            break;
+        case NewScenarioDialog::Uncommitted::None:
+            create(SWMM_SCN_REFUSE);
+            break;
+        }
+    });
+    dialog->open();
+}
+
+void SWMMVis::undoRevision()
+{
+    using namespace openswmmvis::history;
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing() ||
+        !prepareWorkingCopyReplacement(pw))
+        return;
+    // The working copy's base: the newest revision it holds.
+    const State &state = service->state();
+    const QString target = state.status.baseRevisionId;
+    const Revision *revision = state.revision(target);
+    if (!revision) {
+        statusBar()->showMessage(tr("Commit a revision first: there is nothing to undo."), 8000);
+        return;
+    }
+    if (revision->parents.isEmpty()) {
+        statusBar()->showMessage(tr("%1 is the first revision: there is nothing before it.")
+                                     .arg(state.revisionLabel(target)),
+                                 8000);
+        return;
+    }
+    // What the undo records: the revision's changes, from it back to its parent.
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    service->readChanges(target, revision->parents.first(),
+                         [this, owner, target](const Result &r, const QVector<Change> &changes,
+                                               const QString &patch) {
+                             if (r.ok() && owner && !owner->isClosing())
+                                 openUndoDialog(owner, target, changes, patch);
+                         });
+}
+
+void SWMMVis::openUndoDialog(SWMMVisProjectWindow *pw, const QString &revisionId,
+                             const QVector<openswmmvis::history::Change> &changes,
+                             const QString &patch)
+{
+    using namespace openswmmvis::history;
+    ScenarioService *service = pw->scenarioService();
+    const State &state = service->state();
+    const Revision *revision = state.revision(revisionId);
+    if (!state.ok() || !revision)
+        return;
+    const Status &status = state.status;
+    if (status.dirty) {
+        statusBar()->showMessage(
+            tr("Commit or discard the working copy's changes before undoing a revision."), 8000);
+        return;
+    }
+
+    const QPointer<SWMMModelLayer> layer(pw->modelLayer());
+    const auto engine = [layer]() -> SWMM_Engine { return layer ? layer->engine() : nullptr; };
+    ChangeSetModel model;
+    model.setDescriber(engineObjectDescriber(engine));
+    model.setFlowUnits(engineFlowUnits(engine()));
+    model.setMapUnits(engineMapUnits(engine()));
+    model.setChanges(changes, {}, {}, patch);
+
+    const QString label = state.revisionLabel(revisionId);
+    auto *dialog = new openswmmvis::ui::CommitRevisionDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setTarget(scenarioTitle(state, status.scenario),
+                      tr("R%1").arg(state.revisions.size() + 1),
+                      state.revisionLabel(status.baseRevisionId));
+    dialog->setChanges(model.objectChanges());
+    dialog->setActor(service->actor());
+    dialog->setUndo(label, revision->message.section(QLatin1Char('\n'), 0, 0));
+
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    connect(dialog, &QDialog::accepted, this, [this, owner, dialog, revisionId, label] {
+        if (!owner)
+            return;
+        owner->scenarioService()->revert(
+            revisionId, dialog->message(), [this, owner, label](const Result &r) {
+                if (!r.ok() || !owner)
+                    return; // the service reported the failure
+                if (r.code == SWMM_SCN_NOTHING_TO_COMMIT) {
+                    statusBar()->showMessage(
+                        tr("Nothing to undo: the working copy holds none of %1's changes.")
+                            .arg(label),
+                        8000);
+                    return;
+                }
+                statusBar()->showMessage(tr("Undid %1.").arg(label), 8000);
+                reloadProjectWindow(owner);
+            });
+    });
+    dialog->open();
+}
+
+void SWMMVis::applyPatch()
+{
+    using namespace openswmmvis::history;
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing())
+        return;
+    const QString patchPath = QFileDialog::getOpenFileName(
+        this, tr("Apply patch"), QFileInfo(service->projectPath()).absolutePath(),
+        tr("Patches (*.swmmpatch);;All files (*)"));
+    if (patchPath.isEmpty() || !prepareWorkingCopyReplacement(pw))
+        return;
+    // The header is read after the refresh the save queued, so the state below is the saved one.
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    const QString name = QFileInfo(patchPath).fileName();
+    service->inspectPatch(patchPath, [this, owner, patchPath, name](const Result &r,
+                                                                    const PatchInfo &info) {
+        if (!owner || owner->isClosing())
+            return;
+        if (!r.ok()) {
+            statusBar()->showMessage(
+                tr("%1 is not a patch this version can read: %2").arg(name, r.error), 15000);
+            return;
+        }
+        ScenarioService *s = owner->scenarioService();
+        if (s->state().status.dirty) {
+            statusBar()->showMessage(
+                tr("Commit or discard the working copy's changes before applying a patch."), 8000);
+            return;
+        }
+        s->checkPatch(
+            patchPath, SWMM_SCN_APPLY_STRICT, {},
+            [this, owner, patchPath, name, info](const Result &checked, const PatchReport &report) {
+                if (!owner || owner->isClosing())
+                    return;
+                if (!checked.ok()) {
+                    statusBar()->showMessage(tr("Could not check %1: %2").arg(name, checked.error),
+                                             15000);
+                    return;
+                }
+                openApplyPatchDialog(owner, patchPath, info, report);
+            });
+    });
+}
+
+void SWMMVis::openApplyPatchDialog(SWMMVisProjectWindow *pw, const QString &patchPath,
+                                   const openswmmvis::history::PatchInfo &info,
+                                   const openswmmvis::history::PatchReport &report)
+{
+    using namespace openswmmvis::history;
+    ScenarioService *service = pw->scenarioService();
+    const State &state = service->state();
+    if (!state.ok())
+        return;
+    const Status &status = state.status;
+
+    QString text;
+    if (QFile f(patchPath); f.open(QIODevice::ReadOnly | QIODevice::Text))
+        text = QString::fromUtf8(f.readAll());
+    const QPointer<SWMMModelLayer> layer(pw->modelLayer());
+    const auto engine = [layer]() -> SWMM_Engine { return layer ? layer->engine() : nullptr; };
+    auto *model = new PatchApplyModel(this);
+    model->setPatch(info, report, text, status.scenario, engineObjectDescriber(engine),
+                    engineFlowUnits(engine()), engineMapUnits(engine()));
+
+    auto *dialog = new openswmmvis::ui::ApplyPatchDialog(model, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    model->setParent(dialog);
+    const QVector<ScenarioRef> scenarios = scenariosInLaneOrder(state);
+    QColor lane;
+    for (int i = 0; i < scenarios.size(); ++i)
+        if (scenarios[i].name == status.scenario)
+            lane = laneColor(
+                i, openswmmvis::ui::ThemeManager::instance()->colors().surfaceRaised.lightnessF() <
+                       0.5);
+    dialog->setPatchFile(QFileInfo(patchPath).fileName(), state.revisionLabel(info.fromRevision),
+                         state.revisionLabel(info.toRevision));
+    dialog->setTarget(scenarioTitle(state, status.scenario), lane);
+    dialog->setNetwork(engineNetworkSketch(engine()));
+
+    // Where each conflicting value came from: the newest revision on the working copy's line
+    // that changed the object.
+    const QHash<QString, int> lanes = revisionLanes(state);
+    const QPointer<openswmmvis::ui::ApplyPatchDialog> card(dialog);
+    for (int change : model->conflicts()) {
+        const PatchChange &c = report.changes[change];
+        service->objectHistory(
+            c.objectKind, c.targetId.isEmpty() ? c.objectId : c.targetId, status.baseRevisionId,
+            [this, card, change, owner = QPointer<SWMMVisProjectWindow>(pw), scenarios,
+             lanes](const QVector<QPair<QString, QString>> &entries) {
+                if (!card || !owner || entries.isEmpty())
+                    return;
+                const State &now = owner->scenarioService()->state();
+                const Revision *r = now.revision(entries.front().first);
+                if (!r)
+                    return;
+                const int at = lanes.value(r->id, -1);
+                const QString line =
+                    at >= 0 && at < scenarios.size() ? scenarios[at].name : QString();
+                const QString who = r->agentSession.isEmpty()
+                                        ? r->author
+                                        : tr("%1 for %2").arg(r->agentSession, r->author);
+                const QString why =
+                    tr("%1: %2").arg(who, r->message.section(QLatin1Char('\n'), 0, 0));
+                const QString label = now.revisionLabel(r->id);
+                card->setOrigin(
+                    change, line.isEmpty() ? tr("Last changed in %1 (%2).").arg(label, why)
+                                           : tr("%1 changed it in %2 (%3).").arg(line, label, why));
+            });
+    }
+
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    const QString name = QFileInfo(patchPath).fileName();
+    connect(dialog, &QDialog::accepted, this, [this, owner, model, patchPath, name] {
+        if (!owner)
+            return;
+        owner->scenarioService()->applyPatch(
+            patchPath, int(model->mode()), model->resolutions(), {},
+            [this, owner, name](const Result &r, const PatchReport &applied) {
+                if (!r.ok() || !owner)
+                    return; // the service reported the failure
+                statusBar()->showMessage(
+                    applied.written == 1
+                        ? tr("Applied %1: 1 change written.").arg(name)
+                        : tr("Applied %1: %2 changes written.").arg(name).arg(applied.written),
+                    8000);
+                reloadProjectWindow(owner);
+            });
+    });
+    dialog->open();
+}
+
+void SWMMVis::exportPatch()
+{
+    using namespace openswmmvis::history;
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing())
+        return;
+    // A patch from the working copy reads the saved file, so the edits are saved first.
+    if (pw->hasChanges()) {
+        onSaveProject();
+        if (pw->hasChanges())
+            return;
+    }
+    auto *dialog = new openswmmvis::ui::ExportPatchDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setState(service->state());
+    const QPointer<ScenarioService> guard(service);
+    connect(dialog, &QDialog::accepted, this, [this, guard, dialog] {
+        if (!guard)
+            return;
+        // Read before the file dialog: this dialog is deleted once it closes.
+        const QString from = dialog->fromRef(), to = dialog->toRef(), title = dialog->title();
+        const QFileInfo project(guard->projectPath());
+        const QString path = QFileDialog::getSaveFileName(
+            this, tr("Export patch"),
+            project.absoluteDir().filePath(project.completeBaseName() +
+                                           QStringLiteral(".swmmpatch")),
+            tr("Patches (*.swmmpatch)"));
+        if (path.isEmpty())
+            return;
+        guard->exportPatch(from, to, title, path, [this, path](const Result &r) {
+            if (r.ok())
+                statusBar()->showMessage(tr("Exported the patch to %1.").arg(path), 8000);
+        });
+    });
+    dialog->open();
+}

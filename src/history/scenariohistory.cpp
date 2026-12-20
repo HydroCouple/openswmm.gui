@@ -1,0 +1,843 @@
+/**
+ * @file      scenariohistory.cpp
+ * @brief     Synchronous calls into the engine's history API.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#include "history/scenariohistory.h"
+
+#include <openswmm/engine/openswmm_geopackage.h>
+#include <openswmm/engine/openswmm_scenario.h>
+
+#include <QHash>
+#include <QSet>
+#include <QTimeZone>
+
+#include <algorithm>
+#include <utility>
+#include <vector>
+
+namespace openswmmvis::history
+{
+
+const Revision *State::revision(const QString &id) const
+{
+    for (const Revision &r : revisions)
+        if (r.id == id)
+            return &r;
+    return nullptr;
+}
+
+const Run *State::run(const QString &id) const
+{
+    for (const Run &r : runs)
+        if (r.id == id)
+            return &r;
+    return nullptr;
+}
+
+QString State::revisionLabel(const QString &id) const
+{
+    // Revisions are newest first, so the oldest is R1.
+    for (int i = 0; i < revisions.size(); ++i)
+        if (revisions[i].id == id)
+            return QStringLiteral("R%1").arg(revisions.size() - i);
+    return {};
+}
+
+int State::changedObjects() const
+{
+    QSet<QPair<QString, QString>> objects;
+    for (const Change &c : changes)
+        objects.insert({c.objectKind, c.objectId});
+    return int(objects.size());
+}
+
+namespace engine
+{
+namespace
+{
+
+QString text(const char *s)
+{
+    return s ? QString::fromUtf8(s) : QString();
+}
+
+QDateTime utc(const char *iso)
+{
+    if (!iso || !*iso)
+        return {};
+    QDateTime t = QDateTime::fromString(QString::fromUtf8(iso), Qt::ISODate);
+    if (t.isValid())
+        t.setTimeZone(QTimeZone::UTC);
+    return t;
+}
+
+/// The project, open for the length of one call.
+class Project
+{
+public:
+    explicit Project(const QString &path) : g_(swmm_gpkg_open(path.toUtf8().constData())) {}
+    ~Project() { swmm_gpkg_close(g_); }
+    Project(const Project &) = delete;
+    Project &operator=(const Project &) = delete;
+
+    SWMM_Gpkg get() const { return g_; }
+    explicit operator bool() const { return g_ != nullptr; }
+    QString error() const { return text(swmm_gpkg_last_error(g_)); }
+
+    /// A failed result with the handle's message.
+    Result fail(int code) const
+    {
+        Result r;
+        r.code = code;
+        r.error = error();
+        if (r.error.isEmpty())
+            r.error = QStringLiteral("The history call failed (code %1).").arg(code);
+        return r;
+    }
+
+private:
+    SWMM_Gpkg g_ = nullptr;
+};
+
+Result notOpened(const QString &path)
+{
+    Result r;
+    r.code = SWMM_SCN_ERR;
+    r.error = QStringLiteral("The project %1 cannot be opened.").arg(path);
+    return r;
+}
+
+/// The author and agent as the C API takes them; the byte arrays outlive the call.
+struct CActor {
+    explicit CActor(const Actor &who)
+        : author(who.author.toUtf8()), agent(who.agentSession.toUtf8()), app(who.app.toUtf8())
+    {
+        actor.author = author.constData();
+        actor.agent_session = agent.isEmpty() ? nullptr : agent.constData();
+        actor.app = app.isEmpty() ? nullptr : app.constData();
+    }
+    QByteArray author, agent, app;
+    SWMM_ScnActor actor{};
+};
+
+/// The patch text between two states; empty when the engine cannot write it.
+QString patchTextOf(SWMM_Gpkg g, const char *from, const char *to)
+{
+    const int length = swmm_scn_patch_text(g, from, to, nullptr, nullptr, 0);
+    if (length <= 0)
+        return {};
+    std::vector<char> buf(std::size_t(length) + 1, '\0');
+    if (swmm_scn_patch_text(g, from, to, nullptr, buf.data(), int(buf.size())) < 0)
+        return {};
+    return QString::fromUtf8(buf.data());
+}
+
+QByteArray utf8OrNull(const QString &s, const char **out)
+{
+    QByteArray b = s.toUtf8();
+    *out = s.isEmpty() ? nullptr : b.constData();
+    return b;
+}
+
+QString quoted(const QString &s)
+{
+    QString q = s;
+    q.replace(QLatin1Char('\''), QLatin1String("''"));
+    return QLatin1Char('\'') + q + QLatin1Char('\'');
+}
+
+/// A date column of the simulations table, read as a Julian day (the C API returns numbers).
+QDateTime simulationTime(SWMM_Gpkg g, const QString &column, const QString &id)
+{
+    const QByteArray sql = QStringLiteral("SELECT julianday(%1) FROM simulations WHERE "
+                                          "simulation_id = %2 AND %1 IS NOT NULL")
+                               .arg(column, quoted(id))
+                               .toUtf8();
+    double day = 0.0;
+    if (swmm_gpkg_query_double(g, sql.constData(), &day) != SWMM_GPKG_OK)
+        return {};
+    const qint64 ms = qRound64((day - 2440587.5) * 86400000.0);
+    return QDateTime::fromMSecsSinceEpoch(ms, QTimeZone::UTC);
+}
+
+bool simulationNumber(SWMM_Gpkg g, const QString &column, const QString &id, double *value)
+{
+    const QByteArray sql = QStringLiteral("SELECT %1 FROM simulations WHERE simulation_id = %2 "
+                                          "AND %1 IS NOT NULL")
+                               .arg(column, quoted(id))
+                               .toUtf8();
+    return swmm_gpkg_query_double(g, sql.constData(), value) == SWMM_GPKG_OK;
+}
+
+QVector<Change> changesOf(SWMM_ScnChanges list)
+{
+    QVector<Change> out;
+    const int n = swmm_scn_changes_count(list);
+    out.reserve(std::max(0, n));
+    for (int i = 0; i < n; ++i) {
+        SWMM_ScnChange c{};
+        if (swmm_scn_changes_get(list, i, &c) != SWMM_SCN_OK)
+            continue;
+        Change ch;
+        ch.objectKind = text(c.object_kind);
+        ch.objectId = text(c.object_id);
+        ch.change = text(c.change);
+        ch.table = text(c.table_name);
+        ch.column = text(c.column_name);
+        ch.oldValue = text(c.old_value);
+        ch.newValue = text(c.new_value);
+        ch.renamedFrom = text(c.renamed_from);
+        ch.hasExtent = c.has_extent != 0;
+        if (ch.hasExtent)
+            ch.extent = QRectF(QPointF(c.min_x, c.min_y), QPointF(c.max_x, c.max_y));
+        ch.displayUnits = c.display_units != 0;
+        out.push_back(ch);
+    }
+    return out;
+}
+
+/// The revisions of one log, appended to @p out unless already there.
+int appendLog(SWMM_Gpkg g, const char *ref, QVector<Revision> &out, QSet<QString> &seen)
+{
+    SWMM_ScnLog log = nullptr;
+    const int rc = swmm_scn_log(g, ref, &log);
+    if (rc != SWMM_SCN_OK)
+        return rc;
+    const int n = swmm_scn_log_count(log);
+    for (int i = 0; i < n; ++i) {
+        SWMM_ScnRevision r{};
+        if (swmm_scn_log_get(log, i, &r) != SWMM_SCN_OK)
+            continue;
+        const QString id = text(r.revision_id);
+        if (seen.contains(id))
+            continue;
+        seen.insert(id);
+        Revision rev;
+        rev.id = id;
+        rev.modelHash = text(r.model_hash);
+        rev.kind = text(r.kind);
+        rev.message = text(r.message);
+        rev.author = text(r.author);
+        rev.agentSession = text(r.agent_session);
+        rev.app = text(r.app);
+        rev.rebasedFrom = text(r.rebased_from);
+        rev.createdAt = utc(r.created_at);
+        for (int k = 0; k < r.parent_count; ++k)
+            rev.parents << text(swmm_scn_log_parent(log, i, k));
+        for (int k = 0; k < r.scenario_count; ++k)
+            rev.scenarios << text(swmm_scn_log_scenario(log, i, k));
+        for (int k = 0; k < r.milestone_count; ++k)
+            rev.milestones << text(swmm_scn_log_milestone(log, i, k));
+        for (int k = 0; k < r.run_count; ++k)
+            rev.runs << text(swmm_scn_log_run(log, i, k));
+        out.push_back(rev);
+    }
+    swmm_scn_log_free(log);
+    return SWMM_SCN_OK;
+}
+
+} // namespace
+
+State readState(const QString &path)
+{
+    State s;
+    s.path = path;
+    Project p(path);
+    if (!p) {
+        s.error = notOpened(path).error;
+        return s;
+    }
+
+    SWMM_ScnStatus st{};
+    if (swmm_scn_status(p.get(), &st) != SWMM_SCN_OK) {
+        s.error = p.fail(SWMM_SCN_ERR).error;
+        return s;
+    }
+    s.status.scenario = text(st.scenario);
+    s.status.baseRevisionId = text(st.base_revision_id);
+    s.status.baseModelHash = text(st.base_model_hash);
+    s.status.modelHash = text(st.model_hash);
+    s.status.hasWorkingCopy = st.has_working_copy != 0;
+    s.status.dirty = st.dirty != 0;
+    s.status.objects = st.objects;
+    s.status.added = st.added;
+    s.status.removed = st.removed;
+    s.status.modified = st.modified;
+    s.status.moved = st.moved;
+    s.status.renamed = st.renamed;
+
+    SWMM_ScnRefs refs = nullptr;
+    if (swmm_scn_refs(p.get(), &refs) == SWMM_SCN_OK) {
+        for (int i = 0, n = swmm_scn_refs_count(refs); i < n; ++i) {
+            SWMM_ScnRef r{};
+            if (swmm_scn_refs_get(refs, i, &r) != SWMM_SCN_OK)
+                continue;
+            ScenarioRef ref;
+            ref.name = text(r.name);
+            ref.kind = text(r.kind);
+            ref.revisionId = text(r.revision_id);
+            ref.description = text(r.description);
+            ref.createdAt = utc(r.created_at);
+            ref.updatedAt = utc(r.updated_at);
+            s.refs.push_back(ref);
+        }
+        swmm_scn_refs_free(refs);
+    }
+
+    // Every revision a scenario, a milestone or the working copy's base reaches.
+    QSet<QString> seen;
+    for (const ScenarioRef &ref : std::as_const(s.refs)) {
+        const QByteArray name = ref.name.toUtf8();
+        appendLog(p.get(), name.constData(), s.revisions, seen);
+    }
+    if (!s.status.baseRevisionId.isEmpty())
+        appendLog(p.get(), nullptr, s.revisions, seen);
+    std::stable_sort(
+        s.revisions.begin(), s.revisions.end(),
+        [](const Revision &a, const Revision &b) { return a.createdAt > b.createdAt; });
+    // Times have whole seconds, so a child and its parent can tie: newest first, but never a
+    // parent before its child.
+    {
+        QHash<QString, int> children;
+        for (const Revision &r : std::as_const(s.revisions))
+            for (const QString &p : r.parents)
+                ++children[p];
+        QVector<Revision> ordered;
+        QVector<bool> placed(s.revisions.size(), false);
+        ordered.reserve(s.revisions.size());
+        while (ordered.size() < s.revisions.size()) {
+            int pick = -1;
+            for (int i = 0; i < s.revisions.size() && pick < 0; ++i)
+                if (!placed[i] && children.value(s.revisions[i].id) == 0)
+                    pick = i;
+            if (pick < 0) // a cycle cannot happen; keep the time order if it does
+                for (int i = 0; i < s.revisions.size() && pick < 0; ++i)
+                    if (!placed[i])
+                        pick = i;
+            placed[pick] = true;
+            ordered.push_back(s.revisions[pick]);
+            for (const QString &p : s.revisions[pick].parents)
+                --children[p];
+        }
+        s.revisions = ordered;
+    }
+
+    const int runs = swmm_gpkg_simulation_count(p.get());
+    for (int i = 0; i < runs; ++i) {
+        char id[512] = {};
+        if (swmm_gpkg_simulation_id(p.get(), i, id, int(sizeof id)) != SWMM_GPKG_OK)
+            continue;
+        Run run;
+        run.id = QString::fromUtf8(id);
+        // A, B, ..., Z, AA, AB, ...
+        QString label;
+        for (int k = int(s.runs.size()); k >= 0; k = k / 26 - 1)
+            label.prepend(QChar(u'A' + k % 26));
+        run.label = QStringLiteral("Run %1").arg(label);
+        char rev[SWMM_SCN_ID_SIZE] = {};
+        if (swmm_scn_run_revision(p.get(), id, rev, int(sizeof rev)) == SWMM_SCN_OK)
+            run.revisionId = QString::fromUtf8(rev);
+        run.createdAt = simulationTime(p.get(), QStringLiteral("created_at"), run.id);
+        run.finishedAt = simulationTime(p.get(), QStringLiteral("finished_at"), run.id);
+        run.hasContinuity = simulationNumber(p.get(), QStringLiteral("continuity_error_runoff"),
+                                             run.id, &run.runoffError) &&
+                            simulationNumber(p.get(), QStringLiteral("continuity_error_flow"),
+                                             run.id, &run.flowError);
+        s.runs.push_back(run);
+    }
+    // The revision before each run's own. A run of uncommitted changes has a revision of its own
+    // (run-snapshot) on no scenario's line: read its first parent from its log.
+    for (Run &run : s.runs) {
+        if (run.revisionId.isEmpty())
+            continue;
+        if (const Revision *r = s.revision(run.revisionId)) {
+            run.parentRevisionId = r->parents.value(0);
+            continue;
+        }
+        SWMM_ScnLog log = nullptr;
+        if (swmm_scn_log(p.get(), run.revisionId.toUtf8().constData(), &log) != SWMM_SCN_OK)
+            continue;
+        if (swmm_scn_log_count(log) > 0) {
+            SWMM_ScnRevision r{};
+            if (swmm_scn_log_get(log, 0, &r) == SWMM_SCN_OK && r.parent_count > 0)
+                run.parentRevisionId = text(swmm_scn_log_parent(log, 0, 0));
+        }
+        swmm_scn_log_free(log);
+    }
+
+    if (s.status.hasWorkingCopy && !s.status.baseRevisionId.isEmpty()) {
+        SWMM_ScnChanges changes = nullptr;
+        if (swmm_scn_compare(p.get(), nullptr, nullptr, &changes) == SWMM_SCN_OK) {
+            s.changes = changesOf(changes);
+            swmm_scn_changes_free(changes);
+            if (!s.changes.isEmpty())
+                s.patch = patchTextOf(p.get(), nullptr, nullptr);
+        } else {
+            s.error = p.fail(SWMM_SCN_ERR).error;
+        }
+    }
+    return s;
+}
+
+Result commit(const QString &path, const QString &message, const Actor &who)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *msg = nullptr;
+    const QByteArray m = utf8OrNull(message, &msg);
+    CActor actor(who);
+    char id[SWMM_SCN_ID_SIZE] = {};
+    const int rc = swmm_scn_commit(p.get(), msg, &actor.actor, id, int(sizeof id));
+    if (rc < 0)
+        return p.fail(rc);
+    Result r;
+    r.code = rc;
+    r.value = QString::fromUtf8(id);
+    return r;
+}
+
+Result switchTo(const QString &path, const QString &ref, int onDirty)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const int rc = swmm_scn_switch(p.get(), ref.toUtf8().constData(), onDirty);
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
+}
+
+Result revert(const QString &path, const QString &ref, const QString &message, const Actor &who)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *msg = nullptr;
+    const QByteArray m = utf8OrNull(message, &msg);
+    CActor actor(who);
+    char id[SWMM_SCN_ID_SIZE] = {};
+    const int rc =
+        swmm_scn_revert(p.get(), ref.toUtf8().constData(), msg, &actor.actor, id, int(sizeof id));
+    if (rc < 0)
+        return p.fail(rc);
+    Result r;
+    r.code = rc;
+    r.value = QString::fromUtf8(id);
+    return r;
+}
+
+Result createScenario(const QString &path, const QString &name, const QString &fromRef,
+                      const QString &description)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *from = nullptr, *desc = nullptr;
+    const QByteArray f = utf8OrNull(fromRef, &from), d = utf8OrNull(description, &desc);
+    const int rc = swmm_scn_create(p.get(), name.toUtf8().constData(), from, desc);
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
+}
+
+Result adoptHistory(const QString &path)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const int rc = swmm_scn_adopt_history(p.get());
+    if (rc < 0)
+        return p.fail(rc);
+    Result r;
+    r.value = QString::number(rc);
+    return r;
+}
+
+Result tagMilestone(const QString &path, const QString &name, const QString &ref,
+                    const QString &note)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *r = nullptr, *n = nullptr;
+    const QByteArray rb = utf8OrNull(ref, &r), nb = utf8OrNull(note, &n);
+    const int rc = swmm_scn_tag(p.get(), name.toUtf8().constData(), r, n);
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
+}
+
+Result compare(const QString &path, const QString &fromRef, const QString &toRef,
+               QVector<Change> *changes, QString *patch)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *from = nullptr, *to = nullptr;
+    const QByteArray fb = utf8OrNull(fromRef, &from), tb = utf8OrNull(toRef, &to);
+    SWMM_ScnChanges list = nullptr;
+    const int rc = swmm_scn_compare(p.get(), from, to, &list);
+    if (rc < 0)
+        return p.fail(rc);
+    if (changes)
+        *changes = changesOf(list);
+    const bool any = swmm_scn_changes_count(list) > 0;
+    swmm_scn_changes_free(list);
+    if (patch)
+        *patch = any ? patchTextOf(p.get(), from, to) : QString();
+    return {};
+}
+
+Result revertObject(const QString &path, const QString &kind, const QString &id,
+                    const QString &scratchDir)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const QByteArray kb = kind.toUtf8(), ib = id.toUtf8();
+    const char *ids[] = {ib.constData()};
+    SWMM_ScnPatchFilter filter{};
+    filter.kinds = kb.constData();
+    filter.ids = ids;
+    filter.id_count = 1;
+    const QByteArray file =
+        (scratchDir + QStringLiteral("/revert-%1-%2.swmmpatch").arg(kind, id)).toUtf8();
+    int rc = swmm_scn_patch_create(p.get(), nullptr, nullptr, &filter, file.constData());
+    if (rc < 0)
+        return p.fail(rc);
+    SWMM_ScnApplyOptions options{};
+    options.mode = SWMM_SCN_APPLY_STRICT;
+    options.reverse = 1;
+    SWMM_ScnApplyReport report = nullptr;
+    rc = swmm_scn_patch_apply(p.get(), file.constData(), &options, &report);
+    Result r;
+    r.code = rc;
+    if (rc < 0) {
+        r = p.fail(rc);
+        SWMM_ScnApplySummary summary{};
+        if (report && swmm_scn_apply_summary(report, &summary) == SWMM_SCN_OK) {
+            if (summary.conflicts > 0)
+                r.error =
+                    QStringLiteral("%1 was changed in a way its base does not expect.").arg(id);
+            else if (summary.model_error_count > 0)
+                r.error = QStringLiteral("The model would not load with %1 put back (%2 errors).")
+                              .arg(id)
+                              .arg(summary.model_error_count);
+        }
+    }
+    swmm_scn_apply_free(report);
+    return r;
+}
+
+namespace
+{
+
+/// The report's summary, changes and messages.
+PatchReport reportOf(SWMM_ScnApplyReport report)
+{
+    PatchReport out;
+    SWMM_ScnApplySummary s{};
+    if (!report || swmm_scn_apply_summary(report, &s) != SWMM_SCN_OK)
+        return out;
+    out.patchId = text(s.patch_id);
+    out.title = text(s.title);
+    out.clean = s.clean;
+    out.already = s.already;
+    out.conflicts = s.conflicts;
+    out.skipped = s.skipped;
+    out.resolved = s.resolved;
+    out.overwritten = s.overwritten;
+    out.written = s.written;
+    out.applied = s.applied != 0;
+    out.refused = text(s.refused);
+    out.appliedIn = text(s.applied_in);
+    out.revisionId = text(s.revision_id);
+    const int n = swmm_scn_apply_count(report);
+    out.changes.reserve(std::max(0, n));
+    for (int i = 0; i < n; ++i) {
+        SWMM_ScnApplyChange c{};
+        if (swmm_scn_apply_get(report, i, &c) != SWMM_SCN_OK)
+            continue;
+        PatchChange pc;
+        pc.index = i;
+        pc.block = c.block;
+        pc.objectKind = text(c.object_kind);
+        pc.objectId = text(c.object_id);
+        pc.targetId = text(c.target_id);
+        pc.change = text(c.change);
+        pc.table = text(c.table_name);
+        pc.column = text(c.column_name);
+        pc.key = text(c.key);
+        pc.hasExpected = c.expected != nullptr;
+        pc.expected = text(c.expected);
+        pc.hasTarget = c.target != nullptr;
+        pc.target = text(c.target);
+        pc.hasPatch = c.patch != nullptr;
+        pc.patch = text(c.patch);
+        pc.status = text(c.status);
+        pc.reason = text(c.reason);
+        pc.action = text(c.action);
+        pc.written = text(c.written);
+        pc.hasExtent = c.has_extent != 0;
+        if (pc.hasExtent)
+            pc.extent = QRectF(QPointF(c.min_x, c.min_y), QPointF(c.max_x, c.max_y));
+        out.changes.push_back(pc);
+    }
+    for (QStringList *list : {&out.warnings, &out.modelErrors, &out.modelWarnings}) {
+        const int which = list == &out.warnings ? 0 : list == &out.modelErrors ? 1 : 2;
+        for (int i = 0;; ++i) {
+            const char *m = swmm_scn_apply_message(report, which, i);
+            if (!m)
+                break;
+            list->push_back(QString::fromUtf8(m));
+        }
+    }
+    return out;
+}
+
+/// The answers as the C API takes them; the byte arrays outlive the call.
+struct CResolutions {
+    explicit CResolutions(const QVector<PatchResolution> &resolutions)
+    {
+        values.reserve(resolutions.size());
+        for (const PatchResolution &r : resolutions)
+            values.push_back(r.value.toUtf8());
+        for (int i = 0; i < resolutions.size(); ++i)
+            list.push_back(
+                {resolutions[i].change, resolutions[i].choice,
+                 resolutions[i].choice == SWMM_SCN_USE_VALUE ? values[i].constData() : nullptr});
+    }
+    QVector<QByteArray> values;
+    QVector<SWMM_ScnResolution> list;
+};
+
+} // namespace
+
+Result inspectPatch(const QString &patchPath, PatchInfo *info)
+{
+    SWMM_ScnPatchInfo i{};
+    const int rc = swmm_scn_patch_inspect(patchPath.toUtf8().constData(), &i);
+    Result r;
+    r.code = rc;
+    if (rc < 0) {
+        r.error = QString::fromUtf8(i.error);
+        if (r.error.isEmpty())
+            r.error = QStringLiteral("%1 cannot be read.").arg(patchPath);
+        return r;
+    }
+    if (info) {
+        info->patchId = QString::fromUtf8(i.patch_id);
+        info->verified = i.verified != 0;
+        info->title = QString::fromUtf8(i.title);
+        info->author = QString::fromUtf8(i.author);
+        info->agent = QString::fromUtf8(i.agent);
+        info->created = utc(i.created);
+        info->source = QString::fromUtf8(i.source);
+        info->fromRevision = QString::fromUtf8(i.from_revision);
+        info->fromModel = QString::fromUtf8(i.from_model);
+        info->toRevision = QString::fromUtf8(i.to_revision);
+        info->toModel = QString::fromUtf8(i.to_model);
+        info->schema = QString::fromUtf8(i.schema);
+        info->hashVersion = i.hash_version;
+        info->units = QString::fromUtf8(i.units);
+        info->crs = QString::fromUtf8(i.crs);
+        info->omitted = QString::fromUtf8(i.omitted);
+        info->blocks = i.changes;
+        info->added = i.added;
+        info->removed = i.removed;
+        info->modified = i.modified;
+        info->renamed = i.renamed;
+        info->moved = i.moved;
+        info->replaced = i.replaced;
+    }
+    return r;
+}
+
+Result checkPatch(const QString &path, const QString &patchPath, int mode,
+                  const QVector<PatchResolution> &resolutions, PatchReport *report)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    CResolutions answers(resolutions);
+    SWMM_ScnApplyOptions options{};
+    options.mode = mode;
+    options.resolutions = answers.list.isEmpty() ? nullptr : answers.list.constData();
+    options.resolution_count = int(answers.list.size());
+    SWMM_ScnApplyReport out = nullptr;
+    const int rc = swmm_scn_patch_check(p.get(), patchPath.toUtf8().constData(), &options, &out);
+    Result r;
+    r.code = rc;
+    if (rc < 0)
+        r = p.fail(rc);
+    else if (report)
+        *report = reportOf(out);
+    swmm_scn_apply_free(out);
+    return r;
+}
+
+Result applyPatch(const QString &path, const QString &patchPath, int mode,
+                  const QVector<PatchResolution> &resolutions, const QString &message,
+                  const Actor &who, PatchReport *report)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    CResolutions answers(resolutions);
+    CActor actor(who);
+    const char *msg = nullptr;
+    const QByteArray mb = utf8OrNull(message, &msg);
+    SWMM_ScnApplyOptions options{};
+    options.mode = mode;
+    options.commit = 1;
+    options.message = msg;
+    options.who = &actor.actor;
+    options.resolutions = answers.list.isEmpty() ? nullptr : answers.list.constData();
+    options.resolution_count = int(answers.list.size());
+    SWMM_ScnApplyReport out = nullptr;
+    const int rc = swmm_scn_patch_apply(p.get(), patchPath.toUtf8().constData(), &options, &out);
+    Result r;
+    r.code = rc;
+    if (rc < 0)
+        r = p.fail(rc);
+    if (report)
+        *report = reportOf(out);
+    if (rc >= 0 && report)
+        r.value = report->revisionId;
+    swmm_scn_apply_free(out);
+    return r;
+}
+
+Result exportPatch(const QString &path, const QString &fromRef, const QString &toRef,
+                   const QString &title, const Actor &who, const QString &outPath)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *from = nullptr, *to = nullptr, *t = nullptr;
+    const QByteArray fb = utf8OrNull(fromRef, &from), tb = utf8OrNull(toRef, &to),
+                     ttb = utf8OrNull(title, &t);
+    CActor actor(who);
+    SWMM_ScnPatchFilter filter{};
+    filter.title = t;
+    filter.who = who.author.isEmpty() ? nullptr : &actor.actor;
+    const int rc = swmm_scn_patch_create(p.get(), from, to, &filter, outPath.toUtf8().constData());
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
+}
+
+Result objectHistory(const QString &path, const QVector<QPair<QString, QString>> &chain,
+                     const QString &kind, const QString &id, QVector<QPair<QString, QString>> *out)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    for (const auto &[revision, parent] : chain) {
+        if (parent.isEmpty()) {
+            out->push_back({revision, QStringLiteral("imported")});
+            break;
+        }
+        SWMM_ScnChanges list = nullptr;
+        // A revision against its parent reads the changes stored when it was committed.
+        const int rc = swmm_scn_compare(p.get(), parent.toUtf8().constData(),
+                                        revision.toUtf8().constData(), &list);
+        if (rc < 0)
+            return p.fail(rc);
+        QString change;
+        for (const Change &c : changesOf(list))
+            if (c.objectKind == kind && c.objectId == id &&
+                (change.isEmpty() || c.change == QLatin1String("added")))
+                change = c.change;
+        swmm_scn_changes_free(list);
+        if (!change.isEmpty())
+            out->push_back({revision, change});
+        if (change == QLatin1String("added"))
+            break;
+    }
+    return {};
+}
+
+Result journalAppend(const QString &path, const QString &session, const QString &description,
+                     const QString &objectRefsJson, const Actor &who)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *refs = nullptr;
+    const QByteArray rb = utf8OrNull(objectRefsJson, &refs);
+    CActor actor(who);
+    const int rc = swmm_scn_journal_append(p.get(), session.toUtf8().constData(),
+                                           description.toUtf8().constData(), refs, &actor.actor);
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
+}
+
+Result journalUndo(const QString &path, const QString &session)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const int rc = swmm_scn_journal_undo(p.get(), session.toUtf8().constData());
+    if (rc < 0)
+        return p.fail(rc);
+    Result r;
+    r.value = QString::number(rc);
+    return r;
+}
+
+Result journalRedo(const QString &path, const QString &session)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const int rc = swmm_scn_journal_redo(p.get(), session.toUtf8().constData());
+    if (rc < 0)
+        return p.fail(rc);
+    Result r;
+    r.value = QString::number(rc);
+    return r;
+}
+
+Result journalDraft(const QString &path)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const int length = swmm_scn_journal_draft(p.get(), nullptr, 0);
+    if (length < 0)
+        return p.fail(length);
+    std::vector<char> buf(std::size_t(length) + 1, '\0');
+    swmm_scn_journal_draft(p.get(), buf.data(), int(buf.size()));
+    Result r;
+    r.value = QString::fromUtf8(buf.data());
+    return r;
+}
+
+Result readRunSummary(const QString &path, const QString &runId, const QString &objectType,
+                      const QString &variable, const QStringList &ids,
+                      QHash<QString, double> *values)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const QByteArray run = runId.toUtf8(), type = objectType.toUtf8(), name = variable.toUtf8();
+    for (const QString &id : ids) {
+        double value = 0.0;
+        if (swmm_gpkg_read_summary(p.get(), run.constData(), type.constData(),
+                                   id.toUtf8().constData(), name.constData(),
+                                   &value) == SWMM_GPKG_OK)
+            values->insert(id, value);
+    }
+    return {};
+}
+
+} // namespace engine
+} // namespace openswmmvis::history

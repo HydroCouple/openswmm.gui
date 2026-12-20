@@ -74,6 +74,29 @@ struct ThemeColors {
     QColor barSurface;    ///< status bar background
     QColor barText;       ///< text on barSurface
     QColor flag;          ///< contextual-tab marker; never the only cue and never text on light
+
+    // Scenario change kinds: the history overlay, its chips and legends. A kind also differs in
+    // line style and glyph, so it never rests on colour alone. The stroke draws on the map
+    // (>= 3:1 on surfaceRaised); the chip text reads on the chip (>= 4.5:1).
+    QColor changeAdded;            ///< added object: solid line, "+" badge
+    QColor changeAddedChip;        ///< chip fill for added
+    QColor changeAddedChipText;    ///< chip label for added
+    QColor changeRemoved;          ///< removed object: dashed ghost, "−" badge
+    QColor changeRemovedChip;      ///< chip fill for removed
+    QColor changeRemovedChipText;  ///< chip label for removed
+    QColor changeModified;         ///< modified object: halo outline, "~" badge
+    QColor changeModifiedHalo;     ///< halo drawn at 50 % under a modified element
+    QColor changeModifiedChip;     ///< chip fill for modified
+    QColor changeModifiedChipText; ///< chip label for modified
+    QColor changeMoved;            ///< moved object: dashed ring at the old spot and leader
+    QColor changeMovedChip;        ///< chip fill for moved
+    QColor changeMovedChipText;    ///< chip label for moved
+    QColor changeConflict;         ///< conflict in a patch preview: ring, "!" badge
+    QColor changeConflictChip;     ///< chip fill for conflict
+    QColor changeConflictChipText; ///< chip label for conflict
+    QColor changeInfo;             ///< informational change state ("Commit first")
+    QColor changeInfoChip;         ///< chip fill for info
+    QColor changeInfoChipText;     ///< chip label for info
 };
 
 /**
@@ -123,6 +146,26 @@ inline const ThemeColors &lightColors()
         /* barSurface    */ QColor(0x0A, 0x1C, 0x2E),
         /* barText       */ QColor(0xC9, 0xDC, 0xEE),
         /* flag          */ QColor(0xF2, 0x9F, 0x38),
+
+        /* changeAdded            */ QColor(0x1E, 0x8E, 0x3E),
+        /* changeAddedChip        */ QColor(0xE6, 0xF4, 0xEA),
+        /* changeAddedChipText    */ QColor(0x0D, 0x65, 0x2D),
+        /* changeRemoved          */ QColor(0xD9, 0x30, 0x25),
+        /* changeRemovedChip      */ QColor(0xFC, 0xE8, 0xE6),
+        /* changeRemovedChipText  */ QColor(0xA5, 0x0E, 0x0E),
+        /* changeModified         */ QColor(0xE3, 0x74, 0x00),
+        /* changeModifiedHalo     */ QColor(0xF9, 0xAB, 0x00),
+        /* changeModifiedChip     */ QColor(0xFE, 0xF3, 0xD6),
+        /* changeModifiedChipText */ QColor(0x8A, 0x46, 0x00),
+        /* changeMoved            */ QColor(0x6E, 0x77, 0x81),
+        /* changeMovedChip        */ QColor(0xEC, 0xEF, 0xF3),
+        /* changeMovedChipText    */ QColor(0x3D, 0x46, 0x51),
+        /* changeConflict         */ QColor(0xC2, 0x41, 0x0C),
+        /* changeConflictChip     */ QColor(0xFD, 0xE4, 0xD0),
+        /* changeConflictChipText */ QColor(0x9A, 0x34, 0x12),
+        /* changeInfo             */ QColor(0x1A, 0x5F, 0xD0),
+        /* changeInfoChip         */ QColor(0xE8, 0xF0, 0xFE),
+        /* changeInfoChipText     */ QColor(0x12, 0x3F, 0x8F),
     };
     return c;
 }
@@ -174,6 +217,26 @@ inline const ThemeColors &darkColors()
         /* barSurface    */ QColor(0x08, 0x14, 0x1F),
         /* barText       */ QColor(0x9D, 0xB4, 0xC8),
         /* flag          */ QColor(0xF2, 0xA9, 0x4E),
+
+        /* changeAdded            */ QColor(0x4C, 0xC2, 0x6A),
+        /* changeAddedChip        */ QColor(0x12, 0x3A, 0x22),
+        /* changeAddedChipText    */ QColor(0xA8, 0xE6, 0xB8),
+        /* changeRemoved          */ QColor(0xF2, 0x76, 0x6B),
+        /* changeRemovedChip      */ QColor(0x44, 0x19, 0x1A),
+        /* changeRemovedChipText  */ QColor(0xF8, 0xB4, 0xAE),
+        /* changeModified         */ QColor(0xF5, 0xA6, 0x23),
+        /* changeModifiedHalo     */ QColor(0xF9, 0xAB, 0x00),
+        /* changeModifiedChip     */ QColor(0x3F, 0x2A, 0x0B),
+        /* changeModifiedChipText */ QColor(0xFB, 0xD3, 0x8D),
+        /* changeMoved            */ QColor(0x9A, 0xA5, 0xB1),
+        /* changeMovedChip        */ QColor(0x2A, 0x32, 0x3C),
+        /* changeMovedChipText    */ QColor(0xD0, 0xD7, 0xDE),
+        /* changeConflict         */ QColor(0xF0, 0x83, 0x4D),
+        /* changeConflictChip     */ QColor(0x42, 0x20, 0x0F),
+        /* changeConflictChipText */ QColor(0xFD, 0xC4, 0x9F),
+        /* changeInfo             */ QColor(0x6A, 0xA8, 0xFF),
+        /* changeInfoChip         */ QColor(0x12, 0x30, 0x5A),
+        /* changeInfoChipText     */ QColor(0xB4, 0xD2, 0xFF),
     };
     return c;
 }
@@ -227,6 +290,26 @@ inline const ThemeColors &highContrastLightColors()
         /* barSurface    */ QColor(0x00, 0x00, 0x00),
         /* barText       */ QColor(0xFF, 0xFF, 0xFF),
         /* flag          */ QColor(0x5C, 0x43, 0x00),
+
+        /* changeAdded            */ QColor(0x00, 0x6B, 0x1F),
+        /* changeAddedChip        */ QColor(0xE6, 0xF4, 0xEA),
+        /* changeAddedChipText    */ QColor(0x00, 0x45, 0x0F),
+        /* changeRemoved          */ QColor(0xB0, 0x00, 0x00),
+        /* changeRemovedChip      */ QColor(0xFF, 0xE5, 0xE5),
+        /* changeRemovedChipText  */ QColor(0x60, 0x00, 0x00),
+        /* changeModified         */ QColor(0xA3, 0x4B, 0x00),
+        /* changeModifiedHalo     */ QColor(0xF9, 0xAB, 0x00),
+        /* changeModifiedChip     */ QColor(0xFF, 0xF0, 0xCC),
+        /* changeModifiedChipText */ QColor(0x4D, 0x24, 0x00),
+        /* changeMoved            */ QColor(0x4A, 0x4A, 0x4A),
+        /* changeMovedChip        */ QColor(0xEE, 0xEE, 0xEE),
+        /* changeMovedChipText    */ QColor(0x1A, 0x1A, 0x1A),
+        /* changeConflict         */ QColor(0x9A, 0x34, 0x12),
+        /* changeConflictChip     */ QColor(0xFF, 0xE0, 0xCC),
+        /* changeConflictChipText */ QColor(0x5A, 0x1A, 0x00),
+        /* changeInfo             */ QColor(0x00, 0x40, 0xA0),
+        /* changeInfoChip         */ QColor(0xE5, 0xEE, 0xFF),
+        /* changeInfoChipText     */ QColor(0x00, 0x28, 0x5F),
     };
     return c;
 }
@@ -278,6 +361,26 @@ inline const ThemeColors &highContrastDarkColors()
         /* barSurface    */ QColor(0x00, 0x00, 0x00),
         /* barText       */ QColor(0xFF, 0xFF, 0xFF),
         /* flag          */ QColor(0xFF, 0xD2, 0x4D),
+
+        /* changeAdded            */ QColor(0x6E, 0xE6, 0x8A),
+        /* changeAddedChip        */ QColor(0x00, 0x2B, 0x10),
+        /* changeAddedChipText    */ QColor(0xB8, 0xF5, 0xC8),
+        /* changeRemoved          */ QColor(0xFF, 0x70, 0x70),
+        /* changeRemovedChip      */ QColor(0x33, 0x00, 0x00),
+        /* changeRemovedChipText  */ QColor(0xFF, 0xC2, 0xC2),
+        /* changeModified         */ QColor(0xFF, 0xB0, 0x00),
+        /* changeModifiedHalo     */ QColor(0xFF, 0xD2, 0x4D),
+        /* changeModifiedChip     */ QColor(0x33, 0x22, 0x00),
+        /* changeModifiedChipText */ QColor(0xFF, 0xE1, 0x99),
+        /* changeMoved            */ QColor(0xC0, 0xC0, 0xC0),
+        /* changeMovedChip        */ QColor(0x26, 0x26, 0x26),
+        /* changeMovedChipText    */ QColor(0xF0, 0xF0, 0xF0),
+        /* changeConflict         */ QColor(0xFF, 0x9A, 0x5C),
+        /* changeConflictChip     */ QColor(0x33, 0x14, 0x00),
+        /* changeConflictChipText */ QColor(0xFF, 0xD0, 0xB0),
+        /* changeInfo             */ QColor(0x66, 0xB3, 0xFF),
+        /* changeInfoChip         */ QColor(0x00, 0x1F, 0x40),
+        /* changeInfoChipText     */ QColor(0xC2, 0xDE, 0xFF),
     };
     return c;
 }
