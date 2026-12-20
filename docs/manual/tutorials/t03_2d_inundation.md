@@ -224,7 +224,7 @@ mesh for a different model. Leave this tutorial's inline mesh unchanged.
 
 The **2D Surface Routing** page maps one-to-one onto `[2D_OPTIONS]`. Its five
 tabs are **Hydrodynamics**, **Wetting & Drying**, **Coupling**, **Processes**
-and **Performance**. Output controls are under **Files / Output / Plugins →
+and **Transport**. Output controls are under **Files / Output / Plugins →
 Output → 2D Results**. The controls below write `[2D_OPTIONS]`:
 
 | Group | Control | `[2D_OPTIONS]` key |

@@ -30,6 +30,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   State**. The Reaction System editor's **Expressions** tab has a switch for **Pipes and 2D
   surface**, **Tanks** and **Groundwater**, and edits the groundwater laws in a table as well.
   Reaction text now follows a change between the light and dark themes while it is open.
+- **Dispersion on the 2D surface is set in Simulation Options (2026-12-19).** The 2D Surface
+  Routing page gains a **Transport** tab with the **Transport on the mesh** boxes, moved from
+  Processes, and a new **Dispersion coefficient (m²/s)** (`[2D_OPTIONS] DISPERSION`, 0 is off).
+  Before, it could be set only in the `.inp` or through the engine API. The conduit dispersion
+  settings on the Quality page are unchanged.
 - **A hierarchical terrain refinement method for the 2D mesher (2026-12-19).** Mesh
   generation's **Terrain refinement method** gains **Hierarchical (refinable)**: the mesher builds
   the base mesh at the target cell size, then splits the cells whose terrain error exceeds the

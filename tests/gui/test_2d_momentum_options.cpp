@@ -436,6 +436,75 @@ private slots:
         QCOMPARE(reread.findChild<QComboBox *>("turbulenceModelCombo")->currentData().toString(), "MIXING_LENGTH");
         QCOMPARE(reread.findChild<QLineEdit *>("mixingLengthCoefficientEdit")->text().toDouble(), .41234567);
     }
+    // [2D_OPTIONS] DISPERSION on the Transport tab: an unedited page writes nothing, an edit
+    // survives both file formats, and the [OPTIONS] key of the same name (conduits) is not touched.
+    void dispersionSaveAndReopen()
+    {
+        Engine engine;
+        QCOMPARE(engine.open(), 0);
+        QCOMPARE(swmm_options_set(engine.e, "DISPERSION", "RWPT"), 0);
+        const auto conduit = [](SWMM_Engine e) {
+            char value[256]{};
+            swmm_options_get(e, "DISPERSION", value, sizeof value);
+            return QString(value);
+        };
+        QCOMPARE(conduit(engine.e), "RWPT");
+        SimOptionsContext context(engine.e, nullptr, nullptr, {});
+        TwoDPage page(context);
+        page.read();
+        auto *edit = page.findChild<QLineEdit *>("dispersion2DEdit");
+        QVERIFY(edit);
+        QVERIFY(edit->isEnabled());
+        QCOMPARE(edit->text().toDouble(), 0.);
+        QVERIFY(page.tabs()->widget(TwoDPage::TabTransport)->isAncestorOf(edit));
+        page.write();
+        QCOMPARE(get(engine.e, "DISPERSION").toDouble(), 0.);
+
+        QString warning;
+        for (const char *bad : {"-0.001", "nan", "inf", "abc"}) {
+            edit->setText(bad);
+            QVERIFY2(!page.validate(&warning), bad);
+        }
+        edit->setText("");
+        QVERIFY2(page.validate(&warning), qPrintable(warning));
+        edit->setText("0.0137");
+        QVERIFY2(page.validate(&warning), qPrintable(warning));
+        page.write();
+        QCOMPARE(get(engine.e, "DISPERSION").toDouble(), .0137);
+        QCOMPARE(conduit(engine.e), "RWPT");
+        page.tabs()->setCurrentIndex(TwoDPage::TabTransport);
+        page.resize(760, 550);
+        page.show();
+        QCoreApplication::processEvents();
+        QVERIFY(page.grab().save(QDir(outputDir()).filePath("transport-tab.png")));
+
+        const auto path = QDir(outputDir()).filePath("dispersion.inp");
+        QCOMPARE(swmm_model_write(engine.e, path.toUtf8().constData()), 0);
+        const auto gpkg = QDir(outputDir()).filePath("dispersion.gpkg");
+        QFile::remove(gpkg);
+        QCOMPARE(swmm_model_write_with_plugin(engine.e, gpkg.toUtf8().constData(),
+                                              "org.hydrocouple.openswmm.plugins.geopackage"),
+                 0);
+        for (const auto &file : {path, gpkg}) {
+            Engine reopened;
+            QCOMPARE(reopened.open(file), 0);
+            QCOMPARE(get(reopened.e, "DISPERSION").toDouble(), .0137);
+            QCOMPARE(conduit(reopened.e), "RWPT");
+            SimOptionsContext again(reopened.e, nullptr, nullptr, {});
+            TwoDPage reread(again);
+            reread.read();
+            auto *field = reread.findChild<QLineEdit *>("dispersion2DEdit");
+            QCOMPARE(field->text().toDouble(), .0137);
+            // Clearing the field turns dispersion off.
+            field->setText("");
+            reread.write();
+            QCOMPARE(get(reopened.e, "DISPERSION").toDouble(), 0.);
+        }
+        SimOptionsContext missing(nullptr, nullptr, nullptr, {});
+        TwoDPage old(missing);
+        old.read();
+        QVERIFY(!old.findChild<QLineEdit *>("dispersion2DEdit")->isEnabled());
+    }
     void invalidDraftsAndMissingCapability()
     {
         Engine engine;

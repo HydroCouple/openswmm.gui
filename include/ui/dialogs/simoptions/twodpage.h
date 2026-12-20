@@ -8,9 +8,10 @@
  * Simulation Options → 2D Surface Routing.
  *
  * Tabs: Hydrodynamics · Wetting & Drying · Coupling · Processes ·
- * Performance. Five rather than PLAN §2's four: §1.3 reserved "a
+ * Transport. Five rather than PLAN §2's four: §1.3 reserved "a
  * Processes tab after Coupling", and that content (the 2D process switches and
- * the groundwater enables, U1/U5) now exists.
+ * the groundwater enables, U1/U5) now exists. Transport holds what the mesh
+ * carries and how it disperses.
  *
  * Two tab names depart from §2 because the content moved out from under them:
  * "Rainfall & Output" lost its rainfall to the Processes tab, and "Mesh &
@@ -120,7 +121,7 @@ public:
     [[nodiscard]] QWidget *backendEditor() const;
 
     /*! \brief Tab order, so the dialog can name tabs without magic numbers. */
-    enum Tab { TabHydrodynamics = 0, TabWetDry, TabCoupling, TabProcesses, TabPerformance };
+    enum Tab { TabHydrodynamics = 0, TabWetDry, TabCoupling, TabProcesses, TabTransport };
 
     /**
      * @brief Expose the owned tab container for host navigation.
@@ -370,6 +371,7 @@ private:
     QPushButton *m_editInfilCellsBtn = nullptr;
     QComboBox *m_evap2DCombo = nullptr; ///< NO | YES | CLIMATE
     QCheckBox *m_transport2DBox[4] = {nullptr, nullptr, nullptr, nullptr};
+    QLineEdit *m_dispersionCoefficient = nullptr; ///< [2D_OPTIONS] DISPERSION (m2/s), 0 = off
 
     // U5 — the Groundwater group: [2D_OPTIONS] GROUNDWATER / GW_ET, plus the
     // Transport summary naming the [GW_*] authoring surface (U4).
