@@ -263,7 +263,10 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
             connect(text, &OpenSWMMVisLayer::visibilityChanged, this,
                     [this] { setHasChanges(true); });
             connect(text, &OpenSWMMVisLayer::opacityChanged, this, [this] { setHasChanges(true); });
-            setHasChanges(true);
+            // The model's own [LABELS] layer is added as the model opens: it holds what the file
+            // does, so adding it is no edit (#29). Its later changes still are, through the above.
+            if (text->modelSection().isEmpty())
+                setHasChanges(true);
         }
         if (auto *trace = qobject_cast<openswmmvis::trace::TraceAnalysisLayer *>(layer)) {
             connect(trace->traceStyle(), &OpenSWMM::Render::SublayerStyle::styleChanged, this,

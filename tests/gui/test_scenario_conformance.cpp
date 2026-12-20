@@ -216,6 +216,8 @@ void TestScenarioConformance::initTestCase()
         mPw = windowFor(mFixture.project);
         return mPw && mPw->scenarioService()->changes()->rowCount() > 0;
     }));
+    // Its model has [LABELS]; opening it leaves nothing to save (HydroCouple/openswmm.gui#29).
+    QVERIFY(!mPw->hasChanges());
 }
 
 SWMMVisProjectWindow *TestScenarioConformance::windowFor(const QString &path) const

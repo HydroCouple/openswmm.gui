@@ -130,6 +130,7 @@ class TestModelAnnotationLayers : public QObject
 private slots:
     void initTestCase();
     void modelLabelsBecomeOneTextLayer();
+    void openingIsNotAnEdit();
     void editsAreWrittenToTheModel();
     void changesLabelsCannotHoldWriteNothing();
     void addDeleteAndUndoKeepTheModelInStep();
@@ -171,6 +172,41 @@ void TestModelAnnotationLayers::modelLabelsBecomeOneTextLayer()
     QVERIFY(outfall->font().italic());
     QCOMPARE(labels->modelAnchor(outfall->id()), QStringLiteral("O1"));
     QVERIFY(sameModelLabels(modelLabelsOf(*labels), engineLabels(window.get())));
+}
+
+void TestModelAnnotationLayers::openingIsNotAnEdit()
+{
+    // The labels and backdrop are what the file holds, so opening the model or reopening its
+    // project leaves nothing to save; changing the labels still does (issue #29).
+    const QString deck = freshDeck(QStringLiteral("clean.inp"));
+    const QString oswp = outputDir() + QStringLiteral("/clean.oswp");
+    QFile::remove(oswp);
+    QString error;
+    {
+        std::unique_ptr<SWMMVisProjectWindow> window(openWindow(deck));
+        QVERIFY(window);
+        OpenSWMMVisAnnotationLayer *labels = findModelLabelsLayer(window->canvas()->layers());
+        QVERIFY(labels);
+        QVERIFY(openedBackdrop(window.get()));
+        QVERIFY2(!window->hasChanges(), "opening a model with labels is not an edit");
+        labels->setName(QStringLiteral("Street names"));
+        QVERIFY(window->hasChanges());
+        QVERIFY2(ProjectSerializer::saveToFile(oswp, window.get(), &error), qPrintable(error));
+    }
+    std::unique_ptr<SWMMVisProjectWindow> window(openWindow(deck));
+    QVERIFY(window);
+    QVERIFY2(ProjectSerializer::applyFromFile(oswp, window.get(), &error), qPrintable(error));
+    OpenSWMMVisAnnotationLayer *labels = findModelLabelsLayer(window->canvas()->layers());
+    QVERIFY(labels);
+    QCOMPARE(labels->name(), QStringLiteral("Street names"));
+    QVERIFY2(!window->hasChanges(), "reopening a project is not an edit");
+    labels->annotations().first()->setX(labels->annotations().first()->x() + 5.0);
+    QVERIFY(window->hasChanges());
+    window->setHasChanges(false);
+    auto *notes = new OpenSWMMVisAnnotationLayer(QStringLiteral("Notes"));
+    notes->setParent(window->canvas());
+    window->canvas()->addLayer(notes, false);
+    QVERIFY2(window->hasChanges(), "a text layer the user adds is an edit");
 }
 
 void TestModelAnnotationLayers::editsAreWrittenToTheModel()
