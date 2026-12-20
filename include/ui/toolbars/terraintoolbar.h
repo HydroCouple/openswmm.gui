@@ -153,6 +153,8 @@ public:
      * @param[in] model Borrowed; the project window owns it. */
     void setDisplayModel(openswmmvis::scene::TerrainDisplayModel *model);
     [[nodiscard]] openswmmvis::ui::RibbonGroup *displayGroup() const { return m_groupDisplay; }
+    /*! \brief Save Online Terrain as Raster; on while the bound document's map is on the Earth. */
+    [[nodiscard]] QAction *saveOnlineAction() const { return m_saveOnlineAction; }
     [[nodiscard]] QSlider *opacitySlider() const { return m_opacitySlider; }
     [[nodiscard]] QAction *hillshadeAction() const { return m_hillshadeAction; }
     [[nodiscard]] QAction *elevationTintAction() const { return m_tintAction; }
@@ -257,6 +259,7 @@ private:
     openswmmvis::ui::RibbonGroup *m_groupDisplay = nullptr; // the Terrain Display group (P3)
     QSlider *m_opacitySlider = nullptr;
     QLabel *m_opacityValue = nullptr;
+    QAction *m_saveOnlineAction = nullptr;
     QAction *m_hillshadeAction = nullptr;
     QAction *m_tintAction = nullptr;
     QPointer<openswmmvis::scene::TerrainDisplayModel> m_displayModel; // the project window's

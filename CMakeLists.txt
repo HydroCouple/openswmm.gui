@@ -968,6 +968,8 @@ set(
         include/ui/widgets/overlaychrome.h
         include/ui/widgets/viewcontrolsoverlay.h
         include/ui/widgets/onlineterrainprompt.h
+        include/ui/dialogs/onlineterrainrasterdialog.h
+        include/scene/onlineterrainraster.h
         include/ui/widgets/planlockchip.h
         include/ui/widgets/terrainpopover.h
         include/ui/widgets/sunpopover.h
@@ -1489,6 +1491,7 @@ set(
         src/scene/meshlabels.cpp
         src/scene/terraindisplaymodel.cpp
         src/scene/terraintilesource.cpp
+        src/scene/onlineterrainraster.cpp
         src/scene/losslesswebp.cpp
         src/scene/sceneoverlaywidget.cpp
         src/scene/modelmarker.cpp
@@ -2085,6 +2088,7 @@ set(
         src/ui/widgets/overlaychrome.cpp
         src/ui/widgets/viewcontrolsoverlay.cpp
         src/ui/widgets/onlineterrainprompt.cpp
+        src/ui/dialogs/onlineterrainrasterdialog.cpp
         src/ui/widgets/planlockchip.cpp
         src/ui/widgets/terrainpopover.cpp
         src/ui/widgets/sunpopover.cpp

@@ -277,6 +277,7 @@
         <file alias="Saved2DSections">images/saved_2d_sections.svg</file>
         <file alias="RainfallVisualization">images/rainfall_visualization.svg</file>
         <file alias="TerrainProfile">images/terrain_profile.svg</file>
+        <file alias="SaveOnlineTerrain">images/save_online_terrain.svg</file>
     </qresource>
     <!-- Slice S.SC.1.a (2026-05-25) — Cross-section thumbnails for the
          LinkCompoundEditDialog XSection page's QListWidget shape palette.

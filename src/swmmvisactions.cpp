@@ -565,6 +565,7 @@ void SWMMVis::initializeCompactToolbar()
         {"actionMeshProfile", QT_TR_NOOP("Mesh\nProfile")},
         // Terrain
         {"actionTerrainProfile", QT_TR_NOOP("Terrain\nProfile")},
+        {"actionSaveOnlineTerrain", QT_TR_NOOP("Save Online\nTerrain")},
         // Analysis
         {"actionSummarizeResults", QT_TR_NOOP("Summarize")},
         {"actionTabularView", QT_TR_NOOP("Tabular\nView")},
@@ -901,6 +902,7 @@ void SWMMVis::updateContextualTabs()
 
     disconnect(mMeshTabConnAdd);
     disconnect(mMeshTabConnRemove);
+    disconnect(mTerrainTabConn);
 
     auto *pw = activeProjectWindow();
     MapCanvas *canvas = pw ? pw->canvas() : nullptr;
@@ -941,6 +943,14 @@ void SWMMVis::updateContextualTabs()
         return false;
     };
 
+    // So does online terrain as the Ground: Save Online Terrain as Raster is on that tab, and who
+    // needs it has no raster yet.
+    auto *ground = pw ? pw->terrainDisplay() : nullptr;
+    const auto hasTerrain = [hasRaster, ground](MapCanvas *c) {
+        return hasRaster(c) ||
+               (ground && ground->heightSource() == openswmmvis::scene::HeightSource::Online);
+    };
+
     // The playback strip shows with any results layer (1D or 2D, including
     // the live layer a running simulation attaches).
     /**
@@ -959,7 +969,7 @@ void SWMMVis::updateContextualTabs()
     };
 
     mCompactToolbar->setTabVisible(QStringLiteral("mesh2d"), hasMesh2DContent(canvas));
-    mCompactToolbar->setTabVisible(QStringLiteral("terrain"), hasRaster(canvas));
+    mCompactToolbar->setTabVisible(QStringLiteral("terrain"), hasTerrain(canvas));
     mPlaybackStrip->setResultsAvailable(hasResults(canvas));
     if (canvas) {
         /**
@@ -967,9 +977,9 @@ void SWMMVis::updateContextualTabs()
          * Takes no arguments and returns no value; connections use the compact-controller lifetime
          * and are explicitly replaced on project switches. Does not own the raw canvas.
          */
-        const auto refresh = [this, canvas, hasMesh2DContent, hasRaster, hasResults] {
+        const auto refresh = [this, canvas, hasMesh2DContent, hasTerrain, hasResults] {
             mCompactToolbar->setTabVisible(QStringLiteral("mesh2d"), hasMesh2DContent(canvas));
-            mCompactToolbar->setTabVisible(QStringLiteral("terrain"), hasRaster(canvas));
+            mCompactToolbar->setTabVisible(QStringLiteral("terrain"), hasTerrain(canvas));
             mPlaybackStrip->setResultsAvailable(hasResults(canvas));
         };
         // Receiver context is the CONTROLLER, not `this`:
@@ -980,6 +990,9 @@ void SWMMVis::updateContextualTabs()
         // appeared (iteration-3 regression fix).
         mMeshTabConnAdd = connect(canvas, &MapCanvas::layerAdded, mCompactToolbar, refresh);
         mMeshTabConnRemove = connect(canvas, &MapCanvas::layerRemoved, mCompactToolbar, refresh);
+        mTerrainTabConn =
+            connect(ground, &openswmmvis::scene::TerrainDisplayModel::displayChanged,
+                    mCompactToolbar, refresh);
     }
 }
 

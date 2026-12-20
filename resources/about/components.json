@@ -142,7 +142,7 @@
   {
     "category": "Online data",
     "name": "Online terrain (Mapterhorn)",
-    "role": "Worldwide ground elevations for the 3D view, downloaded only if you choose online terrain.",
+    "role": "Worldwide ground elevations for the 3D view and for rough 2D meshes, downloaded only if you choose online terrain or save it as a raster.",
     "homepage": "https://mapterhorn.com",
     "source":   "https://github.com/mapterhorn/mapterhorn",
     "spdx": "Per source, see mapterhorn.com/attribution",

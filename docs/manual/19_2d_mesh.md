@@ -27,6 +27,7 @@ the `.inp` — inline, or into a sibling `.2dm` file referenced by
 | **Assign Groundwater…** | **Model** menu and **Model → Mesh →**; **Mesh 2D** tab, **Groundwater** process group |
 | Active terrain raster, vertical unit, invert offsets | The Terrain toolbar |
 | **Terrain Profile** | **Model → Terrain Profile**; ribbon **Model** tab |
+| **Save Online Terrain as Raster…** | **Model → Save Online Terrain as Raster…**; ribbon **Terrain** tab |
 | Which mesh the engine reads; 2D solver options | **Model → Simulation Options…** → *Mesh* and *2D Surface Routing* |
 
 The **Mesh 2D** ribbon tab and its actions are contextual — they appear when
@@ -75,6 +76,33 @@ editing, in three groups:
 | **Invert Offsets** | **Node Δ** | Signed offset added to the converted DEM elevation for a new node's invert |
 | | **Link Δ** | Signed offset applied at each link endpoint, used to estimate conduit slope |
 | **Profile** | **Terrain Profile** | Trace a polyline and plot the terrain elevation along it — see \ref manual_profile_plots |
+
+### Saving online terrain for a rough mesh {#manual_save_online_terrain}
+
+Without a DTM of your own, a rough model can take its terrain from the free
+[Mapterhorn](https://mapterhorn.com) service. **Save Online Terrain as Raster…**
+downloads an area once and adds it to the project as a raster layer, which the
+mesher then samples like any other. It is in the **Model** menu and on the
+**Terrain** tab, and needs a map with a real-world coordinate system.
+
+| Choice | What it does |
+|---|---|
+| **Area** | **The model and a margin**, or **What the 2D map shows** |
+| **Detail** | Cells as large as the 3D view's online terrain (10 to 19 m, worldwide), or half or a quarter of that where the service has finer data |
+| **Add to heights** | One value added to every height, to bring the terrain to your model's vertical datum |
+| **File** | A GeoTIFF, beside the project by default. An existing file is never replaced. |
+
+The dialog shows the raster's size and the number of tiles before anything is
+downloaded; one raster can take up to 256 tiles. **Save** is also your yes to
+that download, whatever the preference for online terrain says. If any part of
+the area is missing or the download fails, no file is written.
+
+Use it for rough models only. Much of the world comes from a 30 m *surface*
+model, so buildings and trees are in the heights, and they can be meters off
+your model's datum. Compare them with a few known ground levels, such as
+manhole rims, before you rely on the mesh. The file holds heights in meters on
+every map, and its properties name the source, the date, the zoom and the value
+you added.
 
 ### The Generate 2D Mesh dialog
 

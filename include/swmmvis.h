@@ -1086,6 +1086,15 @@ private slots:
      */
     void onAddRasterLayer();
 
+    /*! @brief Opens a raster on a worker and adds it to \p canvas, with undo; a failure is logged.
+     *  \p zoomToAll fits the map afterwards; \p done is called either way. */
+    void openRasterLayer(const QPointer<MapCanvas> &canvas, const QString &path, bool zoomToAll,
+                         const std::function<void()> &done);
+
+    /*! @brief Terrain tab: the dialog that saves online terrain of the active project's area as a
+     *  raster, which then joins the project as a layer. */
+    void onSaveOnlineTerrain();
+
     /**
      * @brief "Repair Data Source…": ask for the file of a layer that could not be reopened
      *   and reopen it in place (ProjectSerializer::relinkUnavailableLayer).
@@ -2011,6 +2020,7 @@ private:
     openswmmvis::ui::RibbonGroup *mGroupPlots = nullptr;
     QMetaObject::Connection mMeshTabConnAdd;
     QMetaObject::Connection mMeshTabConnRemove;
+    QMetaObject::Connection mTerrainTabConn; ///< The active project's Ground.
 
     QSettings mSettings;
     QStandardItemModel *mLogMessagesModel = nullptr;

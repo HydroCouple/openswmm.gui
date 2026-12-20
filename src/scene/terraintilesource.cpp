@@ -90,24 +90,6 @@ bool sameBounds(const std::optional<TileBounds> &a, const std::optional<TileBoun
     return a->west == b->west && a->east == b->east && a->south == b->south && a->north == b->north;
 }
 
-/*! \brief An online tile's heights, coded as Terrarium does: meters = red * 256 + green + blue /
- *         256 - 32768. Empty when \p bytes are not such a tile. */
-std::vector<float> terrariumHeights(const QByteArray &bytes)
-{
-    constexpr int size = TerrainTileSource::kWebTileSize;
-    const QImage image = decodeLosslessWebp(bytes);
-    if (image.size() != QSize(size, size))
-        return {};
-    std::vector<float> heights(size_t(size) * size);
-    for (int y = 0; y < size; ++y) {
-        const auto *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
-        float *out = &heights[size_t(y) * size];
-        for (int x = 0; x < size; ++x)
-            out[x] = float(int(line[x] & 0xffffff) - (32768 << 8)) / 256.0f;
-    }
-    return heights;
-}
-
 /*! \brief A longitude and latitude as pixels of the whole world at an online zoom; a pixel's
  *         center is a whole number. */
 double webColumn(double lon, int zoom)
@@ -250,13 +232,45 @@ struct TerrainTileSource::Sampler {
     }
 };
 
-/*! \brief Samples online tiles of \p zoom at lon, lat pairs, between the four pixels around each:
- *         NaN where one of them has no data. The pixels are the whole world's, so neighboring
- *         height tiles agree along their edge, over the antimeridian too. */
-void sampleWeb(const QHash<TileId, std::shared_ptr<const TileImage>> &tiles, int zoom,
-               const std::vector<double> &lon, const std::vector<double> &lat, QVector<double> &out)
+// Coded as Terrarium does: meters = red * 256 + green + blue / 256 - 32768.
+std::vector<float> TerrainTileSource::webHeights(const QByteArray &bytes)
 {
-    constexpr int size = TerrainTileSource::kWebTileSize;
+    constexpr int size = kWebTileSize;
+    const QImage image = decodeLosslessWebp(bytes);
+    if (image.size() != QSize(size, size))
+        return {};
+    std::vector<float> heights(size_t(size) * size);
+    for (int y = 0; y < size; ++y) {
+        const auto *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        float *out = &heights[size_t(y) * size];
+        for (int x = 0; x < size; ++x)
+            out[x] = float(int(line[x] & 0xffffff) - (32768 << 8)) / 256.0f;
+    }
+    return heights;
+}
+
+QRect TerrainTileSource::webTileRect(const TileBounds &area, int zoom)
+{
+    const int across = TilePyramid::tilesAcross(zoom);
+    const auto tileOf = [](double pixel) { return int(std::floor(pixel / kWebTileSize)); };
+    const int west = tileOf(std::floor(webColumn(area.west, zoom)));
+    const int east =
+        std::min(tileOf(std::floor(webColumn(area.east, zoom)) + 1), west + across - 1);
+    const int north = std::max(tileOf(std::floor(webRow(area.north, zoom))), 0);
+    const int south = std::min(tileOf(std::floor(webRow(area.south, zoom)) + 1), across - 1);
+    return QRect(QPoint(west, north), QPoint(east, south));
+}
+
+TileId TerrainTileSource::webTileAt(int column, int row, int zoom)
+{
+    const int across = TilePyramid::tilesAcross(zoom);
+    return TileId{zoom, ((column % across) + across) % across, row};
+}
+
+void TerrainTileSource::sampleWeb(const WebTiles &tiles, int zoom, const std::vector<double> &lon,
+                                  const std::vector<double> &lat, QVector<double> &out)
+{
+    constexpr int size = kWebTileSize;
     const int world = size << zoom;
     const auto pixel = [&](int x, int y) {
         x = ((x % world) + world) % world;
@@ -337,7 +351,7 @@ bool TerrainTileSource::setSource(const TerrainSource &source)
             BasemapTileSource::Layer layer;
             layer.urlTemplate = source.path;
             layer.maxZoom = kWebMaxZoom;
-            layer.heights = terrariumHeights;
+            layer.heights = webHeights;
             layers.append(layer);
         }
         m_web->setLayers(layers);
@@ -697,18 +711,12 @@ void TerrainTileSource::probeWeb()
 std::optional<TerrainTileSource::WebTiles> TerrainTileSource::webTiles(const TileBounds &area,
                                                                        int zoom, bool request)
 {
-    const int across = TilePyramid::tilesAcross(zoom);
-    const auto tileOf = [](double pixel) { return int(std::floor(pixel / kWebTileSize)); };
-    const int west = tileOf(std::floor(webColumn(area.west, zoom)));
-    const int east =
-        std::min(tileOf(std::floor(webColumn(area.east, zoom)) + 1), west + across - 1);
-    const int north = std::max(tileOf(std::floor(webRow(area.north, zoom))), 0);
-    const int south = std::min(tileOf(std::floor(webRow(area.south, zoom)) + 1), across - 1);
+    const QRect rect = webTileRect(area, zoom);
     WebTiles tiles;
     bool complete = true;
-    for (int y = north; y <= south; ++y)
-        for (int x = west; x <= east; ++x) {
-            const TileId tile{zoom, ((x % across) + across) % across, y};
+    for (int y = rect.top(); y <= rect.bottom(); ++y)
+        for (int x = rect.left(); x <= rect.right(); ++x) {
+            const TileId tile = webTileAt(x, y, zoom);
             std::shared_ptr<const TileImage> found = m_web->tileImage(tile, request);
             complete = complete && found;
             tiles.insert(tile, std::move(found));

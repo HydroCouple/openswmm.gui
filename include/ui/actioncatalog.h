@@ -111,8 +111,7 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
     {"map.pan", "actionPan", "Map", "", "Move", "home", "View", NoTags},
     {"map.zoomIn", "actionZoomIn", "Map", "std:ZoomIn", "ZoomIn", "home", "View", NoTags},
     {"map.zoomOut", "actionZoomOut", "Map", "std:ZoomOut", "ZoomOut", "home", "View", NoTags},
-    {"map.zoomExtent", "actionZoomExtent", "Map", "Ctrl+Shift+F", "Extent", "home", "View",
-     NoTags},
+    {"map.zoomExtent", "actionZoomExtent", "Map", "Ctrl+Shift+F", "Extent", "home", "View", NoTags},
     {"map.zoomToSelection", "actionZoomToSelection", "Map", "Ctrl+Shift+J", "ZoomToSelection",
      "home", "View", NoTags},
     {"map.select", "actionSelect", "Map", "", "Select", "home", "Edit", NoTags},
@@ -377,6 +376,8 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      Contextual2D},
     {"terrain.profile", "actionTerrainProfile", "Model", "", "TerrainProfile", "terrain", "Model",
      NoTags},
+    {"terrain.saveOnline", "actionSaveOnlineTerrain", "Model", "", "SaveOnlineTerrain", "terrain",
+     "Model", NoTags},
 
     // ── View / panels (dock toggle actions; objectNames assigned where
     //    the View → Panels menu is built) ────────────────────────────────

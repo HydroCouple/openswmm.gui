@@ -1,9 +1,9 @@
 """Compares online_terrain_live_check's heights with the same tiles read by Pillow.
 
-    python3 -I compare_heights.py <tests/output/globe3d/online/live>
+    python3 -I compare_heights.py <tests/output/globe3d/online/live> [raster_heights_<name>.json]
 
-Reads heights.json there, downloads the web tiles under its samples (kept beside it), decodes them
-with libwebp through Pillow and interpolates between cell centers. Writes heights_compared.json and
+Reads heights.json there, or the cells of a saved raster, downloads the web tiles under its samples (kept beside it), decodes them
+with libwebp through Pillow and interpolates between cell centers. Writes <name>_compared.json and
 fails above 0.5 m, the plan's limit.
 """
 import json
@@ -16,7 +16,8 @@ from PIL import Image
 
 SIZE = 512
 folder = pathlib.Path(sys.argv[1])
-data = json.loads((folder / "heights.json").read_text())
+source = folder / (sys.argv[2] if len(sys.argv) > 2 else "heights.json")
+data = json.loads(source.read_text())
 zoom = data["zoom"]
 world = SIZE << zoom
 tiles = {}
@@ -48,6 +49,6 @@ for city in data["cities"]:
         ) * v
         worst = max(worst, abs(height - expected))
     result[city["city"]] = {"samples": len(city["samples"]), "worstMeters": round(worst, 4)}
-(folder / "heights_compared.json").write_text(json.dumps(result, indent=2) + "\n")
+source.with_name(source.stem + "_compared.json").write_text(json.dumps(result, indent=2) + "\n")
 print(json.dumps(result, indent=2))
 sys.exit(any(r["worstMeters"] > 0.5 for r in result.values()))

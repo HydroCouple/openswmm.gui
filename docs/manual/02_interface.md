@@ -199,7 +199,7 @@ results; check it to bring it back. The choice persists under
 
 | Tab | Appears when |
 |---|---|
-| **Terrain** | The active project's canvas holds at least one raster layer |
+| **Terrain** | The active project's canvas holds at least one raster layer, or its 3D ground is online terrain |
 | **Mesh 2D** | The active project's canvas holds a 2D mesh layer or a 2D results layer |
 
 A small dot beside the label marks a contextual tab. Both are hidden again as
@@ -266,6 +266,7 @@ Shown on the **Terrain** tab.
 | Group | Controls | What it does |
 |---|---|---|
 | **Active Terrain** | **DEM** raster picker | Chooses the DEM used for Z sampling and invert estimation |
+| | **Save Online Terrain** | Downloads worldwide terrain of an area as a raster of the project, see \ref manual_save_online_terrain |
 | **Vertical Units** | **Units** combo (m / ft); conversion label; **×** factor spin box | `ModelZ = DEM_Z × factor` — auto-detected from the raster CRS and the project flow units; override when the detection is wrong |
 | **Invert Offsets** | **Node Δ** and **Link Δ** spin boxes with unit labels, one above the other | `InvertElev = DEM_Z × factor + Δ`, signed, in model vertical units |
 | **Profile** | **Terrain Profile** | Traces a terrain profile — see \ref manual_profile_plots |
@@ -365,6 +366,7 @@ See \ref manual_selection and \ref manual_map_editing.
 | **Set Project CRS…** | Chooses or changes the project's coordinate reference system | \ref manual_crs |
 | **Mesh ▸** | Every Mesh 2D tab command, in tab order: **Process ▸** (the six processes, checkable); Auto-couple, Remap 1D↔2D and Burn Channels…; the selection tools, Clear Selection and Edit in Table; Assign Infiltration to Selection… and Review Ownership…; Assign Groundwater… and the groundwater pages; Surface Quality…, Assign Surface Quality…, Assign snow… and Heat Properties from Raster…; From Raster…, From Shapefile… and Mesh Profile. Burn Channels… and the three Assign commands are also at the top of the Model menu | \ref manual_2d_mesh |
 | **Terrain Profile** | Traces a terrain profile | \ref manual_profile_plots |
+| **Save Online Terrain as Raster…** | Downloads worldwide terrain of an area as a raster, for rough 2D meshes | \ref manual_save_online_terrain |
 
 **Model → Data Objects ▸** — every entry opens that category's editor in *browse*
 mode: nothing is created automatically; use the editor's own **Add**/**New**

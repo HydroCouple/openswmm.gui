@@ -182,7 +182,7 @@ by side and watch the whole UI's unit labeling change as you switch. Nothing
 edited in one project affects the other.
 
 Contextual ribbon tabs follow the same rule: **Mesh 2D** and **Terrain** appear or
-disappear as you switch to a project that has (or has not) a mesh or a raster.
+disappear as you switch to a project that has (or has not) a mesh or a terrain.
 
 \figtodo{03_two_projects_tabs.png, Two projects open in adjacent tabs with different flow units in the status bar}
 

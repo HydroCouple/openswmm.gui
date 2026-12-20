@@ -117,6 +117,7 @@
 #include "map/tools/maptoolfeaturedraw.h"
 #include "map/tools/maptoolfeatureedit.h"
 #include "ui/dialogs/newfeaturelayerdialog.h"
+#include "ui/dialogs/onlineterrainrasterdialog.h"
 #include "ui/panels/featurelayerpanel.h"
 #include "ui/panels/layertreetargets.h"
 #include "ui/dialogs/exportlayerdialog.h"
@@ -1262,6 +1263,8 @@ void SWMMVis::initializeTerrainToolBar()
     // Iteration 4 — lives in the toolbar's captioned "Profile" group ahead
     // of the trailing spacer (a raw addAction would float it far right).
     mTerrainToolbar->addProfileAction(actTerrainProfile);
+    connect(mTerrainToolbar->saveOnlineAction(), &QAction::triggered, this,
+            &SWMMVis::onSaveOnlineTerrain);
 }
 
 void SWMMVis::openTerrainProfilePlotFor(const QVector<QPointF> &scenePolyline)
@@ -5505,6 +5508,7 @@ void SWMMVis::initializeMenus()
                 terrain->setText(tr("&Terrain Profile"));
             ui->menuModel->addAction(terrain);
         }
+        ui->menuModel->addAction(mTerrainToolbar->saveOnlineAction());
     }
 
     // ── Slice BM.0 / DA.3 — Data menu + editor-launch wiring ────────────────
@@ -13282,48 +13286,77 @@ void SWMMVis::onAddRasterLayer()
         return;
 
     addDatasetBatch(this, target, paths, [this, target](const QString &path, DatasetDone done) {
-        beginFileOpen(path);
-        QElapsedTimer t;
-        t.start();
-        // Cheap ctor (empty path ⇒ no open); the GDAL open + ComputeStatistics run
-        // on a worker and the layer joins the canvas on completion.
-        auto *layer = new GISRasterLayer(QString());
-        QPointer<MapCanvas> canvas(target);
-        // Phase 1 — surface background overview (.ovr pyramid) building. The raster
-        // renders on the slow full-res path until the pyramids land, then repaints.
-        connect(layer, &GISRasterLayer::overviewBuildStarted, this, [this](const QString &name) {
-            onLogMessage(tr("Building raster pyramids for %1 …").arg(name),
-                         OpenSWMMVisLogMessage::LogMessageType::Information);
-            statusBar()->showMessage(tr("Building raster pyramids for %1 …").arg(name));
-            onSetProgressBarBusy(true);
-        });
-        connect(layer, &GISRasterLayer::overviewBuildFinished, this, [this, path](bool ok) {
-            onSetProgressBarBusy(false);
-            statusBar()->clearMessage();
-            const QString name = QFileInfo(path).fileName();
-            onLogMessage(ok ? tr("Raster pyramids ready: %1").arg(name)
-                            : tr("Raster pyramid build failed: %1").arg(name),
-                         ok ? OpenSWMMVisLogMessage::LogMessageType::Information
-                            : OpenSWMMVisLogMessage::LogMessageType::Warning);
-        });
-        connect(
-            layer, &GISRasterLayer::openFinished, this,
-            [this, layer, path, t, canvas, done](bool ok) {
-                if (ok && canvas) {
-                    canvas->addLayer(layer, true);
-                    canvas->zoomToFullExtent();
-                    endFileOpen(path, true, tr("%1 band(s)").arg(layer->bandCount()), t.elapsed());
-                } else {
-                    endFileOpen(path, false, QString(), t.elapsed(),
-                                ok ? tr("map view closed")
-                                   : QString::fromUtf8(CPLGetLastErrorMsg()));
-                    delete layer; // never added to the canvas
-                }
-                done();
-            },
-            static_cast<Qt::ConnectionType>(Qt::SingleShotConnection));
-        layer->openAsync(path);
+        openRasterLayer(target, path, true, done);
     });
+}
+
+void SWMMVis::openRasterLayer(const QPointer<MapCanvas> &canvas, const QString &path,
+                              bool zoomToAll, const std::function<void()> &done)
+{
+    beginFileOpen(path);
+    QElapsedTimer t;
+    t.start();
+    // Cheap ctor (empty path ⇒ no open); the GDAL open + ComputeStatistics run
+    // on a worker and the layer joins the canvas on completion.
+    auto *layer = new GISRasterLayer(QString());
+    // Phase 1 — surface background overview (.ovr pyramid) building. The raster
+    // renders on the slow full-res path until the pyramids land, then repaints.
+    connect(layer, &GISRasterLayer::overviewBuildStarted, this, [this](const QString &name) {
+        onLogMessage(tr("Building raster pyramids for %1 …").arg(name),
+                     OpenSWMMVisLogMessage::LogMessageType::Information);
+        statusBar()->showMessage(tr("Building raster pyramids for %1 …").arg(name));
+        onSetProgressBarBusy(true);
+    });
+    connect(layer, &GISRasterLayer::overviewBuildFinished, this, [this, path](bool ok) {
+        onSetProgressBarBusy(false);
+        statusBar()->clearMessage();
+        const QString name = QFileInfo(path).fileName();
+        onLogMessage(ok ? tr("Raster pyramids ready: %1").arg(name)
+                        : tr("Raster pyramid build failed: %1").arg(name),
+                     ok ? OpenSWMMVisLogMessage::LogMessageType::Information
+                        : OpenSWMMVisLogMessage::LogMessageType::Warning);
+    });
+    connect(
+        layer, &GISRasterLayer::openFinished, this,
+        [this, layer, path, t, canvas, zoomToAll, done](bool ok) {
+            if (ok && canvas) {
+                canvas->addLayer(layer, true);
+                if (zoomToAll)
+                    canvas->zoomToFullExtent();
+                endFileOpen(path, true, tr("%1 band(s)").arg(layer->bandCount()), t.elapsed());
+            } else {
+                endFileOpen(path, false, QString(), t.elapsed(),
+                            ok ? tr("map view closed") : QString::fromUtf8(CPLGetLastErrorMsg()));
+                delete layer; // never added to the canvas
+            }
+            done();
+        },
+        static_cast<Qt::ConnectionType>(Qt::SingleShotConnection));
+    layer->openAsync(path);
+}
+
+void SWMMVis::onSaveOnlineTerrain()
+{
+    using openswmmvis::ui::OnlineTerrainRasterDialog;
+    SWMMVisProjectWindow *window = activeProjectWindow();
+    if (!window || !window->terrainDisplay()->onlineAvailable())
+        return;
+    MapCanvas *canvas = window->canvas();
+    OnlineTerrainRasterDialog::Context context;
+    if (window->modelLayer())
+        context.model = canvas->layerExtentInCanvasCRS(window->modelLayer());
+    context.view = canvas->extent();
+    context.wkt = canvas->canvasSRS()->toWkt();
+    context.metric = UnitSystem::instance()->isSI();
+    const QString model = window->modelFilePath();
+    context.folder = model.isEmpty() ? QDir::homePath() : QFileInfo(model).absolutePath();
+    auto *dialog = new OnlineTerrainRasterDialog(context, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &OnlineTerrainRasterDialog::saved, this,
+            [this, canvas = QPointer<MapCanvas>(canvas)](const QString &path) {
+                openRasterLayer(canvas, path, false, [] {});
+            });
+    dialog->open();
 }
 
 void SWMMVis::repairDataSource(UnavailableLayer *layer)

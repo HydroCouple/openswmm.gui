@@ -52,9 +52,10 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
 
 - When a project has no terrain of its own, the 3D view can show the ground from [Mapterhorn](https://mapterhorn.com), a free worldwide elevation service. The application asks first. Nothing is requested until you choose *Show* or pick *Online terrain* as the ground.
 - *Show* also applies to projects you open later: those without a terrain or 2D mesh will request terrain when they open. You can change this at any time under *Preferences ▸ 3D View* (*Ask*, *Always*, or *Never*).
+- *Save Online Terrain as Raster* downloads the area you choose once, when you press *Save*, whatever the preference says. The file it writes stays on your computer.
 - **What Mapterhorn receives** (`tiles.mapterhorn.com`, delivered through Cloudflare), directly from your computer:
   - your IP address;
-  - the area you are viewing and the area your model covers, as tile coordinates, which usually shows roughly where your model is;
+  - the area you are viewing or saving and the area your model covers, as tile coordinates, which usually shows roughly where your model is;
   - an identifier naming this application and its version.
 - It does not receive your model, its file name, your name, or your email address.
 

@@ -57,6 +57,16 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     m_terrainCombo->addItem(tr("(none)"), QVariant::fromValue<quintptr>(0));
     groupTerrain->addLabeledWidget(tr("DEM"), m_terrainCombo);
 
+    m_saveOnlineAction =
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("SaveOnlineTerrain")),
+                    tr("Save &Online Terrain as Raster…"), this);
+    m_saveOnlineAction->setObjectName(QStringLiteral("actionSaveOnlineTerrain"));
+    m_saveOnlineAction->setToolTip(
+        tr("Download the worldwide terrain of an area and add it to the project as a raster, to "
+           "make a rough 2D mesh from. The map needs a real-world coordinate system."));
+    m_saveOnlineAction->setEnabled(false);
+    groupTerrain->addAction(m_saveOnlineAction);
+
     // ── Vertical unit transformation chain: DEM unit → [factor] → model unit ──
     auto *unitChain = new QWidget(this);
     auto *unitRow = new QHBoxLayout(unitChain);
@@ -512,7 +522,10 @@ void TerrainToolbar::setDisplayModel(openswmmvis::scene::TerrainDisplayModel *mo
         connect(model, &openswmmvis::scene::TerrainDisplayModel::displayChanged, this,
                 &TerrainToolbar::syncDisplayFromModel);
         syncDisplayFromModel();
+        connect(model, &openswmmvis::scene::TerrainDisplayModel::groundChoicesChanged, this,
+                [this] { m_saveOnlineAction->setEnabled(m_displayModel->onlineAvailable()); });
     }
+    m_saveOnlineAction->setEnabled(model && model->onlineAvailable());
     m_groupDisplay->setEnabled(model != nullptr);
 }
 

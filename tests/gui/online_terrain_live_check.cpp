@@ -22,21 +22,28 @@
 #include "core/preferencesmanager.h"
 #include "layers/gisrasterlayer.h"
 #include "map/mapcanvas.h"
+#include "map/mapextent.h"
+#include "map/spatialreferencesystem.h"
 #include "project/openswmmvisworkspace.h"
 #include "scene/globesceneitem.h"
 #include "scene/globeview.h"
 #include "scene/losslesswebp.h"
+#include "scene/onlineterrainraster.h"
 #include "scene/scenecameramodel.h"
 #include "scene/terraindisplaymodel.h"
 #include "scene/terraintilesource.h"
 #include "scene/tilepyramid.h"
+#include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
+#include "ui/dialogs/onlineterrainrasterdialog.h"
 #include "ui/widgets/onlineterrainprompt.h"
 #include "ui/widgets/viewreadout.h"
 
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
 
+#include <QAction>
+#include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -49,6 +56,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTest>
 
 #include <algorithm>
@@ -279,6 +287,111 @@ private slots:
         }
         QVERIFY(writeJson(QStringLiteral("heights.json"),
                           {{QStringLiteral("zoom"), 12}, {QStringLiteral("cities"), out}}));
+    }
+
+    /*! \brief Save Online Terrain as Raster around two models, and the cells that
+     *  compare_heights.py checks against Pillow's reading of the same tiles. */
+    void savedRasters()
+    {
+        QJsonObject out;
+        const std::unique_ptr<SpatialReferenceSystem> srs(
+            SpatialReferenceSystem::fromAuthCode(QStringLiteral("EPSG"), 3857));
+        const GeoFrame frame(srs.get());
+        const struct {
+            const char *name;
+            double lon, lat;
+            int zoom;
+            bool there; ///< The service has tiles this fine.
+        } kAreas[] = {{"bellinge", 10.32, 55.34, 12, true},
+                      {"bellinge", 10.32, 55.34, 14, true},
+                      {"nairobi", 36.82, -1.29, 12, true},
+                      {"nairobi", 36.82, -1.29, 14, false}};
+        for (const auto &area : kAreas) {
+            const QString name =
+                QStringLiteral("%1_z%2").arg(QLatin1String(area.name)).arg(area.zoom);
+            const QString path = output(name + QStringLiteral(".tif"));
+            QFile::remove(path);
+            double x = 0.0, y = 0.0;
+            QVERIFY(frame.geodeticToCanvas(area.lon, area.lat, x, y));
+            const OnlineRasterPlan plan = planOnlineRaster(
+                MapExtent(x - 4000.0, y - 4000.0, x + 4000.0, y + 4000.0), frame, area.zoom);
+            QVERIFY2(plan.problem.isEmpty(), qPrintable(plan.problem));
+            OnlineTerrainRaster raster;
+            QSignalSpy finished(&raster, &OnlineTerrainRaster::finished);
+            QElapsedTimer clock;
+            clock.start();
+            raster.start(plan, srs->toWkt(), 0.0, path);
+            QVERIFY(!finished.isEmpty() || finished.wait(120000));
+            const bool saved = finished.first().at(0).toBool();
+            out[name] = QJsonObject{{QStringLiteral("saved"), saved},
+                                    {QStringLiteral("message"), finished.first().at(1).toString()},
+                                    {QStringLiteral("ms"), clock.elapsed()},
+                                    {QStringLiteral("tiles"), int(plan.tiles.size())},
+                                    {QStringLiteral("cellMeters"), plan.cellMeters},
+                                    {QStringLiteral("columns"), plan.columns},
+                                    {QStringLiteral("rows"), plan.rows},
+                                    {QStringLiteral("bytes"), QFileInfo(path).size()}};
+            QVERIFY(writeJson(QStringLiteral("rasters.json"), out));
+            QVERIFY2(saved == area.there, qPrintable(finished.first().at(1).toString()));
+            QCOMPARE(QFile::exists(path), area.there);
+            if (!saved)
+                continue;
+            GDALAllRegister();
+            auto *file = static_cast<GDALDataset *>(GDALOpen(qUtf8Printable(path), GA_ReadOnly));
+            QVERIFY(file);
+            QJsonArray samples;
+            for (int j = 0; j < 20; ++j)
+                for (int i = 0; i < 20; ++i) {
+                    const int column = i * (plan.columns - 1) / 19;
+                    const int row = j * (plan.rows - 1) / 19;
+                    float z = 0.0f;
+                    QCOMPARE(file->GetRasterBand(1)->RasterIO(GF_Read, column, row, 1, 1, &z, 1, 1,
+                                                              GDT_Float32, 0, 0),
+                             CE_None);
+                    double lon = 0.0, lat = 0.0;
+                    QVERIFY(frame.canvasToGeodetic(plan.left + (column + 0.5) * plan.cell,
+                                                   plan.top - (row + 0.5) * plan.cell, lon, lat));
+                    samples.append(QJsonArray{lon, lat, double(z)});
+                }
+            GDALClose(file);
+            QVERIFY(writeJson(QStringLiteral("raster_heights_%1.json").arg(name),
+                              {{QStringLiteral("zoom"), area.zoom},
+                               {QStringLiteral("cities"),
+                                QJsonArray{QJsonObject{{QStringLiteral("city"), name},
+                                                       {QStringLiteral("samples"), samples}}}}}));
+        }
+    }
+
+    /*! \brief The command in the main window, on the 2D map, with the service's finest detail. */
+    void theCommand()
+    {
+        const QString model = modelAt(QStringLiteral("command"), 10.32, 55.34);
+        QFile::remove(output(QStringLiteral("online_terrain.tif")));
+        qputenv("SWMMVIS_OPEN_ON_STARTUP", model.toUtf8());
+        SWMMVis app(nullptr);
+        qunsetenv("SWMMVIS_OPEN_ON_STARTUP");
+        app.resize(1400, 900);
+        app.show();
+        QTRY_COMPARE_WITH_TIMEOUT(app.findChildren<SWMMVisProjectWindow *>().size(), 1, 20000);
+        auto *window = app.findChildren<SWMMVisProjectWindow *>().first();
+        auto *command = app.findChild<QAction *>(QStringLiteral("actionSaveOnlineTerrain"));
+        QTRY_VERIFY_WITH_TIMEOUT(command->isEnabled(), 20000);
+        QTest::qWait(1000);
+        QVERIFY(window->canvas()->captureMap().save(output(QStringLiteral("command_before.png"))));
+        command->trigger();
+        auto *dialog = app.findChild<openswmmvis::ui::OnlineTerrainRasterDialog *>();
+        QVERIFY(dialog);
+        auto *detail = dialog->findChild<QComboBox *>(QStringLiteral("onlineRasterDetail"));
+        detail->setCurrentIndex(detail->findData(14));
+        QTest::qWait(300);
+        QVERIFY(dialog->grab().save(output(QStringLiteral("command_dialog.png"))));
+        QTest::mouseClick(dialog->findChild<QPushButton *>(QStringLiteral("onlineRasterSave")),
+                          Qt::LeftButton);
+        QTRY_VERIFY_WITH_TIMEOUT(!window->activeTerrainLayerPath().isEmpty(), 60000);
+        QTest::qWait(2000);
+        QVERIFY(window->canvas()->captureMap().save(output(QStringLiteral("command_after.png"))));
+        QVERIFY(app.grab().save(output(QStringLiteral("command_window.png"))));
+        window->setHasChanges(false); // closes without asking to save
     }
 
     void frames()

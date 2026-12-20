@@ -458,6 +458,7 @@ private:
     friend class TestMeshTerrainPipeline;
     friend class TestMeshOverhaulBellinge;
     friend class TestMeshHierarchicalPipeline;
+    friend class TestOnlineTerrainRaster;
     /**
      * @brief Run the widget-free mesh pipeline and translate computation exceptions into failed
      * results.

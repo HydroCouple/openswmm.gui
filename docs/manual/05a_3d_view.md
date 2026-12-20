@@ -145,7 +145,8 @@ Projects that are open follow the change at once.
 
 Online terrain is shown as the ground only. Elevations you assign, 2D meshes and
 profiles use the project's own terrains. The first terrain or 2D mesh added to
-the project takes its place.
+the project takes its place. To make a rough 2D mesh from it, save it first; see
+\ref manual_save_online_terrain.
 
 Its finest detail is about 19 m at the equator and 10 m at 60° latitude. Heights
 come from different surveys around the world, so they can differ from your

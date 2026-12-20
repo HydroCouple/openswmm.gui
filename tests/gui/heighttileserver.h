@@ -60,6 +60,7 @@ public:
 
     Answer answer = Answer::Tile; ///< How requests are answered from now on.
     QStringList requests;         ///< Every request's target, as "/12/2156/1282.webp".
+    QStringList missing;          ///< Targets the service does not have: answered 404.
 
     /*! \brief The address to give a TerrainSource. */
     [[nodiscard]] QString address() const
@@ -91,7 +92,7 @@ private:
     {
         QByteArray status = "200 OK";
         QByteArray body;
-        if (answer == Answer::NotFound)
+        if (answer == Answer::NotFound || missing.contains(target))
             status = "404 Not Found";
         else if (answer == Answer::Unavailable)
             status = "503 Service Unavailable";

@@ -28,6 +28,16 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   or 2D mesh added takes its place. The view and exported pictures credit the source, the About
   dialog lists its terms, and the privacy statement says what the service receives. SWMMVis reads
   the tiles itself, so there is no new dependency.
+- **Online terrain for rough 2D meshes (2026-12-19).** **Save Online Terrain as Raster…** (Model
+  menu and Terrain tab) downloads the worldwide terrain of the model's area, or of what the map
+  shows, and adds it to the project as a GeoTIFF that the mesher samples like any other. Three
+  levels of detail (10 to 19 m cells worldwide, finer where the service has it) and one value to add
+  to the heights for the model's datum. If any tile is missing, nothing is written. The Terrain tab
+  now also appears while the 3D ground is online terrain.
+- **Rasters that declare their vertical unit (2026-12-19).** A raster whose band says its heights are
+  in meters or feet is read that way. Until now the unit was guessed from the map's coordinate
+  system, so heights in meters on a State Plane map in feet were taken for feet. Layer information
+  also shows a raster's own description and credit.
 - **3D pictures without the buttons (2026-12-19).** Export Map, Copy and Print of the 3D view no
   longer include the compass, the view buttons and the plan-lock chip. The scale bar and the
   credits stay.

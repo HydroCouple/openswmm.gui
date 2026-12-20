@@ -4305,6 +4305,18 @@ target_compile_definitions(test_online_terrain PRIVATE
     SWMMVIS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     SWMMVIS_ONLINE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/online")
 
+# Save Online Terrain as Raster (2026-12-19): the file against the 3D ground and the mesher, against
+# a tile server on this machine. Rasters and projects go to tests/output/globe3d/online/raster.
+add_swmmvis_gui_test(test_online_terrain_raster
+    test_online_terrain_raster.cpp
+    heighttileserver.h
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_online_terrain_raster)
+target_compile_definitions(test_online_terrain_raster PRIVATE
+    SWMMVIS_ONLINE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/online")
+
 # 3D globe viewer P3.5: the document's polygon fills and rasters draped on the globe's imagery,
 # read from the view's composed tiles in a real project window. Fixtures the test writes go to
 # tests/output/globe3d/p3/drape.

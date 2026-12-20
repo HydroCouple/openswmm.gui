@@ -41,6 +41,7 @@
 #include <QHash>
 #include <QMutex>
 #include <QObject>
+#include <QRect>
 #include <QSet>
 #include <QTimer>
 
@@ -71,6 +72,23 @@ public:
     static constexpr int kWebTileSize = 512;          ///< Pixels along an online tile's side.
     static constexpr int kWebZoomStep = 3;            ///< Online zooms above a height tile's.
     static constexpr int kWebMaxZoom = 12;            ///< Deepest online zoom, worldwide.
+
+    /*! \brief Online tiles by their id; one without heights is a tile the service lacks. */
+    using WebTiles = QHash<TileId, std::shared_ptr<const TileImage>>;
+
+    // The online ground's own reading of the service, which a saved raster shares
+    // (OnlineTerrainRaster). Thread-safe.
+    /*! \brief An online tile's heights in meters, row by row; empty when \p bytes are not one. */
+    [[nodiscard]] static std::vector<float> webHeights(const QByteArray &bytes);
+    /*! \brief The columns and rows of the online tiles that sampling \p area reads; columns run on
+     *         over the antimeridian, webTileAt() wraps them. */
+    [[nodiscard]] static QRect webTileRect(const TileBounds &area, int zoom);
+    [[nodiscard]] static TileId webTileAt(int column, int row, int zoom);
+    /*! \brief Samples online tiles of \p zoom at lon, lat pairs, between the four pixels around
+     *         each: NaN where one of them has no data. The pixels are the whole world's, so
+     *         neighboring height tiles agree along their edge, over the antimeridian too. */
+    static void sampleWeb(const WebTiles &tiles, int zoom, const std::vector<double> &lon,
+                          const std::vector<double> &lat, QVector<double> &out);
 
     /*!
      * \struct Probe
@@ -137,7 +155,6 @@ signals:
 
 private:
     struct Sampler;
-    using WebTiles = QHash<TileId, std::shared_ptr<const TileImage>>;
     struct Entry {
         std::shared_ptr<const HeightTile> tile;
         quint64 lastUse = 0;
