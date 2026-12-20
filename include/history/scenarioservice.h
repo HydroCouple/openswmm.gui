@@ -119,9 +119,11 @@ public:
     /// The changes model shows the working copy (and Revert this change can apply).
     bool comparesWorkingCopy() const { return mCompareTo.isEmpty(); }
     /// The revisions on the first-parent line up to @p revisionId that changed an object, newest
-    /// first: each a revision ID and its change ("modified", "added", "imported", ...).
+    /// first: each a revision ID and its change ("modified", "added", "imported", ...), or
+    /// "untouched" for one that changed only objects of @p connected (engine::objectHistory).
     void objectHistory(const QString &kind, const QString &id, const QString &revisionId,
-                       std::function<void(const QVector<QPair<QString, QString>> &)> done);
+                       std::function<void(const QVector<QPair<QString, QString>> &)> done,
+                       const QVector<QPair<QString, QString>> &connected = {});
     /// Put one object of the saved working copy back as its base has it; workingCopyReplaced()
     /// follows on success.
     void revertObject(const QString &kind, const QString &id, Done done = {});
@@ -144,6 +146,8 @@ public:
     /// Clear the flag of the entry undone last; when there is none, append @p description.
     void journalRedo(const QString &description);
     void journalDraft(Done done);
+    /// The uncommitted journal entries, oldest first, undone ones included.
+    void journalEntries(std::function<void(const Result &, const QVector<JournalEntry> &)> done);
 
 signals:
     /// A refresh landed: state() and the models are new.

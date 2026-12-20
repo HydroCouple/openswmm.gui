@@ -73,6 +73,9 @@ using openswmmvis::history::ScenarioService;
 namespace
 {
 
+/// Set once the scenario panes were arranged as screen 01 (HydroCouple/openswmm.gui#23).
+constexpr char kScenarioDocksArranged[] = "SWMMVis::History/ScenarioDocksArranged";
+
 /// The History commands, in ribbon order; a null name starts a new menu section.
 struct HistoryCommand {
     const char *id;
@@ -205,6 +208,12 @@ void SWMMVis::initializeHistory()
     if (mPropertiesPanel)
         tabifyDockWidget(mPropertiesPanel, mChangeDetailsDock);
     mChangeDetailsDock->hide();
+    // Once arranged as screen 01 (arrangeScenarioDocksOnce), the side panes keep the full height:
+    // the window state does not hold the corners.
+    if (mSettings.value(QLatin1String(kScenarioDocksArranged)).toBool()) {
+        setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+        setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
+    }
 
     connect(mChangesPanel, &openswmmvis::ui::ScenarioChangesPanel::objectActivated, this, [this] {
         if (mChangeDetailsDock) {
@@ -220,6 +229,11 @@ void SWMMVis::initializeHistory()
     connect(mChangeDetailsPanel, &openswmmvis::ui::ChangeDetailsPanel::revertRequested, this,
             &SWMMVis::revertChange);
 
+    if (auto *create = findChild<QAction *>(QStringLiteral("actionNewScenario"))) {
+        create->setProperty("historyWired", true);
+        // Without a run: from the working copy (HydroCouple/openswmm.gui#23).
+        connect(create, &QAction::triggered, this, [this] { newScenarioFromRun({}); });
+    }
     if (auto *commit = findChild<QAction *>(QStringLiteral("actionCommitRevision"))) {
         commit->setProperty("historyWired", true);
         connect(commit, &QAction::triggered, this, &SWMMVis::commitRevision);
@@ -273,15 +287,17 @@ void SWMMVis::commitRevision()
         if (pw->hasChanges())
             return;
     }
-    // The draft is read after the refresh the save queued, so the dialog shows the saved state.
+    // The journal is read after the refresh the save queued, so the dialog shows the saved state.
     const QPointer<SWMMVisProjectWindow> owner(pw);
-    service->journalDraft([this, owner](const openswmmvis::history::Result &draft) {
-        if (owner && !owner->isClosing())
-            openCommitDialog(owner, draft.ok() ? draft.value : QString());
-    });
+    service->journalEntries(
+        [this, owner](const openswmmvis::history::Result &,
+                      const QVector<openswmmvis::history::JournalEntry> &journal) {
+            if (owner && !owner->isClosing())
+                openCommitDialog(owner, openswmmvis::history::draftEdits(journal));
+        });
 }
 
-void SWMMVis::openCommitDialog(SWMMVisProjectWindow *pw, const QString &draft)
+void SWMMVis::openCommitDialog(SWMMVisProjectWindow *pw, const QStringList &edits)
 {
     using namespace openswmmvis::history;
     ScenarioService *service = pw->scenarioService();
@@ -310,7 +326,7 @@ void SWMMVis::openCommitDialog(SWMMVisProjectWindow *pw, const QString &draft)
     dialog->setTarget(scenarioTitle(state, status.scenario),
                       tr("R%1").arg(state.revisions.size() + 1), base);
     dialog->setChanges(changes.objectChanges());
-    dialog->setDraft(draft);
+    dialog->setDraft(edits);
     dialog->setActor(service->actor());
 
     // The model check runs on a copy, as Check Model does; it informs and does not block.
@@ -501,10 +517,35 @@ void SWMMVis::revertChange(const QString &kind, const QString &id)
     });
 }
 
+void SWMMVis::arrangeScenarioDocksOnce()
+{
+    if (!mScenariosDock || !mChangesDock || !mChangeDetailsDock ||
+        mSettings.value(QLatin1String(kScenarioDocksArranged)).toBool())
+        return;
+    mSettings.setValue(QLatin1String(kScenarioDocksArranged), true);
+    // Scenarios down the left, Change details down the right with its tabs, Changes under the
+    // map; another pane on the right would halve Change details, so it is hidden.
+    setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+    setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
+    const QList<QDockWidget *> withDetails = tabifiedDockWidgets(mChangeDetailsDock);
+    for (QDockWidget *dock : findChildren<QDockWidget *>())
+        if (dock->isVisible() && dockWidgetArea(dock) == Qt::RightDockWidgetArea &&
+            dock != mChangeDetailsDock && !withDetails.contains(dock))
+            dock->hide();
+    for (QDockWidget *dock : {mScenariosDock, mChangesDock, mChangeDetailsDock}) {
+        dock->show();
+        dock->raise();
+    }
+    resizeDocks({mScenariosDock, mChangeDetailsDock}, {320, 320}, Qt::Horizontal);
+    resizeDocks({mChangesDock}, {290}, Qt::Vertical);
+}
+
 void SWMMVis::updateHistoryStatus()
 {
     ScenarioService *service = activeScenarioService();
     const bool available = service && service->isAvailable();
+    if (available && !service->state().revisions.isEmpty())
+        arrangeScenarioDocksOnce();
     const QString text = available ? service->statusText() : QString();
     if (mScenarioStatusLabel) {
         mScenarioStatusLabel->setText(text);
@@ -530,6 +571,9 @@ void SWMMVis::updateHistoryStatus()
         QString why = reason;
         if (needsMerge(c.name))
             why = tr("Needs merging scenarios, which comes in a later version.");
+        else if (why.isEmpty() && qstrcmp(c.name, "actionNewScenario") == 0 &&
+                 service->state().status.baseRevisionId.isEmpty())
+            why = tr("Commit a first revision: a scenario starts from one.");
         else if (!wired && why.isEmpty())
             why = tr("Not available yet.");
         act->setEnabled(why.isEmpty());
@@ -713,9 +757,9 @@ void SWMMVis::openNewScenarioDialog(SWMMVisProjectWindow *pw, const QString &run
     ScenarioService *service = pw->scenarioService();
     const State &state = service->state();
     const Run *run = state.run(runId);
-    if (!state.ok() || !run)
+    if (!state.ok() || (!runId.isEmpty() && !run))
         return; // the service reported the read failure
-    if (run->revisionId.isEmpty()) {
+    if (run && run->revisionId.isEmpty()) {
         statusBar()->showMessage(
             tr("%1 is older than the project's history: no scenario can start from it.")
                 .arg(run->label),
@@ -724,7 +768,10 @@ void SWMMVis::openNewScenarioDialog(SWMMVisProjectWindow *pw, const QString &run
     }
     auto *dialog = new NewScenarioDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setRun(state, runId);
+    if (run)
+        dialog->setRun(state, runId);
+    else
+        dialog->setSource(state);
     QStringList taken;
     for (const ScenarioRef &ref : state.refs)
         taken << ref.name;

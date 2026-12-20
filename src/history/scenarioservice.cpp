@@ -431,7 +431,8 @@ QString ScenarioService::compareFromRevision() const
 
 void ScenarioService::objectHistory(
     const QString &kind, const QString &id, const QString &revisionId,
-    std::function<void(const QVector<QPair<QString, QString>> &)> done)
+    std::function<void(const QVector<QPair<QString, QString>> &)> done,
+    const QVector<QPair<QString, QString>> &connected)
 {
     if (!isAvailable() || revisionId.isEmpty()) {
         if (done)
@@ -452,14 +453,16 @@ void ScenarioService::objectHistory(
     }
     const QString path = mPath;
     auto out = std::make_shared<QVector<QPair<QString, QString>>>();
-    enqueue([path, chain, kind, id,
-             out] { return engine::objectHistory(path, chain, kind, id, out.get()); },
-            [this, out, done](const Result &r) {
-                if (!r.ok())
-                    emit operationFailed(tr("Read history"), r.error);
-                if (done)
-                    done(r.ok() ? *out : QVector<QPair<QString, QString>>());
-            });
+    enqueue(
+        [path, chain, kind, id, out, connected] {
+            return engine::objectHistory(path, chain, kind, id, out.get(), connected);
+        },
+        [this, out, done](const Result &r) {
+            if (!r.ok())
+                emit operationFailed(tr("Read history"), r.error);
+            if (done)
+                done(r.ok() ? *out : QVector<QPair<QString, QString>>());
+        });
 }
 
 void ScenarioService::revertObject(const QString &kind, const QString &id, Done done)
@@ -625,6 +628,23 @@ void ScenarioService::journalDraft(Done done)
     }
     const QString path = mPath;
     enqueue([path] { return engine::journalDraft(path); }, std::move(done));
+}
+
+void ScenarioService::journalEntries(
+    std::function<void(const Result &, const QVector<JournalEntry> &)> done)
+{
+    if (!isAvailable()) {
+        if (done)
+            done(Result{}, {});
+        return;
+    }
+    const QString path = mPath;
+    auto out = std::make_shared<QVector<JournalEntry>>();
+    enqueue([path, out] { return engine::journalEntries(path, {}, out.get()); },
+            [out, done](const Result &r) {
+                if (done)
+                    done(r, r.ok() ? *out : QVector<JournalEntry>());
+            });
 }
 
 } // namespace openswmmvis::history

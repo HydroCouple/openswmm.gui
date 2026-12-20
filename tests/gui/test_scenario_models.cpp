@@ -570,6 +570,25 @@ void TestScenarioModels::engineDescriberReadsTheWorkingCopy()
     QVERIFY(j7);
     QVERIFY(qAbs(j7->x() - 853.598) < 1e-6 && qAbs(j7->y() - 722.435) < 1e-6);
     QCOMPARE(engineFlowUnits(e), 0); // CFS
+    // Connected objects (HydroCouple/openswmm.gui#23): the object's nodes, the links with an end
+    // at one of them and the subcatchments draining to one of them.
+    const auto connected = [&d](const QString &kind, const QString &id) {
+        QStringList out;
+        for (const auto &[k, i] : d.connected(kind, id))
+            out << k + QLatin1Char(' ') + i;
+        out.sort();
+        return out;
+    };
+    QCOMPARE(connected(QStringLiteral("link"), QStringLiteral("C6")),
+             QStringList({QStringLiteral("link C5"), QStringLiteral("link C7"),
+                          QStringLiteral("node J6"), QStringLiteral("node J7"),
+                          QStringLiteral("subcatchment S4")}));
+    QCOMPARE(connected(QStringLiteral("node"), QStringLiteral("J10")),
+             QStringList({QStringLiteral("link C10"), QStringLiteral("link C9"),
+                          QStringLiteral("subcatchment S5"), QStringLiteral("subcatchment S7")}));
+    QCOMPARE(connected(QStringLiteral("subcatchment"), QStringLiteral("S4")),
+             QStringList({QStringLiteral("link C6"), QStringLiteral("node J7")}));
+    QCOMPARE(connected(QStringLiteral("link"), QStringLiteral("C3")), QStringList()); // removed
 
     // The commit dialog's list, built as SWMMVis builds it.
     ChangeSetModel model;
@@ -839,14 +858,17 @@ void TestScenarioModels::serviceReadsAnObjectsHistory()
     QCOMPARE(service.compareFromRevision(), mR[5]);
 
     // The first-parent line from R5 is R5, R4, R2, R1.
-    const auto history = [&service](const QString &kind, const QString &id) {
+    const auto history = [&service](const QString &kind, const QString &id,
+                                    const QVector<QPair<QString, QString>> &connected = {}) {
         bool done = false;
         QVector<QPair<QString, QString>> out;
-        service.objectHistory(kind, id, service.compareFromRevision(),
-                              [&](const QVector<QPair<QString, QString>> &entries) {
-                                  out = entries;
-                                  done = true;
-                              });
+        service.objectHistory(
+            kind, id, service.compareFromRevision(),
+            [&](const QVector<QPair<QString, QString>> &entries) {
+                out = entries;
+                done = true;
+            },
+            connected);
         [&done] { QTRY_VERIFY_WITH_TIMEOUT(done, 20000); }();
         return out;
     };
@@ -862,6 +884,18 @@ void TestScenarioModels::serviceReadsAnObjectsHistory()
     // C8 changed on Baseline (R3), which is not on this line.
     QCOMPARE(history(QStringLiteral("link"), QStringLiteral("C8")),
              (Entries{{mR[1], QStringLiteral("imported")}}));
+    // R4 left C6 alone but deepened C5, which shares J6 with it (HydroCouple/openswmm.gui#23).
+    const Entries c6Neighbors{{QStringLiteral("node"), QStringLiteral("J6")},
+                              {QStringLiteral("node"), QStringLiteral("J7")},
+                              {QStringLiteral("link"), QStringLiteral("C5")},
+                              {QStringLiteral("link"), QStringLiteral("C7")},
+                              {QStringLiteral("subcatchment"), QStringLiteral("S4")}};
+    QCOMPARE(history(QStringLiteral("link"), QStringLiteral("C6"), c6Neighbors),
+             (Entries{{mR[4], QStringLiteral("untouched")}, {mR[1], QStringLiteral("imported")}}));
+    // A revision that changed the object itself is never "untouched".
+    QCOMPARE(history(QStringLiteral("link"), QStringLiteral("C4"),
+                     {{QStringLiteral("link"), QStringLiteral("C5")}}),
+             (Entries{{mR[4], QStringLiteral("modified")}, {mR[1], QStringLiteral("imported")}}));
 }
 
 void TestScenarioModels::serviceRevertsOneObject()
@@ -959,6 +993,39 @@ void TestScenarioModels::serviceJournal()
     QTRY_VERIFY_WITH_TIMEOUT(done, 20000);
     QCOMPARE(draft.value, QStringLiteral("Move J7"));
     QCOMPARE(failed.count(), 0);
+
+    // The entries one by one (HydroCouple/openswmm.gui#23): the undone one is flagged, and the
+    // state holds them after a refresh.
+    QVector<JournalEntry> entries;
+    done = false;
+    service.journalEntries([&](const Result &r, const QVector<JournalEntry> &read) {
+        QVERIFY2(r.ok(), qPrintable(r.error));
+        entries = read;
+        done = true;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(done, 20000);
+    QCOMPARE(entries.size(), 2);
+    QVERIFY(!entries[0].undone);
+    QVERIFY(entries[1].undone);
+    QCOMPARE(entries[0].actor, QStringLiteral("Ada Modeler"));
+    QVERIFY(entries[0].at.isValid());
+    QVERIFY(entries[0].revisionId.isEmpty());
+    QCOMPARE(draftEdits(entries), QStringList{QStringLiteral("Move J7")});
+    service.refresh();
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy() && service.state().journal.size() == 2, 20000);
+    const JournalEntry *j7 =
+        service.state().journalEntryFor(QStringLiteral("node"), QStringLiteral("J7"));
+    QVERIFY(j7);
+    QCOMPARE(j7->description, QStringLiteral("Move J7"));
+    // An undone entry, or another kind, names nothing.
+    QVERIFY(!service.state().journalEntryFor(QStringLiteral("link"), QStringLiteral("C7")));
+    QVERIFY(!service.state().journalEntryFor(QStringLiteral("link"), QStringLiteral("J7")));
+    // A rename names the object by either ID, as the engine's patch notes do.
+    JournalEntry renamed;
+    renamed.objectRefs = QStringLiteral(R"([{"kind":"link","id":"C9","renamed_from":"C8"}])");
+    QVERIFY(renamed.names(QStringLiteral("link"), QStringLiteral("C9")));
+    QVERIFY(renamed.names(QStringLiteral("link"), QStringLiteral("C8")));
+    QVERIFY(!renamed.names(QStringLiteral("node"), QStringLiteral("C9")));
 
     // A commit stamps the entries: undoing past it, or redoing with nothing undone, is a new edit.
     done = false;

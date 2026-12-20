@@ -60,7 +60,7 @@ void fill(CommitRevisionDialog &dialog)
     dialog.setTarget(QStringLiteral("Alt A"), QStringLiteral("R7"), QStringLiteral("R5"));
     dialog.setChanges(designChanges());
     dialog.setActor({QStringLiteral("Caleb Buahin"), {}, QStringLiteral("SWMMVis 6.0.0-alpha.4")});
-    dialog.setDraft(QStringLiteral("Reroute J9 into J4 and upsize C6"));
+    dialog.setDraft({QStringLiteral("Reroute J9 into J4 and upsize C6")});
     dialog.findChild<QPlainTextEdit *>(QStringLiteral("commitDetails"))
         ->setPlainText(QStringLiteral("- Drew C12 (J9 to J4, 1.5 ft) and deleted C3\n"
                                       "- Upsized C6 to 36 in and relined it (n 0.013 to 0.012)\n"
@@ -142,7 +142,7 @@ void TestCommitRevisionDialog::draftFillsSummaryAndDetails()
     auto *details = child<QPlainTextEdit>(dialog, "commitDetails");
     auto *hint = child<QLabel>(dialog, "commitDraftHint");
 
-    dialog.setDraft(QStringLiteral("Move J7; Change C7's diameter"));
+    dialog.setDraft({QStringLiteral("Move J7"), QStringLiteral("Change C7's diameter")});
     QCOMPARE(summary->text(), QStringLiteral("Move J7; Change C7's diameter"));
     QCOMPARE(details->toPlainText(), QStringLiteral("- Move J7\n- Change C7's diameter"));
     QVERIFY(hint->isVisibleTo(&dialog));
@@ -151,7 +151,13 @@ void TestCommitRevisionDialog::draftFillsSummaryAndDetails()
     QCOMPARE(dialog.message(),
              QStringLiteral("Move J7; Change C7's diameter\n\n- Move J7\n- Change C7's diameter"));
 
-    dialog.setDraft(QStringLiteral("Move J7"));
+    // An edit whose text holds "; " is still one edit.
+    dialog.setDraft({QStringLiteral("Delete C3; reroute J3 into J5")});
+    QCOMPARE(details->toPlainText(), QString());
+    QCOMPARE(hint->text(),
+             QStringLiteral("Drafted from 1 edit in this session’s journal. Edit freely."));
+
+    dialog.setDraft({QStringLiteral("Move J7")});
     QCOMPARE(details->toPlainText(), QString());
     QCOMPARE(hint->text(),
              QStringLiteral("Drafted from 1 edit in this session’s journal. Edit freely."));

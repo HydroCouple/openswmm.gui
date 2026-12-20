@@ -421,12 +421,16 @@ private:
     void bindHistory(SWMMVisProjectWindow *pw);
     /// The status bar's Scenario item and the History actions follow the bound history.
     void updateHistoryStatus();
+    /// The first time a project with history opens, show Scenarios, Changes and Change details
+    /// as the design's screen 01 does; the user's layout stands after that.
+    void arrangeScenarioDocksOnce();
     /// The bound project's history service, or null.
     openswmmvis::history::ScenarioService *activeScenarioService() const;
     /// History › Commit… (screen 03): save the edits, then record them as a revision.
     void commitRevision();
-    /// Open the Commit revision dialog for @p pw's saved working copy, drafted from @p draft.
-    void openCommitDialog(SWMMVisProjectWindow *pw, const QString &draft);
+    /// Open the Commit revision dialog for @p pw's saved working copy, drafted from the journal's
+    /// standing @p edits.
+    void openCommitDialog(SWMMVisProjectWindow *pw, const QStringList &edits);
     /// History › Milestone…: name a revision of the active project.
     void createMilestone();
     /// History › Switch scenario… (@p name preselected): load another scenario, then reload.
@@ -434,7 +438,7 @@ private:
     void openSwitchDialog(SWMMVisProjectWindow *pw, const QString &name, const QString &draft);
     /// New scenario from this run… (screen 02): save the edits, give a run older than the
     /// history a revision, then ask for the scenario; create it, and switch to it and reload
-    /// when asked.
+    /// when asked. An empty @p runId starts from the working copy (History › New scenario…).
     void newScenarioFromRun(const QString &runId);
     void openNewScenarioDialog(SWMMVisProjectWindow *pw, const QString &runId,
                                const QString &draft);

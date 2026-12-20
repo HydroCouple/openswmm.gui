@@ -46,6 +46,9 @@ public:
     /// The run card and the Start from choices for run @p runId of @p state: the revision the
     /// run used, and the head of the scenario whose line holds that revision when it is newer.
     void setRun(const history::State &state, const QString &runId);
+    /// Start from the working copy instead (History › New scenario…): the revision it is based
+    /// on, with no run card and no baseline; its uncommitted changes come along on a switch.
+    void setSource(const history::State &state);
     /// Names a new scenario cannot take: the project's scenarios and milestones.
     void setTakenNames(const QStringList &names);
     /// Ask what to do with @p count uncommitted changes on @p scenario (empty when the working
@@ -65,6 +68,7 @@ public:
     QPushButton *createButton() const { return mCreate; }
 
 private:
+    QLabel *mTitle = nullptr;
     void validate();
     void applyTheme();
 

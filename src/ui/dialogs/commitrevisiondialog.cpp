@@ -366,19 +366,19 @@ void CommitRevisionDialog::setChanges(const QVector<history::ObjectChange> &obje
     updateHeader();
 }
 
-void CommitRevisionDialog::setDraft(const QString &draft)
+void CommitRevisionDialog::setDraft(const QStringList &edits)
 {
-    const QStringList entries = draft.split(QStringLiteral("; "), Qt::SkipEmptyParts);
-    mSummary->setText(draft.trimmed());
+    // The engine's draft (swmm_scn_journal_draft) joins the same edits the same way.
+    mSummary->setText(edits.join(QStringLiteral("; ")).trimmed());
     QStringList bullets;
-    if (entries.size() > 1)
-        for (const QString &entry : entries)
-            bullets << QStringLiteral("- ") + entry.trimmed();
+    if (edits.size() > 1)
+        for (const QString &edit : edits)
+            bullets << QStringLiteral("- ") + edit.trimmed();
     mDetails->setPlainText(bullets.join(QLatin1Char('\n')));
-    mDraftHint->setText(plural(
-        int(entries.size()), tr("Drafted from 1 edit in this session’s journal. Edit freely."),
-        tr("Drafted from %1 edits in this session’s journal. Edit freely.")));
-    mDraftHint->setVisible(!entries.isEmpty());
+    mDraftHint->setText(
+        plural(int(edits.size()), tr("Drafted from 1 edit in this session’s journal. Edit freely."),
+               tr("Drafted from %1 edits in this session’s journal. Edit freely.")));
+    mDraftHint->setVisible(!edits.isEmpty());
 }
 
 void CommitRevisionDialog::setUndo(const QString &revision, const QString &summary)

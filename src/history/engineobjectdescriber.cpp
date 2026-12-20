@@ -17,6 +17,7 @@
 #include <openswmm/engine/openswmm_subcatchments.h>
 
 #include <QCoreApplication>
+#include <QSet>
 
 #include <optional>
 #include <vector>
@@ -241,6 +242,48 @@ ObjectDescriber engineObjectDescriber(std::function<SWMM_Engine()> engine)
         const SWMM_Engine e = engine();
         const int i = linkIndex(e, linkId);
         return i < 0 ? QString() : shapeOf(e, i);
+    };
+    d.connected = [engine](const QString &kind, const QString &id) {
+        QVector<QPair<QString, QString>> out;
+        const SWMM_Engine e = engine();
+        if (!e)
+            return out;
+        const auto ends = [e](int link, int *from, int *to) {
+            return swmm_link_get_from_node(e, link, from) == SWMM_OK &&
+                   swmm_link_get_to_node(e, link, to) == SWMM_OK;
+        };
+        QSet<int> nodes;
+        if (kind == QLatin1String("node")) {
+            if (const int i = nodeIndex(e, id); i >= 0)
+                nodes.insert(i);
+        } else if (kind == QLatin1String("link")) {
+            int from = -1, to = -1;
+            if (const int i = linkIndex(e, id); i >= 0 && ends(i, &from, &to))
+                nodes << from << to;
+        } else if (kind == QLatin1String("subcatchment")) {
+            int outlet = -1;
+            if (const int i = swmm_subcatch_index(e, id.toUtf8().constData());
+                i >= 0 && swmm_subcatch_get_outlet(e, i, &outlet) == SWMM_OK && outlet >= 0)
+                nodes.insert(outlet);
+        }
+        const auto add = [&out, &kind, &id](const QString &otherKind, const char *otherId) {
+            const QString other = otherId ? QString::fromUtf8(otherId) : QString();
+            if (!other.isEmpty() && !(otherKind == kind && other == id))
+                out.push_back({otherKind, other});
+        };
+        for (int n : std::as_const(nodes))
+            add(QStringLiteral("node"), swmm_node_id(e, n));
+        for (int i = 0, count = swmm_link_count(e); i < count; ++i) {
+            int from = -1, to = -1;
+            if (ends(i, &from, &to) && (nodes.contains(from) || nodes.contains(to)))
+                add(QStringLiteral("link"), swmm_link_id(e, i));
+        }
+        for (int i = 0, count = swmm_subcatch_count(e); i < count; ++i) {
+            int outlet = -1;
+            if (swmm_subcatch_get_outlet(e, i, &outlet) == SWMM_OK && nodes.contains(outlet))
+                add(QStringLiteral("subcatchment"), swmm_subcatch_id(e, i));
+        }
+        return out;
     };
     return d;
 }

@@ -122,11 +122,13 @@ class TestScenarioAppWiring : public QObject
 
 private slots:
     void initTestCase();
+    void firstProjectWithHistoryArrangesThePanes();
     void compareShowsBarOverlayAndDock();
     void mapAndChangesShareSelection();
     void zoomFramesAChange();
     void revertPutsOneObjectBack();
     void newScenarioFromARun();
+    void newScenarioFromTheWorkingCopy();
     void newScenarioFromARunOlderThanTheHistory();
     void applyPatchFromTheHistoryMenu();
     void aRunIsKeptAndComparedWithTheRunBefore();
@@ -192,6 +194,34 @@ bool TestScenarioAppWiring::waitForProject()
     return ready();
 }
 
+void TestScenarioAppWiring::firstProjectWithHistoryArrangesThePanes()
+{
+    // The first project with history opens with the panes as the design's screen 01 shows them
+    // (HydroCouple/openswmm.gui#23): Scenarios down the left, Change details down the right,
+    // Changes under the map. The settings remember that it was done.
+    auto *scenarios = mWin->findChild<QDockWidget *>(QStringLiteral("dockWidgetScenarios"));
+    auto *changes = mWin->findChild<QDockWidget *>(QStringLiteral("dockWidgetChanges"));
+    auto *details = mWin->findChild<QDockWidget *>(QStringLiteral("dockWidgetChangeDetails"));
+    QVERIFY(scenarios && changes && details);
+    QVERIFY(scenarios->isVisible());
+    QVERIFY(changes->isVisible());
+    QVERIFY(details->isVisible());
+    QCOMPARE(mWin->dockWidgetArea(scenarios), Qt::LeftDockWidgetArea);
+    QCOMPARE(mWin->dockWidgetArea(changes), Qt::BottomDockWidgetArea);
+    QCOMPARE(mWin->dockWidgetArea(details), Qt::RightDockWidgetArea);
+    QCOMPARE(mWin->corner(Qt::BottomLeftCorner), Qt::LeftDockWidgetArea);
+    QCOMPARE(mWin->corner(Qt::BottomRightCorner), Qt::RightDockWidgetArea);
+    QVERIFY(QSettings().value(QStringLiteral("SWMMVis::History/ScenarioDocksArranged")).toBool());
+
+    // After that the user's layout stands: a pane the user closed stays closed when the history
+    // is read again.
+    changes->hide();
+    QSignalSpy read(mPw->scenarioService(), &ScenarioService::stateChanged);
+    mPw->scenarioService()->refresh();
+    QTRY_VERIFY_WITH_TIMEOUT(read.count() > 0 && !mPw->scenarioService()->isBusy(), 30000);
+    QVERIFY(!changes->isVisible());
+}
+
 void TestScenarioAppWiring::compareShowsBarOverlayAndDock()
 {
     auto *compare = mWin->findChild<QAction *>(QStringLiteral("actionCompareWith"));
@@ -202,7 +232,7 @@ void TestScenarioAppWiring::compareShowsBarOverlayAndDock()
     QVERIFY(!bar->isVisible());
     auto *dock = mWin->findChild<QDockWidget *>(QStringLiteral("dockWidgetChanges"));
     QVERIFY(dock);
-    QVERIFY(!dock->isVisible());
+    QVERIFY(!dock->isVisible()); // closed in firstProjectWithHistoryArrangesThePanes
 
     compare->trigger();
     QTRY_VERIFY(bar->isVisible());
@@ -358,6 +388,45 @@ void TestScenarioAppWiring::newScenarioFromARun()
     QCOMPARE(ref->revisionId, mRevision);
     QCOMPARE(ref->description, QStringLiteral("detention at J6"));
     QCOMPARE(service->baselineRun(QStringLiteral("Alt D")), runId);
+}
+
+void TestScenarioAppWiring::newScenarioFromTheWorkingCopy()
+{
+    // History › New scenario… without a run (HydroCouple/openswmm.gui#23): the dialog starts
+    // from the working copy's revision, with no run card, and the changes come along.
+    auto *action = mWin->findChild<QAction *>(QStringLiteral("actionNewScenario"));
+    QVERIFY(action);
+    QTRY_VERIFY(action->isEnabled());
+    QVERIFY(mPw->scenarioService()->state().status.dirty);
+    action->trigger();
+    NewScenarioDialog *dialog = nullptr;
+    const auto opened = [this, &dialog] {
+        for (auto *d : mWin->findChildren<NewScenarioDialog *>())
+            if (d->isVisible())
+                dialog = d;
+        return dialog != nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(opened(), 60000);
+    QCOMPARE(dialog->windowTitle(), QStringLiteral("New scenario"));
+    QVERIFY(!dialog->findChild<QFrame *>(QStringLiteral("newScenarioRun"))->isVisibleTo(dialog));
+    QVERIFY(!dialog->findChild<QCheckBox *>(QStringLiteral("newScenarioKeepBaseline"))
+                 ->isVisibleTo(dialog));
+    QCOMPARE(dialog->startRevision(), mRevision);
+    QCOMPARE(dialog->uncommitted(), NewScenarioDialog::Uncommitted::None);
+    QVERIFY(!dialog->keepRunAsBaseline());
+    dialog->findChild<QLineEdit *>(QStringLiteral("newScenarioName"))
+        ->setText(QStringLiteral("Alt E"));
+    QVERIFY(dialog->createButton()->isEnabled());
+
+    const QPointer<SWMMVisProjectWindow> before(mPw);
+    dialog->createButton()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!before, 60000);
+    QVERIFY(waitForProject());
+    const State &now = mPw->scenarioService()->state();
+    QCOMPARE(now.status.scenario, QStringLiteral("Alt E"));
+    QCOMPARE(now.status.baseRevisionId, mRevision);
+    QVERIFY2(now.status.dirty, "the uncommitted changes came along");
+    QVERIFY(mPw->scenarioService()->baselineRun(QStringLiteral("Alt E")).isEmpty());
 }
 
 void TestScenarioAppWiring::newScenarioFromARunOlderThanTheHistory()

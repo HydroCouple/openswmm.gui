@@ -106,10 +106,30 @@ struct Run {
     QDateTime createdAt;
     QDateTime finishedAt;
     QString status;
+    QString engineVersion; ///< Engine that ran it, "6.0.0-alpha.4"; empty when not recorded.
     bool hasContinuity = false;
     double runoffError = 0.0; ///< Continuity error, percent.
     double flowError = 0.0;   ///< Continuity error, percent.
 };
+
+/// One entry of the edit journal (swmm_scn_journal).
+struct JournalEntry {
+    QString session; ///< Editing session that wrote it.
+    int seq = 0;     ///< Position in the session, from 1.
+    QDateTime at;    ///< UTC.
+    QString actor;
+    QString agentSession;
+    QString description;
+    QString objectRefs; ///< JSON array of {kind, id, renamed_from}; empty when none.
+    bool undone = false;
+    QString revisionId; ///< Revision that committed it; empty while uncommitted.
+
+    /// The entry names object @p kind / @p id, as its ID or the ID it was renamed from.
+    bool names(const QString &kind, const QString &id) const;
+};
+
+/// The descriptions of the entries that stand (not undone), in order: the commit draft's edits.
+QStringList draftEdits(const QVector<JournalEntry> &entries);
 
 /// Everything the history views show, read in one pass.
 struct State {
@@ -124,6 +144,7 @@ struct State {
     /// The patch from the base to the saved working copy (swmm_scn_patch_text): removed objects'
     /// rows and geometry and the journal's notes, for the change views. Empty when it cannot be read.
     QString patch;
+    QVector<JournalEntry> journal; ///< The uncommitted entries, oldest first, undone ones too.
 
     bool ok() const { return error.isEmpty(); }
     const Revision *revision(const QString &id) const;
@@ -133,6 +154,8 @@ struct State {
     /// Objects and sections that differ from the base, each counted once (the status's counts
     /// count an object both moved and modified in both).
     int changedObjects() const;
+    /// The newest uncommitted entry that stands and names @p kind / @p id; nullptr for none.
+    const JournalEntry *journalEntryFor(const QString &kind, const QString &id) const;
 };
 
 /// A patch file's header and what its blocks do (swmm_scn_patch_inspect).
@@ -253,10 +276,12 @@ Result revertObject(const QString &path, const QString &kind, const QString &id,
                     const QString &scratchDir);
 /// Which revisions of @p chain changed object @p kind / @p id: @p chain lists revisions newest
 /// first, each with its first parent (empty for the first revision). Each entry of @p out is a
-/// revision and its change ("added", "modified", ...; "imported" for the first revision). The walk
-/// stops at the revision that added the object.
+/// revision and its change ("added", "modified", ...; "imported" for the first revision), or
+/// "untouched" for a revision that left the object alone but changed one of @p connected (each
+/// kind, ID). The walk stops at the revision that added the object.
 Result objectHistory(const QString &path, const QVector<QPair<QString, QString>> &chain,
-                     const QString &kind, const QString &id, QVector<QPair<QString, QString>> *out);
+                     const QString &kind, const QString &id, QVector<QPair<QString, QString>> *out,
+                     const QVector<QPair<QString, QString>> &connected = {});
 /// Read a patch file's header (no project needed).
 Result inspectPatch(const QString &patchPath, PatchInfo *info);
 /// Classify every change of a patch against the working copy; nothing is written. @p mode is
@@ -279,6 +304,9 @@ Result journalUndo(const QString &path, const QString &session);
 Result journalRedo(const QString &path, const QString &session);
 /// The value is the draft: uncommitted journal entries joined with "; ".
 Result journalDraft(const QString &path);
+/// The journal entries revision @p revisionId committed, oldest first; an empty ID reads the
+/// uncommitted entries, undone ones included.
+Result journalEntries(const QString &path, const QString &revisionId, QVector<JournalEntry> *out);
 /// One summary value of one run for each of @p ids (result_summary: object type NODE, LINK or
 /// SUBCATCH and a variable such as max_flow), in the units the run's report stored: the
 /// engine's internal US units (ft, cfs, ft3, seconds). IDs without a value are left out.

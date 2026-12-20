@@ -42,8 +42,9 @@ public:
                    const QString &baseRevision);
     /// The objects the revision records, one row each.
     void setChanges(const QVector<history::ObjectChange> &objects);
-    /// The journal's draft: its entries joined with "; ". Fills Summary and Details.
-    void setDraft(const QString &draft);
+    /// The journal's edits that stand, in order: Summary joins them with "; ", Details lists
+    /// them when there are several.
+    void setDraft(const QStringList &edits);
     /// Confirm undoing @p revision ("R4") instead, whose message starts with @p summary.
     /// Summary takes the engine's message, Revert "<summary>"; the options are hidden.
     void setUndo(const QString &revision, const QString &summary);

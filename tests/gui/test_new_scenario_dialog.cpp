@@ -79,6 +79,7 @@ State designState()
     a.hasContinuity = true;
     a.runoffError = -0.12;
     a.flowError = 0.08;
+    a.engineVersion = QStringLiteral("6.0.0-alpha.4");
     Run b;
     b.id = QStringLiteral("run-b");
     b.label = QStringLiteral("Run B");
@@ -115,6 +116,7 @@ private slots:
     void startsFromTheRunsRevision();
     void asksAboutUncommittedChanges();
     void checksTheName();
+    void startsFromTheWorkingCopy();
     void accessibilityAndCapture();
 };
 
@@ -132,12 +134,24 @@ void TestNewScenarioDialog::showsTheRun()
              QStringLiteral("Run A · completed Dec 10, 14:02"));
     auto *detail = child<QLabel>(dialog, "newScenarioRunDetail");
     QVERIFY(detail->isVisibleTo(&dialog));
-    QCOMPARE(detail->text(), QStringLiteral("Continuity error: runoff −0.12%, flow 0.08%"));
+    QCOMPARE(detail->text(),
+             QStringLiteral("Engine 6.0.0-alpha.4 · continuity error: runoff −0.12%, flow 0.08%"));
     // An error that rounds to zero has no sign.
     State tiny = designState();
     tiny.runs[0].runoffError = -0.001;
     dialog.setRun(tiny, QStringLiteral("run-a"));
-    QCOMPARE(detail->text(), QStringLiteral("Continuity error: runoff 0.00%, flow 0.08%"));
+    QCOMPARE(detail->text(),
+             QStringLiteral("Engine 6.0.0-alpha.4 · continuity error: runoff 0.00%, flow 0.08%"));
+    // Either part alone when the run recorded only one.
+    State noEngine = designState();
+    noEngine.runs[0].engineVersion.clear();
+    dialog.setRun(noEngine, QStringLiteral("run-a"));
+    QCOMPARE(detail->text(), QStringLiteral("Continuity error: runoff −0.12%, flow 0.08%"));
+    State engineOnly = designState();
+    engineOnly.runs[0].hasContinuity = false;
+    dialog.setRun(engineOnly, QStringLiteral("run-a"));
+    QVERIFY(detail->isVisibleTo(&dialog));
+    QCOMPARE(detail->text(), QStringLiteral("Engine 6.0.0-alpha.4"));
     dialog.setRun(designState(), QStringLiteral("run-a"));
     // The revision's first line, the scenario whose line holds it, and the short model hash.
     QCOMPARE(plain(child<QLabel>(dialog, "newScenarioRunRevision")),
@@ -248,6 +262,32 @@ void TestNewScenarioDialog::asksAboutUncommittedChanges()
     QCOMPARE(box->title(), QStringLiteral("The working copy has 1 uncommitted change"));
     QCOMPARE(child<QRadioButton>(dialog, "newScenarioCommit")->text(),
              QStringLiteral("&Commit them first"));
+}
+
+void TestNewScenarioDialog::startsFromTheWorkingCopy()
+{
+    // History › New scenario… (HydroCouple/openswmm.gui#23): no run, the working copy's revision.
+    NewScenarioDialog dialog;
+    dialog.setSource(designState());
+    dialog.setUncommitted(5, QStringLiteral("Alt A"), QStringLiteral("r5"), QString());
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("New scenario"));
+    QCOMPARE(child<QLabel>(dialog, "newScenarioTitle")->text(), QStringLiteral("New scenario"));
+    QVERIFY(!child<QFrame>(dialog, "newScenarioRun")->isVisible());
+    QVERIFY(!child<QCheckBox>(dialog, "newScenarioKeepBaseline")->isVisible());
+    QVERIFY(!dialog.keepRunAsBaseline());
+    QVERIFY(!child<QRadioButton>(dialog, "newScenarioFromLatest")->isVisible());
+    QCOMPARE(child<QRadioButton>(dialog, "newScenarioFromRun")->text(),
+             QStringLiteral("R5 “Upsize the trunk”, the working copy's revision, with its "
+                            "uncommitted changes"));
+    QCOMPARE(dialog.startRevision(), QStringLiteral("r5"));
+    // The scenario starts where the working copy does: its changes come along unasked.
+    QVERIFY(!child<QGroupBox>(dialog, "newScenarioUncommitted")->isVisible());
+    QCOMPARE(dialog.uncommitted(), NewScenarioDialog::Uncommitted::None);
+    QVERIFY(!dialog.createButton()->isEnabled());
+    child<QLineEdit>(dialog, "newScenarioName")->setText(QStringLiteral("Alt C"));
+    QVERIFY(dialog.createButton()->isEnabled());
 }
 
 void TestNewScenarioDialog::checksTheName()

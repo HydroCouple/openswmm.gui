@@ -118,7 +118,7 @@ NewScenarioDialog::NewScenarioDialog(QWidget *parent) : QDialog(parent)
         return line;
     };
 
-    auto *title = new QLabel(tr("New scenario from a run"), this);
+    auto *title = mTitle = new QLabel(tr("New scenario from a run"), this);
     title->setObjectName(QStringLiteral("newScenarioTitle"));
     title->setFont(scaled(title->font(), 16.0 / 13.0, QFont::DemiBold));
     // The margins go on a layout, as in the Commit dialog: the label's own contents margins
@@ -303,10 +303,19 @@ void NewScenarioDialog::setRun(const history::State &state, const QString &runId
         mRunTitle->setText(tr("%1 · not completed, started %2").arg(label, when(run->createdAt)));
     else
         mRunTitle->setText(label);
-    mRunDetail->setVisible(run && run->hasContinuity);
+    // "Engine 6.0.0-alpha.4 · continuity error: runoff −0.12%, flow 0.08%", as mocked; either
+    // part alone when the run did not record the other.
+    QString detail;
+    if (run && !run->engineVersion.isEmpty())
+        detail = tr("Engine %1").arg(run->engineVersion);
     if (run && run->hasContinuity)
-        mRunDetail->setText(tr("Continuity error: runoff %1%, flow %2%")
-                                .arg(percent(run->runoffError), percent(run->flowError)));
+        detail = detail.isEmpty()
+                     ? tr("Continuity error: runoff %1%, flow %2%")
+                           .arg(percent(run->runoffError), percent(run->flowError))
+                     : tr("%1 · continuity error: runoff %2%, flow %3%")
+                           .arg(detail, percent(run->runoffError), percent(run->flowError));
+    mRunDetail->setText(detail);
+    mRunDetail->setVisible(!detail.isEmpty());
 
     const Revision *used = run ? state.revision(run->revisionId) : nullptr;
     mRunRevision = used ? used->id : QString();
@@ -364,6 +373,29 @@ void NewScenarioDialog::setRun(const history::State &state, const QString &runId
     mKeepBaseline->setText(
         tr("&Keep %1 as the baseline for result comparisons").arg(literal(label)));
     applyTheme();
+    validate();
+}
+
+void NewScenarioDialog::setSource(const history::State &state)
+{
+    setWindowTitle(tr("New scenario"));
+    mTitle->setText(tr("New scenario"));
+    mCard->hide();
+    mKeepBaseline->setChecked(false);
+    mKeepBaseline->hide();
+    mFromLatest->hide();
+    mLatestRevision.clear();
+    mRunRevision = state.status.baseRevisionId;
+    const QString label = state.revisionLabel(mRunRevision);
+    const history::Revision *base = state.revision(mRunRevision);
+    const QString message = base ? base->message.section(QLatin1Char('\n'), 0, 0) : QString();
+    QString text = message.isEmpty()
+                       ? tr("%1, the working copy's revision").arg(label)
+                       : tr("%1 “%2”, the working copy's revision").arg(label, message);
+    if (state.status.dirty)
+        text += tr(", with its uncommitted changes");
+    mFromRun->setText(literal(text));
+    mFromRun->setChecked(true);
     validate();
 }
 

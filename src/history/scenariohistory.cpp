@@ -13,6 +13,9 @@
 #include <openswmm/engine/openswmm_scenario.h>
 
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSet>
 #include <QTimeZone>
 
@@ -54,6 +57,37 @@ int State::changedObjects() const
     for (const Change &c : changes)
         objects.insert({c.objectKind, c.objectId});
     return int(objects.size());
+}
+
+const JournalEntry *State::journalEntryFor(const QString &kind, const QString &id) const
+{
+    for (auto it = journal.crbegin(); it != journal.crend(); ++it)
+        if (!it->undone && it->names(kind, id))
+            return &*it;
+    return nullptr;
+}
+
+bool JournalEntry::names(const QString &kind, const QString &id) const
+{
+    // The rule the engine uses to put an entry's description on a patch block.
+    const QJsonArray refs = QJsonDocument::fromJson(objectRefs.toUtf8()).array();
+    for (const QJsonValue &v : refs) {
+        const QJsonObject ref = v.toObject();
+        if (ref.value(QLatin1String("kind")).toString() == kind &&
+            (ref.value(QLatin1String("id")).toString() == id ||
+             ref.value(QLatin1String("renamed_from")).toString() == id))
+            return true;
+    }
+    return false;
+}
+
+QStringList draftEdits(const QVector<JournalEntry> &entries)
+{
+    QStringList edits;
+    for (const JournalEntry &e : entries)
+        if (!e.undone)
+            edits << e.description;
+    return edits;
 }
 
 namespace engine
@@ -174,6 +208,21 @@ bool simulationNumber(SWMM_Gpkg g, const QString &column, const QString &id, dou
     return swmm_gpkg_query_double(g, sql.constData(), value) == SWMM_GPKG_OK;
 }
 
+/// A text column of the simulations table; empty when NULL or absent.
+QString simulationText(SWMM_Gpkg g, const QString &column, const QString &id)
+{
+    const QByteArray sql = QStringLiteral("SELECT %1 FROM simulations WHERE simulation_id = %2")
+                               .arg(column, quoted(id))
+                               .toUtf8();
+    const int length = swmm_gpkg_query_text(g, sql.constData(), nullptr, 0);
+    if (length <= 0)
+        return {};
+    std::vector<char> buf(std::size_t(length) + 1, '\0');
+    if (swmm_gpkg_query_text(g, sql.constData(), buf.data(), int(buf.size())) < 0)
+        return {};
+    return QString::fromUtf8(buf.data());
+}
+
 QVector<Change> changesOf(SWMM_ScnChanges list)
 {
     QVector<Change> out;
@@ -199,6 +248,33 @@ QVector<Change> changesOf(SWMM_ScnChanges list)
         out.push_back(ch);
     }
     return out;
+}
+
+/// The journal entries @p revision committed; NULL reads the uncommitted ones.
+int readJournal(SWMM_Gpkg g, const char *revision, QVector<JournalEntry> *out)
+{
+    SWMM_ScnJournal journal = nullptr;
+    const int rc = swmm_scn_journal(g, revision, &journal);
+    if (rc != SWMM_SCN_OK)
+        return rc;
+    for (int i = 0, n = swmm_scn_journal_count(journal); i < n; ++i) {
+        SWMM_ScnJournalEntry e{};
+        if (swmm_scn_journal_get(journal, i, &e) != SWMM_SCN_OK)
+            continue;
+        JournalEntry entry;
+        entry.session = text(e.session_id);
+        entry.seq = e.seq;
+        entry.at = utc(e.at);
+        entry.actor = text(e.actor);
+        entry.agentSession = text(e.agent_session);
+        entry.description = text(e.description);
+        entry.objectRefs = text(e.object_refs);
+        entry.undone = e.undone != 0;
+        entry.revisionId = text(e.revision_id);
+        out->push_back(entry);
+    }
+    swmm_scn_journal_free(journal);
+    return SWMM_SCN_OK;
 }
 
 /// The revisions of one log, appended to @p out unless already there.
@@ -344,6 +420,7 @@ State readState(const QString &path)
             run.revisionId = QString::fromUtf8(rev);
         run.createdAt = simulationTime(p.get(), QStringLiteral("created_at"), run.id);
         run.finishedAt = simulationTime(p.get(), QStringLiteral("finished_at"), run.id);
+        run.engineVersion = simulationText(p.get(), QStringLiteral("engine_version"), run.id);
         run.hasContinuity = simulationNumber(p.get(), QStringLiteral("continuity_error_runoff"),
                                              run.id, &run.runoffError) &&
                             simulationNumber(p.get(), QStringLiteral("continuity_error_flow"),
@@ -381,6 +458,7 @@ State readState(const QString &path)
             s.error = p.fail(SWMM_SCN_ERR).error;
         }
     }
+    readJournal(p.get(), nullptr, &s.journal);
     return s;
 }
 
@@ -734,7 +812,8 @@ Result exportPatch(const QString &path, const QString &fromRef, const QString &t
 }
 
 Result objectHistory(const QString &path, const QVector<QPair<QString, QString>> &chain,
-                     const QString &kind, const QString &id, QVector<QPair<QString, QString>> *out)
+                     const QString &kind, const QString &id, QVector<QPair<QString, QString>> *out,
+                     const QVector<QPair<QString, QString>> &connected)
 {
     Project p(path);
     if (!p)
@@ -751,11 +830,16 @@ Result objectHistory(const QString &path, const QVector<QPair<QString, QString>>
         if (rc < 0)
             return p.fail(rc);
         QString change;
-        for (const Change &c : changesOf(list))
+        bool neighbor = false;
+        for (const Change &c : changesOf(list)) {
             if (c.objectKind == kind && c.objectId == id &&
                 (change.isEmpty() || c.change == QLatin1String("added")))
                 change = c.change;
+            neighbor = neighbor || connected.contains({c.objectKind, c.objectId});
+        }
         swmm_scn_changes_free(list);
+        if (change.isEmpty() && neighbor)
+            change = QStringLiteral("untouched");
         if (!change.isEmpty())
             out->push_back({revision, change});
         if (change == QLatin1String("added"))
@@ -819,6 +903,19 @@ Result journalDraft(const QString &path)
     Result r;
     r.value = QString::fromUtf8(buf.data());
     return r;
+}
+
+Result journalEntries(const QString &path, const QString &revisionId, QVector<JournalEntry> *out)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *revision = nullptr;
+    const QByteArray rb = utf8OrNull(revisionId, &revision);
+    const int rc = readJournal(p.get(), revision, out);
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
 }
 
 Result readRunSummary(const QString &path, const QString &runId, const QString &objectType,

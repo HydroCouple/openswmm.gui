@@ -46,6 +46,16 @@ QString firstLine(const QString &s)
     return s.section(QLatin1Char('\n'), 0, 0).trimmed();
 }
 
+/// "today 10:42" for a time today, else the locale's short date and time.
+QString journalTime(const QDateTime &at)
+{
+    const QDateTime local = at.toLocalTime();
+    if (local.date() == QDate::currentDate())
+        return ChangeDetailsPanel::tr("today %1")
+            .arg(QLocale().toString(local.time(), QLocale::ShortFormat));
+    return QLocale().toString(local, QLocale::ShortFormat);
+}
+
 /// The object's kind for display, as the change lists word it: added or removed, else modified
 /// (a conduit whose end node moved is still modified), else moved.
 ChangeKind objectKind(const QVector<Change> &changes)
@@ -279,6 +289,9 @@ void ChangeDetailsPanel::refresh()
         mReasonBy->setText(
             tr("%1 · %2").arg(target->author, QLocale().toString(target->createdAt.toLocalTime(),
                                                                  QLocale::ShortFormat)));
+    else if (const history::JournalEntry *entry =
+                 notes.isEmpty() ? nullptr : state.journalEntryFor(mObjectKind, mObjectId))
+        mReasonBy->setText(tr("%1 · journal, %2").arg(entry->actor, journalTime(entry->at)));
     else
         mReasonBy->setText(notes.isEmpty() ? QString() : tr("Journal · not committed yet"));
     mReasonBy->setVisible(!mReasonBy->text().isEmpty());
@@ -298,11 +311,15 @@ void ChangeDetailsPanel::refresh()
         mHistory->setText(tr("Reading…"));
         const int request = ++mHistoryRequest;
         const QPointer<ChangeDetailsPanel> self(this);
-        mService->objectHistory(mObjectKind, mObjectId, mService->compareFromRevision(),
-                                [self, request](const QVector<QPair<QString, QString>> &entries) {
-                                    if (self && request == self->mHistoryRequest)
-                                        self->showHistory(entries);
-                                });
+        // Revisions that changed only its neighbors are listed too, as "untouched".
+        const auto &connected = model->describer().connected;
+        mService->objectHistory(
+            mObjectKind, mObjectId, mService->compareFromRevision(),
+            [self, request](const QVector<QPair<QString, QString>> &entries) {
+                if (self && request == self->mHistoryRequest)
+                    self->showHistory(entries);
+            },
+            connected ? connected(mObjectKind, mObjectId) : QVector<QPair<QString, QString>>());
     }
 
     // Zoom to the union of the change extents; revert only what the working copy changed.
@@ -341,7 +358,10 @@ void ChangeDetailsPanel::showHistory(const QVector<QPair<QString, QString>> &ent
         const history::Revision *r = state.revision(revision);
         const QString label = state.revisionLabel(revision);
         const QString message = r ? firstLine(r->message) : QString();
-        lines << (message.isEmpty() ? label : tr("%1 · %2").arg(label, message));
+        QString line = message.isEmpty() ? label : tr("%1 · %2").arg(label, message);
+        if (change == QLatin1String("untouched"))
+            line = tr("%1 (%2 untouched)").arg(line, mObjectId);
+        lines << line;
     }
     mHistory->setText(lines.isEmpty() ? tr("No earlier revision changed %1.").arg(mObjectId)
                                       : lines.join(QLatin1Char('\n')));

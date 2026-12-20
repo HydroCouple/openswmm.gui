@@ -24,6 +24,7 @@
 
 #include <QComboBox>
 #include <QDir>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -65,6 +66,7 @@ private slots:
     void strictAndForce();
     void originAndReport();
     void accessibilityAndCapture();
+    void previewDrawsTheNetworkInTheDesignsColors();
     void exportDialogOffersTheStates();
 
 private:
@@ -310,6 +312,56 @@ void TestApplyPatchDialog::accessibilityAndCapture()
         QVERIFY(dialog.grab().save(
             kDialogs + (light ? QStringLiteral("/apply-patch-resolved-built.png")
                               : QStringLiteral("/apply-patch-resolved-built-dark.png"))));
+    }
+    ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
+}
+
+void TestApplyPatchDialog::previewDrawsTheNetworkInTheDesignsColors()
+{
+    // A subcatchment, a link and a node, colored as screen 04 draws them
+    // (HydroCouple/openswmm.gui#23).
+    openswmmvis::history::NetworkSketch sketch;
+    sketch.areas = {
+        QPolygonF({QPointF(0, 0), QPointF(100, 0), QPointF(100, 100), QPointF(0, 100)})};
+    sketch.lines = {QPolygonF({QPointF(0, 150), QPointF(100, 150)})};
+    sketch.points = {QPointF(50, 200)};
+    for (const bool dark : {false, true}) {
+        ThemeManager::instance()->setMode(dark ? ThemeManager::Mode::Dark
+                                               : ThemeManager::Mode::Light);
+        openswmmvis::ui::PatchPreviewView view;
+        view.setNetwork(sketch);
+        view.resize(400, 400);
+        QImage image(view.size(), QImage::Format_ARGB32);
+        view.render(&image);
+        QVERIFY(QDir().mkpath(kDialogs));
+        QVERIFY(image.save(kDialogs + (dark ? QStringLiteral("/preview-network-built-dark.png")
+                                            : QStringLiteral("/preview-network-built.png"))));
+        // A thin edge blends with what it borders, so the outline counts by hue: green, at
+        // least a quarter saturated; links and nodes blue.
+        const auto hued = [&image](int fromDegrees, int toDegrees) {
+            int n = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x) {
+                    const QColor got = image.pixelColor(x, y);
+                    const int hue = got.hsvHue();
+                    n += hue >= fromDegrees && hue <= toDegrees && got.hsvSaturationF() >= 0.25f;
+                }
+            return n;
+        };
+        const auto exactly = [&image](const QColor &want) {
+            int n = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    n += image.pixelColor(x, y).rgb() == want.rgb();
+            return n;
+        };
+        const QColor link = dark ? QColor(0x8A, 0xB4, 0xF8) : QColor(0x27, 0x47, 0xC9);
+        qInfo().noquote() << (dark ? "dark" : "light") << "green" << hued(90, 160) << "blue"
+                          << hued(200, 240) << "link color" << exactly(link);
+        QVERIFY(hued(90, 160) >= 100);
+        QVERIFY(exactly(link) >= 100);
+        if (!dark)
+            QVERIFY(exactly(QColor(0xD9, 0xEE, 0xD6)) >= 5000);
     }
     ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
 }

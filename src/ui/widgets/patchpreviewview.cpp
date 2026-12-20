@@ -240,10 +240,13 @@ void PatchPreviewView::paintEvent(QPaintEvent *)
     if (x0 <= x1 && frame.width() > 0 && frame.height() > 0) {
         const Mapper map(QRectF(QPointF(x0, y0), QPointF(x1, y1)), frame);
 
-        // The network, muted.
-        const QColor areaFill = mixed(c.surfaceRaised, c.hintText, 0.08);
-        const QColor areaLine = mixed(c.surfaceRaised, c.hintText, 0.40);
-        const QColor network = mixed(c.surfaceRaised, c.text, 0.45);
+        // The network as the design draws it (screen 04): subcatchments green, links and nodes
+        // blue; lighter shades on a dark surface.
+        const bool dark = ThemeManager::instance()->effectiveScheme() == Qt::ColorScheme::Dark;
+        const QColor areaLine = dark ? QColor(0x81, 0xC9, 0x95) : QColor(0x2E, 0x7D, 0x32);
+        const QColor areaFill =
+            dark ? mixed(c.surfaceRaised, areaLine, 0.18) : QColor(0xD9, 0xEE, 0xD6);
+        const QColor network = dark ? QColor(0x8A, 0xB4, 0xF8) : QColor(0x27, 0x47, 0xC9);
         p.setPen(QPen(areaLine, 1.0));
         p.setBrush(areaFill);
         for (const QPolygonF &g : mNetwork.areas)

@@ -290,11 +290,21 @@ void TestScenarioConformance::fixtureHasTheMockupsState()
 
 void TestScenarioConformance::mainWindow()
 {
-    // The History tab, the Scenarios dock and Compare with… on the working copy and its base.
+    // The first project with history arranged the panes as the mockup draws them
+    // (HydroCouple/openswmm.gui#23): Scenarios down the left, Change details down the right,
+    // Changes under the map.
+    QVERIFY(mWin->mScenariosDock->isVisible());
+    QVERIFY(mWin->mChangesDock->isVisible());
+    QVERIFY(mWin->mChangeDetailsDock->isVisible());
+    QCOMPARE(mWin->dockWidgetArea(mWin->mScenariosDock), Qt::LeftDockWidgetArea);
+    QCOMPARE(mWin->dockWidgetArea(mWin->mChangesDock), Qt::BottomDockWidgetArea);
+    QCOMPARE(mWin->dockWidgetArea(mWin->mChangeDetailsDock), Qt::RightDockWidgetArea);
+    QCOMPARE(mWin->corner(Qt::BottomLeftCorner), Qt::LeftDockWidgetArea);
+    QCOMPARE(mWin->corner(Qt::BottomRightCorner), Qt::RightDockWidgetArea);
+
+    // The History tab and Compare with… on the working copy and its base.
     QVERIFY(mWin->mCompactToolbar);
     mWin->mCompactToolbar->setCurrentTab(QStringLiteral("history"));
-    mWin->mScenariosDock->show();
-    mWin->mScenariosDock->raise();
     auto *compare = mWin->findChild<QAction *>(QStringLiteral("actionCompareWith"));
     QVERIFY(compare && compare->isEnabled());
     compare->trigger();
@@ -305,19 +315,8 @@ void TestScenarioConformance::mainWindow()
     mWin->mChangeDetailsDock->show();
     mWin->mChangeDetailsDock->raise();
 
-    // The docks as the mockup draws them, which differs from the app's first layout (report):
-    // Scenarios down the left, Change details and its tabs down the right, Changes under the map.
     // macOS keeps the menu bar outside the window.
     mWin->menuBar()->hide();
-    mWin->setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
-    mWin->setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
-    const QList<QDockWidget *> withDetails = mWin->tabifiedDockWidgets(mWin->mChangeDetailsDock);
-    for (QDockWidget *dock : mWin->findChildren<QDockWidget *>())
-        if (dock->isVisible() && mWin->dockWidgetArea(dock) == Qt::RightDockWidgetArea &&
-            dock != mWin->mChangeDetailsDock && !withDetails.contains(dock))
-            dock->hide();
-    mWin->resizeDocks({mWin->mScenariosDock, mWin->mChangeDetailsDock}, {320, 320}, Qt::Horizontal);
-    mWin->resizeDocks({mWin->mChangesDock}, {290}, Qt::Vertical);
     QTest::qWait(200);
     mPw->canvas()->zoomToFullExtent();
     qInfo().noquote() << "compare:" << bar->targetCombo()->currentText() << "against"
@@ -340,6 +339,14 @@ void TestScenarioConformance::mainWindow()
                       << details->reasonByLabel()->text() << "|" << details->historyLabel()->text();
     QCOMPARE(details->reasonLabel()->text(),
              QStringLiteral("Bulk edit: deepen C6 to 3.5 ft and reline"));
+    // Who wrote the note and when, from the journal entry that names C6 (made today).
+    QVERIFY2(details->reasonByLabel()->text().startsWith(
+                 QStringLiteral("Ada Modeler · journal, today ")),
+             qPrintable(details->reasonByLabel()->text()));
+    // R4 changed C5, which shares J6 with C6, and left C6 alone, as the mockup lists it.
+    QCOMPARE(details->historyLabel()->text(),
+             QStringLiteral("R4 · Upsize C4 and C5 to 3.5 ft (C6 untouched)\n"
+                            "R1 · Imported site_drainage_model.inp"));
     // C6 moved only because J7 did: its fields make it modified.
     QCOMPARE(details->chipLabel()->text(), QStringLiteral("Modified"));
 
@@ -414,6 +421,13 @@ void TestScenarioConformance::newScenarioFromARun()
     QVERIFY(dialog->keepRunAsBaseline());
     QVERIFY(dialog->switchNow());
     QVERIFY(dialog->createButton()->isEnabled());
+    // The engine that made Run A, as the run recorded it, then its continuity errors.
+    const QString detail =
+        dialog->findChild<QLabel *>(QStringLiteral("newScenarioRunDetail"))->text();
+    qInfo().noquote() << "run card:" << detail;
+    QVERIFY2(detail.startsWith(QLatin1String("Engine ")) &&
+                 detail.contains(QStringLiteral(" · continuity error: runoff ")),
+             qPrintable(detail));
     dialog->resize(640, dialog->height());
     QTest::qWait(100);
     capture(dialog, QStringLiteral("02-new-scenario-from-run"));
@@ -436,10 +450,7 @@ void TestScenarioConformance::commitRevision()
     // The journal's six entries make the draft; the summary is then written over, as the mockup's.
     auto *hint = dialog->findChild<QLabel *>(QStringLiteral("commitDraftHint"));
     QVERIFY(waitFor([hint] { return hint->isVisible(); }, 20000));
-    // The engine's draft joins the entries with "; " (swmm_scn_journal_draft), and C3's entry,
-    // the mockup's own words, has one: the dialog counts it as two (phase 2 report).
-    QEXPECT_FAIL("", "swmm_scn_journal_draft joins entries with \"; \"; one entry has it",
-                 Continue);
+    // C3's entry, the mockup's own words, holds "; ": it is still one edit (swmm_scn_journal).
     QCOMPARE(hint->text(),
              QStringLiteral("Drafted from 6 edits in this session’s journal. Edit freely."));
     auto *subtitle = dialog->findChild<QLabel *>(QStringLiteral("commitSubtitle"));

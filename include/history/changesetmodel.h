@@ -50,6 +50,11 @@ struct ObjectDescriber {
     /// The object's shape in the working copy, in model coordinates: a node's point, a link's
     /// line from its inlet to its outlet, a subcatchment's outline. Empty when it has none.
     std::function<QPolygonF(const QString &kind, const QString &id)> geometry;
+    /// The objects connected to one in the working copy, each (kind, ID): its nodes (a link's two
+    /// ends, a node itself, a subcatchment's outlet), every link with an end at one of them and
+    /// every subcatchment whose outlet is one of them; the object itself is left out.
+    std::function<QVector<QPair<QString, QString>>(const QString &kind, const QString &id)>
+        connected;
 };
 
 /// One changed object, as the commit dialog lists it.
