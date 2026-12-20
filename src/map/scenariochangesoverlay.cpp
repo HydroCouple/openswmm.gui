@@ -30,6 +30,10 @@ namespace
 
 constexpr double kBadgeRadius = 9.0; // 18 px circles
 
+// The legend card (design screen 01): four entries in two columns.
+constexpr double kLegendSymbol = 18.0, kLegendGap = 6.0, kLegendPadX = 10.0, kLegendPadY = 8.0,
+                 kLegendRowGap = 4.0, kLegendColGap = 14.0;
+
 QString tr(const char *text)
 {
     return QCoreApplication::translate("ScenarioChangesOverlay", text);
@@ -257,7 +261,6 @@ void ScenarioChangesOverlay::paintOverlay(QPainter &p, const SceneToPixel &toPix
     for (const Shape &s : mShapes)
         if (s.objectKind == mModel->selectedKind() && s.objectId == mModel->selectedId())
             paintSelection(p, s, toPixel);
-    paintLegend(p);
     p.restore();
 }
 
@@ -361,24 +364,49 @@ void ScenarioChangesOverlay::paintSelection(QPainter &p, const Shape &s,
     }
 }
 
-void ScenarioChangesOverlay::paintLegend(QPainter &p) const
+namespace
 {
-    if (!mViewSize)
-        return;
-    const QSizeF view = mViewSize();
-    const openswmmvis::ui::ThemeColors &c = openswmmvis::ui::ThemeManager::instance()->colors();
-    const QFont font = openswmmvis::ui::scaledFont(p.font(), 12.0 / 13.0);
-    const QFontMetricsF fm(font);
-    const QString names[4] = {tr("Added"), tr("Modified"), tr("Removed"), tr("Moved (old spot)")};
-    const double symbol = 18.0, gap = 6.0, padX = 10.0, padY = 8.0, rowGap = 4.0, colGap = 14.0;
-    const double row = qMax(fm.height(), 10.0);
-    double colWidth[2] = {0, 0};
+
+/// The legend's entries and measures for a base font.
+struct LegendLayout {
+    QFont font;
+    QString names[4];
+    double row = 0.0;
+    double colWidth[2] = {0.0, 0.0};
+    QSizeF box;
+};
+
+LegendLayout legendLayout(const QFont &base)
+{
+    LegendLayout l{openswmmvis::ui::scaledFont(base, 12.0 / 13.0),
+                   {tr("Added"), tr("Modified"), tr("Removed"), tr("Moved (old spot)")}};
+    const QFontMetricsF fm(l.font);
+    l.row = qMax(fm.height(), 10.0);
     for (int i = 0; i < 4; ++i)
-        colWidth[i / 2] = qMax(colWidth[i / 2], symbol + gap + fm.horizontalAdvance(names[i]));
-    const QSizeF box(2 * padX + colWidth[0] + colGap + colWidth[1], 2 * padY + 2 * row + rowGap);
-    const double left =
-        mScaleBarAtLeft && mScaleBarAtLeft() ? view.width() - 12.0 - box.width() : 12.0;
-    const QRectF frame(left, view.height() - 12.0 - box.height(), box.width(), box.height());
+        l.colWidth[i / 2] =
+            qMax(l.colWidth[i / 2], kLegendSymbol + kLegendGap + fm.horizontalAdvance(l.names[i]));
+    l.box = QSizeF(2 * kLegendPadX + l.colWidth[0] + kLegendColGap + l.colWidth[1],
+                   2 * kLegendPadY + 2 * l.row + kLegendRowGap);
+    return l;
+}
+
+} // namespace
+
+QSizeF ScenarioChangesOverlay::legendSize(const QFont &base) const
+{
+    return mVisible && mModel ? legendLayout(base).box : QSizeF();
+}
+
+void ScenarioChangesOverlay::paintLegend(QPainter &p, const QPointF &topLeft) const
+{
+    const openswmmvis::ui::ThemeColors &c = openswmmvis::ui::ThemeManager::instance()->colors();
+    const LegendLayout l = legendLayout(p.font());
+    const QFont &font = l.font;
+    const auto &names = l.names;
+    const auto &colWidth = l.colWidth;
+    const double symbol = kLegendSymbol, gap = kLegendGap, padX = kLegendPadX, padY = kLegendPadY,
+                 rowGap = kLegendRowGap, colGap = kLegendColGap, row = l.row;
+    const QRectF frame(topLeft, l.box);
     QColor fill = c.surfaceRaised;
     fill.setAlphaF(0.94f);
     p.setPen(QPen(c.border, 1.0));

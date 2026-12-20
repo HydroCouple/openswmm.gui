@@ -993,6 +993,7 @@ set(
         include/ui/widgets/seriesstyleeditor.h
         include/ui/widgets/perattributethemingwidget.h
         include/ui/widgets/legendoverlay.h
+        include/ui/widgets/maplegendcard.h
         include/ui/widgets/maptoolsoverlay.h
         include/ui/widgets/overlaychrome.h
         include/ui/widgets/viewcontrolsoverlay.h
@@ -2156,6 +2157,7 @@ set(
         src/ui/widgets/seriesstyleeditor.cpp
         src/ui/widgets/perattributethemingwidget.cpp
         src/ui/widgets/legendoverlay.cpp
+        src/ui/widgets/maplegendcard.cpp
         src/ui/widgets/maptoolsoverlay.cpp
         src/ui/widgets/overlaychrome.cpp
         src/ui/widgets/viewcontrolsoverlay.cpp

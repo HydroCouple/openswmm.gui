@@ -38,6 +38,7 @@
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
+#include "ui/widgets/maplegendcard.h"
 #include "version.h"
 
 #include <QAction>
@@ -54,6 +55,7 @@
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -143,6 +145,21 @@ void assertA11y(QWidget *root)
     assertTabOrderInOneRun(root);
 }
 
+/// Drag @p card by @p by from its middle, as the mouse does.
+void drag(QWidget &card, const QPoint &by)
+{
+    const QPoint from(card.width() / 2, card.height() / 2);
+    const auto send = [&card](QEvent::Type type, const QPoint &at, Qt::MouseButton button,
+                              Qt::MouseButtons buttons) {
+        QMouseEvent event(type, QPointF(at), QPointF(card.mapToGlobal(at)), button, buttons,
+                          Qt::NoModifier);
+        QCoreApplication::sendEvent(&card, &event);
+    };
+    send(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    send(QEvent::MouseMove, from + by, Qt::NoButton, Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, from + by, Qt::LeftButton, Qt::NoButton);
+}
+
 } // namespace
 
 class TestScenarioConformance : public QObject
@@ -158,6 +175,7 @@ private slots:
     void docksAndBarsAreAccessible();
     void aSwitchAndASaveAddNoChanges();
     void applyPatch();
+    void legendsMoveAndStayMoved();
     void cleanupTestCase();
 
 private:
@@ -514,7 +532,12 @@ void TestScenarioConformance::docksAndBarsAreAccessible()
     auto *bar = mPw->resultDeltasBar();
     QVERIFY(waitFor([bar] { return bar->isVisible(); }, 10000));
     assertA11y(bar);
+    // Its legend is a card over the map while the bar is shown (issue #26).
+    auto *legend = mPw->canvas()->findChild<openswmmvis::ui::MapLegendCard *>(
+        QStringLiteral("resultDeltasLegend"));
+    QVERIFY(legend && legend->isVisible());
     bar->closeButton()->click();
+    QVERIFY(!legend->isVisible());
 }
 
 void TestScenarioConformance::aSwitchAndASaveAddNoChanges()
@@ -629,6 +652,96 @@ void TestScenarioConformance::applyPatch()
     QTest::qWait(100);
     capture(dialog, QStringLiteral("04-apply-patch"));
     dialog->reject();
+}
+
+void TestScenarioConformance::legendsMoveAndStayMoved()
+{
+    // The compare legend is a card over the map that the user can drag; where it is dropped is
+    // kept in the settings, so a window opened later, as a switch opens one, shows it there too
+    // (HydroCouple/openswmm.gui#26). A fixture of its own keeps the mocked state the others use;
+    // a copy of it is the project opened later (building a second would run its model again).
+    using openswmmvis::ui::MapLegendCard;
+    const QString key = QStringLiteral("SWMMVis/MapLegends/scenarioChangesLegend");
+    const mockup_fixture::Fixture own = mockup_fixture::build(
+        kOutput + QStringLiteral("/legend_cards"), QStringLiteral(SCENARIO_CONFORMANCE_MODEL));
+    QVERIFY2(own.ok(), qPrintable(own.error));
+    const QDir from = QFileInfo(own.project).absoluteDir();
+    QDir to(kOutput + QStringLiteral("/legend_cards_later/main"));
+    QVERIFY(to.removeRecursively() && QDir().mkpath(to.path()));
+    for (const QString &name : from.entryList(QDir::Files)) {
+        if (!name.endsWith(QLatin1String(".oswp"))) {
+            QVERIFY(QFile::copy(from.filePath(name), to.filePath(name)));
+            continue;
+        }
+        QFile in(from.filePath(name)), out(to.filePath(name)); // the project names its own path
+        QVERIFY(in.open(QIODevice::ReadOnly) && out.open(QIODevice::WriteOnly));
+        out.write(QString::fromUtf8(in.readAll()).replace(from.path(), to.path()).toUtf8());
+    }
+    const QString later = to.filePath(QFileInfo(own.project).fileName());
+    const auto legendOf = [this](const QString &project) -> MapLegendCard * {
+        if (!QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, project)))
+            return nullptr;
+        QPointer<SWMMVisProjectWindow> pw;
+        if (!waitFor(
+                [this, &project, &pw] {
+                    pw = windowFor(project);
+                    return pw &&
+                           pw->scenarioService()->state().status.scenario == QLatin1String("Alt A");
+                },
+                10000))
+            return nullptr;
+        pw->showCompareBar();
+        auto *legend =
+            pw->canvas()->findChild<MapLegendCard *>(QStringLiteral("scenarioChangesLegend"));
+        return legend && waitFor([legend] { return legend->isVisible(); }, 5000) ? legend : nullptr;
+    };
+    MapLegendCard *legend = legendOf(own.project);
+    QVERIFY(legend);
+    const QWidget *map = legend->parentWidget();
+    // In its corner at first, 12 px above the map's bottom edge.
+    QVERIFY(!legend->placement());
+    QCOMPARE(legend->y() + legend->height(), map->height() - 12);
+
+    // Dropped near the top left: the settings keep where.
+    const QPoint target(40, 60);
+    drag(*legend, target - legend->pos());
+    QCOMPARE(legend->pos(), target);
+    QVERIFY(legend->placement());
+    const QPointF placement = *legend->placement();
+    QCOMPARE(QSettings().value(key).toPointF(), placement);
+
+    // A window opened later shows it there.
+    legend = legendOf(later);
+    QVERIFY(legend);
+    map = legend->parentWidget();
+    QVERIFY(legend->placement());
+    QCOMPARE(*legend->placement(), placement);
+    const QSize room = map->size() - legend->size();
+    QCOMPARE(legend->pos(),
+             QPoint(qRound(placement.x() * room.width()), qRound(placement.y() * room.height())));
+
+    // Reset position, in its context menu: back to its corner, and forgotten.
+    bool chose = false;
+    QTimer picker;
+    picker.setInterval(25);
+    connect(&picker, &QTimer::timeout, this, [&chose] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        for (QAction *action : menu ? menu->actions() : QList<QAction *>())
+            if (action->text() == QLatin1String("Reset position") && !chose) {
+                chose = true;
+                menu->setActiveAction(action);
+                QTest::keyClick(menu, Qt::Key_Return);
+            }
+    });
+    picker.start();
+    QContextMenuEvent menu(QContextMenuEvent::Mouse, QPoint(5, 5),
+                           legend->mapToGlobal(QPoint(5, 5)));
+    QCoreApplication::sendEvent(legend, &menu);
+    picker.stop();
+    QVERIFY(chose);
+    QVERIFY(!legend->placement());
+    QVERIFY(!QSettings().contains(key));
+    QCOMPARE(legend->y() + legend->height(), map->height() - 12);
 }
 
 void TestScenarioConformance::cleanupTestCase()

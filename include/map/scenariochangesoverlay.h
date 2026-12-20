@@ -10,7 +10,7 @@
  * section 3), so the overlay reads in greyscale: added solid 4 px with a "+" badge; removed a
  * dashed 7/5 ghost of the base geometry with a "−" badge; modified a 12 px halo at 50 % with a
  * "~" badge; moved a dashed ring at the old spot and a dashed leader (the ghost). The selected
- * object gets a 2 px dashed accent ring; a legend sits at the bottom left.
+ * object gets a 2 px dashed accent ring. Its legend is shown by a MapLegendCard (issue #26).
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -26,6 +26,8 @@
 #include <QVector>
 
 #include <functional>
+
+class QFont;
 
 class ScenarioChangesOverlay final : public MapOverlay
 {
@@ -47,11 +49,6 @@ public:
     openswmmvis::history::ChangeSetModel *model() const { return mModel; }
     /// Model coordinates to scene coordinates (x, −y of the canvas CRS); identity flip by default.
     void setModelToScene(std::function<QPointF(const QPointF &)> toScene);
-    /// The view's size in pixels, for the legend's corner.
-    void setViewSize(std::function<QSizeF()> size) { mViewSize = std::move(size); }
-    /// Whether the map's scale bar is in the bottom-left corner: the legend then takes the
-    /// bottom-right one (the design has the legend at the left and the scale at the right).
-    void setScaleBarAtLeft(std::function<bool()> atLeft) { mScaleBarAtLeft = std::move(atLeft); }
 
     void setVisible(bool visible) { mVisible = visible; }
     bool isVisible() const { return mVisible; }
@@ -65,15 +62,17 @@ public:
 
     void paintOverlay(QPainter &p, const SceneToPixel &toPixel) const override;
 
+    /// The legend card's size for a base font; empty while the overlay is not drawn.
+    QSizeF legendSize(const QFont &base) const;
+    /// The legend card: a swatch and a name for each kind of change, at @p topLeft.
+    void paintLegend(QPainter &p, const QPointF &topLeft) const;
+
 private:
     void paintShape(QPainter &p, const Shape &s, const SceneToPixel &toPixel) const;
     void paintSelection(QPainter &p, const Shape &s, const SceneToPixel &toPixel) const;
-    void paintLegend(QPainter &p) const;
 
     QPointer<openswmmvis::history::ChangeSetModel> mModel;
     std::function<QPointF(const QPointF &)> mToScene;
-    std::function<QSizeF()> mViewSize;
-    std::function<bool()> mScaleBarAtLeft;
     QVector<Shape> mShapes;
     bool mVisible = true;
     bool mGhost = true;

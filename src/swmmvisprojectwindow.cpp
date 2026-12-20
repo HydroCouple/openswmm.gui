@@ -7,6 +7,7 @@
 #include "map/scenariochangesoverlay.h"
 #include "ui/panels/resultdeltasbar.h"
 #include "ui/panels/scenariocomparebar.h"
+#include "ui/widgets/maplegendcard.h"
 #include "ui/dialogs/textlayersdialog.h"
 #include "simulation/runpathresolver.h"
 #include "simulation/simulationrunner.h" // outputs a model names, for Save As warnings
@@ -3552,6 +3553,44 @@ bool SWMMVisProjectWindow::eventFilter(QObject *watched, QEvent *event)
 // Scenario compare (HydroCouple/openswmm.gui#20, design screen 01)
 // ---------------------------------------------------------------------------
 
+namespace
+{
+
+/// A map overlay's legend as a card over @p canvas that the user can drag (issue #26). Where it
+/// is dropped is kept in the settings under @p name, so it outlives the window, which a scenario
+/// switch opens again.
+openswmmvis::ui::MapLegendCard *addLegendCard(MapCanvas *canvas, const QString &name,
+                                              openswmmvis::ui::MapLegendCard::Measure measure,
+                                              openswmmvis::ui::MapLegendCard::Paint paint)
+{
+    using openswmmvis::ui::MapLegendCard;
+    auto *card = new MapLegendCard(std::move(measure), std::move(paint), canvas);
+    card->setObjectName(name);
+    const QPointer<MapCanvas> map(canvas);
+    card->setScaleBarAtLeft([map] {
+        const ScaleBarSettings *bar = map ? map->scaleBarSettings() : nullptr;
+        return bar && map->showScaleBar() && bar->position() == ScaleBarSettings::BottomLeft;
+    });
+    // Its corner follows the scale bar.
+    QObject::connect(canvas, &MapCanvas::showScaleBarChanged, card, &MapLegendCard::refresh);
+    if (ScaleBarSettings *bar = canvas->scaleBarSettings())
+        QObject::connect(bar, &ScaleBarSettings::changed, card, &MapLegendCard::refresh);
+
+    const QString key = QStringLiteral("SWMMVis/MapLegends/") + name;
+    if (const QVariant saved = QSettings().value(key); saved.isValid())
+        card->setPlacement(saved.toPointF());
+    QObject::connect(card, &MapLegendCard::placementChanged, card, [card, key] {
+        QSettings settings;
+        if (const std::optional<QPointF> placement = card->placement())
+            settings.setValue(key, *placement);
+        else
+            settings.remove(key);
+    });
+    return card;
+}
+
+} // namespace
+
 void SWMMVisProjectWindow::setupScenarioCompare()
 {
     using openswmmvis::history::ChangeSetModel;
@@ -3569,23 +3608,27 @@ void SWMMVisProjectWindow::setupScenarioCompare()
     mCompareBar->hide();
     mCompareBar->setService(mScenarioService);
     ScenarioChangesOverlay *overlay = mCompareBar->overlay();
-    overlay->setViewSize([self] { return self ? QSizeF(self->mCanvas->size()) : QSizeF(); });
-    overlay->setScaleBarAtLeft([self] {
-        const ScaleBarSettings *bar = self ? self->mCanvas->scaleBarSettings() : nullptr;
-        return bar && self->mCanvas->showScaleBar() &&
-               bar->position() == ScaleBarSettings::BottomLeft;
-    });
     mCanvas->addOverlay(overlay);
     const QPointer<MapCanvas> canvas(mCanvas);
     connect(mCompareBar, &QObject::destroyed, this, [canvas, overlay] {
         if (canvas)
             canvas->removeOverlay(overlay); // compares the pointer only
     });
+    const QPointer<openswmmvis::ui::ScenarioCompareBar> bar(mCompareBar);
+    const QPointer<openswmmvis::ui::MapLegendCard> legend = addLegendCard(
+        mCanvas, QStringLiteral("scenarioChangesLegend"),
+        [bar](const QFont &base) { return bar ? bar->overlay()->legendSize(base) : QSizeF(); },
+        [bar](QPainter &p, const QPointF &at) {
+            if (bar)
+                bar->overlay()->paintLegend(p, at);
+        });
 
     // Through the 3D view when the project has one: it repaints its overlay widget and the canvas.
-    const auto repaint = [this] {
+    const auto repaint = [this, legend] {
         IMapSurface *surface = mGlobe ? static_cast<IMapSurface *>(mGlobe) : mCanvas;
         surface->invalidate(IMapSurface::Overlay, QStringLiteral("scenario-changes"));
+        if (legend)
+            legend->refresh();
     };
     connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::overlayChanged, this, repaint);
     connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::closeRequested, mCompareBar,
@@ -3808,22 +3851,26 @@ void SWMMVisProjectWindow::setupResultDeltas()
     mDeltasBar->setService(mScenarioService);
     ResultDeltasOverlay *overlay = mDeltasBar->overlay();
     overlay->setGeometry(openswmmvis::history::engineObjectDescriber(engine).geometry);
-    overlay->setViewSize([self] { return self ? QSizeF(self->mCanvas->size()) : QSizeF(); });
-    overlay->setScaleBarAtLeft([self] {
-        const ScaleBarSettings *bar = self ? self->mCanvas->scaleBarSettings() : nullptr;
-        return bar && self->mCanvas->showScaleBar() &&
-               bar->position() == ScaleBarSettings::BottomLeft;
-    });
     mCanvas->addOverlay(overlay);
     const QPointer<MapCanvas> canvas(mCanvas);
     connect(mDeltasBar, &QObject::destroyed, this, [canvas, overlay] {
         if (canvas)
             canvas->removeOverlay(overlay); // compares the pointer only
     });
+    const QPointer<openswmmvis::ui::ResultDeltasBar> bar(mDeltasBar);
+    const QPointer<openswmmvis::ui::MapLegendCard> legend = addLegendCard(
+        mCanvas, QStringLiteral("resultDeltasLegend"),
+        [bar](const QFont &base) { return bar ? bar->overlay()->legendSize(base) : QSizeF(); },
+        [bar](QPainter &p, const QPointF &at) {
+            if (bar)
+                bar->overlay()->paintLegend(p, at);
+        });
 
-    const auto repaint = [this] {
+    const auto repaint = [this, legend] {
         IMapSurface *surface = mGlobe ? static_cast<IMapSurface *>(mGlobe) : mCanvas;
         surface->invalidate(IMapSurface::Overlay, QStringLiteral("result-deltas"));
+        if (legend)
+            legend->refresh();
     };
     connect(mDeltasBar, &openswmmvis::ui::ResultDeltasBar::overlayChanged, this, repaint);
     connect(mDeltasBar, &openswmmvis::ui::ResultDeltasBar::closeRequested, mDeltasBar,

@@ -21,6 +21,7 @@
 #include "ui/panels/scenariocomparebar.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
+#include "ui/widgets/maplegendcard.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -28,6 +29,7 @@
 #include <QFile>
 #include <QImage>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -181,14 +183,32 @@ QPointF toPixel(const QPointF &scene)
     return QPointF(scene.x(), -scene.y());
 }
 
-QImage render(const ScenarioChangesOverlay &overlay)
+/// The overlay on a 760 x 420 map; with @p legend, its legend card in the bottom-left corner.
+QImage render(const ScenarioChangesOverlay &overlay, bool legend = false)
 {
     QImage image(760, 420, QImage::Format_ARGB32_Premultiplied);
     image.fill(ThemeManager::instance()->colors().surfaceRaised);
     QPainter p(&image);
     overlay.paintOverlay(p, toPixel);
+    if (const QSizeF box = overlay.legendSize(p.font()); legend && !box.isEmpty())
+        overlay.paintLegend(p, QPointF(12.0, image.height() - 12.0 - box.height()));
     p.end();
     return image;
+}
+
+/// Drag @p card by @p by from its middle, as the mouse does.
+void drag(QWidget &card, const QPoint &by)
+{
+    const QPoint from(card.width() / 2, card.height() / 2);
+    const auto send = [&card](QEvent::Type type, const QPoint &at, Qt::MouseButton button,
+                              Qt::MouseButtons buttons) {
+        QMouseEvent event(type, QPointF(at), QPointF(card.mapToGlobal(at)), button, buttons,
+                          Qt::NoModifier);
+        QCoreApplication::sendEvent(&card, &event);
+    };
+    send(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    send(QEvent::MouseMove, from + by, Qt::NoButton, Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, from + by, Qt::LeftButton, Qt::NoButton);
 }
 
 bool near(const QColor &a, const QColor &b, int tolerance = 40)
@@ -229,6 +249,7 @@ private slots:
     void tableShowsTheCompare();
     void exportsMatchTheGoldenFiles();
     void overlayDrawsEachKind();
+    void legendCardMoves();
     void chipsHideOnlyTheirKind();
     void detailsFollowTheSelection();
     void compareBarWrapsWhenNarrow();
@@ -305,7 +326,6 @@ void TestScenarioChangeViews::overlayDrawsEachKind()
     ChangeSetModel model;
     fill(&model);
     ScenarioChangesOverlay overlay(&model);
-    overlay.setViewSize([] { return QSizeF(760, 420); });
     QCOMPARE(overlay.shapes().size(), 5); // one per object
 
     QImage image = render(overlay);
@@ -330,25 +350,12 @@ void TestScenarioChangeViews::overlayDrawsEachKind()
                      ? 1
                      : 0;
     QVERIFY2(ghost >= 6, qPrintable(QString::number(ghost)));
-    // The legend sits at the bottom left: its Added swatch is there.
+    // The legend is a card of its own (legendCardMoves): the overlay leaves its corner empty.
     int swatch = 0;
     for (int y = 340; y < 410; ++y)
         for (int x = 14; x < 50; ++x)
             swatch += near(image.pixelColor(x, y), c.changeAdded, 10) ? 1 : 0;
-    QVERIFY2(swatch >= 40, qPrintable(QString::number(swatch)));
-    // With the map's scale bar in that corner, the legend takes the bottom-right one.
-    overlay.setScaleBarAtLeft([] { return true; });
-    const QImage right = render(overlay);
-    int leftSwatch = 0, rightSwatch = 0;
-    for (int y = 340; y < 410; ++y) {
-        for (int x = 14; x < 50; ++x)
-            leftSwatch += near(right.pixelColor(x, y), c.changeAdded, 10) ? 1 : 0;
-        for (int x = 380; x < 750; ++x)
-            rightSwatch += near(right.pixelColor(x, y), c.changeAdded, 10) ? 1 : 0;
-    }
-    QCOMPARE(leftSwatch, 0);
-    QVERIFY2(rightSwatch >= 40, qPrintable(QString::number(rightSwatch)));
-    overlay.setScaleBarAtLeft({});
+    QCOMPARE(swatch, 0);
 
     overlay.setGhostVisible(false);
     const QImage noGhost = render(overlay);
@@ -375,6 +382,81 @@ void TestScenarioChangeViews::overlayDrawsEachKind()
     QCOMPARE(hits(render(overlay), {335, 255}, {350, 234}, c.changeAdded), 0);
 }
 
+void TestScenarioChangeViews::legendCardMoves()
+{
+    // The overlay's legend is a card over the map that the user can drag about it (issue #26).
+    using openswmmvis::ui::MapLegendCard;
+    const auto &c = ThemeManager::instance()->colors();
+    ChangeSetModel model;
+    fill(&model);
+    ScenarioChangesOverlay overlay(&model);
+    QWidget map;
+    map.resize(760, 420);
+    const auto measure = [&overlay](const QFont &base) { return overlay.legendSize(base); };
+    const auto paint = [&overlay](QPainter &p, const QPointF &at) { overlay.paintLegend(p, at); };
+    MapLegendCard card(measure, paint, &map);
+    map.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&map));
+    card.refresh();
+    QVERIFY(card.isVisible());
+
+    // In the corner the overlay drew its legend in: the bottom left, 12 px in, with its swatches.
+    const QPoint bottomLeft(12, 420 - 12 - card.height());
+    QCOMPARE(card.pos(), bottomLeft);
+    QVERIFY(!card.placement());
+    const QImage drawn = card.grab().toImage();
+    QVERIFY(drawn.save(kOutput + QStringLiteral("/legend-card-light.png")));
+    int swatch = 0;
+    for (int y = 0; y < drawn.height(); ++y)
+        for (int x = 0; x < 40; ++x)
+            swatch += near(drawn.pixelColor(x, y), c.changeAdded, 10) ? 1 : 0;
+    QVERIFY2(swatch >= 40, qPrintable(QString::number(swatch)));
+    // With the map's scale bar in that corner, it starts in the bottom-right one.
+    card.setScaleBarAtLeft([] { return true; });
+    card.refresh();
+    const QPoint bottomRight(760 - 12 - card.width(), 420 - 12 - card.height());
+    QCOMPARE(card.pos(), bottomRight);
+
+    // Dragged, it stays where it is dropped, and says so.
+    QSignalSpy placed(&card, &MapLegendCard::placementChanged);
+    drag(card, QPoint(-300, -200));
+    QCOMPARE(card.pos(), bottomRight - QPoint(300, 200));
+    QCOMPARE(placed.count(), 1);
+    QVERIFY(card.placement());
+    card.refresh(); // what it shows changed: it stays put
+    QCOMPARE(card.pos(), bottomRight - QPoint(300, 200));
+    // However far it is dragged, it stays on the map.
+    drag(card, QPoint(-2000, -2000));
+    QCOMPARE(card.pos(), QPoint(0, 0));
+    drag(card, QPoint(5000, 5000));
+    const QPoint corner(760 - card.width(), 420 - card.height());
+    QCOMPARE(card.pos(), corner);
+    QCOMPARE(*card.placement(), QPointF(1.0, 1.0));
+    QCOMPARE(placed.count(), 3);
+    // Dropped in a corner, it keeps to it as the map grows and shrinks.
+    map.resize(900, 500);
+    QTRY_COMPARE(card.pos(), QPoint(900 - card.width(), 500 - card.height()));
+    map.resize(760, 420);
+    QTRY_COMPARE(card.pos(), corner);
+
+    // A placement a new card is given puts it there (the window keeps the user's).
+    MapLegendCard other(measure, paint, &map);
+    other.setPlacement(card.placement());
+    other.refresh();
+    QCOMPARE(other.pos(), corner);
+    // With none, the card goes back to its corner.
+    card.setPlacement({});
+    QCOMPARE(card.pos(), bottomRight);
+
+    // With the overlay hidden (the compare bar closed), there is no card.
+    overlay.setVisible(false);
+    card.refresh();
+    QVERIFY(!card.isVisible());
+    overlay.setVisible(true);
+    card.refresh();
+    QVERIFY(card.isVisible());
+}
+
 void TestScenarioChangeViews::chipsHideOnlyTheirKind()
 {
     const auto &c = ThemeManager::instance()->colors();
@@ -384,7 +466,6 @@ void TestScenarioChangeViews::chipsHideOnlyTheirKind()
     bar.setService(&service);
     ScenarioChangesPanel table;
     table.setModel(service.changes());
-    bar.overlay()->setViewSize([] { return QSizeF(760, 420); });
     bar.show();
     QVERIFY(QTest::qWaitForWindowExposed(&bar));
     QVERIFY(bar.overlay()->isVisible());
@@ -581,8 +662,8 @@ void TestScenarioChangeViews::accessibilityAndCaptures()
         QVERIFY(
             details.grab().save(kOutput + QStringLiteral("/change-details-%1.png").arg(suffix)));
         ScenarioChangesOverlay overlay(service.changes());
-        overlay.setViewSize([] { return QSizeF(760, 420); });
-        QVERIFY(render(overlay).save(kOutput + QStringLiteral("/overlay-%1.png").arg(suffix)));
+        QVERIFY(
+            render(overlay, true).save(kOutput + QStringLiteral("/overlay-%1.png").arg(suffix)));
 
         // Names for assistive technology; keyboard reach.
         QVERIFY(!table.view()->accessibleName().isEmpty());

@@ -276,7 +276,6 @@ void TestResultDeltas::overlayColorsRisesAndFalls()
         return QPolygonF({QPointF(300, y), QPointF(600, y)});
     });
     overlay.setModelToScene([](const QPointF &p) { return QPointF(p.x(), -p.y()); });
-    overlay.setViewSize([] { return QSizeF(760, 420); });
     overlay.rebuild();
     QCOMPARE(overlay.shapes().size(), 3);
     // The biggest change is drawn last, on top.
@@ -292,31 +291,40 @@ void TestResultDeltas::overlayColorsRisesAndFalls()
     QVERIFY(bluish(image.pixelColor(450, 120)));
     const QColor same = image.pixelColor(450, 180);
     QVERIFY(!reddish(same) && !bluish(same));
-    // The legend sits in the bottom-left corner.
+    // The legend is a card over the map (MapLegendCard, issue #26): the overlay leaves the
+    // bottom-left corner it took empty, and paints the card where the card asks.
     const QColor background = ThemeManager::instance()->colors().surfaceRaised;
     int marked = 0;
     for (int x = 12; x < 220; x += 4)
         for (int y = 330; y < 408; y += 4)
             marked += image.pixelColor(x, y) != background;
-    QVERIFY(marked > 50);
-    // With the map's scale bar in that corner, the legend takes the bottom-right one.
-    overlay.setScaleBarAtLeft([] { return true; });
-    const QImage right = render(overlay);
-    int leftMarks = 0, rightMarks = 0;
-    for (int y = 330; y < 408; y += 4) {
-        for (int x = 12; x < 220; x += 4)
-            leftMarks += right.pixelColor(x, y) != background;
-        for (int x = 528; x < 748; x += 4)
-            rightMarks += right.pixelColor(x, y) != background;
-    }
-    QCOMPARE(leftMarks, 0);
-    QVERIFY(rightMarks > 50);
-    overlay.setScaleBarAtLeft({});
+    QCOMPARE(marked, 0);
+    const QSizeF box = overlay.legendSize(QFont());
+    QVERIFY(box.width() >= 200 && box.height() > 0); // the ramp alone is 200 px
+    QImage legend(int(std::ceil(box.width())) + 1, int(std::ceil(box.height())) + 1,
+                  QImage::Format_ARGB32_Premultiplied);
+    legend.fill(background);
+    QPainter painter(&legend);
+    painter.setFont(QFont());
+    overlay.paintLegend(painter, QPointF(0.5, 0.5));
+    painter.end();
+    QVERIFY(legend.save(kOutput + QStringLiteral("/legend-card-light.png")));
+    int marks = 0, reds = 0, blues = 0;
+    for (int x = 0; x < legend.width(); x += 2)
+        for (int y = 0; y < legend.height(); y += 2) {
+            const QColor at = legend.pixelColor(x, y);
+            marks += at != background;
+            reds += reddish(at);
+            blues += bluish(at);
+        }
+    QVERIFY(marks > 50);
+    QVERIFY(reds > 0 && blues > 0); // the ramp runs from blue to red
 
-    // Hidden, it draws nothing.
+    // Hidden, it draws nothing and has no legend.
     overlay.setVisible(false);
     const QImage hidden = render(overlay);
     QCOMPARE(hidden.pixelColor(450, 60), background);
+    QVERIFY(overlay.legendSize(QFont()).isEmpty());
 }
 
 void TestResultDeltas::barShowsTheLatestRunAgainstItsBaseline()
@@ -507,7 +515,6 @@ void TestResultDeltas::accessibilityAndCaptures()
         ResultDeltasOverlay *overlay = bar.overlay();
         overlay->setGeometry(describer.geometry);
         overlay->setModelToScene(toScene);
-        overlay->setViewSize([] { return QSizeF(760, 420); });
         overlay->rebuild();
         QVERIFY(!overlay->shapes().isEmpty());
         QVERIFY(render(*overlay).save(kOutput + QStringLiteral("/overlay-%1.png").arg(suffix)));

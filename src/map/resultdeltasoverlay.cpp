@@ -125,35 +125,62 @@ void ResultDeltasOverlay::paintOverlay(QPainter &p, const SceneToPixel &toPixel)
         p.setPen(QPen(color, changed ? 4.5 : 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPolyline(px);
     }
-    paintLegend(p);
     p.restore();
 }
 
-void ResultDeltasOverlay::paintLegend(QPainter &p) const
+namespace
 {
-    if (!mViewSize)
-        return;
-    const QSizeF view = mViewSize();
-    const openswmmvis::ui::ThemeColors &c = openswmmvis::ui::ThemeManager::instance()->colors();
-    const QFont font = openswmmvis::ui::scaledFont(p.font(), 12.0 / 13.0);
-    const QFont bold = openswmmvis::ui::scaledFont(p.font(), 12.0 / 13.0, QFont::DemiBold);
-    const QFontMetricsF fm(font), fmb(bold);
-    const double padX = 10.0, padY = 8.0, gap = 4.0, barW = 200.0, barH = 10.0;
-    const double row = fm.height();
 
-    const QString title = mModel->title();
-    const QString note = !mModel->message().isEmpty() ? mModel->message()
-                                                      : tr("%1 · %2 of %3 changed")
-                                                            .arg(mModel->subtitle())
-                                                            .arg(mModel->changedCount())
-                                                            .arg(mModel->deltas().size());
-    const bool bar = mModel->message().isEmpty() && mModel->maxAbsChange() > 0.0;
-    const double width =
-        std::max({fmb.horizontalAdvance(title), fm.horizontalAdvance(note), bar ? barW : 0.0}) +
-        2 * padX;
-    const double height = 2 * padY + fmb.height() + gap + row + (bar ? gap + barH + 2 + row : 0.0);
-    const double left = mScaleBarAtLeft && mScaleBarAtLeft() ? view.width() - 12.0 - width : 12.0;
-    const QRectF frame(left, view.height() - 12.0 - height, width, height);
+constexpr double kPadX = 10.0, kPadY = 8.0, kGap = 4.0, kBarW = 200.0, kBarH = 10.0;
+
+/// The legend's text and measures for a base font.
+struct LegendLayout {
+    QFont font, bold;
+    QString title, note;
+    bool bar = false; ///< The ramp, when the runs differ.
+    QSizeF box;
+};
+
+LegendLayout legendLayout(const ResultDeltaModel &model, const QFont &base)
+{
+    LegendLayout l{openswmmvis::ui::scaledFont(base, 12.0 / 13.0),
+                   openswmmvis::ui::scaledFont(base, 12.0 / 13.0, QFont::DemiBold), model.title(),
+                   !model.message().isEmpty() ? model.message()
+                                              : tr("%1 · %2 of %3 changed")
+                                                    .arg(model.subtitle())
+                                                    .arg(model.changedCount())
+                                                    .arg(model.deltas().size())};
+    l.bar = model.message().isEmpty() && model.maxAbsChange() > 0.0;
+    const QFontMetricsF fm(l.font), fmb(l.bold);
+    const double row = fm.height();
+    l.box = QSizeF(std::max({fmb.horizontalAdvance(l.title), fm.horizontalAdvance(l.note),
+                             l.bar ? kBarW : 0.0}) +
+                       2 * kPadX,
+                   2 * kPadY + fmb.height() + kGap + row + (l.bar ? kGap + kBarH + 2 + row : 0.0));
+    return l;
+}
+
+} // namespace
+
+QSizeF ResultDeltasOverlay::legendSize(const QFont &base) const
+{
+    return mVisible && mModel ? legendLayout(*mModel, base).box : QSizeF();
+}
+
+void ResultDeltasOverlay::paintLegend(QPainter &p, const QPointF &topLeft) const
+{
+    if (!mModel)
+        return;
+    const openswmmvis::ui::ThemeColors &c = openswmmvis::ui::ThemeManager::instance()->colors();
+    const LegendLayout l = legendLayout(*mModel, p.font());
+    const QFont &font = l.font, &bold = l.bold;
+    const QFontMetricsF fm(font), fmb(bold);
+    const double padX = kPadX, padY = kPadY, gap = kGap, barW = kBarW, barH = kBarH;
+    const double row = fm.height();
+    const QString &title = l.title, &note = l.note;
+    const bool bar = l.bar;
+    const double width = l.box.width();
+    const QRectF frame(topLeft, l.box);
     QColor fill = c.surfaceRaised;
     fill.setAlphaF(0.94f);
     p.setPen(QPen(c.border, 1.0));

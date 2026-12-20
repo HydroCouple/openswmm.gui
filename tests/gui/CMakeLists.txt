@@ -7093,6 +7093,8 @@ add_swmmvis_gui_test(test_scenario_change_views
     ${CMAKE_SOURCE_DIR}/src/ui/panels/scenariocomparebar.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
     ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/maplegendcard.h
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/maplegendcard.cpp
 )
 target_link_libraries(test_scenario_change_views PRIVATE Qt6::Concurrent)
 target_compile_definitions(test_scenario_change_views PRIVATE
