@@ -1011,7 +1011,7 @@ void TestSimulationOptionsGates::structure()
         // own here, is shown on System / Performance (computeBackendsLiveOnPerformance).
         {"twoDTabs",
          {QStringLiteral("Hydrodynamics"), QStringLiteral("Wetting & Drying"),
-          QStringLiteral("Coupling"), QStringLiteral("Processes")}},
+          QStringLiteral("Coupling"), QStringLiteral("Processes"), QStringLiteral("Transport")}},
     };
     for (const auto &set : kTabSets) {
         auto *tabs = dlg.findChild<QTabWidget *>(QLatin1String(set.tabs));

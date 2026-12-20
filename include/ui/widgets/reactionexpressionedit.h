@@ -161,6 +161,11 @@ protected:
      * @param[in] e Required Qt focus event forwarded to QTextEdit.
      */
     void focusInEvent(QFocusEvent *e) override;
+    /**
+     * @brief Recolor the text when the palette changes, as on a switch between light and dark.
+     * @param[in] e Required Qt change event forwarded to QTextEdit.
+     */
+    void changeEvent(QEvent *e) override;
 
 private:
     /**

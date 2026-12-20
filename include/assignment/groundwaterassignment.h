@@ -186,5 +186,27 @@ bool applyAquiferPreview(SWMM_Engine engine, const AquiferPreview &preview, QStr
  * @return True after suffix removal; false for stale edits, unavailable state, read failures or failed deletion.
  */
 bool undoAquiferPreview(SWMM_Engine engine, const AquiferPreview &preview, QString *error);
+/** @brief One property of a row by aquiferTargets() key, or SOIL_CHAR, CLOSURE, M_LAYERS and the
+ *  SOIL_CHAR_SET / CLOSURE_SET flags; NaN for a key the row does not hold. */
+double aquiferValue(const AquiferRow &row, const QString &key);
+/** @brief Set one property by the keys aquiferValue() reads; nothing is checked. */
+void setAquiferValue(AquiferRow &row, const QString &key, double value);
+/** @brief Why the engine would refuse @p row, or empty. */
+QString aquiferRowError(const AquiferRow &row);
+/** @brief Read every engine cell tag, in cell order. */
+bool readAquiferCellTags(SWMM_Engine engine, QStringList *tags);
+/**
+ * @brief Replace the authored aquifer rows, and the cell tags when they change, as one step.
+ * @param[in] engine Borrowed engine in BUILDING or OPENED state.
+ * @param[in] from Rows that must still be in the engine, or the write is refused.
+ * @param[in,out] to Rows to install; read back from the engine on success, so that the reverse
+ *   call finds them unchanged. Rows before the first difference are not rewritten.
+ * @param[in] tagsFrom Expected tag of every cell; empty with @p tagsTo when no tag changes.
+ * @param[in] tagsTo Tag of every cell to install.
+ * @param[out] error Optional message; says when a failed write could not be rolled back.
+ */
+bool replaceAquiferRows(SWMM_Engine engine, const QVector<AquiferRow> &from,
+                        QVector<AquiferRow> *to, const QStringList &tagsFrom,
+                        const QStringList &tagsTo, QString *error);
 }
 #endif

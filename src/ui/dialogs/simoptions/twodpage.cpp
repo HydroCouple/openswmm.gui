@@ -124,6 +124,8 @@ void TwoDPage::buildUi()
     auto *t2CplLay = new QVBoxLayout(t2Cpl);
     auto *t2Prc = new QWidget(m_tabs);
     auto *t2PrcLay = new QVBoxLayout(t2Prc);
+    auto *t2Trn = new QWidget(m_tabs);
+    auto *t2TrnLay = new QVBoxLayout(t2Trn);
     m_outputPage = new QWidget(this);
     m_outputPage->setObjectName(QStringLiteral("twoDOutputPage"));
     auto *outputLay = new QVBoxLayout(m_outputPage);
@@ -625,7 +627,8 @@ void TwoDPage::buildUi()
 
     // U1 (2026-09-07) — Processes group: the 2D process enables of E2
     // ([2D_OPTIONS] INFILTRATION / INFIL_STEP / INFIL_DEFAULT_METHOD /
-    // INFIL_DESTINATION, EVAPORATION, TRANSPORT_*) beside RAINFALL_MODE.
+    // INFIL_DESTINATION, EVAPORATION) beside RAINFALL_MODE. TRANSPORT_* and DISPERSION have the
+    // Transport tab: this one is at its height limit (gate noScrollAt1280x800).
     auto *rainfallGroup = new QGroupBox(tr("Processes"), t2Prc);
     auto *rainfallForm = new QFormLayout(rainfallGroup);
 
@@ -789,8 +792,12 @@ void TwoDPage::buildUi()
             refreshGates();
     });
 
+    t2PrcLay->addWidget(rainfallGroup);
+
     // ── Transport (the 2D column of the Models page matrix) ─────────────
-    auto *trBox = new QWidget(rainfallGroup);
+    auto *transportGroup = new QGroupBox(tr("Transport"), t2Trn);
+    auto *transportForm = new QFormLayout(transportGroup);
+    auto *trBox = new QWidget(transportGroup);
     auto *trLay = new QHBoxLayout(trBox);
     trLay->setContentsMargins(0, 0, 0, 0);
     const char *trLabels[4] = {"Pollutants", "MSX species", "Water age", "Temperature"};
@@ -809,9 +816,30 @@ void TwoDPage::buildUi()
                 [this](bool) { emit transportSelectionChanged(); });
     }
     trLay->addStretch();
-    rainfallForm->addRow(tr("Transport on the mesh:"), trBox);
+    transportForm->addRow(tr("Transport on the mesh:"), trBox);
 
-    t2PrcLay->addWidget(rainfallGroup);
+    // [2D_OPTIONS] DISPERSION. Not the [OPTIONS] key of the same name (Quality page, conduits):
+    // this page reads and writes through the extension calls, which resolve the 2D key.
+    m_dispersionCoefficient = new QLineEdit(transportGroup);
+    m_dispersionCoefficient->setObjectName(QStringLiteral("dispersion2DEdit"));
+    m_dispersionCoefficient->setPlaceholderText(tr("0 (off)"));
+    m_dispersionCoefficient->setToolTip(
+        tr("[2D_OPTIONS] DISPERSION — how fast pollutants, reaction species, water age and "
+           "temperature spread between neighboring cells, in addition to being carried by the "
+           "flow. One value for the whole mesh, the same in every direction; 0 turns it off. "
+           "Conduit dispersion is set separately on the Quality page."));
+    transportForm->addRow(tr("Dispersion coefficient (m²/s):"), m_dispersionCoefficient);
+    auto *dispersionNote = new QLabel(
+        tr("Published estimates scale with depth × shear velocity: about 0.15 (straight "
+           "channels) to 0.6 (natural channels) times that product across the flow, and about 6 "
+           "times it along the flow. The mesh already spreads pollutants along the flow, by "
+           "roughly velocity × cell size ÷ 2, so start from the across-flow value and test "
+           "sensitivity."),
+        transportGroup);
+    dispersionNote->setWordWrap(true);
+    transportForm->addRow(QString(), dispersionNote);
+
+    t2TrnLay->addWidget(transportGroup);
 
     // U5 (2026-09-07, rewired the same day once the G1 two-zone kernel
     // landed) — Groundwater group. This page holds the PROCESS ENABLES; the
@@ -1179,17 +1207,20 @@ void TwoDPage::buildUi()
     t2MshLay->addStretch();
     t2CplLay->addStretch();
     t2PrcLay->addStretch();
+    t2TrnLay->addStretch();
 
     m_tabs->addTab(t2Hyd, tr("Hydrodynamics"));
     m_tabs->addTab(t2Msh, tr("Wetting && Drying"));
     m_tabs->addTab(t2Cpl, tr("Coupling"));
     m_tabs->addTab(t2Prc, tr("Processes"));
+    m_tabs->addTab(t2Trn, tr("Transport"));
 }
 
 void TwoDPage::tagWidgets()
 {
     for (int c = 0; c < 4; ++c)
         tagOption(m_transport2DBox[c], transport2DKey(c));
+    tagOption(m_dispersionCoefficient, "DISPERSION");
     tagOption(m_maxTimestepSpin, "MAX_TIMESTEP");
     tagOption(m_dryDepthSpin, "DRY_DEPTH");
     tagOption(m_limiterEpsSpin, "LIMITER_EPSILON");
@@ -1265,8 +1296,15 @@ int TwoDPage::groundwaterRequested() const
 
 bool TwoDPage::validate(QString *warn)
 {
-    if (!m_momentumPhysicsGroup->property("engineSupported").toBool()) return true;
     auto fail = [&](const QString &text) { if (warn) *warn = text; return false; };
+    if (m_dispersionCoefficient->property("engineSupported").toBool()) {
+        const QString text = m_dispersionCoefficient->text().trimmed();
+        bool number = true;
+        const double d = text.isEmpty() ? 0.0 : text.toDouble(&number);
+        if (!number || !std::isfinite(d) || d < 0)
+            return fail(tr("Enter a finite, nonnegative 2D dispersion coefficient in m²/s."));
+    }
+    if (!m_momentumPhysicsGroup->property("engineSupported").toBool()) return true;
     const bool enabled = m_coriolisCombo->currentData() != "OFF" ||
                          m_turbulenceCombo->currentData() != "NONE";
     if (enabled && (m_momentum2DCombo->currentData() != "FULL_SWE" || m_ltsTiersSpin->value() != 1))
@@ -1813,6 +1851,12 @@ void TwoDPage::read()
             Qt::Unchecked);
     }
     emit transportSelectionChanged();
+    // An engine that reports nothing for the key predates it: the editor stays disabled and the
+    // key is not written.
+    const QString dispersion = getExt("DISPERSION", QString());
+    m_dispersionCoefficient->setProperty("engineSupported", !dispersion.isEmpty());
+    m_dispersionCoefficient->setEnabled(!dispersion.isEmpty());
+    m_dispersionCoefficient->setText(dispersion);
 
     // U5 — groundwater process enables. GROUNDWATER reports AS STORED, so
     // AUTO seeds AUTO and an unedited Apply writes nothing.
@@ -2035,6 +2079,10 @@ int TwoDPage::write()
     writeIfChanged("EVAPORATION", m_evap2DCombo->currentData().toString());
     for (int c = 0; c < 4; ++c)
         writeIfChanged(transport2DKey(c), SOD::engineBoolString(m_transport2DBox[c]->isChecked()));
+    if (m_dispersionCoefficient->property("engineSupported").toBool())
+        writeIfChanged("DISPERSION", m_dispersionCoefficient->text().trimmed().isEmpty()
+                                         ? QStringLiteral("0")
+                                         : m_dispersionCoefficient->text().trimmed());
 
     // U5 — groundwater process enables. GW_ET writes through the alias into
     // [2D_AQUIFER_OPTIONS], so this and the Mesh 2D aquifer editor set the

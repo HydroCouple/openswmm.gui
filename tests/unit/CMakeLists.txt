@@ -445,6 +445,8 @@ add_swmmvis_unit_test(test_legendoverlaystyle
     ${PROJECT_SOURCE_DIR}/src/render/legenditemtree.cpp
 )
 target_link_libraries(test_legendoverlaystyle PRIVATE Qt6::Gui)
+target_compile_definitions(test_legendoverlaystyle PRIVATE
+    LEGEND_STYLES="${PROJECT_SOURCE_DIR}/tests/data/styles")
 
 # Map legend geometry: where the title, headings, symbols and labels go. Fonts need a
 # QGuiApplication (offscreen), so this links Qt6::Gui.

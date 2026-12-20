@@ -1,0 +1,292 @@
+/**
+ * @file      scenariohistory.h
+ * @brief     A project's scenarios, revisions, runs and changes, read through the engine.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ *
+ * The values here are copies of what the engine's history API (openswmm_scenario.h) reports
+ * for a GeoPackage project. The functions in openswmmvis::history::engine are the only GUI code
+ * that calls swmm_scn_*: each opens the project, makes its calls and closes it again, so no
+ * handle stays open between calls. Run them one at a time, off the GUI thread
+ * (ScenarioService does both).
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#ifndef SCENARIOHISTORY_H
+#define SCENARIOHISTORY_H
+
+#include <QDateTime>
+#include <QHash>
+#include <QRectF>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+namespace openswmmvis::history
+{
+
+/// Who makes a change: the person responsible, and the script, agent or app acting for them.
+struct Actor {
+    QString author;       ///< Required for anything that writes history.
+    QString agentSession; ///< Script or AI agent acting for the author; empty for none.
+    QString app;          ///< "SWMMVis 6.0.0", for example.
+};
+
+/// The working copy and what it is based on (swmm_scn_status).
+struct Status {
+    QString scenario;       ///< Current scenario; empty when on none.
+    QString baseRevisionId; ///< Revision the working copy started from; empty before a commit.
+    QString baseModelHash;
+    QString modelHash;
+    bool hasWorkingCopy = false;
+    bool dirty = false; ///< The saved working copy differs from its base.
+    int objects = 0;
+    int added = 0;
+    int removed = 0;
+    int modified = 0;
+    int moved = 0;
+    int renamed = 0;
+};
+
+/// A scenario or a milestone (swmm_scn_refs).
+struct ScenarioRef {
+    QString name;
+    QString kind; ///< "scenario" or "milestone".
+    QString revisionId;
+    QString description;
+    QDateTime createdAt;
+    QDateTime updatedAt;
+
+    bool isScenario() const { return kind == QLatin1String("scenario"); }
+};
+
+/// One revision (swmm_scn_log).
+struct Revision {
+    QString id;
+    QString modelHash;
+    QString kind; ///< import, edit, merge, revert, patch, rebase or run-snapshot.
+    QString message;
+    QString author;
+    QString agentSession;
+    QString app;
+    QString rebasedFrom;
+    QDateTime createdAt;
+    QStringList parents;    ///< In order; the first is the line the revision continues.
+    QStringList scenarios;  ///< Scenarios whose head this is.
+    QStringList milestones; ///< Milestones on this revision.
+    QStringList runs;       ///< Runs that used this revision.
+};
+
+/// One change between two model states (swmm_scn_compare).
+struct Change {
+    QString objectKind; ///< node, link, subcatchment, curve, option, section, ...
+    QString objectId;   ///< The new ID for a rename.
+    QString change;     ///< added, removed, modified, moved or renamed.
+    QString table;      ///< Table of a modified value; empty for a whole-object change.
+    QString column;     ///< Column, "[key] column", "points", "rows" or "text".
+    QString oldValue;
+    QString newValue;
+    QString renamedFrom;
+    bool hasExtent = false;
+    QRectF extent; ///< Over both sides, in the model's coordinates.
+    bool displayUnits = false;
+
+    bool wholeObject() const { return table.isEmpty(); }
+};
+
+/// A run kept in the project.
+struct Run {
+    QString id;
+    QString label;      ///< "Run A" for the oldest, then B, C, ...
+    QString revisionId; ///< Revision the run used; empty for a run older than the history.
+    /// The revision before it on its line: for a run of uncommitted changes (a run-snapshot
+    /// revision, on no scenario's line) the working copy's base when it ran.
+    QString parentRevisionId;
+    QDateTime createdAt;
+    QDateTime finishedAt;
+    QString status;
+    bool hasContinuity = false;
+    double runoffError = 0.0; ///< Continuity error, percent.
+    double flowError = 0.0;   ///< Continuity error, percent.
+};
+
+/// Everything the history views show, read in one pass.
+struct State {
+    QString path;
+    QString error; ///< Why the read failed; empty on success.
+    Status status;
+    QVector<ScenarioRef> refs;
+    QVector<Revision>
+        revisions;     ///< Every revision a scenario, milestone or the base reaches, newest first.
+    QVector<Run> runs; ///< Oldest first.
+    QVector<Change> changes; ///< The base against the saved working copy.
+    /// The patch from the base to the saved working copy (swmm_scn_patch_text): removed objects'
+    /// rows and geometry and the journal's notes, for the change views. Empty when it cannot be read.
+    QString patch;
+
+    bool ok() const { return error.isEmpty(); }
+    const Revision *revision(const QString &id) const;
+    const Run *run(const QString &id) const;
+    /// "R1" for the oldest revision, counting up; empty for an unknown ID.
+    QString revisionLabel(const QString &id) const;
+    /// Objects and sections that differ from the base, each counted once (the status's counts
+    /// count an object both moved and modified in both).
+    int changedObjects() const;
+};
+
+/// A patch file's header and what its blocks do (swmm_scn_patch_inspect).
+struct PatchInfo {
+    QString patchId;
+    bool verified = false; ///< The patch-id is the SHA-256 of the body.
+    QString title;
+    QString author;
+    QString agent;
+    QDateTime created;
+    QString source; ///< File name of the project it came from.
+    QString fromRevision;
+    QString fromModel;
+    QString toRevision; ///< Empty for a working copy.
+    QString toModel;
+    QString schema;
+    int hashVersion = 0;
+    QString units; ///< "US" or "SI".
+    QString crs;   ///< "EPSG:2229"; empty when undefined.
+    QString omitted;
+    int blocks = 0; ///< One per object.
+    int added = 0;
+    int removed = 0;
+    int modified = 0;
+    int renamed = 0;
+    int moved = 0;
+    int replaced = 0;
+};
+
+/// One change of a patch against the working copy (swmm_scn_apply_get).
+struct PatchChange {
+    int index = -1; ///< Its index in the report; an answer names the change by it.
+    int block = 0;  ///< The patch block (one object) it belongs to.
+    QString objectKind;
+    QString objectId; ///< As the patch names it.
+    QString targetId; ///< In the model, after an ID map or a rename.
+    QString change;   ///< The block's change: add, remove, modify, rename, move or replace.
+    QString table;    ///< Empty for a whole object.
+    QString column;   ///< "geom", "id" for a rename, "row", "rows", "sections", ...
+    QString key;
+    QString expected; ///< The value the patch expects; see hasExpected.
+    QString target;   ///< What the model holds; see hasTarget.
+    QString patch;    ///< The value the patch writes; see hasPatch.
+    bool hasExpected = false;
+    bool hasTarget = false;
+    bool hasPatch = false;
+    QString status; ///< clean, already, conflict or skip.
+    QString reason; ///< Why it conflicts or is skipped.
+    QString action; ///< write, keep, take, value or none.
+    QString written;
+    bool hasExtent = false;
+    QRectF extent; ///< In the model's coordinates.
+};
+
+/// An answer to one conflict of an interactive apply.
+struct PatchResolution {
+    int change = -1; ///< PatchChange::index.
+    int choice = 0;  ///< SWMM_SCN_KEEP_TARGET, SWMM_SCN_TAKE_PATCH or SWMM_SCN_USE_VALUE.
+    QString value;   ///< SWMM_SCN_USE_VALUE: the value as text.
+};
+
+/// What a check or an apply found and did.
+struct PatchReport {
+    QString patchId;
+    QString title;
+    int clean = 0;
+    int already = 0;
+    int conflicts = 0;
+    int skipped = 0;
+    int resolved = 0;
+    int overwritten = 0;
+    int written = 0;
+    bool applied = false;
+    QString refused;    ///< "conflict" or "model" when nothing was written.
+    QString appliedIn;  ///< A revision that applied this patch before.
+    QString revisionId; ///< The patch revision, when one was committed.
+    QVector<PatchChange> changes;
+    QStringList warnings; ///< CRS or units differ, applied before, ...
+    QStringList modelErrors;
+    QStringList modelWarnings;
+};
+
+/// What an engine call returned.
+struct Result {
+    int code = 0;  ///< SWMM_SCN_OK, SWMM_SCN_NOTHING_TO_COMMIT, or a negative error code.
+    QString value; ///< A revision ID, a draft, ... as the call says.
+    QString error; ///< The engine's message for a negative code.
+
+    bool ok() const { return code >= 0; }
+};
+
+/// Synchronous calls into the engine. Each opens @p path, works and closes it again.
+namespace engine
+{
+State readState(const QString &path);
+Result commit(const QString &path, const QString &message, const Actor &who);
+/// @p onDirty: SWMM_SCN_REFUSE, SWMM_SCN_PARK or SWMM_SCN_DISCARD.
+Result switchTo(const QString &path, const QString &ref, int onDirty);
+/// Undo revision @p ref as a new revision of kind revert; an empty @p message takes the engine's
+/// Revert "<first line>". The value is the new revision, or the base when nothing changed.
+Result revert(const QString &path, const QString &ref, const QString &message, const Actor &who);
+Result createScenario(const QString &path, const QString &name, const QString &fromRef,
+                      const QString &description = {});
+/// Give a project written before history existed a history: its runs and saved model become
+/// import revisions (swmm_scn_adopt_history). The value is the number of revisions made; a
+/// project that has a revision is left as it is.
+Result adoptHistory(const QString &path);
+Result tagMilestone(const QString &path, const QString &name, const QString &ref,
+                    const QString &note);
+/// Empty refs mean the working copy's base and the working copy. @p patch, when given, receives
+/// the patch text between the same two states (empty when it cannot be read).
+Result compare(const QString &path, const QString &fromRef, const QString &toRef,
+               QVector<Change> *changes, QString *patch = nullptr);
+/// Put one object of the working copy back as its base has it: the patch of that object from the
+/// base to the working copy, written in @p scratchDir and applied in reverse, strictly and without
+/// a commit. SWMM_SCN_ERR_CONFLICT or SWMM_SCN_ERR_MODEL leave the working copy as it was.
+Result revertObject(const QString &path, const QString &kind, const QString &id,
+                    const QString &scratchDir);
+/// Which revisions of @p chain changed object @p kind / @p id: @p chain lists revisions newest
+/// first, each with its first parent (empty for the first revision). Each entry of @p out is a
+/// revision and its change ("added", "modified", ...; "imported" for the first revision). The walk
+/// stops at the revision that added the object.
+Result objectHistory(const QString &path, const QVector<QPair<QString, QString>> &chain,
+                     const QString &kind, const QString &id, QVector<QPair<QString, QString>> *out);
+/// Read a patch file's header (no project needed).
+Result inspectPatch(const QString &patchPath, PatchInfo *info);
+/// Classify every change of a patch against the working copy; nothing is written. @p mode is
+/// SWMM_SCN_APPLY_STRICT, _INTERACTIVE or _FORCE.
+Result checkPatch(const QString &path, const QString &patchPath, int mode,
+                  const QVector<PatchResolution> &resolutions, PatchReport *report);
+/// Apply a patch to the working copy and commit it as a revision of kind patch (an empty
+/// @p message takes the engine's "Apply patch: <title>"). @p report is filled also when the
+/// apply is refused (SWMM_SCN_ERR_CONFLICT, SWMM_SCN_ERR_MODEL).
+Result applyPatch(const QString &path, const QString &patchPath, int mode,
+                  const QVector<PatchResolution> &resolutions, const QString &message,
+                  const Actor &who, PatchReport *report);
+/// Write the patch from @p fromRef to @p toRef (empty: the working copy's base and the working
+/// copy) to @p outPath, titled @p title (empty: the newest revision's message) and from @p who.
+Result exportPatch(const QString &path, const QString &fromRef, const QString &toRef,
+                   const QString &title, const Actor &who, const QString &outPath);
+Result journalAppend(const QString &path, const QString &session, const QString &description,
+                     const QString &objectRefsJson, const Actor &who);
+Result journalUndo(const QString &path, const QString &session);
+Result journalRedo(const QString &path, const QString &session);
+/// The value is the draft: uncommitted journal entries joined with "; ".
+Result journalDraft(const QString &path);
+/// One summary value of one run for each of @p ids (result_summary: object type NODE, LINK or
+/// SUBCATCH and a variable such as max_flow), in the units the run's report stored: the
+/// engine's internal US units (ft, cfs, ft3, seconds). IDs without a value are left out.
+Result readRunSummary(const QString &path, const QString &runId, const QString &objectType,
+                      const QString &variable, const QStringList &ids,
+                      QHash<QString, double> *values);
+} // namespace engine
+
+} // namespace openswmmvis::history
+
+#endif // SCENARIOHISTORY_H

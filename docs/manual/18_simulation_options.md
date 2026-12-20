@@ -27,7 +27,7 @@ what they apply to, so no page is a single long scrolling column:
 | **Dates & Times** | Simulation Window / Time Steps / Events |
 | **Routing & Hydraulics** | Routing / Dynamic Wave / Finite Volume / Unsteady Friction |
 | **Quality & Transport** | General / Eulerian ARD / Lagrangian (LARD) / Reserved Species |
-| **2D Surface Routing** | Hydrodynamics / Wetting & Drying / Coupling / Processes |
+| **2D Surface Routing** | Hydrodynamics / Wetting & Drying / Coupling / Processes / Transport |
 
 Tabs and sidebar rows are **activated contextually**: a tab that does not apply
 to the current selection grays out rather than disappearing, and its tooltip
@@ -576,8 +576,8 @@ project has no value for a key, the page shows the corresponding default from
 *Preferences* › *Simulation Defaults* › the **2D** tabs
 (\ref manual_preferences) — the same value **File → New** would synthesize.
 
-Four tabs: **Hydrodynamics**, **Wetting & Drying**, **Coupling** and
-**Processes**. Output controls are under **Files / Output / Plugins → Output →
+Five tabs: **Hydrodynamics**, **Wetting & Drying**, **Coupling**,
+**Processes** and **Transport**. Output controls are under **Files / Output / Plugins → Output →
 2D Results**; the 2D compute backend is under **System / Performance →
 Compute backends**.
 
@@ -699,23 +699,18 @@ The 2D process switches — what the surface does with water besides move it.
 | **Destination** | Lost / Subcatchment aquifer / 2D aquifer | `INFIL_DESTINATION` |
 | **Infiltration memory** | What infiltrated / The held offer: what advances a cell's kernel history between rate refreshes | `INFIL_MEMORY` |
 | **Evaporation** | Forced only / Project climate rate / Off | `EVAPORATION` |
-| **Transport on the mesh** | Four check boxes: Pollutants, MSX species, Water age, Temperature | `TRANSPORT_POLLUTANTS`, `TRANSPORT_MSX`, `TRANSPORT_AGE`, `TRANSPORT_TEMPERATURE` |
 
 Natural neighbor spatially interpolates every located gage onto each cell
 (inverse-distance outside the gage hull). See \ref manual_2d_mesh for assigning
 gages to cells, and **Edit per-cell infiltration…** on this tab for per-cell
 methods and parameters.
 
-The four **Transport on the mesh** boxes are the 2D column of the **Transport by
-domain** matrix on *Models / Processes* — one model, two views, kept in step
-while the dialog is open.
-
 **Groundwater (subsurface)** — the process *enables* for the two-zone
 subsurface column under every mesh cell. The aquifer *parameters* are edited
-in the 2D groundwater editor, opened with **Aquifer Properties** in the **Mesh
+in the **Groundwater** panel, opened with **Groundwater Panel** in the **Mesh
 2D** tab's **Groundwater** process group (pick **Groundwater** in the **Process**
-picker) or **Model → Mesh ▸ Aquifer…**. That editor and this page write the same
-`[2D_AQUIFER_OPTIONS]` values.
+picker) or **Model → Mesh ▸ Groundwater Panel**. **Model Settings** in the same
+group and this page write the same `[2D_AQUIFER_OPTIONS]` values.
 
 | Control | Options | Writes |
 | --- | --- | --- |
@@ -731,6 +726,36 @@ which climate settings reach the mesh.
 With **Subsurface** on, **Destination** above locks to the 2D aquifer:
 infiltrated water enters the column under the cell, which is the mutual
 exclusion the engine validates.
+
+#### Transport {#manual_2d_transport}
+
+What the mesh carries, and how it spreads.
+
+| Control | Options | Writes |
+| --- | --- | --- |
+| **Transport on the mesh** | Four check boxes: Pollutants, MSX species, Water age, Temperature | `TRANSPORT_POLLUTANTS`, `TRANSPORT_MSX`, `TRANSPORT_AGE`, `TRANSPORT_TEMPERATURE` |
+| **Dispersion coefficient (m²/s)** | One value for the whole mesh, the same in every direction; 0 (the default) is off. Always m²/s, whatever the flow units | `DISPERSION` |
+
+The four **Transport on the mesh** boxes are the 2D column of the **Transport by
+domain** matrix on *Models / Processes* — one model, two views, kept in step
+while the dialog is open.
+
+The dispersion coefficient applies to everything the mesh carries. It is separate
+from conduit dispersion, which is set on the *Quality* page. Published estimates
+scale with depth *h* times shear velocity *u\**, where
+*u\** = √*g* · *n* · *U* / *h*^(1/6) in SI units (*n* Manning's roughness, *U*
+velocity):
+
+- across the flow, about 0.15 *h u\** in straight channels and 0.6 *h u\** in
+  natural channels;
+- along the flow, about 6 *h u\** (Elder, 1959).
+
+Pollutants move between cells with first-order upwinding, which already spreads
+them along the flow by roughly *U* × cell size ÷ 2. On most flood meshes that is
+larger than the along-flow estimate, so start from the across-flow value and test
+how sensitive the result is to it and to the cell size. The engine limits the
+exchange where a time step is too long for the coefficient, and the run report
+warns when it did. The Quality reference, chapter 10, gives the equations.
 
 **Retired keys.** `MIN_TIMESTEP`, `REL_TOLERANCE`, `ABS_TOLERANCE`,
 `MAX_CVODE_STEPS`, `MAX_KRYLOV_DIM`, `LINEAR_SOLVER`, `PRECONDITIONER`,

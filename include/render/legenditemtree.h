@@ -45,6 +45,7 @@ struct LegendRampOverrides {
     int tickCount = 0;    ///< Values along the bar, ends included; 0 = the legend's.
     int highAtTop = -1;   ///< Vertical bars: -1 = the legend's; 0 = low at the top; 1 = high.
     int endCaps = -1;     ///< -1 = the legend's; 0 = no below/above caps; 1 = caps.
+    int valueLabels = -1; ///< -1 = the legend's; 0 = the two ends; 1 = evenly along the bar.
 
     /** @brief Whether every value follows the legend. */
     [[nodiscard]] bool isDefault() const { return *this == LegendRampOverrides{}; }

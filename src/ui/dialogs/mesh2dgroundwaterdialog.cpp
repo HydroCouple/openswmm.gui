@@ -17,6 +17,8 @@
 #include "ui/dialogs/mesh2dgwsourcemodel.h"
 #include "ui/dialogs/mesh2dsectionroweditor.h"
 #include "ui/dialogs/mesh2dsectionrowmodel.h"
+#include "ui/panels/groundwaterpanelwidgets.h"
+#include "ui/theme/themehelpers.h"
 #include "ui/util/tableclipboard.h"
 
 #include <openswmm/engine/openswmm_gw2d.h>
@@ -32,6 +34,8 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QDoubleValidator>
+#include <QEvent>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QSignalBlocker>
 #include <QUndoStack>
@@ -44,17 +48,23 @@
 #include <QHeaderView>
 #include <QItemDelegate>
 #include <QLabel>
+#include <QListWidget>
 #include <QMessageBox>
+#include <QMetaMethod>
 #include <QPlainTextEdit>
 #include <QLineEdit>
 #include <QScrollArea>
 #include <openswmm/engine/openswmm_gw_transport.h>
 #include <QPushButton>
 #include <QPointer>
+#include <QRegularExpression>
+#include <QSet>
 #include <QSpinBox>
 #include <QStyledItemDelegate>
 #include <QTableView>
+#include <QTabBar>
 #include <QTabWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QVector>
 #include <QWidget>
@@ -132,6 +142,145 @@ private:
     QStringList m_items;
     bool m_inherited = false;
 };
+
+/// The fixed-width face of numbers, at the size of \p like.
+QFont numberFont(const QFont &like)
+{
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    if (like.pointSizeF() > 0)
+        font.setPointSizeF(like.pointSizeF());
+    else
+        font.setPixelSize(like.pixelSize());
+    return font;
+}
+
+/*! The delegate of every table here: the models' own choices, and numbers in the fixed-width
+ *  face. */
+class TableDelegate final : public Mesh2DChoiceDelegate
+{
+public:
+    using Mesh2DChoiceDelegate::Mesh2DChoiceDelegate;
+
+protected:
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
+    {
+        Mesh2DChoiceDelegate::initStyleOption(option, index);
+        bool number = false;
+        index.data().toString().toDouble(&number);
+        if (number) {
+            option->font = numberFont(option->font);
+            option->fontMetrics = QFontMetrics(option->font);
+        }
+    }
+};
+
+/*! A number field that shows 0.5 rather than 0.500000000; the value keeps its decimals. With a
+ *  special value text, an emptied field is the minimum. */
+class NumberField final : public QDoubleSpinBox
+{
+public:
+    using QDoubleSpinBox::QDoubleSpinBox;
+
+    QString textFromValue(double value) const override
+    {
+        QString text = QDoubleSpinBox::textFromValue(value);
+        const QString point = locale().decimalPoint();
+        if (text.contains(point)) {
+            while (text.endsWith(locale().zeroDigit()))
+                text.chop(1);
+            if (text.endsWith(point))
+                text.chop(point.size());
+        }
+        return text;
+    }
+    double valueFromText(const QString &text) const override
+    {
+        return emptied(text) ? minimum() : QDoubleSpinBox::valueFromText(text);
+    }
+    QValidator::State validate(QString &text, int &pos) const override
+    {
+        return emptied(text) ? QValidator::Acceptable : QDoubleSpinBox::validate(text, pos);
+    }
+
+private:
+    bool emptied(const QString &text) const
+    {
+        return !specialValueText().isEmpty() && text.trimmed().isEmpty();
+    }
+};
+
+/// Secondary text below a field, a table or a page heading.
+QLabel *hintLabel(const QString &text, QWidget *parent)
+{
+    auto *label = new QLabel(text, parent);
+    label->setWordWrap(true);
+    theme::applyHintRole(label);
+    return label;
+}
+
+/// The selected rows of \p view, last first, so each can be removed without moving the rest.
+QList<int> selectedRows(const QTableView *view)
+{
+    QList<int> rows;
+    for (const QModelIndex &index : view->selectionModel()->selectedRows())
+        rows.append(index.row());
+    std::sort(rows.begin(), rows.end(), std::greater<int>());
+    return rows;
+}
+
+/*! The window's look in the theme's tokens: the settings list and the tab strip on the raised
+ *  surface, tables as rounded cards with a sunken header, and the footer bar. */
+QString windowSheet(const ThemeColors &c)
+{
+    const auto hex = [](const QColor &color) { return color.name(QColor::HexRgb); };
+    return QStringLiteral(
+               "QListWidget#gwSettingsPages { background: %1; border: none;"
+               " border-right: 1px solid %2; padding: 11px 9px; outline: 0px; }\n"
+               "QListWidget#gwSettingsPages::item { color: %4; border-radius: 7px;"
+               " padding: 0px 10px; }\n"
+               "QListWidget#gwSettingsPages::item:selected { background: %8; color: %9; }\n"
+               "QListWidget#gwSettingsPages::item:selected:focus { border: 2px solid %10;"
+               " padding: 0px 8px; }\n"
+               "QTabWidget::pane { border: none; }\n"
+               "QTabBar { background: %1; border-bottom: 1px solid %2; font-weight: 600; }\n"
+               "QTabBar::tab { background: transparent; color: %5; border: none;"
+               " border-bottom: 2px solid transparent; padding: 0px 4px; margin-right: 18px;"
+               " min-height: 32px; }\n"
+               "QTabBar::tab:first { margin-left: 18px; }\n"
+               "QTabBar::tab:hover:!selected { color: %4; }\n"
+               "QTabBar::tab:selected { color: %6; border-bottom: 2px solid %7; }\n"
+               "QTableView { background: %1; border: 1px solid %2; border-radius: 8px;"
+               " gridline-color: %2; }\n"
+               "QTableView::item { padding: 0px 7px; }\n"
+               "QTableView QHeaderView { background: transparent; }\n"
+               "QTableView QHeaderView::section { background: %3; color: %4; font-weight: 600;"
+               " border: none; border-right: 1px solid %2; border-bottom: 1px solid %2;"
+               " padding: 0px 10px; min-height: 31px; }\n"
+               "QTableView QHeaderView::section:first { border-top-left-radius: 7px; }\n"
+               "QTableView QHeaderView::section:last { border-right: none;"
+               " border-top-right-radius: 7px; }\n"
+               "QWidget#gwFooter { background: %1; border-top: 1px solid %2; }\n"
+               "QPushButton { padding-left: 11px; padding-right: 11px; }\n"
+               "QWidget#gwFooter QPushButton { min-width: 54px; }\n"
+               "QCheckBox { min-height: 18px; }\n"
+               // Apply, Cancel, OK at the right on every platform (the GNOME order).
+               "QDialogButtonBox { button-layout: 3; }\n")
+        .arg(hex(c.surfaceRaised), hex(c.border), hex(c.surfaceSunken), hex(c.text),
+             hex(c.hintText), hex(c.accentInk), hex(c.accent), hex(c.selectionFill),
+             hex(c.selectionText), hex(c.focusRing));
+}
+
+/*! The look of every table here: its card ends with its last row, as long as that fits. */
+void styleTable(QTableView *view)
+{
+    view->setItemDelegate(new TableDelegate(view));
+    view->verticalHeader()->hide();
+    view->verticalHeader()->setDefaultSectionSize(28);
+    view->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    view->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
+    view->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
+    view->setMinimumHeight(34); // the header alone
+}
 
 class NodeConnectionUndo final : public QUndoCommand
 {
@@ -378,6 +527,7 @@ QStringList Mesh2DGroundwaterDialog::configurationOptionKeys()
                         QStringLiteral("MODE"),
                         QStringLiteral("GW_ET"),
                         QStringLiteral("NODE_ENROLMENT"),
+                        QStringLiteral("LINK_SEEPAGE"),
                         QStringLiteral("GW_CLOCK"),
                         QStringLiteral("GW_BASE_STEP"),
                         QStringLiteral("GW_MAX_STEP"),
@@ -408,13 +558,262 @@ QStringList Mesh2DGroundwaterDialog::configurationOptionKeys()
     return keys;
 }
 
-void Mesh2DGroundwaterDialog::setThermalOptionsOnly(bool enabled)
+void Mesh2DGroundwaterDialog::showPart(Part part)
 {
-    if (!m_tabs)
+    m_part = part;
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        QWidget *page = m_tabs->widget(i);
+        const Part of = m_settingsPages.contains(page) ? Part::Settings
+                        : page == m_statePage          ? Part::State
+                                                       : Part::Tables;
+        m_tabs->setTabVisible(i, of == part);
+    }
+    m_pageList->setVisible(part == Part::Settings);
+    m_tabs->tabBar()->setVisible(part == Part::Tables);
+    setWindowTitle(part == Part::Settings ? tr("Groundwater Model Settings")
+                   : part == Part::State  ? tr("Groundwater State")
+                                          : tr("Groundwater Tables"));
+    // The app remembers a window's size by its object name, and the three differ in size.
+    setObjectName(part == Part::Settings ? QStringLiteral("Mesh2DGroundwaterSettings")
+                  : part == Part::State  ? QStringLiteral("Mesh2DGroundwaterState")
+                                         : QStringLiteral("Mesh2DGroundwaterDialog"));
+    resize(part == Part::Settings ? QSize(900, 580)
+           : part == Part::State  ? QSize(880, 520)
+                                  : QSize(1180, 520));
+    if (part == Part::Settings)
+        m_modeCombo->setFocus();
+    refreshFooter();
+}
+
+bool Mesh2DGroundwaterDialog::tablesDirty() const
+{
+    return m_aquifer->isDirty() || m_nodes->isDirty() || m_boundaries->isDirty() ||
+           m_sources->isDirty() ||
+           std::any_of(m_rowModels.cbegin(), m_rowModels.cend(),
+                       [](const Mesh2DSectionRowModel *model) { return model->isDirty(); });
+}
+
+void Mesh2DGroundwaterDialog::refreshFooter()
+{
+    auto *ok = m_buttons->button(QDialogButtonBox::Ok);
+    if (!ok) { // read-only: Close is the only button
+        m_buttons->button(QDialogButtonBox::Close)->setDefault(true);
         return;
-    for (int i = 1; i < m_tabs->count(); ++i)
-        if (i != 4) // Options (0) and Transport and thermal settings (4) stay
-            m_tabs->setTabVisible(i, !enabled);
+    }
+    const bool apply = m_part == Part::Settings || (m_part == Part::Tables && tablesDirty());
+    auto *cancel = m_buttons->button(QDialogButtonBox::Cancel);
+    ok->setVisible(apply);
+    m_buttons->button(QDialogButtonBox::Apply)->setVisible(apply);
+    cancel->setText(apply ? tr("Cancel") : tr("Close"));
+    (apply ? ok : cancel)->setDefault(true);
+}
+
+void Mesh2DGroundwaterDialog::applyTheme()
+{
+    setStyleSheet(windowSheet(ThemeManager::instance()->colors()));
+    m_banner->setStyleSheet(theme::bannerStyle(theme::Banner::Info) +
+                            QStringLiteral(" padding: 10px 18px;"));
+}
+
+QFormLayout *Mesh2DGroundwaterDialog::addSettingsPage(const QString &title,
+                                                      const QString &subtitle)
+{
+    auto *content = new QWidget;
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(26, 20, 26, 20);
+    layout->setSpacing(13);
+    auto *heading = new QLabel(title, content);
+    QFont large = heading->font();
+    if (large.pointSizeF() > 0)
+        large.setPointSizeF(large.pointSizeF() * 1.36);
+    large.setWeight(QFont::DemiBold);
+    heading->setFont(large);
+    auto *head = new QVBoxLayout;
+    head->setSpacing(2);
+    head->addWidget(heading);
+    head->addWidget(hintLabel(subtitle, content));
+    layout->addLayout(head);
+    auto *form = new QFormLayout;
+    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    form->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setRowWrapPolicy(QFormLayout::DontWrapRows);
+    form->setHorizontalSpacing(16);
+    form->setVerticalSpacing(13);
+    layout->addLayout(form);
+    layout->addStretch(1);
+
+    auto *scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(content);
+    m_tabs->addTab(scroll, title);
+    m_settingsPages.append(scroll);
+    auto *item = new QListWidgetItem(title, m_pageList);
+    item->setSizeHint(QSize(0, 30));
+    return form;
+}
+
+QLabel *Mesh2DGroundwaterDialog::addSetting(QFormLayout *form, const QString &label,
+                                            QWidget *field, const QString &unit, QLabel *hint,
+                                            QWidget *beside)
+{
+    QWidget *page = form->parentWidget();
+    const bool choice = qobject_cast<QComboBox *>(field);
+    field->setFixedSize(choice ? 290 : 120, 28);
+    if (!choice)
+        field->setFont(numberFont(font()));
+    if (auto *spin = qobject_cast<QAbstractSpinBox *>(field)) {
+        spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        if (auto *edit = spin->findChild<QLineEdit *>())
+            edit->setTextMargins(3, 0, 0, 0);
+    }
+    const QString plain = QString(label).remove(QLatin1Char('&'));
+    field->setAccessibleName(unit.isEmpty() ? plain : tr("%1 (%2)").arg(plain, unit));
+    if (field->accessibleDescription().isEmpty())
+        field->setAccessibleDescription(field->toolTip());
+
+    auto *name = new QLabel(label, page);
+    name->setBuddy(field);
+    name->setFixedSize(210, 28);
+    auto *unitLabel = new QLabel(unit, page);
+    theme::applyHintRole(unitLabel);
+    auto *cell = new QWidget(page);
+    auto *column = new QVBoxLayout(cell);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(4);
+    auto *line = new QHBoxLayout;
+    line->setSpacing(8);
+    line->addWidget(field);
+    line->addWidget(unitLabel);
+    if (beside)
+        line->addWidget(beside);
+    line->addStretch(1);
+    column->addLayout(line);
+    if (hint)
+        column->addWidget(hint);
+    form->addRow(name, cell);
+    m_settingLabels.insert(field, {name, unitLabel});
+    field->installEventFilter(this);
+    return unitLabel;
+}
+
+bool Mesh2DGroundwaterDialog::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::EnabledChange)
+        for (QWidget *label : m_settingLabels.value(watched))
+            label->setEnabled(static_cast<QWidget *>(watched)->isEnabled());
+    return QDialog::eventFilter(watched, event);
+}
+
+void Mesh2DGroundwaterDialog::addTableActions(QVBoxLayout *page, QTableView *view,
+                                              const QList<QPushButton *> &rowActions,
+                                              const QString &clipboardTip)
+{
+    page->setContentsMargins(18, 16, 18, 16);
+    page->setSpacing(12);
+    auto *bar = new QHBoxLayout;
+    bar->setSpacing(8);
+    rowActions.first()->setIcon(strokeIcon(gwglyph::kPlus));
+    rowActions.first()->setIconSize(kButtonIcon);
+    for (auto *button : rowActions) {
+        button->setAutoDefault(false);
+        bar->addWidget(button);
+    }
+    auto *show = new QPushButton(tr("Show on Map"), page->parentWidget());
+    show->setObjectName(view->objectName() + QStringLiteral("ShowOnMap"));
+    show->setAutoDefault(false);
+    show->setToolTip(tr("Select the cells, nodes or conduits of the selected rows on the map."));
+    show->setVisible(false); // until a host listens, see connectNotify()
+    m_showOnMap.append({show, view});
+    bar->addWidget(show);
+    bar->addStretch(1);
+    auto *clipboard = new QLabel(tr("Copy and paste work with Excel"), page->parentWidget());
+    clipboard->setObjectName(view->objectName() + QStringLiteral("ClipboardHint"));
+    clipboard->setToolTip(clipboardTip);
+    clipboard->setMinimumWidth(1); // gives way in a narrow window
+    theme::applyHintRole(clipboard);
+    m_clipboardHints.append(clipboard);
+    bar->addWidget(clipboard);
+    page->insertLayout(0, bar);
+
+    styleTable(view);
+    page->setStretchFactor(view, 0);
+    page->insertStretch(page->indexOf(view) + 1);
+    connect(show, &QPushButton::clicked, this, [this, view] { showRowsOnMap(view); });
+    connect(view->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+            &Mesh2DGroundwaterDialog::refreshShowOnMap);
+}
+
+void Mesh2DGroundwaterDialog::refreshShowOnMap()
+{
+    for (const auto &[button, view] : m_showOnMap)
+        button->setEnabled(m_engine && view->selectionModel()->hasSelection());
+}
+
+void Mesh2DGroundwaterDialog::connectNotify(const QMetaMethod &signal)
+{
+    if (signal == QMetaMethod::fromSignal(&Mesh2DGroundwaterDialog::showOnMapRequested))
+        for (const auto &entry : m_showOnMap)
+            entry.first->setVisible(true);
+    QDialog::connectNotify(signal);
+}
+
+void Mesh2DGroundwaterDialog::showRowsOnMap(const QTableView *view)
+{
+    bool everyCell = false;
+    QSet<int> cells;
+    QSet<QString> tags;
+    QStringList nodes, conduits;
+    for (const QModelIndex &row : view->selectionModel()->selectedRows()) {
+        const auto text = [&row](int column) {
+            return row.siblingAtColumn(column).data().toString();
+        };
+        if (view->model() == m_nodes) {
+            nodes << text(Mesh2DAquiferNodeModel::ColNode);
+            cells.insert(text(Mesh2DAquiferNodeModel::ColCell).toInt() - 1); // AUTO gives -1
+            continue;
+        }
+        if (view->model() == m_boundaries) {
+            cells.insert(text(Mesh2DAquiferBoundaryModel::Cell).toInt() - 1);
+            continue;
+        }
+        if (const auto *rows = qobject_cast<const Mesh2DSectionRowModel *>(view->model());
+            rows && rows->section() == Mesh2DSectionRowModel::Section::AquiferLinks) {
+            conduits << text(0);
+            continue;
+        }
+        // Scope then target, in the engine's scope order. A source placed by XY shows the cell
+        // it lands in.
+        const int column = view->model() == m_sources ? int(Mesh2DGwSourceModel::ColScope) : 0;
+        const QModelIndex scopeCell = row.siblingAtColumn(column);
+        const QVariant scope = scopeCell.data(Qt::EditRole);
+        const int code = scope.typeId() == QMetaType::Int
+                             ? scope.toInt()
+                             : int(scopeCell.data(Mesh2DSectionRowModel::ChoicesRole)
+                                       .toStringList()
+                                       .indexOf(scope.toString()));
+        static const QRegularExpression digits(QStringLiteral("\\d+"));
+        if (code == SWMM_GW_SCOPE_GLOBAL)
+            everyCell = true;
+        else if (code == SWMM_GW_SCOPE_TAG)
+            tags.insert(text(column + 1));
+        else
+            cells.insert(digits.match(text(column + 1)).captured().toInt() - 1);
+    }
+    int count = 0;
+    if (!m_engine || swmm_2d_cell_count(m_engine, &count) != SWMM_OK)
+        count = 0;
+    QList<int> covered;
+    for (int cell = 0; cell < count; ++cell) {
+        char tag[1024]{};
+        if (everyCell || cells.contains(cell) ||
+            (!tags.isEmpty() &&
+             swmm_2d_get_triangle_tag(m_engine, cell, tag, sizeof tag) == SWMM_OK &&
+             tags.contains(QString::fromUtf8(tag))))
+            covered.append(cell);
+    }
+    emit showOnMapRequested(covered, nodes, conduits);
 }
 
 Mesh2DGroundwaterDialog::Mesh2DGroundwaterDialog(SWMM_Engine engine, QWidget *parent,
@@ -422,8 +821,6 @@ Mesh2DGroundwaterDialog::Mesh2DGroundwaterDialog(SWMM_Engine engine, QWidget *pa
     : QDialog(parent), m_engine(engine), m_units(units),
       m_porousThermalOptionsSupported(supportsPorousThermalOptions(engine))
 {
-    setObjectName(QStringLiteral("Mesh2DGroundwaterDialog"));
-    setWindowTitle(tr("2D Groundwater"));
     m_clockOptionsSupported = !optionText(engine, "GW_CLOCK").isEmpty();
     m_baseStepAutoSupported = !optionText(engine, "GW_BASE_STEP_EFFECTIVE").isEmpty();
     buildUi(initialPage);
@@ -449,23 +846,43 @@ void Mesh2DGroundwaterDialog::invalidateContext()
 
 void Mesh2DGroundwaterDialog::buildUi(Page initialPage)
 {
+    m_footerTimer = new QTimer(this);
+    m_footerTimer->setSingleShot(true);
+    connect(m_footerTimer, &QTimer::timeout, this, &Mesh2DGroundwaterDialog::refreshFooter);
     auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
 
     m_banner = new QLabel(this);
     m_banner->setWordWrap(true);
-    m_banner->setFrameShape(QFrame::StyledPanel);
-    m_banner->setContentsMargins(8, 6, 8, 6);
     m_banner->hide();
     outer->addWidget(m_banner);
+    applyTheme(); // before the buttons are made: the sheet sets their order
+    connect(ThemeManager::instance(), &ThemeManager::themeChanged, this,
+            &Mesh2DGroundwaterDialog::applyTheme);
 
+    auto *body = new QHBoxLayout;
+    body->setSpacing(0);
+    m_pageList = new QListWidget(this);
+    m_pageList->setObjectName("gwSettingsPages");
+    m_pageList->setAccessibleName(tr("Settings pages"));
+    m_pageList->setFixedWidth(190);
+    m_pageList->setSpacing(1);
+    m_pageList->setFocusPolicy(Qt::TabFocus); // a click keeps the focus in the page
+    m_pageList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    body->addWidget(m_pageList);
     m_tabs = new QTabWidget(this);
-    m_tabs->addTab(buildOptionsPage(), tr("Options"));
-    m_tabs->addTab(buildAquiferPage(), tr("Aquifer"));
-    m_tabs->addTab(buildNodeBedPage(), tr("Node Beds"));
-    m_tabs->addTab(buildStatePage(), tr("State"));
-    m_tabs->addTab(buildTransportPage(), tr("Transport and thermal settings"));
-    m_tabs->addTab(buildBoundaryPage(), tr("Edge boundaries"));
-    m_tabs->addTab(buildSourcesPage(), tr("Sources"));
+    m_tabs->setDocumentMode(true);
+    m_tabs->setUsesScrollButtons(true);
+    m_tabs->tabBar()->setDrawBase(false);
+    m_tabs->tabBar()->setAttribute(Qt::WA_StyledBackground); // the strip spans the window
+    QFont semibold = font();
+    semibold.setWeight(QFont::DemiBold);
+    m_tabs->tabBar()->setFont(semibold);
+    buildOptionsPage();
+    buildTransportPage();
+    m_statePage = buildStatePage();
+    m_tabs->addTab(m_statePage, tr("State"));
     using Section = Mesh2DSectionRowModel::Section;
     const QString scopes = tr("Rows apply to all cells (<b>*</b>), every cell with a <b>tag</b>, "
                               "or one <b>cell</b>; the most specific row wins.");
@@ -474,16 +891,7 @@ void Mesh2DGroundwaterDialog::buildUi(Page initialPage)
         const char *name;
         QString title, hint;
     } rowPages[] = {
-        {Section::GwParams, "gwTransportParams", tr("Transport parameters"),
-         tr("Porous-media properties in SI units. The running kernel uses grain density for "
-            "sorption retardation and the dispersivities and molecular diffusivity for "
-            "dispersion; the thermal and vapor columns are kept for the thermal model. %1")
-             .arg(scopes)},
-        {Section::GwSorption, "gwSorption", tr("Sorption"),
-         tr("Linear sorption and first-order decay of an aquifer species. Leave the decay blank "
-            "to use the pollutant's own decay. %1")
-             .arg(scopes)},
-        {Section::GwInitialQuality, "gwInitialQuality", tr("Initial quality"),
+        {Section::GwInitialQuality, "gwInitialQuality", tr("Concentrations"),
          tr("Starting concentration, water age or temperature in the saturated (SAT) or "
             "unsaturated (UNSAT) zone. %1 Assign Groundwater sets per-cell rows from a "
             "selection.")
@@ -491,80 +899,151 @@ void Mesh2DGroundwaterDialog::buildUi(Page initialPage)
         {Section::AquiferLinks, "gwAquiferLinks", tr("Conduit links"),
          tr("Per-conduit overrides of seepage exchange with the aquifer. KC and DC apply with "
             "LINK_SEEPAGE TWO_WAY; clear Exchange to keep a conduit's seepage a system loss.")},
+        {Section::GwSorption, "gwSorption", tr("Sorption and decay"),
+         tr("Linear sorption and first-order decay of an aquifer species. Leave the decay blank "
+            "to use the pollutant's own decay. %1")
+             .arg(scopes)},
+        {Section::GwParams, "gwTransportParams", tr("Transport parameters"),
+         tr("Porous-media properties in SI units. The running kernel uses grain density for "
+            "sorption retardation and the dispersivities and molecular diffusivity for "
+            "dispersion; the thermal and vapor columns are kept for the thermal model. %1")
+             .arg(scopes)},
     };
-    for (const auto &page : rowPages) {
+    const auto addRowTab = [&](const auto &page) {
         auto *model = new Mesh2DSectionRowModel(page.section, this);
         model->setObjectName(QString::fromLatin1(page.name));
         m_tabs->addTab(addRowPage(model, page.hint), page.title);
-    }
-    switch (initialPage) {
-    case Page::Options:
-        m_tabs->setCurrentIndex(0);
-        break;
-    case Page::InitialConditions:
-        m_tabs->setCurrentIndex(1);
-        break; // hg0 lives on the rows
-    case Page::State:
-        m_tabs->setCurrentIndex(3);
-        break;
-    case Page::NodeBeds:
-        m_tabs->setCurrentIndex(2);
-        break;
-    case Page::EdgeBoundaries:
-        m_tabs->setCurrentIndex(5);
-        break;
-    default:
-        m_tabs->setCurrentIndex(1);
-        break;
-    }
-    outer->addWidget(m_tabs, 1);
+    };
+    m_tabs->addTab(buildAquiferPage(), tr("Zones"));
+    addRowTab(rowPages[0]);
+    m_tabs->addTab(buildSourcesPage(), tr("Wells"));
+    m_tabs->addTab(buildBoundaryPage(), tr("Edge boundaries"));
+    m_nodeBedPage = buildNodeBedPage();
+    m_tabs->addTab(m_nodeBedPage, tr("Node beds"));
+    for (int i = 1; i < int(std::size(rowPages)); ++i)
+        addRowTab(rowPages[i]);
+    body->addWidget(m_tabs, 1);
+    outer->addLayout(body, 1);
 
+    // The settings list and the (hidden) settings tabs are two views of the current page.
+    connect(m_pageList, &QListWidget::currentRowChanged, this, [this](int current) {
+        for (int i = 0; i < m_pageList->count(); ++i) {
+            QFont face = m_pageList->font();
+            face.setWeight(i == current ? QFont::DemiBold : QFont::Normal);
+            m_pageList->item(i)->setFont(face);
+        }
+        if (current >= 0)
+            m_tabs->setCurrentWidget(m_settingsPages[current]);
+    });
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int index) {
+        if (const int at = int(m_settingsPages.indexOf(m_tabs->widget(index))); at >= 0)
+            m_pageList->setCurrentRow(at);
+    });
+    m_pageList->setCurrentRow(0);
+
+    auto *footer = new QWidget(this);
+    footer->setObjectName("gwFooter");
+    footer->setAttribute(Qt::WA_StyledBackground);
+    auto *footerLayout = new QVBoxLayout(footer);
+    footerLayout->setContentsMargins(16, 14, 16, 14);
     m_buttons = new QDialogButtonBox(
-        QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply, this);
-    connect(m_buttons, &QDialogButtonBox::accepted, this, [this] {
+        QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply, footer);
+    connect(m_buttons->button(QDialogButtonBox::Ok), &QPushButton::clicked, this, [this] {
         if (applyChanges())
             accept();
     });
-    connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(m_buttons, &QDialogButtonBox::rejected, this, [this] {
+        // Close with nothing staged: a value still being typed is staged first, not lost.
+        if (m_editable && m_part == Part::Tables && !tablesDirty()) {
+            if (auto *focus = focusWidget())
+                focus->clearFocus();
+            if (tablesDirty()) {
+                refreshFooter();
+                return;
+            }
+        }
+        reject();
+    });
     connect(m_buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this,
             &Mesh2DGroundwaterDialog::onApply);
-    outer->addWidget(m_buttons);
+    footerLayout->addWidget(m_buttons);
+    outer->addWidget(footer);
 
-    resize(880, 520);
+    QList<QAbstractItemModel *> tables{m_aquifer, m_nodes, m_boundaries, m_sources, m_sourceTerms};
+    for (auto *model : m_rowModels)
+        tables.append(model);
+    const auto edited = [this] { m_footerTimer->start(); };
+    for (auto *model : tables) {
+        connect(model, &QAbstractItemModel::dataChanged, this, edited);
+        connect(model, &QAbstractItemModel::rowsInserted, this, edited);
+        connect(model, &QAbstractItemModel::rowsRemoved, this, edited);
+        connect(model, &QAbstractItemModel::modelReset, this, edited);
+    }
+    showPart(initialPage == Page::Options ? Part::Settings
+             : initialPage == Page::State ? Part::State
+                                          : Part::Tables); // opens on its first page
+    if (initialPage == Page::NodeBeds)
+        m_tabs->setCurrentWidget(m_nodeBedPage);
+    else if (initialPage == Page::EdgeBoundaries)
+        m_tabs->setCurrentWidget(m_boundaryPage);
 }
 
 // ---------------------------------------------------------------------------
 // GG1 — [2D_AQUIFER_OPTIONS]
 // ---------------------------------------------------------------------------
 
-QWidget *Mesh2DGroundwaterDialog::buildOptionsPage()
+void Mesh2DGroundwaterDialog::buildOptionsPage()
 {
-    auto *page = new QWidget(this);
-    auto *form = new QFormLayout(page);
+    auto *form = addSettingsPage(tr("Soil and flow"),
+                                 tr("Used by every zone set to Model default."));
+    auto *page = form->parentWidget();
+    // A choice shows its name and keeps the INP token as its data.
+    const auto choices = [](QComboBox *combo, const QStringList &names,
+                            const QStringList &tokens) {
+        for (int i = 0; i < tokens.size(); ++i)
+            combo->addItem(names.value(i, tokens[i]), tokens[i]);
+    };
 
-    m_soilCombo = new QComboBox(page);
-    m_soilCombo->addItems(soilModelTokens());
+    m_modeCombo = new PanelComboBox(page, 28);
+    m_modeCombo->setObjectName("gwMode");
+    choices(m_modeCombo, {tr("One under each mesh cell"), tr("One under each subcatchment")},
+            {QStringLiteral("MESH"), QStringLiteral("PER_SUBCATCH")});
+    m_modeCombo->setToolTip(tr("Under each mesh cell (MESH), neighboring cells exchange water by "
+                               "lateral Darcy flow. Under each subcatchment (PER_SUBCATCH), one "
+                               "cell per subcatchment has no lateral flow — the same kernel, as a "
+                               "drop-in for the legacy subcatchment aquifer."));
+    addSetting(form, tr("Aquifer &cells"), m_modeCombo);
+
+    m_soilCombo = new PanelComboBox(page, 28);
+    m_soilCombo->setObjectName("gwSoilLaw");
+    choices(m_soilCombo,
+            Mesh2DAquiferModel::soilNames(), soilModelTokens());
     m_soilCombo->setToolTip(tr("Default soil characteristic law. Gardner is the only one whose "
                                "quasi-steady recharge is a published closed form; the other three "
                                "reproduce the right equilibrium and sign, but their relaxation "
-                               "rate is this engine's modeling choice. Prefer the σ column "
-                               "closure where the answer matters."));
-    form->addRow(tr("&Soil law:"), m_soilCombo);
+                               "rate is this engine's modeling choice. Prefer Soil layers where "
+                               "the answer matters."));
+    addSetting(form, tr("&Soil law"), m_soilCombo);
 
-    m_closureCombo = new QComboBox(page);
-    m_closureCombo->addItems(closureTokens());
+    m_closureCombo = new PanelComboBox(page, 28);
+    m_closureCombo->setObjectName("gwClosure");
+    choices(m_closureCombo,
+            Mesh2DAquiferModel::closureNames(), closureTokens());
     m_closureCombo->setToolTip(
-        tr("Default unsaturated-zone closure. AUTO chooses per cell from αL: "
+        tr("Default unsaturated-zone closure. Automatic chooses per cell from αL: "
            "below 1 the column tracks the table closely enough to be dropped "
-           "(ENSLAVED), above 5 the quasi-steady assumption fails and the "
-           "cell gets a real σ column."));
-    form->addRow(tr("&Closure:"), m_closureCombo);
+           "(Enslaved), above 5 the quasi-steady assumption fails and the "
+           "cell gets a column of soil layers."));
+    addSetting(form, tr("&Unsaturated zone"), m_closureCombo, {},
+               hintLabel(tr("Automatic picks a method for each cell from its soil and depth."),
+                         page));
 
     m_layersSpin = new QSpinBox(page);
+    m_layersSpin->setObjectName("gwSoilLayers");
     m_layersSpin->setRange(2, 128);
     m_layersSpin->setToolTip(tr("Layers in each σ column. Fixed for the run: the layers stretch "
                                 "and compress with the water table instead of being regridded."));
-    form->addRow(tr("σ &layers:"), m_layersSpin);
+    addSetting(form, tr("Soil &layers"), m_layersSpin, tr("layers"));
 
     m_capillaryCheck = new QCheckBox(tr("Capillary flow in the column"), page);
     m_capillaryCheck->setObjectName("gwCapillaryColumn");
@@ -572,48 +1051,40 @@ QWidget *Mesh2DGroundwaterDialog::buildOptionsPage()
                                     "implicitly, so a column at rest stays at rest. Off: the "
                                     "explicit gravity-only column, the default before November "
                                     "2026."));
-    form->addRow(QString(), m_capillaryCheck);
+    form->addRow(m_capillaryCheck);
 
-    m_cgwSpin = new QDoubleSpinBox(page);
+    m_cgwSpin = new NumberField;
     m_cgwSpin->setRange(0.01, 1.0);
     m_cgwSpin->setDecimals(3);
     m_cgwSpin->setSingleStep(0.05);
     m_cgwSpin->setToolTip(tr("Safety factor on the saturated zone's explicit "
                              "stability step."));
-    form->addRow(tr("Saturated safety &factor:"), m_cgwSpin);
 
-    m_ccolSpin = new QDoubleSpinBox(page);
+    m_ccolSpin = new NumberField;
     m_ccolSpin->setRange(0.01, 1.0);
     m_ccolSpin->setDecimals(3);
     m_ccolSpin->setSingleStep(0.05);
     m_ccolSpin->setToolTip(tr("Safety factor on the unsaturated column's "
                               "explicit stability step."));
-    form->addRow(tr("Column safet&y factor:"), m_ccolSpin);
 
-    m_forceCfCheck =
-        new QCheckBox(tr("Keep the closed form even when AUTO would switch to σ"), page);
-    m_forceCfCheck->setToolTip(
-        tr("For like-for-like comparisons against a closed-form run. It does "
-           "not make the closed form valid at large αL — it makes it "
-           "reachable."));
-    form->addRow(QString(), m_forceCfCheck);
-
-    m_dunneCheck = new QCheckBox(tr("Return saturation excess to the surface (Dunne)"), page);
+    m_dunneCheck = new QCheckBox(tr("Return saturation excess to the surface"), page);
+    m_dunneCheck->setObjectName("gwDunne");
     m_dunneCheck->setToolTip(tr("On by default, and it is not an option in the usual sense: with "
                                 "it off, water that reaches a saturated table has nowhere to go "
                                 "and leaves the continuity balance. Turn it off only to compare "
                                 "against a model that also loses it."));
-    form->addRow(QString(), m_dunneCheck);
+    form->addRow(m_dunneCheck);
 
-    m_modeCombo = new QComboBox(page);
-    m_modeCombo->addItems({QStringLiteral("MESH"), QStringLiteral("PER_SUBCATCH")});
-    m_modeCombo->setToolTip(tr("MESH runs one aquifer per mesh cell with lateral Darcy between "
-                               "them. PER_SUBCATCH runs one degenerate cell per subcatchment with "
-                               "no lateral flux — the same kernel, as a drop-in for the legacy "
-                               "subcatchment aquifer."));
-    form->addRow(tr("&Mode:"), m_modeCombo);
+    m_forceCfCheck = new QCheckBox(
+        tr("Keep the closed form even where Automatic would use soil layers"), page);
+    m_forceCfCheck->setObjectName("gwForceClosedForm");
+    m_forceCfCheck->setToolTip(
+        tr("For like-for-like comparisons against a closed-form run. It does "
+           "not make the closed form valid at large αL — it makes it "
+           "reachable."));
+    form->addRow(m_forceCfCheck);
 
-    m_gwEtCombo = new QComboBox(page);
+    m_gwEtCombo = new PanelComboBox(page, 28);
     m_gwEtCombo->setObjectName("gwDetailedEt");
     m_gwEtCombo->addItem(tr("Automatic"), "AUTO");
     m_gwEtCombo->addItem(tr("None"), "NONE");
@@ -627,81 +1098,99 @@ QWidget *Mesh2DGroundwaterDialog::buildOptionsPage()
                                "law: every closure's water-table face runs both ways under "
                                "every choice (engine 2026-11-29), so CAPILLARY_RISE is accepted "
                                "and means NONE."));
-    form->addRow(tr("Groundwater &ET:"), m_gwEtCombo);
-    auto *etStatus = new QLabel(page);
-    etStatus->setWordWrap(true);
+    auto *etStatus = hintLabel(QString(), page);
     etStatus->setObjectName("gwDetailedEtStatus");
-    form->addRow(etStatus);
-    auto refreshEt = [this, etStatus] {
+    addSetting(form, tr("&Evaporation from the soil"), m_gwEtCombo, {}, etStatus);
+    auto refreshEt = [this, etStatus, tip = m_gwEtCombo->toolTip()] {
         char configured[64]{}, enabled[64]{};
         if (m_engine) {
             swmm_gw2d_option_get(m_engine, "CONFIGURED", configured, sizeof configured);
             swmm_options_get_ext(m_engine, "GROUNDWATER", enabled, sizeof enabled);
         }
-        etStatus->setText(groundwaterEtState(m_gwEtCombo->currentData().toString(),
-                                             m_modeCombo->currentText(),
-                                             QString::fromUtf8(enabled) != "NO",
-                                             QString::fromUtf8(configured) == "YES")
-                              .reason);
+        const auto state = groundwaterEtState(m_gwEtCombo->currentData().toString(),
+                                              m_modeCombo->currentData().toString(),
+                                              QString::fromUtf8(enabled) != "NO",
+                                              QString::fromUtf8(configured) == "YES");
+        etStatus->setText(state.reason); // in sight when the choice has no effect, else in the tip
+        etStatus->setVisible(!state.active);
+        m_gwEtCombo->setToolTip(tip + "\n\n" + state.reason);
     };
     connect(m_gwEtCombo, &QComboBox::currentIndexChanged, this, refreshEt);
     connect(m_modeCombo, &QComboBox::currentIndexChanged, this, refreshEt);
     refreshEt();
 
-    m_enrolmentCombo = new QComboBox(page);
+    auto *pipesForm = addSettingsPage(tr("Pipes and nodes"),
+                                      tr("How the 1D network trades water with the aquifer."));
+    auto *pipes = pipesForm->parentWidget();
+    m_linkSeepageCombo = new PanelComboBox(pipes, 28);
+    m_linkSeepageCombo->setObjectName("gwLinkSeepage");
+    m_linkSeepageCombo->addItem(tr("Automatic"), "DEFAULT");
+    m_linkSeepageCombo->addItem(tr("None"), "NONE");
+    m_linkSeepageCombo->addItem(tr("One-way"), "ONE_WAY");
+    m_linkSeepageCombo->addItem(tr("Two-way"), "TWO_WAY");
+    m_linkSeepageCombo->setToolTip(tr("One-way sends conduit seepage to the aquifer. Two-way also "
+                                      "lets groundwater enter a conduit below the water table."));
+    addSetting(pipesForm, tr("Conduit see&page"), m_linkSeepageCombo, {},
+               hintLabel(tr("Automatic is two-way where the mesh has an active aquifer. One-way "
+                            "sends conduit seepage to the aquifer. Two-way also lets groundwater "
+                            "enter a conduit below the water table."),
+                         pipes));
+    m_enrolmentCombo = new PanelComboBox(pipes, 28);
     m_enrolmentCombo->setObjectName("gwNodeEnrolment");
     m_enrolmentCombo->addItem(tr("Automatic"), "AUTO");
-    m_enrolmentCombo->addItem(tr("Node Beds rows only"), "ROWS");
+    m_enrolmentCombo->addItem(tr("Node beds only"), "ROWS");
     m_enrolmentCombo->setToolTip(
-        tr("AUTO connects every node inside the mesh (outfalls excepted) to the aquifer under it; "
-           "a Node Beds row overrides or opts a node out. ROWS connects only the nodes listed on "
-           "the Node Beds tab."));
-    form->addRow(tr("Node &enrollment:"), m_enrolmentCombo);
+        tr("Automatic connects every node inside the mesh (outfalls excepted) to the aquifer under "
+           "it; a node bed overrides or opts a node out. Node beds only connects the nodes that "
+           "have a bed."));
+    addSetting(pipesForm, tr("Nodes conn&ected"), m_enrolmentCombo, {},
+               hintLabel(tr("Automatic connects every node inside the mesh except outfalls."),
+                         pipes));
 
-    auto *clock = new QGroupBox(tr("Groundwater time stepping"), page);
-    auto *clockForm = new QFormLayout(clock);
-    m_clockCombo = new QComboBox(clock);
+    auto *clockForm =
+        addSettingsPage(tr("Time stepping"), tr("How often the aquifer is solved."));
+    auto *clock = clockForm->parentWidget();
+    m_clockCombo = new PanelComboBox(clock, 28);
     m_clockCombo->setObjectName("gwClock");
     m_clockCombo->addItem(tr("Shared with surface"), "SHARED");
     m_clockCombo->addItem(tr("Independent (experimental)"), "INDEPENDENT");
-    m_clockCombo->setAccessibleName(tr("Groundwater time stepping"));
     m_clockCombo->setToolTip(tr("Shared is the default. Independent updates aquifer cells on their "
                                 "own time steps and requires first-order CPU integration."));
-    clockForm->addRow(tr("&Time stepping:"), m_clockCombo);
+    m_clockStatus = hintLabel(QString(), clock);
+    m_clockStatus->setObjectName("gwClockStatus");
+    addSetting(clockForm, tr("&Groundwater step"), m_clockCombo, {}, m_clockStatus);
     const struct {
         const char *key;
-        QString label, help;
+        QString label, unit, help;
         double maximum, initial;
     } clockFields[] = {
-        {"GW_BASE_STEP", tr("&Base interval (s):"),
+        {"GW_BASE_STEP", tr("&Base check interval"), tr("s"),
          tr("Base check interval, in seconds. Automatic uses 1 s, and 0.125 s for the cells that "
             "exchange with 1D nodes. Physical stability can require shorter steps."),
          1e9, 1.},
-        {"GW_MAX_STEP", tr("Ma&ximum groundwater step (s):"),
+        {"GW_MAX_STEP", tr("Lo&ngest groundwater step"), tr("s"),
          tr("Maximum elapsed groundwater step, in seconds. It may be shorter than the base "
             "interval; a fine maximum also refines producer checks."),
          1e9, 3600.},
-        {"GW_BUDGET_FRACTION", tr("Storage b&udget fraction:"),
+        {"GW_BUDGET_FRACTION", tr("Storage &used per step"), tr("of what is available"),
          tr("Fraction of available storage or head room used before requesting an update. "
             "Must be greater than zero and at most one."),
          1., .5},
-        {"GW_HEAD_TOLERANCE", tr("Relative &head-change budget:"),
+        {"GW_HEAD_TOLERANCE", tr("&Head change per step"), tr("relative"),
          tr("Scheduling budget for relative head change, with a 0.01 m head floor. "
             "This is not a global error guarantee. Must be greater than zero and less than one."),
          .999999999, .05},
     };
     for (const auto &field : clockFields) {
-        auto *spin = new QDoubleSpinBox(clock);
+        auto *spin = new NumberField(clock);
         spin->setObjectName(QStringLiteral("gwClock_") + QString::fromLatin1(field.key));
         spin->setDecimals(9);
         spin->setRange(1e-9, field.maximum);
         spin->setValue(field.initial);
-        spin->setAccessibleName(QString(field.label).remove(QLatin1Char('&')));
         spin->setToolTip(field.help);
-        spin->setAccessibleDescription(field.help);
         m_clockNumbers.insert(QString::fromLatin1(field.key), spin);
         if (qstrcmp(field.key, "GW_BASE_STEP") != 0) {
-            clockForm->addRow(field.label, spin);
+            addSetting(clockForm, field.label, spin, field.unit);
             continue;
         }
         // AUTO lets the engine choose: 0.125 s for cells with exchanging node beds, else 1 s.
@@ -711,14 +1200,7 @@ QWidget *Mesh2DGroundwaterDialog::buildOptionsPage()
                                       "the cells that exchange with 1D nodes, 1 s elsewhere."));
         m_baseStepAuto->setAccessibleDescription(m_baseStepAuto->toolTip());
         m_baseStepAuto->setVisible(m_baseStepAutoSupported);
-        auto *row = new QWidget(clock);
-        auto *rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(0, 0, 0, 0);
-        rowLayout->addWidget(spin, 1);
-        rowLayout->addWidget(m_baseStepAuto);
-        auto *label = new QLabel(field.label, clock);
-        label->setBuddy(spin);
-        clockForm->addRow(label, row);
+        addSetting(clockForm, field.label, spin, field.unit, nullptr, m_baseStepAuto);
         connect(m_baseStepAuto, &QCheckBox::toggled, this, [this, spin](bool automatic) {
             if (automatic) {
                 if (spin->value() > spin->minimum())
@@ -733,25 +1215,17 @@ QWidget *Mesh2DGroundwaterDialog::buildOptionsPage()
         });
     }
     m_bindsSurfaceCheck =
-        new QCheckBox(tr("Also let groundwater stability limit the surface step"), clock);
+        new QCheckBox(tr("Also let groundwater limit the surface step"), clock);
     m_bindsSurfaceCheck->setObjectName("gwBindsSurfaceDt");
     m_bindsSurfaceCheck->setToolTip(tr("Applies to independent stepping. Off keeps a stiff "
                                        "groundwater column from shortening the surface base step. "
                                        "Shared stepping always includes the groundwater limit."));
     clockForm->addRow(m_bindsSurfaceCheck);
-    m_clockStatus = new QLabel(clock);
-    m_clockStatus->setObjectName("gwClockStatus");
-    m_clockStatus->setWordWrap(true);
-    clockForm->addRow(m_clockStatus);
-    form->addRow(clock);
+    addSetting(clockForm, tr("Safety factor, &saturated soil"), m_cgwSpin);
+    addSetting(clockForm, tr("Safety factor, soil &column"), m_ccolSpin);
     connect(m_clockCombo, &QComboBox::currentIndexChanged, this,
             &Mesh2DGroundwaterDialog::refreshClockGates);
     refreshClockGates();
-    auto *scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidget(page);
-    return scroll;
 }
 
 void Mesh2DGroundwaterDialog::refreshClockGates()
@@ -787,45 +1261,41 @@ QWidget *Mesh2DGroundwaterDialog::buildAquiferPage()
     auto *page = new QWidget(this);
     auto *v = new QVBoxLayout(page);
 
-    auto *hint = new QLabel(tr("Rows resolve least-specific first: <b>*</b> then <b>Tag</b> then "
-                               "<b>Cell</b>, and within one scope the lower row wins. Leave the "
-                               "soil law and closure at \"(model default)\" to follow the Options "
-                               "tab."),
-                            page);
-    hint->setWordWrap(true);
-    v->addWidget(hint);
-
     m_aquifer = new Mesh2DAquiferModel(this);
     m_aquiferView = new QTableView(page);
+    m_aquiferView->setObjectName("gwZonesTable");
     m_aquiferView->setModel(m_aquifer);
     m_aquiferView->setAccessibleName(tr("Aquifer properties and initial conditions"));
     m_aquiferView->setAccessibleDescription(
         tr("Select a row with the arrow keys. Press F2 to edit the current cell."));
     m_aquiferView->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_aquiferView->horizontalHeader()->setStretchLastSection(false);
+    m_aquiferView->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_aquiferView->horizontalHeader()->setStretchLastSection(true);
+    // The starting water table reads with the other numbers, before the choices.
+    m_aquiferView->horizontalHeader()->moveSection(Mesh2DAquiferModel::ColHg0,
+                                                   Mesh2DAquiferModel::ColSoil);
     m_aquiferView->setItemDelegateForColumn(
         Mesh2DAquiferModel::ColScope,
         new ComboDelegate({tr("All cells"), tr("Tag"), tr("Cell")}, this));
     m_aquiferView->setItemDelegateForColumn(Mesh2DAquiferModel::ColSoil,
-                                            new ComboDelegate(soilModelTokens(), this, true));
+                                            new ComboDelegate(Mesh2DAquiferModel::soilNames(), this, true));
     m_aquiferView->setItemDelegateForColumn(Mesh2DAquiferModel::ColClosure,
-                                            new ComboDelegate(closureTokens(), this, true));
+                                            new ComboDelegate(Mesh2DAquiferModel::closureNames(), this, true));
     openswmmvis::ui::TableClipboardOptions aquiferClip;
     aquiferClip.appendRow = [this] { return m_aquifer->appendRow() >= 0; };
     openswmmvis::ui::TableClipboard::install(m_aquiferView, aquiferClip);
     v->addWidget(m_aquiferView, 1);
 
-    auto *row = new QHBoxLayout;
-    m_addRowBtn = new QPushButton(tr("Add row"), page);
-    m_addRowBtn->setAutoDefault(false);
-    m_delRowBtn = new QPushButton(tr("Remove row"), page);
-    m_delRowBtn->setAutoDefault(false);
+    m_addRowBtn = new QPushButton(tr("Add Row"), page);
+    m_delRowBtn = new QPushButton(tr("Remove Rows"), page);
     connect(m_addRowBtn, &QPushButton::clicked, this, &Mesh2DGroundwaterDialog::onAddAquiferRow);
     connect(m_delRowBtn, &QPushButton::clicked, this, &Mesh2DGroundwaterDialog::onRemoveAquiferRow);
-    row->addWidget(m_addRowBtn);
-    row->addWidget(m_delRowBtn);
-    row->addStretch(1);
-    v->addLayout(row);
+    addTableActions(v, m_aquiferView, {m_addRowBtn, m_delRowBtn});
+    v->addWidget(hintLabel(tr("Rows resolve least-specific first: <b>*</b> then <b>Tag</b> then "
+                              "<b>Cell</b>, and within one scope the lower row wins. Leave the "
+                              "soil law and the unsaturated zone blank to follow Groundwater Model "
+                              "Settings."),
+                           page));
 
     return page;
 }
@@ -839,15 +1309,9 @@ QWidget *Mesh2DGroundwaterDialog::buildNodeBedPage()
     auto *page = new QWidget(this);
     auto *v = new QVBoxLayout(page);
 
-    auto *hint = new QLabel(tr("Each row lets one 1D node exchange with the aquifer under one "
-                               "mesh cell — infiltration into a leaky pipe, or exfiltration out "
-                               "of a surcharged one. A node may have at most one bed."),
-                            page);
-    hint->setWordWrap(true);
-    v->addWidget(hint);
-
     m_nodes = new Mesh2DAquiferNodeModel(this);
     m_nodeView = new QTableView(page);
+    m_nodeView->setObjectName("gwNodeBedsTable");
     m_nodeView->setModel(m_nodes);
     m_nodeView->setItemDelegateForColumn(
         Mesh2DAquiferNodeModel::ColBottom,
@@ -856,7 +1320,7 @@ QWidget *Mesh2DGroundwaterDialog::buildNodeBedPage()
     m_nodeView->setAccessibleDescription(tr(
         "Select a row with the arrow keys. Press F2 to edit the current cell. Press Space to toggle aquifer exchange."));
     m_nodeView->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_nodeView->horizontalHeader()->setStretchLastSection(false);
+    m_nodeView->horizontalHeader()->setStretchLastSection(true);
     m_nodeView->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     m_nodeView->horizontalHeader()->moveSection(Mesh2DAquiferNodeModel::ColExchange, 2);
     openswmmvis::ui::TableClipboardOptions bedClip;
@@ -864,17 +1328,15 @@ QWidget *Mesh2DGroundwaterDialog::buildNodeBedPage()
     openswmmvis::ui::TableClipboard::install(m_nodeView, bedClip);
     v->addWidget(m_nodeView, 1);
 
-    auto *row = new QHBoxLayout;
-    m_addBedBtn = new QPushButton(tr("Add bed"), page);
-    m_addBedBtn->setAutoDefault(false);
-    m_delBedBtn = new QPushButton(tr("Remove bed"), page);
-    m_delBedBtn->setAutoDefault(false);
+    m_addBedBtn = new QPushButton(tr("Add Row"), page);
+    m_delBedBtn = new QPushButton(tr("Remove Rows"), page);
     connect(m_addBedBtn, &QPushButton::clicked, this, &Mesh2DGroundwaterDialog::onAddNodeBed);
     connect(m_delBedBtn, &QPushButton::clicked, this, &Mesh2DGroundwaterDialog::onRemoveNodeBed);
-    row->addWidget(m_addBedBtn);
-    row->addWidget(m_delBedBtn);
-    row->addStretch(1);
-    v->addLayout(row);
+    addTableActions(v, m_nodeView, {m_addBedBtn, m_delBedBtn});
+    v->addWidget(hintLabel(tr("Each row lets one 1D node exchange with the aquifer under one "
+                              "mesh cell — infiltration into a leaky pipe, or exfiltration out "
+                              "of a surcharged one. A node may have at most one bed."),
+                           page));
 
     auto *form = new QFormLayout;
     m_bottomNode = new QComboBox(page);
@@ -929,6 +1391,8 @@ QWidget *Mesh2DGroundwaterDialog::buildStatePage()
 {
     auto *page = new QWidget(this);
     auto *v = new QVBoxLayout(page);
+    v->setContentsMargins(18, 16, 18, 16);
+    v->setSpacing(12);
 
     auto *hint = new QLabel(tr("Read-only. Everything here is in SI (meters, seconds, m³), which "
                                "is what the kernel holds — it is not converted, so a number "
@@ -1047,6 +1511,7 @@ void Mesh2DGroundwaterDialog::loadFromEngine()
     pick(m_modeCombo, optionText(m_engine, "MODE"));
     pick(m_gwEtCombo, optionText(m_engine, "GW_ET"));
     pick(m_enrolmentCombo, optionText(m_engine, "NODE_ENROLMENT"));
+    pick(m_linkSeepageCombo, optionText(m_engine, "LINK_SEEPAGE"));
     if (m_clockOptionsSupported) {
         pick(m_clockCombo, optionText(m_engine, "GW_CLOCK"));
         for (auto it = m_clockNumbers.cbegin(); it != m_clockNumbers.cend(); ++it) {
@@ -1144,7 +1609,7 @@ void Mesh2DGroundwaterDialog::loadFromEngine()
                 !editable ? tr("A simulation is running. The aquifer rows seed "
                                "the kernel when it starts, so they cannot be "
                                "changed now — reset the run to edit them. The "
-                               "State tab still updates.")
+                               "Groundwater State window still updates.")
                           : locked);
 }
 
@@ -1169,7 +1634,8 @@ void Mesh2DGroundwaterDialog::setEditable(bool on, const QString &whyNot)
              m_soilCombo, m_closureCombo, m_layersSpin, m_capillaryCheck, m_cgwSpin, m_ccolSpin,
              m_forceCfCheck, m_dunneCheck, m_modeCombo, m_gwEtCombo, m_addRowBtn, m_delRowBtn,
              m_addBedBtn, m_delBedBtn, m_surfaceThermalKind, m_surfaceThermalValue,
-             m_deepThermalKind, m_deepThermalValue, m_deepThermalDepth, m_enrolmentCombo})
+             m_deepThermalKind, m_deepThermalValue, m_deepThermalDepth, m_enrolmentCombo,
+             m_linkSeepageCombo})
         if (w)
             w->setEnabled(on);
     refreshThermalGates();
@@ -1189,6 +1655,10 @@ void Mesh2DGroundwaterDialog::setEditable(bool on, const QString &whyNot)
             view->setEditTriggers(on ? QAbstractItemView::AllEditTriggers
                                      : QAbstractItemView::NoEditTriggers);
     }
+    for (auto *hint : m_clipboardHints) // a locked table only copies
+        hint->setVisible(on);
+    refreshShowOnMap();
+    refreshFooter();
     if (!whyNot.isEmpty()) {
         m_banner->setText(whyNot);
         m_banner->show();
@@ -1201,11 +1671,6 @@ QWidget *Mesh2DGroundwaterDialog::buildBoundaryPage()
 {
     m_boundaryPage = new QWidget;
     auto *layout = new QVBoxLayout(m_boundaryPage);
-    auto *note = new QLabel(
-        tr("Add one Water row for each exterior groundwater edge, then its species rows. HEAD is a water-table elevation in project units; FLOW is total m³/s, positive inward. Potential inflow needs a concentration for every enabled groundwater species. Imposed MASSFLUX and HEATFLUX rows may accompany a concentration."),
-        m_boundaryPage);
-    note->setWordWrap(true);
-    layout->addWidget(note);
     m_boundaries = new Mesh2DAquiferBoundaryModel(this);
     m_boundaries->setObjectName("gwBoundaryModel");
     auto *view = new QTableView(m_boundaryPage);
@@ -1218,28 +1683,26 @@ QWidget *Mesh2DGroundwaterDialog::buildBoundaryPage()
     // Rows are added by kind (hydraulic edge / species row), so a paste
     // only fills existing rows.
     openswmmvis::ui::TableClipboard::install(view);
-    layout->addWidget(view);
-    auto *buttons = new QHBoxLayout;
-    auto *water = new QPushButton(tr("Add hydraulic edge"), m_boundaryPage);
-    auto *chemistry = new QPushButton(tr("Add species row"), m_boundaryPage);
-    auto *remove = new QPushButton(tr("Remove row"), m_boundaryPage);
+    layout->addWidget(view, 1);
+    auto *water = new QPushButton(tr("Add Row"), m_boundaryPage);
+    auto *chemistry = new QPushButton(tr("Add Species Row"), m_boundaryPage);
+    auto *remove = new QPushButton(tr("Remove Rows"), m_boundaryPage);
     water->setObjectName("gwBoundaryAddWater");
+    water->setToolTip(tr("Add the hydraulic (Water) row of one exterior edge."));
     chemistry->setObjectName("gwBoundaryAddSpecies");
     remove->setObjectName("gwBoundaryRemove");
-    for (auto *button : {water, chemistry, remove}) {
-        button->setAutoDefault(false);
-        button->setDefault(false);
-    }
-    buttons->addWidget(water);
-    buttons->addWidget(chemistry);
-    buttons->addWidget(remove);
-    buttons->addStretch();
-    layout->addLayout(buttons);
+    addTableActions(layout, view, {water, chemistry, remove},
+                    tr("Pasting here fills existing rows; add the rows first."));
+    layout->addWidget(hintLabel(
+        tr("Add one Water row for each exterior groundwater edge, then its species rows. HEAD is a water-table elevation in project units; FLOW is total m³/s, positive inward. Potential inflow needs a concentration for every enabled groundwater species. Imposed MASSFLUX and HEATFLUX rows may accompany a concentration."),
+        m_boundaryPage));
     connect(water, &QPushButton::clicked, m_boundaries, &Mesh2DAquiferBoundaryModel::addHydraulic);
     connect(chemistry, &QPushButton::clicked, m_boundaries,
             &Mesh2DAquiferBoundaryModel::addChemistry);
-    connect(remove, &QPushButton::clicked, this,
-            [this, view] { m_boundaries->remove(view->currentIndex().row()); });
+    connect(remove, &QPushButton::clicked, this, [this, view] {
+        for (int row : selectedRows(view))
+            m_boundaries->remove(row);
+    });
     m_boundaries->load(m_engine);
     return m_boundaryPage;
 }
@@ -1247,6 +1710,20 @@ QWidget *Mesh2DGroundwaterDialog::buildBoundaryPage()
 QWidget *Mesh2DGroundwaterDialog::addRowPage(Mesh2DSectionRowModel *model, const QString &hint)
 {
     auto *editor = new Mesh2DSectionRowEditor(model, hint, this);
+    // The surface-quality window shows this editor as it is built; here its buttons go above the
+    // table and its hint below, as on the other pages.
+    auto *layout = static_cast<QVBoxLayout *>(editor->layout());
+    auto *text = static_cast<QLabel *>(layout->itemAt(0)->widget());
+    auto *add = editor->findChild<QPushButton *>(model->objectName() + QStringLiteral("Add"));
+    auto *remove = editor->findChild<QPushButton *>(model->objectName() + QStringLiteral("Remove"));
+    add->setText(tr("Add Row"));
+    remove->setText(tr("Remove Rows"));
+    layout->removeWidget(text);
+    addTableActions(layout, editor->view(), {add, remove});
+    delete layout->takeAt(layout->count() - 1); // the emptied button row
+    theme::applyHintRole(text);
+    layout->addWidget(text);
+    editor->view()->horizontalHeader()->setStretchLastSection(true);
     m_rowModels.append(model);
     m_rowEditors.append(editor);
     return editor;
@@ -1256,24 +1733,12 @@ QWidget *Mesh2DGroundwaterDialog::buildSourcesPage()
 {
     m_sourcePage = new QWidget(this);
     auto *layout = new QVBoxLayout(m_sourcePage);
-    auto *hint = new QLabel(
-        tr("Named wells, injections and extractions. Flow is total m³/s, positive into the "
-           "aquifer; a source on all cells (*) or a tag is shared among its active cells by "
-           "area. An XY source is placed in the cell whose centroid is nearest; choose XY in "
-           "Scope to locate one by coordinates. Species terms inject a concentration (CONC) or "
-           "add mass per second (MASS)."),
-        m_sourcePage);
-    hint->setWordWrap(true);
-    layout->addWidget(hint);
-
     auto table = [](QTableView *view, QAbstractItemModel *model, const QString &name) {
         view->setModel(model);
-        view->setItemDelegate(new Mesh2DChoiceDelegate(view));
         view->setAccessibleName(name);
         view->setAccessibleDescription(
             tr("Select a row with the arrow keys. Press F2 to edit the current cell."));
         view->setSelectionBehavior(QAbstractItemView::SelectRows);
-        view->setSelectionMode(QAbstractItemView::SingleSelection);
         view->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
         view->horizontalHeader()->setStretchLastSection(true);
     };
@@ -1294,13 +1759,16 @@ QWidget *Mesh2DGroundwaterDialog::buildSourcesPage()
     openswmmvis::ui::TableClipboard::install(m_sourceView, sourceClip);
     layout->addWidget(m_sourceView, 1);
 
-    auto *row = new QHBoxLayout;
-    auto *add = button(tr("Add source"), "gwSourceAdd", m_sourcePage);
-    auto *remove = button(tr("Remove source"), "gwSourceRemove", m_sourcePage);
-    for (auto *b : {add, remove})
-        row->addWidget(b);
-    row->addStretch(1);
-    layout->addLayout(row);
+    auto *add = button(tr("Add Row"), "gwSourceAdd", m_sourcePage);
+    auto *remove = button(tr("Remove Rows"), "gwSourceRemove", m_sourcePage);
+    addTableActions(layout, m_sourceView, {add, remove});
+    layout->addWidget(hintLabel(
+        tr("Named wells, injections and extractions. Flow is total m³/s, positive into the "
+           "aquifer; a source on all cells (*) or a tag is shared among its active cells by "
+           "area. An XY source is placed in the cell whose centroid is nearest; choose XY in "
+           "Scope to locate one by coordinates. Species terms inject a concentration (CONC) or "
+           "add mass per second (MASS)."),
+        m_sourcePage));
 
     auto *termsBox = new QGroupBox(tr("Species terms of the selected source"), m_sourcePage);
     auto *termsLayout = new QVBoxLayout(termsBox);
@@ -1312,14 +1780,19 @@ QWidget *Mesh2DGroundwaterDialog::buildSourcesPage()
     openswmmvis::ui::TableClipboardOptions termClip;
     termClip.appendRow = [this] { return m_sourceTerms->appendTerm() >= 0; };
     openswmmvis::ui::TableClipboard::install(m_termView, termClip);
-    termsLayout->addWidget(m_termView);
+    styleTable(m_termView);
     auto *termRow = new QHBoxLayout;
-    auto *addTerm = button(tr("Add term"), "gwSourceTermAdd", termsBox);
-    auto *removeTerm = button(tr("Remove term"), "gwSourceTermRemove", termsBox);
+    termRow->setSpacing(8);
+    auto *addTerm = button(tr("Add Term"), "gwSourceTermAdd", termsBox);
+    auto *removeTerm = button(tr("Remove Terms"), "gwSourceTermRemove", termsBox);
+    addTerm->setIcon(strokeIcon(gwglyph::kPlus));
+    addTerm->setIconSize(kButtonIcon);
     termRow->addWidget(addTerm);
     termRow->addWidget(removeTerm);
     termRow->addStretch(1);
     termsLayout->addLayout(termRow);
+    termsLayout->addWidget(m_termView);
+    termsLayout->addStretch(1);
     layout->addWidget(termsBox, 1);
 
     const auto updateSelection = [this] {
@@ -1334,140 +1807,122 @@ QWidget *Mesh2DGroundwaterDialog::buildSourcesPage()
         m_sourceView->scrollTo(m_sources->index(at, 0));
     });
     connect(remove, &QPushButton::clicked, this, [this] {
-        const int r = m_sourceView->currentIndex().row();
-        if (r >= 0)
-            m_sources->removeRow(r);
+        for (int row : selectedRows(m_sourceView))
+            m_sources->removeRow(row);
     });
     connect(addTerm, &QPushButton::clicked, this, [this] {
         const int at = m_sourceTerms->appendTerm();
         if (at >= 0)
             m_termView->selectRow(at);
     });
-    connect(removeTerm, &QPushButton::clicked, this,
-            [this] { m_sourceTerms->removeTerm(m_termView->currentIndex().row()); });
+    connect(removeTerm, &QPushButton::clicked, this, [this] {
+        for (int row : selectedRows(m_termView))
+            m_sourceTerms->removeTerm(row);
+    });
     return m_sourcePage;
 }
 
-QWidget *Mesh2DGroundwaterDialog::buildTransportPage()
+void Mesh2DGroundwaterDialog::buildTransportPage()
 {
-    auto *content = new QWidget;
-    auto *layout = new QVBoxLayout(content);
-    auto *note = new QLabel(
-        tr("These are saved groundwater transport settings. They apply only with an active mesh aquifer and the corresponding project process. "
-           "Initial values and injection/extraction sources have their own tabs; Assign Groundwater sets them for selected cells. Porous soil heat is opt-in and requires the porous-equilibrium model, active 2D groundwater, heat transport and groundwater temperature transport. "
-           "Thermal settings remain saved while those parent processes are off."),
-        content);
-    note->setWordWrap(true);
-    layout->addWidget(note);
-    auto *form = new QFormLayout;
+    auto *form =
+        addSettingsPage(tr("Transport"),
+                        tr("What groundwater carries. Amounts for each zone are in Chemistry."));
+    auto *content = form->parentWidget();
     const QStringList keys = {"TRANSPORT_POLLUTANTS", "TRANSPORT_MSX", "TRANSPORT_AGE",
                               "TRANSPORT_TEMPERATURE", "DISPERSION"};
-    const QStringList labels = {tr("Carry pollutants"), tr("Carry reaction species"),
-                                tr("Carry water age"), tr("Carry temperature"),
-                                tr("Solute dispersion")};
+    const QStringList labels = {tr("Pollutants"), tr("Reaction species"), tr("Water age"),
+                                tr("Temperature"), tr("Solute dispersion")};
     for (int i = 0; i < keys.size(); ++i) {
         auto *box = new QCheckBox(labels[i], content);
         box->setObjectName("gwTransport_" + keys[i]);
         m_transportOptions[keys[i]] = box;
-        form->addRow(box);
+        if (keys[i] != QLatin1String("TRANSPORT_MSX")) {
+            form->addRow(box);
+            continue;
+        }
+        auto *cell = new QWidget(content);
+        auto *column = new QVBoxLayout(cell);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(4);
+        column->addWidget(box);
+        auto *hint = hintLabel(tr("Groundwater uses its own reactions. Without any, species are "
+                                  "carried but do not react."),
+                               cell);
+        hint->setIndent(22); // under the text of the box
+        column->addWidget(hint);
+        form->addRow(cell);
     }
-    auto *chemistry = new QComboBox(content);
+    auto *chemistry = new PanelComboBox(content, 28);
     chemistry->setObjectName("gwTransport_UNSAT_TRANSPORT");
     chemistry->addItem(tr("Well-mixed column"), "BULK");
     chemistry->addItem(tr("Separate soil layers"), "LAYERED");
     chemistry->setToolTip(tr(
-        "Separate chemistry follows the SIGMA water layers. Choose SIGMA as the aquifer closure. This profile currently uses water-only temperature storage."));
-    chemistry->setAccessibleName(tr("Unsaturated chemistry"));
+        "Separate chemistry follows the soil layers of the water column. This profile currently uses water-only temperature storage."));
     m_transportOptions["UNSAT_TRANSPORT"] = chemistry;
-    form->addRow(tr("Unsaturated &chemistry:"), chemistry);
-    auto *diffusion = new QDoubleSpinBox(content);
+    addSetting(form, tr("Unsaturated &chemistry"), chemistry, {},
+               hintLabel(tr("Separate soil layers needs Unsaturated zone set to Soil layers."),
+                         content));
+    auto *diffusion = new NumberField(content);
     diffusion->setObjectName("gwTransport_C_DIFF");
     diffusion->setRange(1e-6, 1);
     diffusion->setDecimals(6);
     diffusion->setKeyboardTracking(false);
-    diffusion->setAccessibleName(tr("Diffusion safety factor"));
     diffusion->setToolTip(tr(
         "Controls the explicit solute diffusion timestep and the porous thermal diffusion bound."));
     m_transportOptions["C_DIFF"] = diffusion;
-    form->addRow(tr("Diffusion safety &factor:"), diffusion);
+    addSetting(form, tr("Diffusion safety &factor"), diffusion);
+    form->addRow(hintLabel(tr("These settings stay saved while groundwater, or the project process "
+                              "they carry, is switched off."),
+                           content));
     connect(qobject_cast<QCheckBox *>(m_transportOptions.value("DISPERSION")), &QCheckBox::toggled,
             this, &Mesh2DGroundwaterDialog::refreshThermalGates);
-    layout->addLayout(form);
 
-    auto *thermalBox = new QGroupBox(tr("Porous soil heat and conduction"), content);
-    auto *thermalForm = new QFormLayout(thermalBox);
-    const auto setThermalAccessibility = [](QWidget *field, QString label,
-                                            const QString &description = QString()) {
-        label.remove('&');
-        field->setAccessibleName(label.trimmed());
-        if (!description.isEmpty())
-            field->setAccessibleDescription(description);
-    };
+    auto *heatForm =
+        addSettingsPage(tr("Soil heat"), tr("Needs groundwater temperature transport."));
+    auto *heat = heatForm->parentWidget();
     auto addCombo = [&](const QString &key, const QString &label, const QStringList &names,
-                        const QStringList &values) {
-        auto *combo = new QComboBox(thermalBox);
+                        const QStringList &values, QLabel *hint = nullptr) {
+        auto *combo = new PanelComboBox(heat, 28);
         combo->setObjectName("gwTransport_" + key);
         for (int i = 0; i < names.size(); ++i)
             combo->addItem(names[i], values[i]);
-        setThermalAccessibility(combo, label, combo->toolTip());
         m_transportOptions[key] = combo;
         m_thermalFields.push_back(combo);
-        thermalForm->addRow(label, combo);
+        addSetting(heatForm, label, combo, {}, hint);
         return combo;
     };
     auto addDouble = [&](const QString &key, const QString &label, double minimum, double maximum,
-                         int decimals, const QString &suffix) {
-        auto *spin = new QDoubleSpinBox(thermalBox);
+                         int decimals, const QString &unit) {
+        auto *spin = new NumberField(heat);
         spin->setObjectName("gwTransport_" + key);
         spin->setRange(minimum, maximum);
         spin->setDecimals(decimals);
         spin->setKeyboardTracking(false);
-        spin->setSuffix(suffix);
-        setThermalAccessibility(spin, label, spin->toolTip());
         m_transportOptions[key] = spin;
         m_thermalFields.push_back(spin);
-        thermalForm->addRow(label, spin);
+        addSetting(heatForm, label, spin, unit);
         return spin;
     };
-    addCombo("THERMAL_MODEL", tr("Soil heat &model:"),
+    m_thermalStatus = hintLabel(QString(), heat);
+    m_thermalStatus->setObjectName("gwThermalActivationStatus");
+    m_thermalStatus->setAccessibleName(tr("Porous soil heat run status"));
+    addCombo("THERMAL_MODEL", tr("Soil heat &model"),
              {tr("Water temperature only"), tr("Porous soil heat storage")},
-             {"WATER_ONLY", "POROUS_EQUILIBRIUM"});
-    addCombo("CONDUCTION", tr("Vertical soil conduc&tion:"), {tr("Off"), tr("On")}, {"NO", "YES"});
-    addCombo("THERMAL_MIXING", tr("Conductivity mi&xing:"), {tr("Arithmetic"), tr("Geometric")},
+             {"WATER_ONLY", "POROUS_EQUILIBRIUM"}, m_thermalStatus);
+    addCombo("CONDUCTION", tr("&Vertical soil conduction"), {tr("On"), tr("Off")}, {"YES", "NO"});
+    addCombo("THERMAL_MIXING", tr("Conductivity mi&xing"), {tr("Arithmetic"), tr("Geometric")},
              {"ARITHMETIC", "GEOMETRIC"});
-    auto *lateral =
-        new QCheckBox(tr("Enable lateral conduction between saturated cells"), thermalBox);
-    lateral->setObjectName("gwTransport_LATERAL_CONDUCTION");
-    setThermalAccessibility(lateral, lateral->text());
-    m_transportOptions["LATERAL_CONDUCTION"] = lateral;
-    m_thermalFields.push_back(lateral);
-    thermalForm->addRow(QString(), lateral);
-    auto *soilEt = addCombo("SOIL_ET_HEAT", tr("Soil ET heat treat&ment:"),
-                            {tr("Latent heat at surface"), tr("Sensible energy only")},
-                            {"LATENT_SURFACE", "SENSIBLE_ONLY"});
-    soilEt->setToolTip(tr(
-        "LATENT_SURFACE debits the latent heat of accepted soil ET from the surface boundary. SENSIBLE_ONLY carries water sensible heat without that latent debit."));
-    soilEt->setAccessibleDescription(soilEt->toolTip());
-    const QString layerLabel = tr("Vertical thermal resolu&tion:");
-    auto *layers = new QSpinBox(thermalBox);
+    auto *layers = new QSpinBox(heat);
     layers->setObjectName("gwTransport_THERMAL_LAYERS");
     layers->setRange(1, 128);
-    layers->setSuffix(tr(" layers"));
     layers->setToolTip(
         tr("Number of fixed thermal cells from the surface to the bottom of the soil profile."));
-    setThermalAccessibility(layers, layerLabel, layers->toolTip());
     m_transportOptions["THERMAL_LAYERS"] = layers;
     m_thermalFields.push_back(layers);
-    thermalForm->addRow(layerLabel, layers);
-    addDouble("THERMAL_MAX_STEP", tr("Maximum thermal &step:"), 1e-6, 1e9, 6, tr(" s"));
-    addDouble("WATER_THERMAL_CONDUCTIVITY", tr("&Water thermal conductivity:"), 1e-9, 1e6, 8,
-              tr(" W/m/K"));
-    addDouble("AIR_THERMAL_CONDUCTIVITY", tr("&Air thermal conductivity:"), 1e-9, 1e6, 8,
-              tr(" W/m/K"));
-    addDouble("SURFACE_THERMAL_RESISTANCE", tr("Surface thermal resist&ance:"), 1e-9, 1e12, 8,
-              tr(" m² K/W"));
+    addSetting(heatForm, tr("Vertical &resolution"), layers, tr("layers"));
+    addDouble("THERMAL_MAX_STEP", tr("Longest heat &step"), 1e-6, 1e9, 6, tr("s"));
 
-    auto *surfaceKind = new QComboBox(thermalBox);
+    auto *surfaceKind = new PanelComboBox(heat, 28);
     surfaceKind->setObjectName("gwTransport_SURFACE_THERMAL_BC_KIND");
     const QStringList surfaceModes = {"ADIABATIC",  "AIR",       "SURFACE_WATER",  "FIXED",
                                       "TIMESERIES", "HEAT_FLUX", "FLUX_TIMESERIES"};
@@ -1480,22 +1935,18 @@ QWidget *Mesh2DGroundwaterDialog::buildTransportPage()
                                       tr("Heat-flux time series")};
     for (int i = 0; i < surfaceModes.size(); ++i)
         surfaceKind->addItem(surfaceNames[i], surfaceModes[i]);
-    const QString surfaceKindLabel = tr("Surface &boundary:");
     m_surfaceThermalKind = surfaceKind;
-    setThermalAccessibility(surfaceKind, surfaceKindLabel);
     m_thermalFields.push_back(surfaceKind);
-    thermalForm->addRow(surfaceKindLabel, surfaceKind);
-    const QString surfaceValueLabel = tr("Surface boundary value / series:");
-    m_surfaceThermalValue = new QLineEdit(thermalBox);
+    addSetting(heatForm, tr("Surface &boundary"), surfaceKind);
+    m_surfaceThermalValue = new QLineEdit(heat);
     m_surfaceThermalValue->setObjectName("gwTransport_SURFACE_THERMAL_BC_VALUE");
     m_surfaceThermalValue->setToolTip(tr(
         "Temperature in °C or heat flux in W/m² for numeric modes; otherwise enter a time-series name."));
-    setThermalAccessibility(m_surfaceThermalValue, surfaceValueLabel,
-                            m_surfaceThermalValue->toolTip());
     m_thermalFields.push_back(m_surfaceThermalValue);
-    thermalForm->addRow(surfaceValueLabel, m_surfaceThermalValue);
+    auto *surfaceUnit =
+        addSetting(heatForm, tr("Surface val&ue or series"), m_surfaceThermalValue);
 
-    auto *deepKind = new QComboBox(thermalBox);
+    auto *deepKind = new PanelComboBox(heat, 28);
     deepKind->setObjectName("gwTransport_DEEP_THERMAL_BC_KIND");
     const QStringList deepModes = {"ADIABATIC", "GEOTHERMAL_FLUX", "FIXED_TEMP", "TIMESERIES",
                                    "FLUX_TIMESERIES"};
@@ -1504,30 +1955,54 @@ QWidget *Mesh2DGroundwaterDialog::buildTransportPage()
                                    tr("Heat-flux time series")};
     for (int i = 0; i < deepModes.size(); ++i)
         deepKind->addItem(deepNames[i], deepModes[i]);
-    const QString deepKindLabel = tr("&Deep boundary:");
     m_deepThermalKind = deepKind;
-    setThermalAccessibility(deepKind, deepKindLabel);
     m_thermalFields.push_back(deepKind);
-    thermalForm->addRow(deepKindLabel, deepKind);
-    const QString deepValueLabel = tr("Deep boundary value / series:");
-    m_deepThermalValue = new QLineEdit(thermalBox);
+    addSetting(heatForm, tr("&Deep boundary"), deepKind);
+    m_deepThermalValue = new QLineEdit(heat);
     m_deepThermalValue->setObjectName("gwTransport_DEEP_THERMAL_BC_VALUE");
     m_deepThermalValue->setToolTip(tr(
         "Temperature in °C or flux in W/m² for numeric modes; otherwise enter a time-series name."));
-    setThermalAccessibility(m_deepThermalValue, deepValueLabel, m_deepThermalValue->toolTip());
     m_thermalFields.push_back(m_deepThermalValue);
-    thermalForm->addRow(deepValueLabel, m_deepThermalValue);
-    const QString deepDepthLabel = tr("Boundary &depth:");
-    m_deepThermalDepth = new QDoubleSpinBox(thermalBox);
+    auto *deepUnit = addSetting(heatForm, tr("Deep va&lue or series"), m_deepThermalValue);
+    m_deepThermalDepth = new NumberField(heat);
     m_deepThermalDepth->setObjectName("gwTransport_DEEP_THERMAL_BC_DEPTH");
     m_deepThermalDepth->setRange(0, 1e9);
     m_deepThermalDepth->setDecimals(6);
-    m_deepThermalDepth->setSuffix(tr(" m"));
-    m_deepThermalDepth->setSpecialValueText(tr("Use groundwater bottom"));
-    setThermalAccessibility(m_deepThermalDepth, deepDepthLabel, m_deepThermalDepth->toolTip());
+    m_deepThermalDepth->setSpecialValueText(QStringLiteral(" ")); // 0 shows as an empty field
     m_thermalFields.push_back(m_deepThermalDepth);
-    thermalForm->addRow(deepDepthLabel, m_deepThermalDepth);
-    auto updateBoundaryArguments = [this] {
+    auto *depthHint = hintLabel(tr("Empty uses the base of the aquifer."), heat);
+    m_deepThermalDepth->setAccessibleDescription(depthHint->text());
+    addSetting(heatForm, tr("Deep boundary de&pth"), m_deepThermalDepth, tr("m"), depthHint);
+
+    auto *soilEt = addCombo("SOIL_ET_HEAT", tr("Heat lost to soil &evaporation"),
+                            {tr("Latent heat at the surface"), tr("Sensible heat only")},
+                            {"LATENT_SURFACE", "SENSIBLE_ONLY"});
+    soilEt->setToolTip(tr(
+        "Latent heat at the surface (LATENT_SURFACE) debits the latent heat of accepted soil ET from the surface boundary. Sensible heat only (SENSIBLE_ONLY) carries water sensible heat without that latent debit."));
+    soilEt->setAccessibleDescription(soilEt->toolTip());
+    auto *lateral =
+        new QCheckBox(tr("Conduct heat between neighboring saturated cells"), heat);
+    lateral->setObjectName("gwTransport_LATERAL_CONDUCTION");
+    lateral->setAccessibleName(lateral->text());
+    m_transportOptions["LATERAL_CONDUCTION"] = lateral;
+    m_thermalFields.push_back(lateral);
+    heatForm->addRow(lateral);
+    addDouble("WATER_THERMAL_CONDUCTIVITY", tr("&Water conductivity"), 1e-9, 1e6, 8, tr("W/m/K"));
+    addDouble("AIR_THERMAL_CONDUCTIVITY", tr("&Air conductivity"), 1e-9, 1e6, 8, tr("W/m/K"));
+    addDouble("SURFACE_THERMAL_RESISTANCE", tr("Surface resis&tance"), 1e-9, 1e12, 8,
+              tr("m² K/W"));
+
+    // A value's unit follows its boundary; a series is named instead.
+    const auto showArgument = [](QLineEdit *field, QLabel *unit, const QString &mode) {
+        const bool series = mode.endsWith(QLatin1String("TIMESERIES"));
+        field->setPlaceholderText(series ? tr("Series name") : QString());
+        unit->setText(series || mode == QLatin1String("ADIABATIC") || mode == QLatin1String("AIR") ||
+                              mode == QLatin1String("SURFACE_WATER")
+                          ? QString()
+                      : mode.contains(QLatin1String("FLUX")) ? tr("W/m²")
+                                                             : tr("°C"));
+    };
+    auto updateBoundaryArguments = [this, surfaceUnit, deepUnit, showArgument] {
         const auto surface = m_surfaceThermalKind->currentData().toString();
         const bool surfaceArg = surface == "FIXED" || surface == "TIMESERIES" ||
                                 surface == "HEAT_FLUX" || surface == "FLUX_TIMESERIES";
@@ -1535,43 +2010,24 @@ QWidget *Mesh2DGroundwaterDialog::buildTransportPage()
         const bool porous = model && model->currentData().toString() == "POROUS_EQUILIBRIUM";
         m_surfaceThermalValue->setEnabled(m_editable && m_porousThermalOptionsSupported && porous &&
                                           surfaceArg);
-        m_surfaceThermalValue->setPlaceholderText(surface == "TIMESERIES" ? tr("Series name")
-                                                  : surface == "FLUX_TIMESERIES"
-                                                      ? tr("Flux series name")
-                                                  : surface == "HEAT_FLUX" ? tr("W/m²")
-                                                                           : tr("°C"));
+        showArgument(m_surfaceThermalValue, surfaceUnit, surface);
         const auto deep = m_deepThermalKind->currentData().toString();
         const bool deepArg = deep != "ADIABATIC";
         m_deepThermalValue->setEnabled(m_editable && m_porousThermalOptionsSupported && porous &&
                                        deepArg);
         m_deepThermalDepth->setEnabled(m_editable && m_porousThermalOptionsSupported && porous &&
                                        deepArg);
-        m_deepThermalValue->setPlaceholderText(deep == "TIMESERIES"        ? tr("Series name")
-                                               : deep == "FLUX_TIMESERIES" ? tr("Flux series name")
-                                               : deep == "GEOTHERMAL_FLUX" ? tr("W/m²")
-                                                                           : tr("°C"));
+        showArgument(m_deepThermalValue, deepUnit, deep);
     };
     connect(surfaceKind, &QComboBox::currentIndexChanged, this, updateBoundaryArguments);
     connect(deepKind, &QComboBox::currentIndexChanged, this, updateBoundaryArguments);
     updateBoundaryArguments();
-    m_thermalStatus = new QLabel(thermalBox);
-    m_thermalStatus->setObjectName("gwThermalActivationStatus");
-    m_thermalStatus->setAccessibleName(tr("Porous soil heat run status"));
-    m_thermalStatus->setWordWrap(true);
-    thermalForm->addRow(tr("Run status:"), m_thermalStatus);
     connect(static_cast<QComboBox *>(m_transportOptions.value("THERMAL_MODEL")),
             &QComboBox::currentIndexChanged, this, &Mesh2DGroundwaterDialog::refreshThermalGates);
     connect(static_cast<QComboBox *>(m_transportOptions.value("CONDUCTION")),
             &QComboBox::currentIndexChanged, this, &Mesh2DGroundwaterDialog::refreshThermalGates);
     connect(static_cast<QCheckBox *>(m_transportOptions.value("TRANSPORT_TEMPERATURE")),
             &QCheckBox::toggled, this, &Mesh2DGroundwaterDialog::refreshThermalGates);
-    layout->addWidget(thermalBox);
-    layout->addStretch();
-    auto *scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidget(content);
-    return scroll;
 }
 
 void Mesh2DGroundwaterDialog::refreshThermalGates()
@@ -1648,17 +2104,18 @@ void Mesh2DGroundwaterDialog::refreshThermalGates()
 
 QMap<QString, QString> Mesh2DGroundwaterDialog::optionDraft() const
 {
-    QMap<QString, QString> values{{"SOIL_CHAR", m_soilCombo->currentText()},
-                                  {"CLOSURE", m_closureCombo->currentText()},
+    QMap<QString, QString> values{{"SOIL_CHAR", m_soilCombo->currentData().toString()},
+                                  {"CLOSURE", m_closureCombo->currentData().toString()},
                                   {"M_LAYERS", QString::number(m_layersSpin->value())},
                                   {"CAPILLARY_DIFF", m_capillaryCheck->isChecked() ? "YES" : "NO"},
                                   {"C_GW", QString::number(m_cgwSpin->value(), 'g', 17)},
                                   {"C_COL", QString::number(m_ccolSpin->value(), 'g', 17)},
                                   {"FORCE_CLOSED_FORM", m_forceCfCheck->isChecked() ? "YES" : "NO"},
                                   {"DUNNE", m_dunneCheck->isChecked() ? "YES" : "NO"},
-                                  {"MODE", m_modeCombo->currentText()},
+                                  {"MODE", m_modeCombo->currentData().toString()},
                                   {"GW_ET", m_gwEtCombo->currentData().toString()},
-                                  {"NODE_ENROLMENT", m_enrolmentCombo->currentData().toString()}};
+                                  {"NODE_ENROLMENT", m_enrolmentCombo->currentData().toString()},
+                                  {"LINK_SEEPAGE", m_linkSeepageCombo->currentData().toString()}};
     if (m_clockOptionsSupported) {
         values["GW_CLOCK"] = m_clockCombo->currentData().toString();
         for (auto it = m_clockNumbers.cbegin(); it != m_clockNumbers.cend(); ++it)
@@ -1732,13 +2189,13 @@ bool Mesh2DGroundwaterDialog::applyChanges()
         return false;
     if (!canEdit(m_engine)) {
         QMessageBox::warning(
-            this, tr("2D Groundwater"),
+            this, windowTitle(),
             tr("Reset the simulation before applying edits. Your draft remains here."));
         return false;
     }
     if (const QString locked = processLockReason(m_engine, LockableProcess::Groundwater2D);
         !locked.isEmpty()) {
-        QMessageBox::warning(this, tr("2D Groundwater"),
+        QMessageBox::warning(this, windowTitle(),
                              locked + QLatin1Char(' ') + tr("Your draft remains here."));
         return false;
     }
@@ -1767,7 +2224,7 @@ bool Mesh2DGroundwaterDialog::applyChanges()
     QString error;
     if (draft.value("GW_TRANSPORT:UNSAT_TRANSPORT") == "LAYERED") {
         if (draft.value("CLOSURE") != "SIGMA")
-            error = tr("Choose SIGMA as the aquifer closure for separate soil-layer chemistry.");
+            error = tr("Set Unsaturated zone to Soil layers for separate soil-layer chemistry.");
     }
     if (readOptions() != m_loadedOptions)
         error = tr(
@@ -1795,7 +2252,7 @@ bool Mesh2DGroundwaterDialog::applyChanges()
         }
     }
     if (!error.isEmpty()) {
-        QMessageBox::warning(this, tr("2D Groundwater"), error);
+        QMessageBox::warning(this, windowTitle(), error);
         return false;
     }
     QPointer<Mesh2DGroundwaterDialog> self = this;
@@ -1815,7 +2272,7 @@ bool Mesh2DGroundwaterDialog::applyChanges()
     if (error.isEmpty())
         error = validateRows();
     if (!error.isEmpty()) {
-        QMessageBox::warning(this, tr("2D Groundwater"), error);
+        QMessageBox::warning(this, windowTitle(), error);
         return false;
     }
     error = applyOptions();
@@ -1866,7 +2323,7 @@ bool Mesh2DGroundwaterDialog::applyChanges()
                 ? tr(" Previous values restored; your draft remains available.")
                 : tr(" Rollback incomplete: %1. Reload the saved model before further editing.")
                       .arg(failed.join(", "));
-        QMessageBox::warning(this, tr("2D Groundwater"), error);
+        QMessageBox::warning(this, windowTitle(), error);
         return false;
     }
     if (nodesChanged && m_nodeUndo)
@@ -1885,6 +2342,7 @@ bool Mesh2DGroundwaterDialog::applyChanges()
     m_loadedOptions = readOptions();
     m_displayedOptions = draft;
     refreshState();
+    refreshFooter();
     emit applied();
     return true;
 }
@@ -1898,7 +2356,7 @@ void Mesh2DGroundwaterDialog::setNodeUndoStack(QUndoStack *stack, std::function<
 }
 void Mesh2DGroundwaterDialog::focusNode(const QString &node)
 {
-    m_tabs->setCurrentIndex(2);
+    m_tabs->setCurrentWidget(m_nodeBedPage);
     const int at = m_bottomNode->findText(node);
     if (at >= 0)
         m_bottomNode->setCurrentIndex(at);
@@ -2176,6 +2634,7 @@ void Mesh2DGroundwaterDialog::updateBottomConnection()
     }
     m_bottomDestination->setEnabled(m_editable && mode >= 0);
     m_useFootprint->setEnabled(m_editable && mode >= 0);
+    m_footerTimer->start(); // a bottom destination is staged without a table signal
     m_bottomSummary->setText(m_nodes->connectionSummary(node));
 }
 
@@ -2228,7 +2687,7 @@ void Mesh2DGroundwaterDialog::refreshState()
     if (!active) {
         m_stateText->setPlainText(tr("The groundwater kernel is not running.\n\n"
                                      "It starts when a [2D_AQUIFER] row resolves onto the mesh and "
-                                     "the simulation begins. Add a row on the Aquifer tab, then "
+                                     "the simulation begins. Add a row on the Zones tab, then "
                                      "run."));
         return;
     }

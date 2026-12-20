@@ -784,7 +784,8 @@ void MeshAttributeTableModel::rebuildColumns()
         m_columnSpecs << ro("corners", tr("Corner vertex IDs"))
                       << ro("ownerSource", tr("Ownership source"))
                       << ro("infilOrigin", tr("Infiltration assignment"))
-                      << ro("infilDestination", tr("Infiltration destination"));
+                      << ro("infilDestination", tr("Infiltration destination"))
+                      << ro("gw.zone", tr("Groundwater zone"));
         break;
     }
 }
@@ -1271,9 +1272,18 @@ QVariant MeshAttributeTableModel::data(const QModelIndex &index, int role) const
         // Per-cell parameter: unset reads back as the registry default, which
         // is what the engine would use; engine-pending keys have no value.
         const QByteArray key = spec.key.toUtf8();
+        if (key == "gw.zone") {
+            const auto &zones = m_layer->groundwaterZones();
+            const int zone = zones.zoneOfCell.value(row, -1);
+            return zone >= 0 ? zones.zones[zone].name : missing(tr("No aquifer rows."));
+        }
         const mesh::CellParamSpec *cs = mesh::cellParamSpec(key);
         if (!cs)
             return {};
+        if (key.startsWith("gw.")) {
+            const double v = m_layer->groundwaterCellValue(row, key);
+            return std::isfinite(v) ? v : missing(cs->tooltip);
+        }
         const bool diagnostic =
             key == "infil.owner" || key == "infil.conflict" || key.startsWith("surface.");
         if (!cs->enabled && !diagnostic)

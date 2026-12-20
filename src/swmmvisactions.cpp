@@ -485,6 +485,19 @@ void SWMMVis::initializeCompactToolbar()
         {"actionLayerStylingDock", QT_TR_NOOP("Layer Styling")},
         {"actionStyleManager", QT_TR_NOOP("Styles")},
         {"actionShowWelcome", QT_TR_NOOP("Welcome")},
+        // History — large faces (design screen 01)
+        {"actionNewScenario", QT_TR_NOOP("New\nscenario")},
+        {"actionSwitchScenario", QT_TR_NOOP("Switch")},
+        {"actionMilestone", QT_TR_NOOP("Milestone")},
+        {"actionUpdateFromBaseline", QT_TR_NOOP("Update from\nBaseline")},
+        {"actionCommitRevision", QT_TR_NOOP("Commit…")},
+        {"actionUndoRevision", QT_TR_NOOP("Undo\nrevision")},
+        {"actionCompareWith", QT_TR_NOOP("Compare\nwith…")},
+        {"actionCombineInto", QT_TR_NOOP("Combine\ninto…")},
+        {"actionExportPatch", QT_TR_NOOP("Export\npatch")},
+        {"actionApplyPatch", QT_TR_NOOP("Apply\npatch…")},
+        {"actionResultDeltas", QT_TR_NOOP("Result\ndeltas")},
+        {"actionPlotVsBaseline", QT_TR_NOOP("Plot vs\nbaseline")},
         // View — large faces and stacked rows (owner 2026-12-09)
         {"actionMapRenderer2D", QT_TR_NOOP("2D\nCanvas")},
         {"actionMapRenderer3D", QT_TR_NOOP("3D\nScene")},
@@ -553,8 +566,9 @@ void SWMMVis::initializeCompactToolbar()
         {"actionMeshAssignFromRaster", QT_TR_NOOP("From\nRaster")},
         {"actionMeshAssignFromVector", QT_TR_NOOP("From\nShapefile")},
         {"actionMeshAssignInfilToSelection", QT_TR_NOOP("Infiltration\nto Selection")},
-        {"actionAssignGroundwater", QT_TR_NOOP("Assign Groundwater")},
-        {"actionMesh2DGWParams", QT_TR_NOOP("Aquifer Properties")},
+        {"actionAssignGroundwater", QT_TR_NOOP("Assign Spatial Values")},
+        {"actionMesh2DGWParams", QT_TR_NOOP("Groundwater\nPanel")},
+        {"actionMesh2DGWSettings", QT_TR_NOOP("Model Settings")},
         {"actionMesh2DGWInitCond", QT_TR_NOOP("State")},
         {"actionMesh2DGWEdgeBoundaries", QT_TR_NOOP("Edge Boundaries")},
         {"actionMesh2DGWNodeBeds", QT_TR_NOOP("Node Beds")},
@@ -751,13 +765,22 @@ void SWMMVis::initializeCompactToolbar()
     addGroup(mToolBarAnalysis, tr("Export"), {"actionExport2DResults"});
     addGroup(mToolBarAnalysis, tr("Toolbox"), {"actionToggleDockToolbox"});
 
+    // History (scenario management, design screen 01).
+    addGroup(mToolBarHistory, tr("Scenario"),
+             {"actionNewScenario", "actionSwitchScenario", "actionMilestone",
+              "actionUpdateFromBaseline"});
+    addGroup(mToolBarHistory, tr("Revision"), {"actionCommitRevision", "actionUndoRevision"});
+    addGroup(mToolBarHistory, tr("Compare"), {"actionCompareWith", "actionCombineInto"});
+    addGroup(mToolBarHistory, tr("Patch"), {"actionExportPatch", "actionApplyPatch"});
+    addGroup(mToolBarHistory, tr("Results"), {"actionResultDeltas", "actionPlotVsBaseline"});
+
     // Left-pack (iteration 3): groups are horizontally Fixed, so an
     // Expanding zero-min trailing spacer absorbs the leftover row width
     // — set icon separation, unused gap at the end by design.
     // RibbonCompactor discounts the spacer's one inter-item spacing by
     // objectName.
-    for (QToolBar *bar :
-         {mToolBarHome, mToolBarModel, mToolBarData, mToolBarAnalysis, mToolBarFeatures}) {
+    for (QToolBar *bar : {mToolBarHome, mToolBarModel, mToolBarData, mToolBarAnalysis,
+                          mToolBarFeatures, mToolBarHistory}) {
         auto *spacer = new QWidget(bar);
         spacer->setObjectName(QStringLiteral("ribbonBarSpacer"));
         spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -788,6 +811,7 @@ void SWMMVis::initializeCompactToolbar()
     // Its actions are still project-gated by applyProjectOpenToActions.
     mCompactToolbar->addTab(QStringLiteral("features"), tr("Features"), {mToolBarFeatures});
     mCompactToolbar->addTab(QStringLiteral("analysis"), tr("Analysis"), {mToolBarAnalysis});
+    mCompactToolbar->addTab(QStringLiteral("history"), tr("History"), {mToolBarHistory});
 
     // Undo and Redo sit at the right end of the tab strip, before the command palette launcher,
     // on every tab (Map tools plan D1). Explicit buttons, unlike QToolBar::addAction faces, keep
@@ -1003,8 +1027,8 @@ QMenu *SWMMVis::createPopupMenu()
     auto *menu = new QMenu(this);
     for (const char *name :
          {"actionToggleDockToolbox", "actionToggleDockLayers", "actionToggleDockObjectBrowser",
-          "actionToggleDockProperties", "actionToggleDockSectionView", "actionToggleDockAttributeTable",
-          "actionToggleDockLegend", "actionToggleDockSimulationStatus", "actionToggleDockMessageLogs"}) {
+          "actionToggleDockProperties", "actionToggleDockSectionView", "actionToggleDockGroundwater",
+          "actionToggleDockAttributeTable", "actionToggleDockLegend", "actionToggleDockSimulationStatus", "actionToggleDockMessageLogs"}) {
         if (auto *act = findChild<QAction *>(QLatin1String(name)))
             menu->addAction(act);
     }

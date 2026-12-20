@@ -254,6 +254,8 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_viewControls = new ui::ViewControlsOverlay(this, m_camera, m_navigation);
     connect(m_viewControls, &ui::ViewControlsOverlay::escaped, this,
             [this] { setFocus(Qt::ShortcutFocusReason); });
+    connect(m_viewControls, &ui::ViewControlsOverlay::coveredRectChanged, this,
+            &GlobeView::updateControlsArea);
 
     m_viewTimer = new QTimer(this);
     m_viewTimer->setSingleShot(true);
@@ -2123,9 +2125,16 @@ void GlobeView::setShownOverCanvas(bool shown)
         if (hadFocus)
             m_canvas->setFocus(Qt::OtherFocusReason);
     }
+    updateControlsArea();
     updateCursor();
     m_overlay->update();
     emit viewChanged();
+}
+
+void GlobeView::updateControlsArea()
+{
+    // This view covers the canvas, so its pixels are the canvas's.
+    m_canvas->setControlsArea(m_shown ? m_viewControls->coveredRect() : QRect());
 }
 
 void GlobeView::restack()

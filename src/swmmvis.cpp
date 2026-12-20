@@ -168,6 +168,7 @@
 #include "render/renderers/graduatedrenderer.h"
 #include "render/renderers/singlesymbolrenderer.h"
 #include "render/timeoverlaystyle.h"
+#include "history/scenarioservice.h"
 #include "swmmvisprojectwindow.h"
 #include "core/crsreproject.h"
 #include "ui/dialogs/crsselectiondialog.h"
@@ -239,6 +240,8 @@
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/panels/objectbrowserpanel.h"
 #include "ui/panels/propertiespanel.h"
+#include "ui/panels/groundwaterfeaturespage.h"
+#include "ui/panels/groundwaterpanel.h"
 #include "ui/panels/sectionviewpanel.h"
 #include "ui/panels/attributetablepanel.h"
 
@@ -501,6 +504,7 @@ SWMMVis::SWMMVis(QWidget *parent) : QMainWindow(parent), ui(new Ui::SWMMVis)
     initializeWelcomeScreen();
     initializeDockWidgets();
     openswmmvis::ui::ensureToolboxPanel(this);
+    initializeHistory();
     initializeMenus();
     // After the docks (the actions capture mFeatureLayerPanel) and before
     // registerActions(), which sweeps the catalog by objectName.
@@ -1307,7 +1311,7 @@ void SWMMVis::openTerrainProfilePlotFor(const QVector<QPointF> &scenePolyline)
 }
 
 /**
- * @brief Open the 2D aquifer/state editor on a requested page, targeted at \p edges.
+ * @brief Open the groundwater settings, tables or state window on a requested page.
  * @param[in] page Mesh2DGroundwaterDialog::Page value.
  * @param[in] edges Zero-based (cell, local edge) pairs of the active mesh; the Edge boundaries
  *   page opens on them (eligibility counts, Set for Eligible Edges…). Empty opens as before.
@@ -1358,6 +1362,16 @@ void SWMMVis::openFrozenGroundDialog()
                 &SWMMModelLayer::markEdited);
     }
     dlg.exec();
+}
+
+void SWMMVis::showGroundwaterPanel(int part)
+{
+    mGroundwaterPanel->show(); // binds the dock to the project before the part is filled
+    mGroundwaterPanel->raise();
+    constexpr int kPanelWidth = 404; // as drawn: three values side by side
+    if (!mGroundwaterPanel->isFloating() && mGroundwaterPanel->width() < kPanelWidth)
+        resizeDocks({mGroundwaterPanel}, {kPanelWidth}, Qt::Horizontal);
+    mGroundwaterPanel->showPart(static_cast<openswmmvis::ui::GroundwaterPanel::Part>(part));
 }
 
 void SWMMVis::openGroundwaterDialog(int page, const QList<QPair<int, int>> &edges)
@@ -1419,6 +1433,23 @@ void SWMMVis::openGroundwaterDialog(int page, const QList<QPair<int, int>> &edge
                             mesh->refreshGroundwaterMarkers();
                 });
     }
+    if (pw)
+        connect(&dlg, &openswmmvis::ui::Mesh2DGroundwaterDialog::showOnMapRequested, pw,
+                [pw](const QList<int> &cells, const QStringList &nodes,
+                     const QStringList &conduits) {
+                    QSet<SWMMObjectRef> refs;
+                    for (auto *layer : pw->canvas()->layers())
+                        if (auto *mesh = qobject_cast<SWMM2DMeshLayer *>(layer);
+                            mesh && mesh->isActiveMesh())
+                            for (int cell : cells)
+                                refs.insert(mesh::MeshObjectRef::cell(mesh->sourcePath(), cell));
+                    for (const QString &node : nodes)
+                        refs.insert({SWMMObjectRef::Node, node});
+                    for (const QString &conduit : conduits)
+                        refs.insert({SWMMObjectRef::Link, conduit});
+                    pw->selectionManager()->select(refs);
+                    pw->canvas()->zoomToSelection();
+                });
     // Every view of the aquifer (the edge table's summary columns, map markers)
     // follows a successful Apply, as the node Properties route already does.
     if (pw && pw->modelLayer())
@@ -1744,8 +1775,14 @@ void SWMMVis::initializeMeshEditingToolBar()
                               mMeshEditingToolbar ? mMeshEditingToolbar->activeMesh() : nullptr,
                               target, {});
     };
-    connect(assignGroundwater, &QAction::triggered, this,
-            [openSpatialAssignment] { openSpatialAssignment({}); });
+    connect(assignGroundwater, &QAction::triggered, this, [this, openSpatialAssignment] {
+        // While the dock is open: for the cells selected on the map, or those of its zone.
+        if (mGroundwaterPanel->toggleViewAction()->isChecked() && mGroundwaterPanel->mesh())
+            showSpatialAssignment(activeProjectWindow(), mGroundwaterPanel->mesh(),
+                                  QStringLiteral("KS"), mGroundwaterPanel->workingCells());
+        else
+            openSpatialAssignment({});
+    });
     if (ui->menuModel)
         ui->menuModel->addAction(assignGroundwater);
     auto *assignSurfaceQuality = new QAction(tr("Assign Surface Quality…"), this);
@@ -1795,23 +1832,35 @@ void SWMMVis::initializeMeshEditingToolBar()
     // G1 (2026-09-07): the two-zone kernel is in the engine, so this editor
     // is live — [2D_AQUIFER_OPTIONS], the per-scope [2D_AQUIFER] rows, the
     // [2D_AQUIFER_NODE] beds, and a read-only state/diagnostics page.
-    const auto openGwDialog = [this](openswmmvis::ui::Mesh2DGroundwaterDialog::Page page) {
-        openGroundwaterDialog(int(page));
-    };
+    using GroundwaterPart = openswmmvis::ui::GroundwaterPanel::Part;
+    using GroundwaterFeatures = openswmmvis::ui::GroundwaterFeaturesPage;
 
-    auto *actGWParams = new QAction(tr("Aquifer…"), this);
+    auto *actGWParams = new QAction(tr("Groundwater Panel"), this);
     actGWParams->setObjectName(QStringLiteral("actionMesh2DGWParams"));
-    actGWParams->setToolTip(tr("Two-zone groundwater: aquifer rows, options and node beds."));
-    connect(actGWParams, &QAction::triggered, this, [openGwDialog]() {
-        openGwDialog(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::AquiferProperties);
+    actGWParams->setCheckable(true); // checked while the dock is open
+    actGWParams->setToolTip(tr("Aquifer zones on the map: soil, thickness and water table."));
+    connect(actGWParams, &QAction::triggered, this, [this, actGWParams] {
+        if (!mGroundwaterPanel->visibleRegion().isEmpty() &&
+            mGroundwaterPanel->part() == GroundwaterPart::Zones)
+            mGroundwaterPanel->close();
+        else
+            showGroundwaterPanel(int(GroundwaterPart::Zones));
+        actGWParams->setChecked(mGroundwaterPanel->toggleViewAction()->isChecked());
+    });
+
+    auto *actGWSettings = new QAction(tr("Groundwater Model Settings…"), this);
+    actGWSettings->setObjectName(QStringLiteral("actionMesh2DGWSettings"));
+    actGWSettings->setToolTip(tr("Groundwater settings that are the same for every cell."));
+    connect(actGWSettings, &QAction::triggered, this, [this] {
+        openGroundwaterDialog(int(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::Options));
     });
 
     auto *actGWInit = new QAction(tr("State && Diagnostics…"), this);
     actGWInit->setObjectName(QStringLiteral("actionMesh2DGWInitCond"));
     actGWInit->setToolTip(tr("Live two-zone groundwater state: water table, water balance, "
                              "resolved closures and the LTS tier histogram."));
-    connect(actGWInit, &QAction::triggered, this, [openGwDialog]() {
-        openGwDialog(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::State);
+    connect(actGWInit, &QAction::triggered, this, [this] {
+        openGroundwaterDialog(int(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::State));
     });
 
     // ── Surface Quality (2D) ─────────────────────────────────────────────
@@ -1835,15 +1884,16 @@ void SWMMVis::initializeMeshEditingToolBar()
                               "on mesh edges."));
     connect(actGWEdges, &QAction::triggered, this, [this]() {
         // Opened on the edges selected on the map, when there are any.
-        openGroundwaterDialog(
-            int(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::EdgeBoundaries),
+        showGroundwaterPanel(int(GroundwaterPart::Features));
+        mGroundwaterPanel->features()->focusEdges(
             mMeshEditingToolbar ? mMeshEditingToolbar->selectedEdges() : QList<QPair<int, int>>{});
     });
     auto *actGWNodeBeds = new QAction(tr("Aquifer Node Beds…"), this);
     actGWNodeBeds->setObjectName(QStringLiteral("actionMesh2DGWNodeBeds"));
     actGWNodeBeds->setToolTip(tr("Node-to-aquifer exchange beds."));
-    connect(actGWNodeBeds, &QAction::triggered, this, [openGwDialog]() {
-        openGwDialog(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::NodeBeds);
+    connect(actGWNodeBeds, &QAction::triggered, this, [this] {
+        showGroundwaterPanel(int(GroundwaterPart::Features));
+        mGroundwaterPanel->features()->setKind(GroundwaterFeatures::NodeBeds);
     });
 
     // Heat properties sampled from rasters onto 2D cells, nodes or conduits —
@@ -1866,9 +1916,10 @@ void SWMMVis::initializeMeshEditingToolBar()
     mMeshEditingToolbar->addProcessActions(
         Process::Infiltration, {actAssignInfil, mMeshEditingToolbar->reviewOwnershipAction()});
     mMeshEditingToolbar->setCommandNeeds(actAssignInfil, MeshEditingToolbar::Needs::Cells);
-    mMeshEditingToolbar->addProcessActions(
-        Process::Groundwater,
-        {assignGroundwater, actGWParams, actGWInit, actGWEdges, actGWNodeBeds});
+    // The panel's own button first and large; edge boundaries and node beds are parts of it.
+    mMeshEditingToolbar->addProcessActions(Process::Groundwater, {actGWParams});
+    mMeshEditingToolbar->addProcessActions(Process::Groundwater,
+                                           {assignGroundwater, actGWSettings, actGWInit});
     mMeshEditingToolbar->addProcessActions(Process::SurfaceQuality,
                                            {actSurfaceQuality, assignSurfaceQuality});
     mMeshEditingToolbar->addProcessActions(Process::Snow, {assignSnow});
@@ -2826,6 +2877,21 @@ void SWMMVis::initializeStatusBar()
             });
     ui->statusBar->addPermanentWidget(mComboBoxFlowUnits);
     addSep();
+
+    // Scenario of a GeoPackage project (scenario management, design screen 01). Shown only
+    // while the active project has history (updateHistoryStatus).
+    mScenarioStatusCaption = new QLabel(tr("Scenario"), ui->statusBar);
+    ui->statusBar->addPermanentWidget(mScenarioStatusCaption);
+    mScenarioStatusLabel = new QLabel(ui->statusBar);
+    mScenarioStatusLabel->setObjectName(QStringLiteral("statusBarScenario"));
+    mScenarioStatusLabel->setAccessibleName(tr("Scenario"));
+    mScenarioStatusLabel->setTextFormat(Qt::PlainText);
+    ui->statusBar->addPermanentWidget(mScenarioStatusLabel);
+    mScenarioStatusSeparator = addSep();
+    for (QWidget *w : {static_cast<QWidget *>(mScenarioStatusCaption),
+                       static_cast<QWidget *>(mScenarioStatusLabel),
+                       static_cast<QWidget *>(mScenarioStatusSeparator)})
+        w->setVisible(false);
 
     // Progress: a stage label ("Parsing 2D mesh…") followed by the bar.
     // Both are driven exclusively through applyProgressBarState(), which
@@ -5015,6 +5081,52 @@ void SWMMVis::initializePropertiesPanelDockWidget()
     mSectionViewPanel = new openswmmvis::ui::SectionViewPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, mSectionViewPanel);
     tabifyDockWidget(mPropertiesPanel, mSectionViewPanel);
+
+    // Groundwater — closed until asked for: while open it colors the mesh cells by zone.
+    mGroundwaterPanel = new openswmmvis::ui::GroundwaterPanel(this);
+    addDockWidget(Qt::RightDockWidgetArea, mGroundwaterPanel);
+    tabifyDockWidget(mPropertiesPanel, mGroundwaterPanel);
+    mGroundwaterPanel->hide();
+    using GroundwaterPage = openswmmvis::ui::Mesh2DGroundwaterDialog::Page;
+    connect(mGroundwaterPanel, &openswmmvis::ui::GroundwaterPanel::tablesRequested, this,
+            [this] {
+                // The table of what the dock shows; edge boundaries can be set many at a time.
+                using Features = openswmmvis::ui::GroundwaterFeaturesPage;
+                const auto *features = mGroundwaterPanel->features();
+                const bool shown =
+                    mGroundwaterPanel->part() == openswmmvis::ui::GroundwaterPanel::Part::Features;
+                if (shown && features->kind() == Features::EdgeBoundaries)
+                    openGroundwaterDialog(int(GroundwaterPage::EdgeBoundaries),
+                                          features->selectedEdges());
+                else
+                    openGroundwaterDialog(int(shown && features->kind() == Features::NodeBeds
+                                                  ? GroundwaterPage::NodeBeds
+                                                  : GroundwaterPage::AquiferProperties));
+            });
+    // While the dock is open a click on the map picks cells, unless another tool was chosen.
+    connect(mGroundwaterPanel, &openswmmvis::ui::GroundwaterPanel::cellToolRequested, this,
+            [this, taken = false](bool on) mutable {
+                auto *pw = activeProjectWindow();
+                QAction *pick = mMeshEditingToolbar ? mMeshEditingToolbar->pickCellsAction() : nullptr;
+                if (!pw || !pick)
+                    return;
+                const auto *tool = pw->canvas()->activeTool();
+                const QString name = tool ? tool->toolName() : QString();
+                if (on && (!tool || name == "Select" || name == "Pan")) {
+                    pick->setChecked(true);
+                    taken = true;
+                } else if (!on && std::exchange(taken, false) && pick->isChecked()) {
+                    pick->setChecked(false);
+                }
+            });
+    connect(mGroundwaterPanel, &openswmmvis::ui::GroundwaterPanel::reactionSystemRequested, this,
+            [this] {
+                onEditReactionSystem();
+                mGroundwaterPanel->refresh(); // new species and changed laws
+            });
+    if (auto *open = findChild<QAction *>(QStringLiteral("actionMesh2DGWParams")))
+        connect(mGroundwaterPanel->toggleViewAction(), &QAction::toggled, open,
+                &QAction::setChecked);
     mPropertiesPanel->raise();
 
     // Features — the editable feature-layer dock. Tabbed behind the property
@@ -5033,9 +5145,10 @@ void SWMMVis::initializePropertiesPanelDockWidget()
     connect(mAttributeTablePanel, &AttributeTablePanel::groundwaterCellsRequested, this, openGroundwaterCells);
     const auto openGroundwaterEdges = [this](SWMM2DMeshLayer *mesh,
                                              const QList<QPair<int, int>> &edges) {
-        if (mesh && mesh->isActiveMesh() && !edges.isEmpty())
-            openGroundwaterDialog(int(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::EdgeBoundaries),
-                                  edges);
+        if (!mesh || !mesh->isActiveMesh() || edges.isEmpty())
+            return;
+        showGroundwaterPanel(int(openswmmvis::ui::GroundwaterPanel::Part::Features));
+        mGroundwaterPanel->features()->focusEdges(edges);
     };
     connect(mPropertiesPanel, &PropertiesPanel::groundwaterEdgesRequested, this, openGroundwaterEdges);
     connect(mAttributeTablePanel, &AttributeTablePanel::groundwaterEdgesRequested, this,
@@ -5487,8 +5600,8 @@ void SWMMVis::initializeMenus()
             {"actionPick2DCells", "actionMeshSelectEdge", "actionMeshSelectVertex",
              "actionMeshClearSelection", "actionMeshEditInTable"},
             {"actionMeshAssignInfilToSelection", "actionMeshReviewOwnership"},
-            {"actionAssignGroundwater", "actionMesh2DGWParams", "actionMesh2DGWInitCond",
-             "actionMesh2DGWEdgeBoundaries", "actionMesh2DGWNodeBeds"},
+            {"actionMesh2DGWParams", "actionAssignGroundwater", "actionMesh2DGWSettings",
+             "actionMesh2DGWInitCond", "actionMesh2DGWEdgeBoundaries", "actionMesh2DGWNodeBeds"},
             {"actionMesh2DSurfaceQuality", "actionAssignSurfaceQuality", "actionMeshSnow",
              "actionMeshHeatFromRaster"},
             {"actionMeshAssignFromRaster", "actionMeshAssignFromVector", "actionMeshProfile"},
@@ -5717,6 +5830,7 @@ void SWMMVis::initializeMenus()
              "actionToggleDockObjectBrowser", "actionFocusDockObjectBrowser"},
             {mPropertiesPanel, "actionToggleDockProperties", "actionFocusDockProperties"},
             {mSectionViewPanel, "actionToggleDockSectionView", "actionFocusDockSectionView"},
+            {mGroundwaterPanel, "actionToggleDockGroundwater", "actionFocusDockGroundwater"},
             {findChild<QDockWidget *>(QStringLiteral("dockWidgetAttributeTable")),
              "actionToggleDockAttributeTable", "actionFocusDockAttributeTable"},
             {mFeatureDock, "actionToggleDockFeatures", "actionFocusDockFeatures"},
@@ -5727,6 +5841,9 @@ void SWMMVis::initializeMenus()
              "actionFocusDockTerrainProfiles"},
             {mLegendDock, "actionToggleDockLegend", "actionFocusDockLegend"},
             {mParticleTraceDock, "actionToggleDockParticleTracer", "actionFocusDockParticleTracer"},
+            {mScenariosDock, "actionToggleDockScenarios", "actionFocusDockScenarios"},
+            {mChangesDock, "actionToggleDockChanges", "actionFocusDockChanges"},
+            {mChangeDetailsDock, "actionToggleDockChangeDetails", "actionFocusDockChangeDetails"},
             {ui->dockWidgetSimulationStatus, "actionToggleDockSimulationStatus",
              "actionFocusDockSimulationStatus"},
             {ui->dockWidgetLogs, "actionToggleDockMessageLogs", "actionFocusDockMessageLogs"},
@@ -7433,6 +7550,18 @@ void SWMMVis::attachMesh2DLayersAsync(SWMMVisProjectWindow *window, const QStrin
                 meshLayer->setSRS(
                     new SpatialReferenceSystem(*window->modelLayer()->srs(), meshLayer),
                     /*ownsSRS=*/true);
+            // Apply the display state the project saved for this mesh (stashed by
+            // ProjectSerializer::applySession). Before attachMeshLayer(), whose
+            // connections would report the restore as a project change.
+            const QJsonArray pendingMeshes = window->pendingMeshLayersRestore();
+            for (const QJsonValue &v : pendingMeshes) {
+                const QJsonObject entry = v.toObject();
+                if (SimulationRunner::sameFilePath(
+                        entry.value(QStringLiteral("sourcePath")).toString(),
+                        meshLayer->sourcePath()))
+                    ProjectSerializer::applyMeshLayerState(entry, meshLayer);
+            }
+            window->clearPendingMeshLayersRestore();
             window->canvas()->addLayer(meshLayer, /*pushUndo=*/false);
             // Mesh edits must dirty the project, or Run's auto-save is skipped and
             // the engine re-reads the stale .inp.
@@ -8227,6 +8356,8 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         }
         if (mSectionViewPanel)
             mSectionViewPanel->setResultsLayer(nullptr);
+        if (mGroundwaterPanel)
+            mGroundwaterPanel->setProject(nullptr, nullptr, nullptr, nullptr);
         if (mAttributeTablePanel)
             mAttributeTablePanel->setProject(nullptr, nullptr, nullptr);
         if (mFeatureLayerPanel)
@@ -8247,6 +8378,7 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         applyProjectOpenToActions(false);
         rebindUndoRedoActions(nullptr);
         updateContextualTabs();
+        bindHistory(nullptr);
         mActiveProjectWindow = nullptr;
         return;
     }
@@ -8262,6 +8394,7 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         if (dock)
             dock->setActiveContext(pw);
     rebindUndoRedoActions(pw);
+    bindHistory(pw);
     updateContextualTabs();
 
     // Animation toolbar + analysis tools follow the active project tab. Each
@@ -8706,6 +8839,9 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         mSectionViewPanel->setProject(pw->modelLayer());
         mSectionViewPanel->setResultsLayer(pw->activeResultsLayer());
     }
+    if (mGroundwaterPanel)
+        mGroundwaterPanel->setProject(pw->modelLayer(), pw->canvas(), pw->selectionManager(),
+                                      pw->unitSystem());
     if (mParticleTraceDock)
         mParticleTraceDock->setProject(pw);
 
@@ -9817,7 +9953,6 @@ void SWMMVis::onEditHeatConfig(int tab)
         openswmmvis::ui::Mesh2DGroundwaterDialog groundwater(
             engine, this, openswmmvis::ui::Mesh2DGroundwaterDialog::Page::Options,
             pw->unitSystem());
-        groundwater.setThermalOptionsOnly(true);
         bool applied = false;
         connect(&groundwater, &openswmmvis::ui::Mesh2DGroundwaterDialog::changesMayHaveBeenApplied,
                 pw, [pw, modelGuard] {
@@ -11851,6 +11986,19 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
             onLogMessage(
                 tr("Run participants were not called for %1: %2.").arg(instanceName, reason),
                 OpenSWMMVisLogMessage::Warning);
+    }
+    // A native run of the project's own GeoPackage, once it has history, is kept in that
+    // history (scenario management, G11): another input or an out-of-process run is not.
+    if (auto *history = pw->scenarioService();
+        history && history->isAvailable() && !history->state().status.baseRevisionId.isEmpty() &&
+        !componentRun && liveInput && outOfProcessRunReason(pw).isEmpty() &&
+        QFileInfo(runInpPath).absoluteFilePath() ==
+            QFileInfo(history->projectPath()).absoluteFilePath()) {
+        const openswmmvis::history::Actor who = history->actor();
+        runner->setRunRecording(history->projectPath(), who.author, who.agentSession, who.app);
+        // The History docks and the result deltas list the run once it is kept.
+        connect(runner, &SimulationRunner::finished, history,
+                &openswmmvis::history::ScenarioService::refresh);
     }
     mActiveRunners.insert(jobId, runner);
     transferredToRunner = true;

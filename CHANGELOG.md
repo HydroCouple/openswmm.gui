@@ -41,6 +41,23 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 - **3D pictures without the buttons (2026-12-19).** Export Map, Copy and Print of the 3D view no
   longer include the compass, the view buttons and the plan-lock chip. The scale bar and the
   credits stay.
+- **A Groundwater panel beside the map (2026-12-19).** The 2D aquifer is edited in a dock instead
+  of the 2D Groundwater window. **Zones** colors the cells by zone or by a property, outlines the
+  chosen zone, follows the map selection both ways, and has a soil column whose water table and
+  base can be dragged. **New Zone** works from the selected cells. **Features** places wells, edge
+  boundaries, node beds and conduit links from the map, where each shows as a marker that opens it,
+  and draws which way the water goes. **Chemistry** sets starting values,
+  sorption, decay, dispersivities and, for the first time outside the reaction file, groundwater
+  reaction laws (`[REACTION_SUBSURFACE]`) for each zone. Edits apply at once with undo. What the old
+  window held is now in **Groundwater Model Settings**, **Groundwater Tables** and **Groundwater
+  State**. The Reaction System editor's **Expressions** tab has a switch for **Pipes and 2D
+  surface**, **Tanks** and **Groundwater**, and edits the groundwater laws in a table as well.
+  Reaction text now follows a change between the light and dark themes while it is open.
+- **Dispersion on the 2D surface is set in Simulation Options (2026-12-19).** The 2D Surface
+  Routing page gains a **Transport** tab with the **Transport on the mesh** boxes, moved from
+  Processes, and a new **Dispersion coefficient (m²/s)** (`[2D_OPTIONS] DISPERSION`, 0 is off).
+  Before, it could be set only in the `.inp` or through the engine API. The conduit dispersion
+  settings on the Quality page are unchanged.
 - **A hierarchical terrain refinement method for the 2D mesher (2026-12-19).** Mesh
   generation's **Terrain refinement method** gains **Hierarchical (refinable)**: the mesher builds
   the base mesh at the target cell size, then splits the cells whose terrain error exceeds the

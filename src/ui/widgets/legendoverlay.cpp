@@ -30,6 +30,7 @@
 #include "render/mapboxchrome.h"
 #include "ui/accessibility/customaccessible.h"
 #include "ui/dialogs/legendpropertiesdialog.h"
+#include "ui/widgets/maptoolsoverlay.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -48,6 +49,7 @@
 #include <QPainterPath>
 #include <QResizeEvent>
 #include <QTimer>
+#include <QToolButton>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -114,6 +116,18 @@ QString LegendOverlay::summaryText() const
     // The lines the box draws: each heading with its rows' labels.
     const auto entries =
         openswmmvis::map::LegendContent::buildEntries(m_canvas, m_style, &m_counts);
+    // A color bar reads as its title and its two end values.
+    const auto layout = OpenSWMM::Render::LegendLayout::compute(entries, *m_style);
+    const auto barText = [&](int index) {
+        QString text = entries[index].label;
+        for (const auto &box : layout.boxes)
+            if (box.entryIndex == index && !box.tickLabels.isEmpty()) {
+                const QString range = tr("%1 to %2").arg(box.tickLabels.first().second,
+                                                         box.tickLabels.last().second);
+                text = text.isEmpty() ? range : tr("%1: %2").arg(text, range);
+            }
+        return text;
+    };
     QString heading;
     QStringList labels;
     const auto flush = [&]() {
@@ -124,10 +138,13 @@ QString LegendOverlay::summaryText() const
                          : tr("%1: %2").arg(heading, labels.join(QStringLiteral(", "))));
         labels.clear();
     };
-    for (const auto &entry : entries) {
+    for (int i = 0; i < entries.size(); ++i) {
+        const auto &entry = entries[i];
         if (entry.kind == Kind::GroupHeading) {
             flush();
             heading = entry.label;
+        } else if (entry.kind == Kind::RampBar) {
+            labels.append(barText(i));
         } else if (!entry.label.isEmpty()) {
             labels.append(entry.label);
         }
@@ -175,6 +192,11 @@ void LegendOverlay::setCanvas(MapCanvas *canvas)
             update();
         });
         connect(m_canvas, &MapCanvas::layerOrderChanged, this, [this]() {
+            recomputeLayout();
+            update();
+        });
+        // The 3D view's controls came, went or moved.
+        connect(m_canvas, &MapCanvas::controlsAreaChanged, this, [this]() {
             recomputeLayout();
             update();
         });
@@ -343,7 +365,7 @@ void LegendOverlay::recomputeLayout()
     if (m_canvas->height() > 0)
         widget.setHeight(std::min(widget.height(),
                                   std::max(48, m_canvas->height() - 2 * m_style->anchorMarginY())));
-    resize(widget);
+    resize(anchoredRect(widget).size());
     m_scrollY = std::clamp(m_scrollY, 0, maxScroll());
 
     if (!m_positioned) {
@@ -370,7 +392,34 @@ void LegendOverlay::anchorToCanvas()
         clampInsideCanvas(); // honor the current position
         return;
     }
-    move(OpenSWMM::Render::anchoredMapBoxPosition(size(), m_canvas->size(), *m_style));
+    move(anchoredRect(size()).topLeft());
+}
+
+QRect LegendOverlay::anchoredRect(const QSize &size) const
+{
+    const QRect anchored(
+        OpenSWMM::Render::anchoredMapBoxPosition(size, m_canvas->size(), *m_style), size);
+    constexpr int kGap = 8; // as between the controls themselves
+    const QRect controls = m_canvas->controlsArea();
+    const QRect keepOut = controls.adjusted(-kGap, -kGap, kGap, 0);
+    if (controls.isEmpty() || m_style->anchor() == Style::Anchor::Free ||
+        !anchored.intersects(keepOut))
+        return anchored;
+
+    QRect above = anchored;
+    above.setHeight(std::min(size.height(), std::max(48, keepOut.top() - m_style->anchorMarginY())));
+    above.moveTop(std::max(0, keepOut.top() - above.height()));
+    // Not over the tool wheel, which rests on the same edge: then to the left of the controls.
+    QRect beside = anchored;
+    beside.moveRight(keepOut.left() - 1);
+    if (const MapToolsOverlay *wheel = MapToolsOverlay::forCanvas(m_canvas);
+        wheel && wheel->isVisibleTo(m_canvas) && beside.left() >= 0) {
+        QRect hub = wheel->hub()->rect();
+        hub.moveCenter(wheel->restCenter().toPoint());
+        if (above.intersects(hub.adjusted(-kGap, -kGap, kGap, kGap)))
+            return beside;
+    }
+    return above;
 }
 
 void LegendOverlay::clampInsideCanvas()

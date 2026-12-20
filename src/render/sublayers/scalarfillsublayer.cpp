@@ -228,9 +228,13 @@ QList<LegendSymbolItem> buildFillLegend(const ScalarFillStyle *style, const QStr
         item.symbol.opacity = opacity;
     }
     // Continuous samples over a known range: the legend can draw them as one color bar.
-    if (!style->classified() && haveRange)
-        tagLegendRamp(out, 0, int(out.size()),
-                      scheme.rampSpec(scheme.rangeMin(), scheme.rangeMax()));
+    if (!style->classified() && haveRange) {
+        LegendRampSpec spec = scheme.rampSpec(scheme.rangeMin(), scheme.rangeMax());
+        spec.title = style->attribute().compare(QLatin1String("elevation"), Qt::CaseInsensitive) == 0
+                         ? QObject::tr("Elevation")
+                         : QObject::tr("Depth");
+        tagLegendRamp(out, 0, int(out.size()), spec);
+    }
     return out;
 }
 } // namespace

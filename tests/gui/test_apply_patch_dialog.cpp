@@ -1,0 +1,363 @@
+/**
+ * @file      test_apply_patch_dialog.cpp
+ * @brief     History › Apply patch… (screen 04) and History › Export patch…, on a real check.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ *
+ * The patch and the project come from patch_fixture.h (one conflict, J4). The test drives the
+ * dialog as a person would: the mode buttons, the conflict card's answers and the typed value,
+ * and checks what the dialog then says and allows. Light and dark captures and the saved report
+ * go to tests/output/scenario_dialogs for the conformance review.
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#include "patch_fixture.h"
+
+#include "dialog_a11y_checks.h"
+#include "history/engineobjectdescriber.h"
+#include "history/patchapplymodel.h"
+#include "ui/dialogs/applypatchdialog.h"
+#include "ui/dialogs/exportpatchdialog.h"
+#include "ui/theme/thememanager.h"
+#include "ui/widgets/patchpreviewview.h"
+
+#include <QComboBox>
+#include <QDir>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListView>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QTest>
+
+using namespace openswmmvis::history;
+using openswmmvis::ui::ApplyPatchDialog;
+using openswmmvis::ui::ExportPatchDialog;
+using openswmmvis::ui::ThemeManager;
+
+namespace
+{
+
+const QString kOutput = QStringLiteral(SCENARIO_TEST_OUTPUT);
+const QString kDialogs = QStringLiteral(SCENARIO_DIALOG_OUTPUT);
+
+template <typename T> T *child(QWidget &parent, const char *name)
+{
+    T *w = parent.findChild<T *>(QLatin1String(name));
+    if (!w)
+        qFatal("no child %s", name);
+    return w;
+}
+
+} // namespace
+
+class TestApplyPatchDialog : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void cleanupTestCase();
+    void showsThePatchAndItsTarget();
+    void answeringTheConflictAllowsApply();
+    void typedValueAnswersInDisplayUnits();
+    void strictAndForce();
+    void originAndReport();
+    void accessibilityAndCapture();
+    void exportDialogOffersTheStates();
+
+private:
+    /// A model of the patch checked against Alt B, owned by @p parent.
+    PatchApplyModel *checkedModel(QObject *parent);
+
+    QString mProject;
+    QString mPatch;
+    State mState;
+    PatchInfo mInfo;
+    PatchReport mReport;
+    SWMM_Engine mEngine = nullptr;
+};
+
+void TestApplyPatchDialog::initTestCase()
+{
+    ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
+    const patch_fixture::Fixture f = patch_fixture::build(kOutput + QStringLiteral("/project"),
+                                                          QStringLiteral(SCENARIO_TEST_MODEL));
+    QVERIFY2(f.ok(), qPrintable(f.error));
+    mProject = f.project;
+    mPatch = f.patch;
+    mState = engine::readState(mProject);
+    QVERIFY(mState.ok());
+    QVERIFY(engine::inspectPatch(mPatch, &mInfo).ok());
+    QVERIFY(engine::checkPatch(mProject, mPatch, SWMM_SCN_APPLY_STRICT, {}, &mReport).ok());
+
+    // The open model the dialog's describer and preview read: a copy of Alt B.
+    const QString dir = kOutput + QStringLiteral("/open");
+    QDir(dir).removeRecursively();
+    QVERIFY(QDir().mkpath(dir));
+    const QString open = dir + QStringLiteral("/project.gpkg");
+    QVERIFY(QFile::copy(mProject, open));
+    mEngine = swmm_engine_create();
+    QCOMPARE(swmm_engine_open(mEngine, open.toUtf8().constData(),
+                              (dir + QStringLiteral("/open.rpt")).toUtf8().constData(), nullptr,
+                              scenario_fixture::kGeoPackagePlugin),
+             int(SWMM_OK));
+}
+
+void TestApplyPatchDialog::cleanupTestCase()
+{
+    if (mEngine) {
+        swmm_engine_close(mEngine);
+        swmm_engine_destroy(mEngine);
+    }
+}
+
+PatchApplyModel *TestApplyPatchDialog::checkedModel(QObject *parent)
+{
+    auto *model = new PatchApplyModel(parent);
+    SWMM_Engine e = mEngine;
+    model->setPatch(mInfo, mReport, scenario_fixture::readText(mPatch), QStringLiteral("Alt B"),
+                    engineObjectDescriber([e] { return e; }), engineFlowUnits(e),
+                    engineMapUnits(e));
+    return model;
+}
+
+void TestApplyPatchDialog::showsThePatchAndItsTarget()
+{
+    QObject owner;
+    ApplyPatchDialog dialog(checkedModel(&owner));
+    dialog.setPatchFile(QStringLiteral("reroute-j3.swmmpatch"),
+                        mState.revisionLabel(mInfo.fromRevision),
+                        mState.revisionLabel(mInfo.toRevision));
+    dialog.setTarget(QStringLiteral("Alt B: green infrastructure"));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchTitle")->text(),
+             QStringLiteral("Apply patch: reroute-j3.swmmpatch"));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchSubtitle")->text(),
+             QStringLiteral("“Reroute J3 into J5 and upsize C7” · Ada Modeler · from project.gpkg, "
+                            "R1 to R2 · 7 objects · US units · no CRS"));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchTarget")->accessibleName(),
+             QStringLiteral("Apply to: Alt B: green infrastructure, working copy"));
+
+    // One conflict: the dialog opens in Interactive, and Apply waits for an answer.
+    QVERIFY(child<QPushButton>(dialog, "applyPatchModeInteractive")->isChecked());
+    auto *threeWay = child<QPushButton>(dialog, "applyPatchModeThreeWay");
+    QVERIFY(!threeWay->isEnabled());
+    QCOMPARE(threeWay->toolTip(),
+             QStringLiteral("Comes in a later version. Needs R1 in the history of Alt B."));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchModeHelp")->text(),
+             QStringLiteral("Resolve each conflict below, then apply."));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchCleanChip")->text(), QStringLiteral("4 clean"));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchAlreadyChip")->text(),
+             QStringLiteral("2 already applied"));
+    QVERIFY(!child<QLabel>(dialog, "applyPatchSkippedChip")->isVisibleTo(&dialog));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchConflictChip")->text(), QStringLiteral("1 conflict"));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchNote")->text(),
+             QStringLiteral("Resolve 1 conflict to continue."));
+    QVERIFY(!dialog.applyButton()->isEnabled());
+
+    // The list holds the objects without a conflict; J4 has a card.
+    auto *list = child<QListView>(dialog, "applyPatchChanges");
+    QCOMPARE(list->model()->rowCount(), 6);
+    const QList<QFrame *> cards =
+        dialog.findChildren<QFrame *>(QStringLiteral("applyPatchConflict"));
+    QCOMPARE(cards.size(), 1);
+    QFrame &card = *cards.front();
+    QCOMPARE(child<QLabel>(card, "applyPatchExpected")->text(), QStringLiteral("4971.0 ft"));
+    QCOMPARE(child<QLabel>(card, "applyPatchTargetValue")->text(), QStringLiteral("4970.0 ft"));
+    QCOMPARE(child<QLabel>(card, "applyPatchPatchValue")->text(), QStringLiteral("4970.5 ft"));
+    QCOMPARE(child<QRadioButton>(card, "applyPatchKeep")->text(),
+             QStringLiteral("&Keep Alt B’s 4970.0 ft"));
+    QCOMPARE(child<QRadioButton>(card, "applyPatchTake")->text(),
+             QStringLiteral("&Take the patch’s 4970.5 ft"));
+    QCOMPARE(child<QLabel>(card, "applyPatchConflictStatus")->text(), QStringLiteral("Conflict"));
+    QCOMPARE(
+        child<QLabel>(dialog, "applyPatchAfterText")->text(),
+        QStringLiteral("The engine loads the result before anything is kept. A new revision on "
+                       "Alt B records this patch, its source (project.gpkg, R2) and the "
+                       "outcome of each change."));
+}
+
+void TestApplyPatchDialog::answeringTheConflictAllowsApply()
+{
+    QObject owner;
+    PatchApplyModel *model = checkedModel(&owner);
+    ApplyPatchDialog dialog(model);
+    auto &card = *dialog.findChild<QFrame *>(QStringLiteral("applyPatchConflict"));
+    child<QRadioButton>(card, "applyPatchKeep")->click();
+    QVERIFY(dialog.applyButton()->isEnabled());
+    QCOMPARE(child<QLabel>(card, "applyPatchConflictStatus")->text(), QStringLiteral("Resolved"));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchConflictChip")->text(),
+             QStringLiteral("1 conflict resolved"));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchNote")->text(),
+             QStringLiteral("All conflicts resolved. 4 changes will be applied, 3 skipped."));
+    const QVector<PatchResolution> answers = model->resolutions();
+    QCOMPARE(answers.size(), 1);
+    QCOMPARE(answers.front().choice, int(SWMM_SCN_KEEP_TARGET));
+
+    child<QRadioButton>(card, "applyPatchTake")->click();
+    QCOMPARE(model->resolutions().front().choice, int(SWMM_SCN_TAKE_PATCH));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchNote")->text(),
+             QStringLiteral("All conflicts resolved. 5 changes will be applied, 2 skipped."));
+}
+
+void TestApplyPatchDialog::typedValueAnswersInDisplayUnits()
+{
+    QObject owner;
+    PatchApplyModel *model = checkedModel(&owner);
+    ApplyPatchDialog dialog(model);
+    auto &card = *dialog.findChild<QFrame *>(QStringLiteral("applyPatchConflict"));
+    auto *value = child<QLineEdit>(card, "applyPatchValue");
+    // Choosing "Use another value" with no value is no answer yet.
+    child<QRadioButton>(card, "applyPatchUseValue")->click();
+    QVERIFY(!dialog.applyButton()->isEnabled());
+    QTest::keyClicks(value, QStringLiteral("4970.2"));
+    QVERIFY(child<QRadioButton>(card, "applyPatchUseValue")->isChecked());
+    QVERIFY(dialog.applyButton()->isEnabled());
+    const QVector<PatchResolution> answers = model->resolutions();
+    QCOMPARE(answers.size(), 1);
+    QCOMPARE(answers.front().choice, int(SWMM_SCN_USE_VALUE));
+    QCOMPARE(answers.front().value, QStringLiteral("4970.2"));
+    // Erasing the value takes the answer back.
+    value->selectAll();
+    QTest::keyClick(value, Qt::Key_Backspace);
+    QVERIFY(value->text().isEmpty());
+    QVERIFY(!dialog.applyButton()->isEnabled());
+}
+
+void TestApplyPatchDialog::strictAndForce()
+{
+    QObject owner;
+    PatchApplyModel *model = checkedModel(&owner);
+    ApplyPatchDialog dialog(model);
+    child<QPushButton>(dialog, "applyPatchModeStrict")->click();
+    QCOMPARE(model->mode(), PatchApplyModel::Mode::Strict);
+    QCOMPARE(child<QLabel>(dialog, "applyPatchModeHelp")->text(),
+             QStringLiteral("Stops at any conflict and writes nothing."));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchNote")->text(),
+             QStringLiteral("Strict mode: J4 conflicts, so nothing would be written."));
+    QVERIFY(!dialog.applyButton()->isEnabled());
+
+    child<QPushButton>(dialog, "applyPatchModeForce")->click();
+    QCOMPARE(model->mode(), PatchApplyModel::Mode::Force);
+    QVERIFY(dialog.applyButton()->isEnabled());
+    auto &card = *dialog.findChild<QFrame *>(QStringLiteral("applyPatchConflict"));
+    QCOMPARE(child<QLabel>(card, "applyPatchConflictStatus")->text(), QStringLiteral("Resolved"));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchNote")->text(),
+             QStringLiteral("J4 will take the patch value (4970.5 ft); the report lists the "
+                            "overwrite."));
+
+    // An answer switches the mode back to Interactive.
+    child<QRadioButton>(card, "applyPatchKeep")->click();
+    QVERIFY(child<QPushButton>(dialog, "applyPatchModeInteractive")->isChecked());
+}
+
+void TestApplyPatchDialog::originAndReport()
+{
+    QObject owner;
+    PatchApplyModel *model = checkedModel(&owner);
+    ApplyPatchDialog dialog(model);
+    auto &card = *dialog.findChild<QFrame *>(QStringLiteral("applyPatchConflict"));
+    auto *origin = child<QLabel>(card, "applyPatchOrigin");
+    QVERIFY(!origin->isVisibleTo(&dialog));
+    dialog.setOrigin(model->conflicts().front(),
+                     QStringLiteral("Alt B changed it in R3 (openswmm.mcp for Ada Modeler: "
+                                    "Underdrain tie-in for the S3 bioretention)."));
+    QVERIFY(origin->isVisibleTo(&dialog));
+
+    QVERIFY(QDir().mkpath(kDialogs));
+    const QString report = kDialogs + QStringLiteral("/apply-patch-report.md");
+    QVERIFY(dialog.saveReport(report));
+    const QString md = scenario_fixture::readText(report);
+    QVERIFY(md.startsWith(QStringLiteral("# Patch check: Reroute J3 into J5 and upsize C7\n")));
+    QVERIFY(md.contains(QStringLiteral("| J4 | Invert elevation | 4971.0 ft | 4970.0 ft |")));
+}
+
+void TestApplyPatchDialog::accessibilityAndCapture()
+{
+    for (const auto mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
+        ThemeManager::instance()->setMode(mode);
+        QObject owner;
+        PatchApplyModel *model = checkedModel(&owner);
+        ApplyPatchDialog dialog(model);
+        dialog.setPatchFile(QStringLiteral("reroute-j3.swmmpatch"),
+                            mState.revisionLabel(mInfo.fromRevision),
+                            mState.revisionLabel(mInfo.toRevision));
+        dialog.setTarget(QStringLiteral("Alt B: green infrastructure"), QColor(0xE3, 0x74, 0x00));
+        dialog.setNetwork(engineNetworkSketch(mEngine));
+        dialog.setOrigin(model->conflicts().front(),
+                         QStringLiteral("Alt B changed it in R3 (openswmm.mcp for Ada Modeler: "
+                                        "Underdrain tie-in for the S3 bioretention)."));
+        swmmvis_test::assertDialogA11y(&dialog);
+        auto *preview = child<openswmmvis::ui::PatchPreviewView>(dialog, "patchPreview");
+        QCOMPARE(preview->accessibleName(), QStringLiteral("Dry run preview"));
+        QCOMPARE(preview->accessibleDescription(),
+                 QStringLiteral("Dry run preview on Alt B: 4 objects will change, 2 already "
+                                "applied, 1 conflict"));
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        QVERIFY(QDir().mkpath(kDialogs));
+        const bool light = mode == ThemeManager::Mode::Light;
+        QVERIFY(
+            dialog.grab().save(kDialogs + (light ? QStringLiteral("/apply-patch-built.png")
+                                                 : QStringLiteral("/apply-patch-built-dark.png"))));
+        // Resolved, as the second state of screen 04.
+        auto &card = *dialog.findChild<QFrame *>(QStringLiteral("applyPatchConflict"));
+        QTest::keyClicks(child<QLineEdit>(card, "applyPatchValue"), QStringLiteral("4970.2"));
+        QCoreApplication::processEvents(); // the chips and the status take their new widths
+        QCOMPARE(child<QLabel>(dialog, "applyPatchConflictChip")->text(),
+                 QStringLiteral("1 conflict resolved"));
+        QVERIFY(dialog.grab().save(
+            kDialogs + (light ? QStringLiteral("/apply-patch-resolved-built.png")
+                              : QStringLiteral("/apply-patch-resolved-built-dark.png"))));
+    }
+    ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
+}
+
+void TestApplyPatchDialog::exportDialogOffersTheStates()
+{
+    ExportPatchDialog dialog;
+    QCOMPARE(dialog.windowTitle(), QStringLiteral("Export patch"));
+    dialog.setState(mState);
+    auto *from = child<QComboBox>(dialog, "exportPatchFrom");
+    auto *to = child<QComboBox>(dialog, "exportPatchTo");
+    // The working copy's base and the working copy come first, as empty refs.
+    QCOMPARE(from->itemText(0), QStringLiteral("R3, the working copy's base"));
+    QCOMPARE(to->itemText(0), QStringLiteral("Working copy"));
+    QCOMPARE(dialog.fromRef(), QString());
+    QCOMPARE(dialog.toRef(), QString());
+    QVERIFY(dialog.exportButton()->isEnabled());
+    QCOMPARE(from->findText(QStringLiteral("Scenario Alt A (R2)")) >= 0, true);
+    QCOMPARE(to->findText(QStringLiteral("Scenario Baseline (R1)")) >= 0, true);
+
+    // Two names of one revision make an empty patch.
+    to->setCurrentIndex(to->findText(QStringLiteral("Scenario Alt B (R3)")));
+    QVERIFY(!dialog.exportButton()->isEnabled());
+    QVERIFY(child<QLabel>(dialog, "exportPatchProblem")->isVisibleTo(&dialog));
+    from->setCurrentIndex(from->findText(QStringLiteral("Scenario Baseline (R1)")));
+    to->setCurrentIndex(to->findText(QStringLiteral("Scenario Alt A (R2)")));
+    QVERIFY(dialog.exportButton()->isEnabled());
+    QCOMPARE(dialog.fromRef(), QStringLiteral("Baseline"));
+    QCOMPARE(dialog.toRef(), QStringLiteral("Alt A"));
+    child<QLineEdit>(dialog, "exportPatchTitle")->setText(QStringLiteral("  Reroute J3  "));
+    QCOMPARE(dialog.title(), QStringLiteral("Reroute J3"));
+    swmmvis_test::assertDialogA11y(&dialog);
+
+    // What the app then does with the choice: the engine writes the patch.
+    const QString out = kOutput + QStringLiteral("/exported.swmmpatch");
+    QVERIFY(engine::exportPatch(mProject, dialog.fromRef(), dialog.toRef(), dialog.title(),
+                                patch_fixture::tester(), out)
+                .ok());
+    PatchInfo info;
+    QVERIFY(engine::inspectPatch(out, &info).ok());
+    QCOMPARE(info.title, QStringLiteral("Reroute J3"));
+    QCOMPARE(info.blocks, 7);
+
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(QDir().mkpath(kDialogs));
+    QVERIFY(dialog.grab().save(kDialogs + QStringLiteral("/export-patch-built.png")));
+}
+
+QTEST_MAIN(TestApplyPatchDialog)
+#include "test_apply_patch_dialog.moc"

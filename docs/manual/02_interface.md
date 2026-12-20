@@ -252,7 +252,7 @@ is selected. Pick a process to show its commands:
 |---|---|
 | **Surface Flow** | Edit boundary conditions in **Properties** or the **Attribute Table**; no process command group is shown |
 | **Infiltration** | **Infiltration to Selection…** for the selected cells · **Review Ownership…** |
-| **Groundwater** | **Assign Groundwater…** · **Aquifer Properties…** · **State…** · **Edge Boundaries…** · **Node Beds…** |
+| **Groundwater** | **Groundwater Panel** · **Assign Spatial Values** · **Model Settings** · **State** |
 | **Surface Quality** | **Surface Quality…** · **Assign Surface Quality…** |
 | **Snow** | **Assign Snow…** |
 | **Heat** | **Heat Properties from Raster…** |
@@ -507,6 +507,7 @@ panel open. Hide a panel with its toggle in **View → Panels**, which has no de
 | **Message Logs** | `Ctrl+7` | Timestamped Information / Warning / Error messages from the GUI and the engine; auto-scrolled to the newest row | \ref manual_running |
 | **Layer Styling** | `Ctrl+8` | The always-open variant of the Symbology tab; edits apply live to the canvas and follow the layer selected in **Layers** | \ref manual_styling |
 | **Section View** | `Ctrl+9` | The cross-section drawing for the selected link or transect | \ref manual_object_browser |
+| **Groundwater** | | The aquifer under the 2D mesh: zones colored on the map, a soil column you can drag, wells and boundaries, and chemistry for each zone | \ref manual_2d_mesh |
 | **Features** | `Ctrl+0` | Editable GIS layers; fields; feature attributes; vertex coordinates and elevation sources | \ref manual_feature_layers |
 | **Time Series** | | Time-series plot tabs; hiding the panel retains the plots | \ref manual_time_series_plots |
 | **1D Profiles** | | Network profile plot tabs | \ref manual_profile_plots |

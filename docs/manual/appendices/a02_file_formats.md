@@ -348,8 +348,8 @@ the `.inp`'s directory. All are bracketed-section text.
 - `[REACTION_QUALITY]` — `GLOBAL <species> <value>` or
   `NODE|LINK <element> <species> <value>`.
 
-Expressions may use the hydraulic variables `D`, `Q`, `U`, `RE`, `US`, `FF`,
-`AV`, `HRT`, `DT` and `TEMP`, the functions `EXP`, `LOG`, `LOG10`, `SQRT`,
+Expressions may use the hydraulic variables `AV`, `HRT`, `DT` and `TEMP`
+(\ref manual_water_quality lists where each one applies), the functions `EXP`, `LOG`, `LOG10`, `SQRT`,
 `ABS`, `SGN`, `STEP`, `SIN`, `COS`, `TAN`, `MIN`, `MAX`, `POW`, and the
 operators `+ - * / ^`. Parse order is forced, so section order in the file does
 not matter.

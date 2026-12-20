@@ -172,11 +172,10 @@ void paintRampBar(QPainter &p, const LegendLayoutResult::Box &box, const LegendE
         p.setPen(QPen(style.rampOutlineColor(), 1.0));
         p.drawLines(box.tickMarks);
     }
-    p.setFont(entry.font.value_or(style.itemFont()));
-    p.setPen(entry.color.isValid() ? entry.color : style.itemColor());
+    p.setFont(entry.font.value_or(style.rampValueFont()));
+    p.setPen(entry.color.isValid() ? entry.color : style.rampValueColor());
     for (const auto &[rect, text] : box.tickLabels)
-        p.drawText(rect, (box.barVertical ? Qt::AlignLeft : Qt::AlignHCenter) | Qt::AlignVCenter,
-                   text);
+        p.drawText(rect, Qt::AlignLeft | Qt::AlignVCenter, text);
     p.restore();
 }
 
@@ -211,6 +210,9 @@ void paint(QPainter &p, const LegendLayoutResult &layout, const QList<LegendEntr
         } else if (entry->kind == LegendEntry::Kind::Subheading) {
             p.setFont(style.subheadingFont());
             p.setPen(style.subheadingColor());
+        } else if (entry->kind == LegendEntry::Kind::RampBar) {
+            p.setFont(style.rampTitleFont());
+            p.setPen(style.rampTitleColor());
         } else {
             p.setFont(style.itemFont());
             p.setPen(style.itemColor());

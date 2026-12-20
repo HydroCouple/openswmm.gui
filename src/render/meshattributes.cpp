@@ -44,7 +44,8 @@ MeshAttribute entry(const char *key, const QString &label, MeshAttribute::Kind k
  *  MeshAttributeTableModel::data(). */
 bool diagnosticKey(const QByteArray &key)
 {
-    return key == "infil.owner" || key == "infil.conflict" || key.startsWith("surface.");
+    return key == "infil.owner" || key == "infil.conflict" || key.startsWith("surface.") ||
+           key == "gw.Ks" || key == "gw.zs" || key == "gw.thetaS" || key == "gw.hg0";
 }
 
 QVector<MeshAttribute> buildCellCatalog()
@@ -77,6 +78,9 @@ QVector<MeshAttribute> buildCellCatalog()
               tr("Whether the cell's infiltration row is its own or inherited from a tag.")));
     out.append(entry("infilDestination", tr("Infiltration destination"), Kind::Category,
                      tr("Where infiltrated water goes.")));
+    out.append(entry("gw.zone", tr("Groundwater zone"), Kind::Category,
+                     tr("The [2D_AQUIFER] row the cell uses: its own, its tag's or the one for "
+                        "all cells.")));
     return out;
 }
 

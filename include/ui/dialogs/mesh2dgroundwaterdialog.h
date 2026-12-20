@@ -24,7 +24,7 @@
  *   - **Sources, Transport parameters, Sorption, Initial quality, Conduit
  *     links** (2026-10-30) — `[GW_SOURCES]` (with species terms),
  *     `[GW_TRANSPORT_PARAMS]`, `[GW_SORPTION]`, `[GW_INITIAL_QUALITY]` and
- *     `[2D_AQUIFER_LINKS]` rows; NODE_ENROLMENT sits on the Options tab.
+ *     `[2D_AQUIFER_LINKS]` rows; NODE_ENROLMENT sits on the Pipes and nodes page.
  *
  * MVC per CLAUDE.md §5.1: the tables are `Mesh2DAquiferModel` and
  * `Mesh2DAquiferNodeModel`, so the same rows can be edited from a future
@@ -42,6 +42,7 @@
 #define OPENSWMMVIS_UI_DIALOGS_MESH2DGROUNDWATERDIALOG_H
 
 #include <QDialog>
+#include <QHash>
 #include <QList>
 #include <QMap>
 #include <QPair>
@@ -59,13 +60,17 @@ class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QDialogButtonBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
+class QListWidget;
 class QPlainTextEdit;
 class QPushButton;
 class QSpinBox;
 class QTableView;
 class QTabWidget;
+class QTimer;
+class QVBoxLayout;
 
 class UnitSystem; // core/unitsystem.h — global scope, as every other dialog declares it
 
@@ -103,7 +108,7 @@ public:
      * @brief Open Node Beds and select matching cached LID/bed rows when available.
      * @param[in] node Borrowed exact node identity; unknown names leave existing combo/table
      * selections unchanged.
-     * @details Always selects tab index two and refreshes the connection summary; no live engine
+     * @details Always selects the Node beds page and refreshes the connection summary; no live engine
      * mutation or node creation.
      */
     void focusNode(const QString &node);
@@ -173,14 +178,18 @@ public:
      * support or return option values.
      */
     [[nodiscard]] static QStringList configurationOptionKeys();
+    /*! \brief What one window shows. The spatial input is edited in the Groundwater dock. */
+    enum class Part {
+        Settings, ///< the settings that are not spatial
+        Tables,   ///< every row table, for paste and bulk work
+        State     ///< the read-only report of a run
+    };
     /**
-     * @brief Restrict visible pages to Options and Transport/Thermal, or restore other pages.
-     * @param[in] enabled True hides Aquifer, Node Beds, State and Edge Boundaries tabs; false
-     * shows them.
-     * @details Presentation only; does not remove models, discard drafts, select a thermal model
-     * or limit applyChanges() to a subset of stored options. No-ops before tabs exist.
+     * @brief Show the pages of one part only; the page a window opens on chooses its part.
+     * @details Presentation only: every page keeps its model and its draft. Settings lists its
+     * pages at the left; Tables shows them as tabs. The footer follows refreshFooter().
      */
-    void setThermalOptionsOnly(bool enabled);
+    void showPart(Part part);
 
     /**
      * @brief Show the saved run's water and species ledgers on the State tab (V4).
@@ -233,6 +242,22 @@ signals:
      * keys); the host adds them on the System ref of the 2D results run.
      */
     void plotLedgerRequested(const QVector<openswmmvis::plot::ResultDescriptor> &terms);
+    /**
+     * @brief The user asked to see the selected table rows on the map.
+     * @param cells Zero-based mesh cells the rows cover, ascending; tags and "all cells" are
+     * resolved against the engine's cells.
+     * @param nodes Names of the nodes of selected node beds.
+     * @param conduits Names of the conduits of selected conduit links.
+     * @details Show on Map is offered only while a host is connected to this signal.
+     */
+    void showOnMapRequested(const QList<int> &cells, const QStringList &nodes,
+                            const QStringList &conduits);
+
+protected:
+    /** @brief Dim a setting's label and unit with its field. */
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    /** @brief Offer Show on Map once a host listens for it. */
+    void connectNotify(const QMetaMethod &signal) override;
 
 private slots:
     /**
@@ -297,13 +322,38 @@ private:
     void buildUi(Page initialPage);
     /**
      * @brief Build owned hydraulic default, stability, mesh-mode and ET draft controls.
-     * @return Page widget initially parented to this dialog and adopted by the tab widget;
-     * caller does not delete it independently.
-     * @details Displays soil/closure tokens, 2..128 sigma layers, dimensionless safety factors
+     * @details Adds the Soil and flow, Pipes and nodes, and Time stepping pages. Displays soil/closure choices, 2..128 sigma layers, dimensionless safety factors
      * and process-choice guidance. Callbacks refresh authored/effective ET explanation without
      * publishing settings.
      */
-    QWidget *buildOptionsPage();
+    void buildOptionsPage();
+    /** @brief Add one page of the settings window, headed by its title and one line of context.
+     *  @return The page's form. */
+    QFormLayout *addSettingsPage(const QString &title, const QString &subtitle);
+    /**
+     * @brief Add one setting: its label, a fixed-width field with its unit (and @p beside) to the
+     * right, and an optional hint below.
+     * @param label Label with its mnemonic; also gives the field its accessible name.
+     * @return The unit label, for a unit that depends on another choice.
+     */
+    QLabel *addSetting(QFormLayout *form, const QString &label, QWidget *field,
+                       const QString &unit = QString(), QLabel *hint = nullptr,
+                       QWidget *beside = nullptr);
+    /** @brief Put @p rowActions, Show on Map and the clipboard hint above @p view, and give the
+     *  table the look every table here shares. */
+    void addTableActions(QVBoxLayout *page, QTableView *view,
+                         const QList<QPushButton *> &rowActions,
+                         const QString &clipboardTip = QString());
+    /** @brief Emit showOnMapRequested() for the selected rows of @p view. */
+    void showRowsOnMap(const QTableView *view);
+    /** @brief Enable Show on Map where rows are selected. */
+    void refreshShowOnMap();
+    /** @brief True while any table holds edits that Apply has not written. */
+    [[nodiscard]] bool tablesDirty() const;
+    /** @brief Offer Apply, Cancel and OK while there is something to apply, else only Close. */
+    void refreshFooter();
+    /** @brief Style the window from the current theme's tokens. */
+    void applyTheme();
     /// Gate clock controls by engine support, lifecycle and the staged clock choice.
     void refreshClockGates();
     /**
@@ -330,15 +380,13 @@ private:
     QWidget *buildStatePage();
     /**
      * @brief Build owned transport, porous-soil heat and thermal-boundary draft controls.
-     * @return Scroll area owned by this dialog and adopted by tabs; it owns its
-     * content/children.
-     * @details Shows species/age/temperature flags, bulk/layered chemistry, diffusion stability
+     * @details Adds the Transport and Soil heat pages. Shows species/age/temperature flags, bulk/layered chemistry, diffusion stability
      * and thermal model/conduction choices. Thermal numeric units are seconds, W/m/K, m² K/W,
      * Celsius, W/m² and meter boundary depth regardless of project length units. Connections
      * gate supported/active controls and retain inactive choices without enabling parent
      * processes or writing engine state.
      */
-    QWidget *buildTransportPage();
+    void buildTransportPage();
     /**
      * @brief Build the owned staged water/chemistry edge table and load current records.
      * @return Page adopted by the tab widget, owning its views/actions; model is dialog-owned.
@@ -364,6 +412,9 @@ private:
     QTableView *m_sourceView = nullptr;
     QTableView *m_termView = nullptr;
     QWidget *m_sourcePage = nullptr;
+    QWidget *m_statePage = nullptr;
+    QWidget *m_nodeBedPage = nullptr;
+    QList<QWidget *> m_settingsPages;
     Mesh2DAquiferBoundaryModel *m_boundaries = nullptr;
     QWidget *m_boundaryPage = nullptr;
     QList<QPair<int, int>> m_targetEdges; ///< Selected edges the page was opened on.
@@ -466,8 +517,14 @@ private:
     bool m_editable = false;
     bool m_porousThermalOptionsSupported = false;
 
+    Part m_part = Part::Tables;
+    QListWidget *m_pageList = nullptr; ///< The settings pages, beside m_tabs.
     QTabWidget *m_tabs = nullptr;
     QLabel *m_banner = nullptr;
+    QTimer *m_footerTimer = nullptr; ///< One refreshFooter() per burst of table edits.
+    QHash<const QObject *, QList<QWidget *>> m_settingLabels; ///< Field -> its label and unit.
+    QList<QPair<QPushButton *, QTableView *>> m_showOnMap;
+    QList<QLabel *> m_clipboardHints;
     QLabel *m_thermalStatus = nullptr;
 
     // Options
@@ -482,6 +539,7 @@ private:
     QComboBox *m_modeCombo = nullptr;
     QComboBox *m_gwEtCombo = nullptr;
     QComboBox *m_enrolmentCombo = nullptr;
+    QComboBox *m_linkSeepageCombo = nullptr;
     QComboBox *m_surfaceThermalKind = nullptr;
     QLineEdit *m_surfaceThermalValue = nullptr;
     QComboBox *m_deepThermalKind = nullptr;

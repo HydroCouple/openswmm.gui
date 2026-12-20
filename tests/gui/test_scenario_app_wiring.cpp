@@ -1,0 +1,653 @@
+/**
+ * @file      test_scenario_app_wiring.cpp
+ * @brief     The compare views inside the main window (HydroCouple/openswmm.gui#20, S5).
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ *
+ * A GeoPackage project with one revision and uncommitted edits (C7's roughness, J7 moved, C3
+ * removed) opens in SWMMVis; the engine also reports C6 moved (it ends at J7) and the TAGS section
+ * (C3's tag). History › Compare with… shows the compare bar over the map, its
+ * overlay and the Changes dock; the map's selection and the changes' selection follow each other;
+ * Zoom to frames a change; Revert this change puts one object back and reloads the window.
+ * New scenario from this run… (G9) creates a scenario at the run's revision and switches to it;
+ * a run older than the history is given a revision first. Run (G11) keeps the run in the history
+ * of a project whose model names no writers; Result deltas compares it with the run before it and
+ * Plot vs baseline plots the selection from both runs.
+ * Work files and the app's settings go to tests/output/scenario_app_wiring.
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ */
+
+#include "history/changesetmodel.h"
+#include "history/resultdeltamodel.h"
+#include "history/scenarioservice.h"
+#include "layers/swmmmodellayer.h"
+#include "map/mapcanvas.h"
+#include "map/spatialreferencesystem.h"
+#include "map/scenariochangesoverlay.h"
+#include "patch_fixture.h"
+#include "plot/comparisonplotmodel.h"
+#include "scenario_fixture.h"
+#include "selection/selectionmanager.h"
+#include "swmmvis.h"
+#include "swmmvisprojectwindow.h"
+#include "ui/dialogs/applypatchdialog.h"
+#include "ui/dialogs/comparisonplotdialog.h"
+#include "ui/dialogs/newscenariodialog.h"
+#include "ui/panels/resultdeltasbar.h"
+#include "ui/panels/scenariocomparebar.h"
+#include "ui/panels/scenariospanel.h"
+
+#include <QAction>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDockWidget>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <QPushButton>
+#include <QSettings>
+#include <QTimer>
+#include <QToolButton>
+#include <QtTest>
+
+#include <algorithm>
+
+using openswmmvis::history::Change;
+using openswmmvis::history::ChangeSetModel;
+using openswmmvis::history::ScenarioService;
+using openswmmvis::history::State;
+using openswmmvis::ui::NewScenarioDialog;
+using scenario_fixture::Edit;
+
+namespace
+{
+
+const QString kOutput = QStringLiteral(SCENARIO_APP_OUTPUT);
+
+/// Depths a load would otherwise derive from the tallest link, pinned so that removing C3 does not
+/// change J3's or J4's depth (as in test_scenario_models).
+QVector<Edit> pinnedDepths()
+{
+    const std::pair<const char *, const char *> depths[] = {
+        {"J1", "3"}, {"J2", "1"}, {"J3", "2.25"}, {"J4", "4"},  {"J5", "4"},  {"J6", "4"},
+        {"J7", "3"}, {"J8", "4"}, {"J9", "3"},    {"J10", "3"}, {"J11", "5"},
+    };
+    QVector<Edit> edits;
+    for (const auto &[node, depth] : depths)
+        edits.push_back({QStringLiteral("^(%1\\s+[0-9.]+\\s+)0(\\s)").arg(QLatin1String(node)),
+                         QStringLiteral("\\1%1\\2").arg(QLatin1String(depth))});
+    return edits;
+}
+
+QVector<Edit> workingCopyEdits()
+{
+    return {
+        {QStringLiteral("^(C7\\s+J6\\s+J8\\s+95\\.00\\s+)0\\.016"), QStringLiteral("\\10.013")},
+        {QStringLiteral("^(J7\\s+)831\\.398(\\s+)709\\.035"),
+         QStringLiteral("\\1853.598\\2722.435")},
+        {QStringLiteral("^C3\\s+J3\\s+J4[^\\n]*\\n"), QString()},
+        {QStringLiteral("^C3\\s+CIRCULAR[^\\n]*\\n"), QString()},
+        {QStringLiteral("^Link\\s+C3\\s[^\\n]*\\n"), QString()},
+    };
+}
+
+QStringList changedObjects(const ChangeSetModel *model)
+{
+    QStringList ids;
+    for (const auto &o : model->objectChanges())
+        ids << o.objectKind + QLatin1Char(' ') + o.objectId;
+    ids.sort();
+    return ids;
+}
+
+QString describe(const QSet<SWMMObjectRef> &refs)
+{
+    QStringList out;
+    for (const SWMMObjectRef &r : refs)
+        out << QStringLiteral("%1:%2").arg(int(r.objectType)).arg(r.name);
+    out.sort();
+    return out.join(QLatin1Char(','));
+}
+
+} // namespace
+
+class TestScenarioAppWiring : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void compareShowsBarOverlayAndDock();
+    void mapAndChangesShareSelection();
+    void zoomFramesAChange();
+    void revertPutsOneObjectBack();
+    void newScenarioFromARun();
+    void newScenarioFromARunOlderThanTheHistory();
+    void applyPatchFromTheHistoryMenu();
+    void aRunIsKeptAndComparedWithTheRunBefore();
+    void cleanupTestCase();
+
+private:
+    /// Wait for the project window of the open file and its compare of the working copy.
+    bool waitForProject();
+    /// Ask the Scenarios dock for a new scenario from @p runId; the dialog that opens.
+    NewScenarioDialog *openNewScenarioDialog(const QString &runId);
+
+    SWMMVis *mWin = nullptr;
+    QPointer<SWMMVisProjectWindow> mPw;
+    QString mProject;
+    QString mRevision;
+};
+
+void TestScenarioAppWiring::initTestCase()
+{
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/project"),
+                                QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(b.ok(), qPrintable(b.error()));
+    QVERIFY2(b.save(b.outputToProject() + pinnedDepths()), qPrintable(b.error()));
+    mRevision = b.commit(QStringLiteral("Imported site_drainage_model.inp"));
+    QVERIFY2(!mRevision.isEmpty(), qPrintable(b.error()));
+    QVERIFY2(b.run(), qPrintable(b.error())); // Run A
+    QVERIFY2(b.save(workingCopyEdits()), qPrintable(b.error()));
+    mProject = b.project();
+
+    // The app's settings (kept baseline runs, window state) go to the output folder, not the
+    // user's, and each run starts from none.
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       kOutput + QStringLiteral("/settings"));
+    QSettings().clear();
+
+    mWin = new SWMMVis(nullptr);
+    mWin->resize(1400, 900);
+    mWin->show();
+    QVERIFY(QTest::qWaitForWindowExposed(mWin));
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, mProject)));
+    QVERIFY(waitForProject());
+    const QStringList changed = changedObjects(mPw->scenarioService()->changes());
+    QVERIFY2(changed == QStringList({QStringLiteral("link C3"), QStringLiteral("link C6"),
+                                     QStringLiteral("link C7"), QStringLiteral("node J7"),
+                                     QStringLiteral("section TAGS")}),
+             qPrintable(changed.join(QStringLiteral(", "))));
+}
+
+bool TestScenarioAppWiring::waitForProject()
+{
+    const auto ready = [this] {
+        mPw = mWin->findChild<SWMMVisProjectWindow *>();
+        if (!mPw || mPw->isClosing() || !mPw->modelLayer())
+            return false;
+        ScenarioService *service = mPw->scenarioService();
+        return service->isAvailable() && !service->isBusy() && service->changes()->rowCount() > 0;
+    };
+    QElapsedTimer timer;
+    timer.start();
+    while (!ready() && timer.elapsed() < 60000)
+        QTest::qWait(50);
+    return ready();
+}
+
+void TestScenarioAppWiring::compareShowsBarOverlayAndDock()
+{
+    auto *compare = mWin->findChild<QAction *>(QStringLiteral("actionCompareWith"));
+    QVERIFY(compare);
+    QVERIFY(compare->isEnabled());
+    auto *bar = mPw->compareBar();
+    QVERIFY(bar);
+    QVERIFY(!bar->isVisible());
+    auto *dock = mWin->findChild<QDockWidget *>(QStringLiteral("dockWidgetChanges"));
+    QVERIFY(dock);
+    QVERIFY(!dock->isVisible());
+
+    compare->trigger();
+    QTRY_VERIFY(bar->isVisible());
+    QVERIFY(dock->isVisible());
+    // Across the top of the map, over the 3D view when it is shown.
+    QCOMPARE(bar->parentWidget(), static_cast<QWidget *>(mPw->canvas()));
+    QCOMPARE(bar->geometry().topLeft(), QPoint(0, 0));
+    QCOMPARE(bar->width(), mPw->canvas()->width());
+    const auto &overlays = mPw->canvas()->overlays();
+    QCOMPARE(int(std::count(overlays.begin(), overlays.end(), bar->overlay())), 1);
+
+    // One shape per changed object on the map, the removed conduit from the patch; a section
+    // has no place on the map.
+    QStringList shapes;
+    for (const auto &s : bar->overlay()->shapes()) {
+        QVERIFY2(!s.now.isEmpty() || !s.old.isEmpty(), qPrintable(s.objectId));
+        shapes << s.objectKind + QLatin1Char(' ') + s.objectId;
+    }
+    shapes.sort();
+    QVERIFY2(shapes == QStringList({QStringLiteral("link C3"), QStringLiteral("link C6"),
+                                    QStringLiteral("link C7"), QStringLiteral("node J7")}),
+             qPrintable(shapes.join(QStringLiteral(", "))));
+
+    // The bar's close button hides it; the command shows it again.
+    bar->closeButton()->click();
+    QTRY_VERIFY(!bar->isVisible());
+    compare->trigger();
+    QTRY_VERIFY(bar->isVisible());
+}
+
+void TestScenarioAppWiring::mapAndChangesShareSelection()
+{
+    ChangeSetModel *changes = mPw->scenarioService()->changes();
+    SelectionManager *selection = mPw->selectionManager();
+
+    selection->select(SWMMObjectRef(SWMMObjectRef::Node, QStringLiteral("J7")));
+    QCOMPARE(changes->selectedKind(), QStringLiteral("node"));
+    QCOMPARE(changes->selectedId(), QStringLiteral("J7"));
+
+    changes->setSelectedObject(QStringLiteral("link"), QStringLiteral("C7"));
+    QCOMPARE(describe(selection->selection()),
+             describe({SWMMObjectRef(SWMMObjectRef::Link, QStringLiteral("C7"))}));
+
+    // A removed object is not in the working copy: the map keeps its selection.
+    changes->setSelectedObject(QStringLiteral("link"), QStringLiteral("C3"));
+    QCOMPARE(describe(selection->selection()),
+             describe({SWMMObjectRef(SWMMObjectRef::Link, QStringLiteral("C7"))}));
+    QCOMPARE(changes->selectedId(), QStringLiteral("C3"));
+
+    // An unchanged object picked on the map clears the changes' selection.
+    selection->select(SWMMObjectRef(SWMMObjectRef::Node, QStringLiteral("J1")));
+    QVERIFY(changes->selectedId().isEmpty());
+}
+
+void TestScenarioAppWiring::zoomFramesAChange()
+{
+    MapCanvas *canvas = mPw->canvas();
+    QVERIFY(mPw->modelLayer()->srs() && canvas->canvasSRS());
+    QCOMPARE(mPw->modelLayer()->srs()->description(), QStringLiteral("Local (ft)"));
+    QVERIFY(mPw->modelLayer()->srs()->equals(*canvas->canvasSRS()));
+    canvas->zoomToFullExtent();
+    const double fullWidth = canvas->extent().width();
+    QVERIFY(fullWidth > 0.0);
+    const QPolygonF j7 = mPw->scenarioService()->changes()->describer().geometry(
+        QStringLiteral("node"), QStringLiteral("J7"));
+    QCOMPARE(j7.size(), 1);
+    QCOMPARE(j7.first(), QPointF(853.598, 722.435));
+
+    mPw->zoomToModelRect(QRectF(j7.first(), QSizeF(0.0, 0.0)));
+    const MapExtent framed = canvas->extent();
+    QVERIFY2(framed.width() < fullWidth / 2.0, qPrintable(QString::number(framed.width())));
+    // The fixture has no CRS: it opens as Local (ft) from its map units (#21) and the map takes
+    // it, so model and canvas coordinates agree.
+    QVERIFY(framed.xMin() < j7.first().x() && j7.first().x() < framed.xMax());
+    QVERIFY(framed.yMin() < j7.first().y() && j7.first().y() < framed.yMax());
+}
+
+void TestScenarioAppWiring::revertPutsOneObjectBack()
+{
+    ChangeSetModel *changes = mPw->scenarioService()->changes();
+    changes->setSelectedObject(QStringLiteral("link"), QStringLiteral("C7"));
+    auto *details = mWin->findChild<QDockWidget *>(QStringLiteral("dockWidgetChangeDetails"));
+    QVERIFY(details);
+    auto *revert = details->findChild<QPushButton *>(QStringLiteral("changeDetailsRevert"));
+    QVERIFY(revert);
+    QTRY_VERIFY(revert->isEnabled());
+
+    const QPointer<SWMMVisProjectWindow> before(mPw);
+    revert->click();
+    // The window closes and opens the file again.
+    QTRY_VERIFY_WITH_TIMEOUT(!before, 60000);
+    QVERIFY(waitForProject());
+    const QStringList changed = changedObjects(mPw->scenarioService()->changes());
+    QVERIFY2(changed == QStringList({QStringLiteral("link C3"), QStringLiteral("link C6"),
+                                     QStringLiteral("node J7"), QStringLiteral("section TAGS")}),
+             qPrintable(changed.join(QStringLiteral(", "))));
+}
+
+NewScenarioDialog *TestScenarioAppWiring::openNewScenarioDialog(const QString &runId)
+{
+    auto *panel = mWin->findChild<openswmmvis::ui::ScenariosPanel *>();
+    if (!panel)
+        return nullptr;
+    emit panel->newScenarioFromRunRequested(runId);
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 60000) {
+        for (auto *dialog : mWin->findChildren<NewScenarioDialog *>())
+            if (dialog->isVisible())
+                return dialog;
+        QTest::qWait(50);
+    }
+    return nullptr;
+}
+
+void TestScenarioAppWiring::newScenarioFromARun()
+{
+    const State &state = mPw->scenarioService()->state();
+    QCOMPARE(state.runs.size(), 1);
+    const QString runId = state.runs.first().id;
+    // The engine resolves the run's revision (swmm_scn_run_revision): the one it ran.
+    QCOMPARE(state.runs.first().revisionId, mRevision);
+    QCOMPARE(state.status.baseRevisionId, mRevision);
+    QVERIFY(state.status.dirty);
+
+    NewScenarioDialog *dialog = openNewScenarioDialog(runId);
+    QVERIFY(dialog);
+    QCOMPARE(dialog->startRevision(), mRevision);
+    // The run used the working copy's base, so its uncommitted changes come along unasked.
+    QCOMPARE(dialog->uncommitted(), NewScenarioDialog::Uncommitted::None);
+    QVERIFY(dialog->keepRunAsBaseline());
+    QVERIFY(dialog->switchNow());
+    dialog->findChild<QLineEdit *>(QStringLiteral("newScenarioName"))
+        ->setText(QStringLiteral("Alt D"));
+    dialog->findChild<QPlainTextEdit *>(QStringLiteral("newScenarioDescription"))
+        ->setPlainText(QStringLiteral("detention at J6"));
+    QVERIFY(dialog->createButton()->isEnabled());
+
+    const QPointer<SWMMVisProjectWindow> before(mPw);
+    dialog->createButton()->click();
+    // The window closes and opens the file again, on the new scenario.
+    QTRY_VERIFY_WITH_TIMEOUT(!before, 60000);
+    QVERIFY(waitForProject());
+    ScenarioService *service = mPw->scenarioService();
+    const State &now = service->state();
+    QCOMPARE(now.status.scenario, QStringLiteral("Alt D"));
+    QCOMPARE(now.status.baseRevisionId, mRevision);
+    QVERIFY2(now.status.dirty, "the uncommitted changes came along");
+    const auto ref = std::find_if(now.refs.begin(), now.refs.end(),
+                                  [](const auto &r) { return r.name == QLatin1String("Alt D"); });
+    QVERIFY(ref != now.refs.end());
+    QVERIFY(ref->isScenario());
+    QCOMPARE(ref->revisionId, mRevision);
+    QCOMPARE(ref->description, QStringLiteral("detention at J6"));
+    QCOMPARE(service->baselineRun(QStringLiteral("Alt D")), runId);
+}
+
+void TestScenarioAppWiring::newScenarioFromARunOlderThanTheHistory()
+{
+    // A project run before it had a revision: its run has none.
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/older"),
+                                QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(b.save(b.outputToProject() + pinnedDepths()), qPrintable(b.error()));
+    QVERIFY2(b.run(), qPrintable(b.error()));
+    const State before = openswmmvis::history::engine::readState(b.project());
+    QVERIFY2(before.ok(), qPrintable(before.error));
+    QCOMPARE(before.runs.size(), 1);
+    QVERIFY(before.runs.first().revisionId.isEmpty());
+    QVERIFY(before.revisions.isEmpty());
+    const QString runId = before.runs.first().id;
+
+    // Opened beside the first project, in its own window, which becomes the active one.
+    const QString path = QFileInfo(b.project()).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto opened = [this, path] {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path) {
+                ScenarioService *s = pw->scenarioService();
+                if (s->isAvailable() && !s->isBusy() && s->state().runs.size() == 1) {
+                    mPw = pw;
+                    return true;
+                }
+            }
+        return false;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(opened(), 60000);
+
+    // The run's model becomes an import revision before the dialog opens.
+    NewScenarioDialog *dialog = openNewScenarioDialog(runId);
+    QVERIFY(dialog);
+    ScenarioService *service = mPw->scenarioService();
+    const QString start = dialog->startRevision();
+    QVERIFY(!start.isEmpty());
+    QCOMPARE(service->state().runs.first().revisionId, start);
+    QVERIFY(service->state().revision(start));
+    QCOMPARE(service->state().revision(start)->kind, QStringLiteral("import"));
+
+    // Without the switch, the scenario is named and the working copy stays.
+    dialog->findChild<QLineEdit *>(QStringLiteral("newScenarioName"))
+        ->setText(QStringLiteral("Alt E"));
+    dialog->findChild<QCheckBox *>(QStringLiteral("newScenarioKeepBaseline"))->setChecked(false);
+    dialog->findChild<QCheckBox *>(QStringLiteral("newScenarioSwitch"))->setChecked(false);
+    const QPointer<SWMMVisProjectWindow> window(mPw);
+    dialog->createButton()->click();
+    const auto named = [service, start] {
+        for (const auto &r : service->state().refs)
+            if (r.name == QLatin1String("Alt E"))
+                return r.revisionId == start;
+        return false;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(named(), 60000);
+    QVERIFY(window);
+    // The first revision started Baseline, where the working copy stays.
+    QCOMPARE(service->state().status.scenario, QStringLiteral("Baseline"));
+    QVERIFY(service->baselineRun(QStringLiteral("Alt E")).isEmpty());
+}
+
+void TestScenarioAppWiring::applyPatchFromTheHistoryMenu()
+{
+    using openswmmvis::ui::ApplyPatchDialog;
+    // The patch fixture: the working copy is on Alt B, and the patch conflicts at J4.
+    const patch_fixture::Fixture f = patch_fixture::build(kOutput + QStringLiteral("/patch"),
+                                                          QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(f.ok(), qPrintable(f.error));
+    const QString path = QFileInfo(f.project).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto windowWith = [this, path](int revisions) -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path) {
+                ScenarioService *s = pw->scenarioService();
+                if (s->isAvailable() && !s->isBusy() && s->state().revisions.size() == revisions)
+                    return pw;
+            }
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(windowWith(3), 60000);
+    mPw = windowWith(3);
+
+    // History › Apply patch…: the file dialog is answered as a person would.
+    bool chose = false;
+    QTimer picker;
+    picker.setInterval(50);
+    connect(&picker, &QTimer::timeout, this, [&chose, &f] {
+        for (QWidget *w : QApplication::topLevelWidgets())
+            if (auto *d = qobject_cast<QFileDialog *>(w); d && d->isVisible() && !chose) {
+                // Typed into the file name box: selectFile() leaves the box alone while it has
+                // the focus, and the dialog then has no file to accept.
+                auto *name = d->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+                if (!name)
+                    return;
+                name->setText(f.patch);
+                static_cast<QDialog *>(d)->accept(); // QFileDialog makes accept() protected
+                chose = !d->isVisible();
+            }
+    });
+    picker.start();
+    auto *apply = mWin->findChild<QAction *>(QStringLiteral("actionApplyPatch"));
+    QVERIFY(apply);
+    QTRY_VERIFY(apply->isEnabled());
+    apply->trigger();
+    picker.stop();
+    QVERIFY(chose);
+
+    // The dialog opens on the strict check; J4's card says where Alt B's value came from.
+    const auto dialogShown = [this]() -> ApplyPatchDialog * {
+        auto *d = mWin->findChild<ApplyPatchDialog *>();
+        return d && d->isVisible() ? d : nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(dialogShown(), 60000);
+    ApplyPatchDialog *dialog = dialogShown();
+    QVERIFY(!dialog->applyButton()->isEnabled());
+    auto *card = dialog->findChild<QFrame *>(QStringLiteral("applyPatchConflict"));
+    QVERIFY(card);
+    auto *origin = card->findChild<QLabel *>(QStringLiteral("applyPatchOrigin"));
+    QTRY_VERIFY_WITH_TIMEOUT(origin->isVisibleTo(dialog), 30000);
+    QCOMPARE(origin->text(), QStringLiteral("Alt B changed it in R3 (openswmm.mcp for Ada Modeler: "
+                                            "Underdrain tie-in for the S3 bioretention)."));
+
+    QTest::keyClicks(card->findChild<QLineEdit *>(QStringLiteral("applyPatchValue")),
+                     QStringLiteral("4970.2"));
+    QVERIFY(dialog->applyButton()->isEnabled());
+    dialog->applyButton()->click();
+
+    // Applied and committed as a patch revision on Alt B; the window loads it again.
+    QTRY_VERIFY_WITH_TIMEOUT(windowWith(4), 60000);
+    mPw = windowWith(4);
+    const State &state = mPw->scenarioService()->state();
+    const openswmmvis::history::Revision *revision = state.revision(state.status.baseRevisionId);
+    QVERIFY(revision);
+    QCOMPARE(revision->kind, QStringLiteral("patch"));
+    QCOMPARE(state.status.scenario, QStringLiteral("Alt B"));
+    QVERIFY(!state.status.dirty);
+    QVector<Change> changes;
+    QVERIFY(
+        openswmmvis::history::engine::compare(path, f.revisions[3], revision->id, &changes).ok());
+    bool j4 = false;
+    for (const Change &c : changes)
+        if (c.objectId == QLatin1String("J4") && c.column == QLatin1String("invert_elev")) {
+            QCOMPARE(c.newValue.toDouble(), 4970.2);
+            j4 = true;
+        }
+    QVERIFY(j4);
+}
+
+void TestScenarioAppWiring::aRunIsKeptAndComparedWithTheRunBefore()
+{
+    using openswmmvis::history::Run;
+    // A model that names no writers: Run A at R1 (run as SWMMVis runs it), then C7 made smoother
+    // and committed as R2.
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/recorded"),
+                                QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(b.ok(), qPrintable(b.error()));
+    QVERIFY2(b.save(pinnedDepths()), qPrintable(b.error()));
+    const QString r1 = b.commit(QStringLiteral("Imported site_drainage_model.inp"));
+    QVERIFY2(!r1.isEmpty(), qPrintable(b.error()));
+    QVERIFY2(b.run(true), qPrintable(b.error())); // Run A
+    QVERIFY2(b.save({workingCopyEdits().first()}), qPrintable(b.error()));
+    const QString r2 = b.commit(QStringLiteral("Smoother C7"));
+    QVERIFY2(!r2.isEmpty(), qPrintable(b.error()));
+    const State before = openswmmvis::history::engine::readState(b.project());
+    QVERIFY2(before.ok(), qPrintable(before.error));
+    QCOMPARE(before.runs.size(), 1);
+    const QString runA = before.runs.first().id;
+
+    const QString path = QFileInfo(b.project()).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto windowWith = [this, path](int runs) -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path) {
+                ScenarioService *s = pw->scenarioService();
+                if (s->isAvailable() && !s->isBusy() && s->state().runs.size() == runs)
+                    return pw;
+            }
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(windowWith(1), 60000);
+    mPw = windowWith(1);
+    QCOMPARE(mPw->scenarioService()->state().status.baseRevisionId, r2);
+
+    // Home › Run, as a person runs it; nothing may ask a question on the way.
+    QStringList dialogs;
+    QTimer watch;
+    watch.setInterval(20);
+    connect(&watch, &QTimer::timeout, this, [&dialogs] {
+        for (QWidget *w : QApplication::topLevelWidgets())
+            if (auto *d = qobject_cast<QDialog *>(w); d && d->isVisible()) {
+                auto *box = qobject_cast<QMessageBox *>(d);
+                dialogs << d->windowTitle() + QStringLiteral(": ") +
+                               (box ? box->text() : QString());
+                d->reject();
+            }
+    });
+    watch.start();
+    auto *execute = mWin->findChild<QAction *>(QStringLiteral("actionExecute"));
+    QVERIFY(execute);
+    QTRY_VERIFY(execute->isEnabled());
+    execute->trigger();
+    // The run takes a second or two. Not QTRY: a failed QTRY waits twice as long again, past
+    // the test function's 30 s.
+    const bool kept = QTest::qWaitFor([&] { return windowWith(2) || !dialogs.isEmpty(); }, 15000);
+    watch.stop();
+    QVERIFY2(dialogs.isEmpty(), qPrintable(dialogs.join(QStringLiteral("; "))));
+    QVERIFY2(kept, "The run was not kept in the project's history");
+
+    // Kept at R2 in the same window, with its binary output beside the project; the model is as
+    // it was.
+    QCOMPARE(windowWith(2), mPw.data());
+    const State &state = mPw->scenarioService()->state();
+    const Run *runB = nullptr;
+    for (const Run &r : state.runs)
+        if (r.id != runA)
+            runB = &r;
+    QVERIFY(runB);
+    QCOMPARE(runB->revisionId, r2);
+    QVERIFY(runB->finishedAt.isValid()); // The engine stamps a run that finished.
+    QVERIFY(!state.status.dirty);
+    const QFileInfo project(path);
+    const QFileInfo out(
+        project.dir().filePath(project.completeBaseName() + QStringLiteral(".out")));
+    QVERIFY2(out.isFile() && out.size() > 0, qPrintable(out.filePath()));
+    const QString runBId = runB->id;
+
+    // History › Result deltas: Run B against Run A, in place of the compare bar.
+    auto *deltas = mWin->findChild<QAction *>(QStringLiteral("actionResultDeltas"));
+    QVERIFY(deltas);
+    QTRY_VERIFY(deltas->isEnabled());
+    deltas->trigger();
+    openswmmvis::ui::ResultDeltasBar *bar = mPw->resultDeltasBar();
+    QVERIFY(bar);
+    QTRY_VERIFY(bar->isVisible());
+    QVERIFY(!mPw->compareBar()->isVisible());
+    QCOMPARE(bar->parentWidget(), static_cast<QWidget *>(mPw->canvas()));
+    QCOMPARE(bar->comparedCombo()->currentData().toString(), runBId);
+    QCOMPARE(bar->baselineCombo()->currentData().toString(), runA);
+    QTRY_VERIFY_WITH_TIMEOUT(bar->model()->changedCount() > 0, 30000);
+    QCOMPARE(bar->model()->subtitle(), QStringLiteral("Run B against Run A"));
+    QVERIFY(bar->model()->delta(QStringLiteral("C7")));
+
+    // History › Plot vs baseline: C7's flow from both runs, Run A the baseline.
+    mPw->selectionManager()->select(SWMMObjectRef(SWMMObjectRef::Link, QStringLiteral("C7")));
+    auto *plot = mWin->findChild<QAction *>(QStringLiteral("actionPlotVsBaseline"));
+    QVERIFY(plot);
+    QTRY_VERIFY(plot->isEnabled());
+    plot->trigger();
+    auto *dialog = mWin->findChild<openswmmvis::ui::ComparisonPlotDialog *>();
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->isVisible());
+    const openswmmvis::plot::ComparisonPlotModel *model = dialog->model();
+    const auto source = [model](const QString &run) {
+        for (int i = 0; i < model->runSourceCount(); ++i)
+            if (const auto &layer = model->runSource(i).layer;
+                layer && layer->persistenceKey().endsWith(QLatin1Char('#') + run))
+                return i;
+        return -1;
+    };
+    const int a = source(runA);
+    const int bIndex = source(runBId);
+    QVERIFY(a >= 0);
+    QVERIFY(bIndex >= 0);
+    QCOMPARE(model->baselineRunIndex(), a);
+    QStringList plotted;
+    for (int i = 0; i < model->seriesCount(); ++i) {
+        const auto &spec = model->spec(i);
+        if (spec.runIndex == a || spec.runIndex == bIndex)
+            plotted << QStringLiteral("%1 %2 %3")
+                           .arg(spec.runIndex == a ? QStringLiteral("A") : QStringLiteral("B"),
+                                spec.objectRef.name)
+                           .arg(int(spec.attribute));
+    }
+    plotted.sort();
+    const int flow = int(openswmmvis::plot::PlotAttribute::LinkFlow);
+    QCOMPARE(plotted, QStringList({QStringLiteral("A C7 %1").arg(flow),
+                                   QStringLiteral("B C7 %1").arg(flow)}));
+}
+
+void TestScenarioAppWiring::cleanupTestCase()
+{
+    // Deleting SWMMVis directly crashes in a status-bar units slot during teardown (see
+    // test_link_click_selection); hide it and let the process reclaim it.
+    if (mWin)
+        mWin->hide();
+}
+
+QTEST_MAIN(TestScenarioAppWiring)
+#include "test_scenario_app_wiring.moc"

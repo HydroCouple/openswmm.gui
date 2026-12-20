@@ -103,7 +103,7 @@ private:
     ColorButton *color(const char *property);
     QLineEdit *text(const char *property);
     void fontRow(QGridLayout *grid, int row, const QString &label, const char *fontProperty,
-                 const char *colorProperty, const char *alignmentProperty);
+                 const char *colorProperty, const char *alignmentProperty = nullptr);
 
     void scheduleRefresh();
     void refresh();

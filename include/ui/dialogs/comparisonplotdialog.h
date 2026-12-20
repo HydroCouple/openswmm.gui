@@ -144,6 +144,15 @@ public:
      * @param[in] layer Existing source layer, observed for removal/source replacement.
      * @return Current run index or -1 for an unavailable source. */
     int ensureRunSourceForTimeSeriesLayer(::TimeSeriesLayer *layer);
+    /**
+     * @brief Find or add a run source that is no map layer, such as a run kept in a project's
+     *   history (plot::GpkgRunLayer, History › Plot vs baseline).
+     * @param[in] source The run; one with the same persistenceKey() already added is reused.
+     * @param[in] makeBaseline Mark the run, new or reused, the plot's baseline.
+     * @return Zero-based run index, or -1 for null.
+     */
+    int ensureRunSource(std::shared_ptr<openswmmvis::plot::IRunLayer> source,
+                        bool makeBaseline = false);
     /** @brief Add selected native series to this comparison tab with shared plot controls.
      * @param[in] layer Existing native observation layer.
      * @param[in] ids Stable source series identities, deduplicated against existing entries.

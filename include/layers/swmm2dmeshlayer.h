@@ -23,6 +23,7 @@
 #ifndef OPENSWMMVIS_LAYERS_SWMM2DMESHLAYER_H
 #define OPENSWMMVIS_LAYERS_SWMM2DMESHLAYER_H
 
+#include "assignment/groundwaterzones.h"
 #include "layers/groundwatermapmarkers.h"
 #include "layers/meshspatialgrid.h"
 #include "layers/openswmmvislayer.h"
@@ -1169,6 +1170,29 @@ public:
      *  callers that edit those rows without a model-edit signal call it directly. */
     void refreshGroundwaterMarkers();
 
+    /*! \brief Re-read the [2D_AQUIFER] rows and the zone of every cell from the model engine,
+     *  behind the gw.* cell attributes. Called with refreshGroundwaterMarkers(). */
+    void refreshGroundwaterZones();
+    /*! The aquifer rows as zones of this mesh; empty without rows or while the engine's mesh has
+     *  a different number of cells. */
+    [[nodiscard]] const openswmmvis::assignment::AquiferZoneMap &groundwaterZones() const
+    {
+        return m_gwZones;
+    }
+    /*! The rows groundwaterZones() indexes. */
+    [[nodiscard]] const QVector<openswmmvis::assignment::AquiferRow> &groundwaterRows() const
+    {
+        return m_gwRows;
+    }
+    /*! \brief The aquifer value of \p cell for "gw.Ks", "gw.zs", "gw.thetaS" or "gw.hg0" in
+     *  project units; NaN without a row or for another key. A blank water table reads 0, which
+     *  is where the engine starts it. */
+    [[nodiscard]] double groundwaterCellValue(int cell, const QByteArray &key) const;
+    /*! One local edge of a cell in scene coordinates; null outside the mesh. */
+    [[nodiscard]] QLineF edgeSceneLine(int cell, int edge) const;
+    /*! Lines around the cells of a zone, in scene coordinates. */
+    [[nodiscard]] QVector<QLineF> groundwaterZoneOutline(int zone) const;
+
     /*! One groundwater marker in scene coordinates (canvas CRS, Y down). */
     struct GroundwaterSceneMarker {
         QPointF pt;
@@ -1772,6 +1796,9 @@ private:
     // their scene positions (rebuilt when the geometry or the rows change).
     QVector<OpenSWMMVis::Groundwater::GroundwaterMapMarker> m_gwMarkers;
     quint64 m_gwMarkerRevision = 0;
+    QVector<openswmmvis::assignment::AquiferRow> m_gwRows; ///< refreshGroundwaterZones()
+    QVector<int> m_gwRowOfCell;
+    openswmmvis::assignment::AquiferZoneMap m_gwZones;
     mutable QVector<GroundwaterSceneMarker> m_gwSceneMarkers;
     mutable quint64 m_gwSceneGeomRev = ~quint64(0);
     mutable quint64 m_gwSceneMarkerRev = ~quint64(0);

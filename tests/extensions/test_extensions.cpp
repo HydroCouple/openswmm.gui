@@ -16,6 +16,7 @@
 #include "sdk/IPreviewLayers.hpp"
 #include "sdk/IProcessNetworkSettings.hpp"
 #include "sdk/IStatusBarItems.hpp"
+#include "sdk/IScenarioService.hpp"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include <QDir>
 #include <QDockWidget>
@@ -127,9 +128,15 @@ private slots:
         plugin.sdkApiVersion = "1.13";
         QVERIFY(ExtensionManager::compatibilityError(expected, plugin, false).isEmpty());
         plugin.sdkApiVersion = "1.14";
+        QVERIFY(ExtensionManager::compatibilityError(expected, plugin, false).isEmpty());
+        plugin.sdkApiVersion = "1.15";
         QVERIFY(ExtensionManager::compatibilityError(expected, plugin, false)
                     .contains("sdkApiVersion"));
         auto olderHost = expected;
+        olderHost.sdkApiVersion = "1.13";
+        plugin.sdkApiVersion = "1.14";
+        QVERIFY(ExtensionManager::compatibilityError(olderHost, plugin, false)
+                    .contains("sdkApiVersion"));
         olderHost.sdkApiVersion = "1.9";
         plugin.sdkApiVersion = "1.10";
         QVERIFY(ExtensionManager::compatibilityError(olderHost, plugin, false)
@@ -153,6 +160,83 @@ private slots:
         QVERIFY(warning.contains("engineAbiTag"));
         QVERIFY(
             ExtensionManager::compatibilityError(expected, plugin, true).contains("engineAbiTag"));
+    }
+    /** @brief Scenarios (SDK 1.14): a Ready, current generation only; the host names the
+     *  extension in a commit; a destroyed context drops the reply. */
+    void scenarioCapabilityTargetsReadyGeneration()
+    {
+        ExtensionStateRegistry registry;
+        QObject owner;
+        const auto id = registry.registerSession(&owner, {QUuid::createUuid(), "Scenario model"});
+        const auto generation = registry.beginLoad(id);
+        registry.finishLoad(id, generation, true);
+        int calls = 0;
+        QString created, committed;
+        std::function<void(const ScenarioResult &)> createDone, commitDone;
+        ExtensionUiBridge bridge;
+        bridge.scenarioState = [](const QUuid &) {
+            ScenarioState state;
+            state.available = true;
+            state.scenario = "Baseline";
+            return state;
+        };
+        bridge.createScenario = [&](const QUuid &, const QString &name, const QString &,
+                                    std::function<void(const ScenarioResult &)> done, QString *) {
+            ++calls;
+            created = name;
+            createDone = std::move(done);
+            return true;
+        };
+        bridge.commitScenario = [&](const QUuid &, const QString &message,
+                                    std::function<void(const ScenarioResult &)> done, QString *) {
+            ++calls;
+            committed = message;
+            commitDone = std::move(done);
+            return true;
+        };
+        GuiExtensionHost service("org.openswmm.scenario-tool", ExtensionManager::buildManifest(),
+                                 &window, mdi, std::move(bridge), settings.get(), nullptr,
+                                 &registry);
+        auto *scenarios = qobject_cast<IScenarioService *>(service.lifetime());
+        QVERIFY(scenarios);
+        QCOMPARE(scenarios->scenarioState(id).scenario, QStringLiteral("Baseline"));
+
+        // A stale generation, an unknown session and an empty summary never reach the application.
+        QString error;
+        QVERIFY(!scenarios->createScenario(id, generation + 1, "Storm", {}, nullptr, {}, &error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!scenarios->commit(QUuid::createUuid(), generation, "Apply", {}, {}, nullptr, {},
+                                   &error));
+        QVERIFY(!scenarios->commit(id, generation, "  ", {}, {}, nullptr, {}, &error));
+        QCOMPARE(calls, 0);
+
+        // The name is trimmed; the reply is dropped once its context is gone.
+        int replies = 0;
+        {
+            QObject context;
+            QVERIFY(scenarios->createScenario(
+                id, generation, "  Storm ", {}, &context,
+                [&](const ScenarioResult &) { ++replies; }, &error));
+        }
+        QCOMPARE(created, QStringLiteral("Storm"));
+        ScenarioResult done;
+        done.ok = true;
+        createDone(done);
+        QCOMPARE(replies, 0);
+
+        // The message ends with the tool and the extension, named by the host.
+        QObject context;
+        QVERIFY(scenarios->commit(
+            id, generation, "Apply design storm DS100", "100-year, 24 h", "Design storm builder",
+            &context, [&](const ScenarioResult &r) { replies += r.ok; }, &error));
+        QCOMPARE(committed, QStringLiteral("Apply design storm DS100\n\n100-year, 24 h\n\nMade "
+                                           "with Design storm builder "
+                                           "(org.openswmm.scenario-tool)."));
+        commitDone(done);
+        QCOMPARE(replies, 1);
+        QVERIFY(scenarios->commit(id, generation, "Apply", {}, {}, nullptr, {}, &error));
+        QCOMPARE(committed,
+                 QStringLiteral("Apply\n\nMade with the org.openswmm.scenario-tool extension."));
     }
     /** @brief Discover the optional observation capability and refuse stale/closed targets. */
     void timeSeriesCapabilityTargetsReadyGeneration()

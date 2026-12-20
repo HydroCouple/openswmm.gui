@@ -21,6 +21,7 @@
 #include <QFuture>
 #include <QList>
 #include <QPointer>
+#include <QRect>
 #include <QRectF>
 #include <QStringList>
 #include <QTimer>
@@ -568,6 +569,13 @@ public:
      */
     [[nodiscard]] SelectionBeaconOverlay *selectionBeacon() const { return m_selectionBeacon; }
 
+    /*! \brief The part of the map under the 3D view's controls, in canvas pixels; empty on the 2D
+     *         map or with the controls hidden. An anchored legend stays clear of it. */
+    [[nodiscard]] QRect controlsArea() const { return m_controlsArea; }
+    /*! \brief Set by the 3D view as its controls move, open a card, show or hide.
+     * @param[in] area Canvas pixels; empty for none. The same area again is a no-op. */
+    void setControlsArea(const QRect &area);
+
 public slots:
     /*! \brief Flash + beacon the CURRENT selection.
      *
@@ -825,6 +833,8 @@ public:
     void applyCRSInternal(SpatialReferenceSystem *srs, bool ownsSRS);
 
 signals:
+    /*! \brief controlsArea() changed. */
+    void controlsAreaChanged();
     /**
      * @brief A box floating on the map was clicked (see selectOverlayStyle()).
      * @param style The box's style object, owned by the box.
@@ -1417,6 +1427,8 @@ private:
     // The single QSG frame is composited above the CPU scene. Use the
     // ordered scene when a 1D output must appear above the model instead.
     bool m_resultsRequireOrderedScene = false;
+
+    QRect m_controlsArea; ///< See controlsArea().
 };
 
 #endif // MAPCANVAS_H

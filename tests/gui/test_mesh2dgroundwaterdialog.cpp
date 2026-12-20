@@ -41,6 +41,7 @@
 #include <QApplication>
 #include <QAccessible>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QDir>
@@ -49,9 +50,11 @@
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSet>
 #include <QSpinBox>
 #include <QScrollArea>
 #include <QTableView>
@@ -123,6 +126,29 @@ signals:
     void engineAboutToClose();
 };
 
+namespace
+{
+QStringList visibleTabs(const Mesh2DGroundwaterDialog &dialog)
+{
+    const auto *tabs = dialog.findChild<QTabWidget *>();
+    QStringList titles;
+    for (int i = 0; i < tabs->count(); ++i)
+        if (tabs->isTabVisible(i))
+            titles << tabs->tabText(i);
+    return titles;
+}
+bool openTab(const Mesh2DGroundwaterDialog &dialog, const QString &title)
+{
+    auto *tabs = dialog.findChild<QTabWidget *>();
+    for (int i = 0; i < tabs->count(); ++i)
+        if (tabs->tabText(i) == title) {
+            tabs->setCurrentIndex(i);
+            return tabs->isTabVisible(i);
+        }
+    return false;
+}
+} // namespace
+
 class TestMesh2DGroundwaterDialog : public QObject
 {
     Q_OBJECT
@@ -163,15 +189,10 @@ private slots:
     {
         Engine e;
         Mesh2DGroundwaterDialog dialog(e.handle);
-        dialog.setThermalOptionsOnly(true);
-        auto *tabs = dialog.findChild<QTabWidget *>();
-        QVERIFY(tabs);
-        QVERIFY(tabs->isTabVisible(0));
-        QVERIFY(!tabs->isTabVisible(1));
-        QVERIFY(!tabs->isTabVisible(2));
-        QVERIFY(!tabs->isTabVisible(3));
-        QVERIFY(!tabs->isTabVisible(5));
-        QVERIFY(tabs->isTabVisible(4));
+        dialog.showPart(Mesh2DGroundwaterDialog::Part::Settings);
+        QCOMPARE(visibleTabs(dialog),
+                 (QStringList{"Soil and flow", "Pipes and nodes", "Time stepping", "Transport",
+                              "Soil heat"}));
         const auto keys = Mesh2DGroundwaterDialog::configurationOptionKeys();
         QVERIFY(keys.contains(QStringLiteral("GW_TRANSPORT:THERMAL_MODEL")));
         QVERIFY(keys.contains(QStringLiteral("GW_TRANSPORT:SURFACE_THERMAL_BC")));
@@ -437,9 +458,9 @@ LID Stack .2
         dialog.focusNode("LID");
         auto *aquifer = dialog.findChild<Mesh2DAquiferModel *>();
         aquifer->appendRow();
-        for (auto *combo : dialog.findChildren<QComboBox *>())
-            if (combo->findText("PER_SUBCATCH") >= 0)
-                combo->setCurrentText("MESH");
+        auto *mode = dialog.findChild<QComboBox *>("gwMode");
+        QCOMPARE(mode->currentData().toString(), QString("PER_SUBCATCH"));
+        mode->setCurrentIndex(mode->findData("MESH"));
         dialog.findChild<QPushButton *>("lidUseFootprint")->click();
         dialog.findChild<QComboBox *>("lidBottomDestination")->setCurrentIndex(2);
         QSignalSpy applied(&dialog, &Mesh2DGroundwaterDialog::applied);
@@ -452,9 +473,9 @@ LID Stack .2
         dismiss.start(20);
         dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Apply)->click();
         QCOMPARE(applied.count(), 1);
-        int mode = -1;
-        QCOMPARE(swmm_node_get_lid_bottom(e.handle, 0, &mode), SWMM_OK);
-        QCOMPARE(mode, 2);
+        int bottom = -1;
+        QCOMPARE(swmm_node_get_lid_bottom(e.handle, 0, &bottom), SWMM_OK);
+        QCOMPARE(bottom, 2);
         int count = 0;
         QCOMPARE(swmm_gw2d_row_count(e.handle, &count), SWMM_OK);
         QCOMPARE(count, 1);
@@ -549,7 +570,9 @@ LID Stack .2
         dialog.findChild<QCheckBox *>("gwBindsSurfaceDt")->setChecked(true);
         dialog.show();
         QApplication::processEvents();
-        auto *scroll = qobject_cast<QScrollArea *>(dialog.findChild<QTabWidget *>()->widget(0));
+        QVERIFY(openTab(dialog, "Time stepping"));
+        auto *scroll =
+            qobject_cast<QScrollArea *>(dialog.findChild<QTabWidget *>()->currentWidget());
         QVERIFY(scroll);
         scroll->ensureWidgetVisible(dialog.findChild<QLabel *>("gwClockStatus"));
         QApplication::processEvents();
@@ -1050,13 +1073,16 @@ LID Stack .2
         int checked = 0;
         for (auto *form : forms)
             for (int row = 0; row < form->rowCount(); ++row) {
-                const auto *item = form->itemAt(row, QFormLayout::FieldRole);
-                auto *field = item ? item->widget() : nullptr;
-                if (!qobject_cast<QComboBox *>(field) && !qobject_cast<QAbstractSpinBox *>(field))
+                // The field sits in a cell with its unit and its hint.
+                const auto *item = form->itemAt(row, QFormLayout::LabelRole);
+                auto *label = qobject_cast<QLabel *>(item ? item->widget() : nullptr);
+                if (!label)
                     continue;
-                auto *label = qobject_cast<QLabel *>(form->labelForField(field));
-                QVERIFY(label);
-                QCOMPARE(label->buddy(), field);
+                auto *field = label->buddy();
+                QVERIFY2(qobject_cast<QComboBox *>(field) ||
+                             qobject_cast<QAbstractSpinBox *>(field) ||
+                             qobject_cast<QLineEdit *>(field), // a value or a series name
+                         qPrintable(label->text()));
                 QVERIFY2(label->text().contains('&'), qPrintable(label->text()));
                 auto *accessible = QAccessible::queryAccessibleInterface(field);
                 QVERIFY(accessible);
@@ -1429,9 +1455,7 @@ LID Stack .2
             if (v->model() == model)
                 view = v;
         QVERIFY(view);
-        auto *tabs = dialog.findChild<QTabWidget *>();
-        QVERIFY(tabs);
-        tabs->setCurrentIndex(2);
+        QVERIFY(openTab(dialog, "Node beds"));
         dialog.show();
         view->setFocus();
         view->setCurrentIndex(model->index(0, Mesh2DAquiferNodeModel::ColExchange));
@@ -1585,18 +1609,19 @@ LID Stack .2
         Engine engine;
         QVERIFY(engine.handle);
         Mesh2DGroundwaterDialog dialog(engine.handle);
-        auto *tabs = dialog.findChild<QTabWidget *>();
-        QVERIFY(tabs);
-        QStringList titles;
-        for (int i = 0; i < tabs->count(); ++i)
-            titles << tabs->tabText(i);
-        for (const char *title :
-             {"Sources", "Transport parameters", "Sorption", "Initial quality", "Conduit links"})
-            QVERIFY2(titles.contains(QString::fromLatin1(title)), title);
-        dialog.setThermalOptionsOnly(true);
-        for (int i = 0; i < tabs->count(); ++i)
-            QCOMPARE(tabs->isTabVisible(i), i == 0 || i == 4);
-        dialog.setThermalOptionsOnly(false);
+        // Every page belongs to exactly one of the three windows.
+        QStringList shown;
+        for (const auto part :
+             {Mesh2DGroundwaterDialog::Part::Settings, Mesh2DGroundwaterDialog::Part::State,
+              Mesh2DGroundwaterDialog::Part::Tables}) {
+            dialog.showPart(part);
+            shown << visibleTabs(dialog);
+        }
+        QCOMPARE(shown.size(), dialog.findChild<QTabWidget *>()->count());
+        QCOMPARE(QSet<QString>(shown.cbegin(), shown.cend()).size(), shown.size());
+        QCOMPARE(visibleTabs(dialog),
+                 (QStringList{"Zones", "Concentrations", "Wells", "Edge boundaries", "Node beds",
+                              "Conduit links", "Sorption and decay", "Transport parameters"}));
 
         auto *enrolment = dialog.findChild<QComboBox *>(QStringLiteral("gwNodeEnrolment"));
         QVERIFY(enrolment);
@@ -1641,12 +1666,23 @@ LID Stack .2
                                        Mesh2DGroundwaterDialog::Page::AquiferProperties);
         auto *tabsA = params.findChild<QTabWidget *>();
         QVERIFY(tabsA);
-        QCOMPARE(tabsA->tabText(tabsA->currentIndex()), QStringLiteral("Aquifer"));
+        QCOMPARE(tabsA->tabText(tabsA->currentIndex()), QStringLiteral("Zones"));
+        QCOMPARE(params.windowTitle(), QStringLiteral("Groundwater Tables"));
 
         Mesh2DGroundwaterDialog state(nullptr, nullptr, Mesh2DGroundwaterDialog::Page::State);
         auto *tabsB = state.findChild<QTabWidget *>();
         QVERIFY(tabsB);
         QCOMPARE(tabsB->tabText(tabsB->currentIndex()), QStringLiteral("State"));
+        QCOMPARE(visibleTabs(state), QStringList{"State"});
+        QCOMPARE(state.windowTitle(), QStringLiteral("Groundwater State"));
+
+        Mesh2DGroundwaterDialog beds(nullptr, nullptr, Mesh2DGroundwaterDialog::Page::NodeBeds);
+        auto *tabsC = beds.findChild<QTabWidget *>();
+        QCOMPARE(tabsC->tabText(tabsC->currentIndex()), QStringLiteral("Node beds"));
+        Mesh2DGroundwaterDialog settings(nullptr, nullptr, Mesh2DGroundwaterDialog::Page::Options);
+        auto *tabsD = settings.findChild<QTabWidget *>();
+        QCOMPARE(tabsD->tabText(tabsD->currentIndex()), QStringLiteral("Soil and flow"));
+        QCOMPARE(settings.windowTitle(), QStringLiteral("Groundwater Model Settings"));
     }
 
     /*! The vocabularies are the engine's enums in the engine's order — they go
@@ -1663,6 +1699,192 @@ LID Stack .2
         QCOMPARE(Mesh2DGroundwaterDialog::closureTokens(),
                  (QStringList{QStringLiteral("AUTO"), QStringLiteral("CLOSED_FORM"),
                               QStringLiteral("ENSLAVED"), QStringLiteral("SIGMA")}));
+    }
+
+    /**
+     * @brief Verify the settings list names every settings page, follows and drives the shown page,
+     * and leaves the tables window to its tab row.
+     */
+    void settingsPagesAreChosenFromTheList()
+    {
+        Engine engine;
+        Mesh2DGroundwaterDialog dialog(engine.handle, nullptr,
+                                       Mesh2DGroundwaterDialog::Page::Options);
+        auto *list = dialog.findChild<QListWidget *>("gwSettingsPages");
+        auto *tabs = dialog.findChild<QTabWidget *>();
+        QVERIFY(list && tabs);
+        QStringList titles;
+        for (int i = 0; i < list->count(); ++i)
+            titles << list->item(i)->text();
+        QCOMPARE(titles, visibleTabs(dialog));
+        QVERIFY(!list->isHidden());
+        QVERIFY(tabs->findChild<QTabBar *>()->isHidden());
+
+        list->setCurrentRow(2);
+        QCOMPARE(tabs->tabText(tabs->currentIndex()), titles[2]);
+        QVERIFY(openTab(dialog, titles[1]));
+        QCOMPARE(list->currentRow(), 1);
+        reviewCapture(&dialog, "groundwater_settings");
+
+        dialog.showPart(Mesh2DGroundwaterDialog::Part::Tables);
+        QVERIFY(list->isHidden());
+        QVERIFY(!tabs->findChild<QTabBar *>()->isHidden());
+        reviewCapture(&dialog, "groundwater_tables");
+    }
+
+    /**
+     * @brief Verify choices show names but write the INP tokens, a label dims with its field, and
+     * numbers show no trailing zeros.
+     */
+    void settingsShowNamesAndWriteTokens()
+    {
+        Engine engine;
+        Mesh2DGroundwaterDialog dialog(engine.handle, nullptr,
+                                       Mesh2DGroundwaterDialog::Page::Options);
+        const auto labelOf = [&dialog](const QWidget *field) -> QLabel * {
+            for (auto *label : dialog.findChildren<QLabel *>())
+                if (label->buddy() == field)
+                    return label;
+            return nullptr;
+        };
+        auto *closure = dialog.findChild<QComboBox *>("gwClosure");
+        QCOMPARE(labelOf(closure)->text().remove('&'), QString("Unsaturated zone"));
+        QCOMPARE(labelOf(dialog.findChild<QComboBox *>("gwMode"))->text().remove('&'),
+                 QString("Aquifer cells"));
+        closure->setCurrentIndex(closure->findText("Soil layers"));
+        QCOMPARE(closure->currentData().toString(), QString("SIGMA"));
+        dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Apply)->click();
+        char value[80]{};
+        QCOMPARE(swmm_gw2d_option_get(engine.handle, "CLOSURE", value, sizeof value), SWMM_OK);
+        QCOMPARE(QString::fromUtf8(value), QString("SIGMA"));
+
+        auto *safety = dialog.findChild<QDoubleSpinBox *>("gwTransport_C_DIFF");
+        auto *dispersion = dialog.findChild<QCheckBox *>("gwTransport_DISPERSION");
+        for (const bool on : {true, false}) {
+            dispersion->setChecked(on);
+            QCOMPARE(labelOf(safety)->isEnabled(), on);
+        }
+        safety->setValue(0.5);
+        QCOMPARE(safety->text(), QString("0.5").replace('.', safety->locale().decimalPoint()));
+    }
+
+    /**
+     * @brief Verify the tables window offers Close alone until a row is staged, then Apply, Cancel
+     * and OK, and Close again once the rows are applied.
+     */
+    void tablesFooterFollowsStagedRows()
+    {
+        Engine engine;
+        Mesh2DGroundwaterDialog dialog(engine.handle);
+        auto *buttons = dialog.findChild<QDialogButtonBox *>();
+        auto *ok = buttons->button(QDialogButtonBox::Ok);
+        auto *apply = buttons->button(QDialogButtonBox::Apply);
+        auto *close = buttons->button(QDialogButtonBox::Cancel);
+        QVERIFY(ok->isHidden() && apply->isHidden());
+        QCOMPARE(close->text(), QString("Close"));
+        QVERIFY(close->isDefault());
+
+        dialog.findChild<Mesh2DAquiferModel *>()->appendRow();
+        QTRY_VERIFY(!apply->isHidden());
+        QVERIFY(!ok->isHidden());
+        QCOMPARE(close->text(), QString("Cancel"));
+        QVERIFY(ok->isDefault());
+        int count = -1;
+        QCOMPARE(swmm_gw2d_row_count(engine.handle, &count), SWMM_OK);
+        QCOMPARE(count, 0); // staged, not written
+
+        QTimer dismiss;
+        connect(&dismiss, &QTimer::timeout, [] {
+            for (auto *w : QApplication::topLevelWidgets())
+                if (auto *m = qobject_cast<QMessageBox *>(w))
+                    m->accept();
+        });
+        dismiss.start(20);
+        apply->click();
+        QCOMPARE(swmm_gw2d_row_count(engine.handle, &count), SWMM_OK);
+        QCOMPARE(count, 1);
+        QTRY_VERIFY(apply->isHidden());
+        QCOMPARE(close->text(), QString("Close"));
+        QVERIFY(close->isDefault());
+
+        dialog.showPart(Mesh2DGroundwaterDialog::Part::Settings);
+        QVERIFY(!apply->isHidden());
+        QVERIFY(ok->isDefault());
+    }
+
+    /**
+     * @brief Verify Show on Map appears once a host listens and sends the cells or nodes of the
+     * selected rows.
+     */
+    void showOnMapSendsTheSelectedRows()
+    {
+        const QString mesh =
+            qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QDir::currentPath() + "/tests/gui/data") +
+            "/mini_2d.inp";
+        Engine engine(false);
+        QCOMPARE(swmm_engine_open(engine.handle, mesh.toUtf8().constData(), nullptr, nullptr,
+                                  nullptr),
+                 SWMM_OK);
+        Mesh2DGroundwaterDialog dialog(engine.handle);
+        auto *zones = dialog.findChild<QPushButton *>("gwZonesTableShowOnMap");
+        auto *beds = dialog.findChild<QPushButton *>("gwNodeBedsTableShowOnMap");
+        QVERIFY(zones && beds);
+        QVERIFY(zones->isHidden() && beds->isHidden());
+        QSignalSpy asked(&dialog, &Mesh2DGroundwaterDialog::showOnMapRequested);
+        QVERIFY(!zones->isHidden() && !beds->isHidden());
+        QVERIFY(!zones->isEnabled()); // nothing selected
+
+        auto *aquifer = dialog.findChild<Mesh2DAquiferModel *>();
+        auto *zoneView = dialog.findChild<QTableView *>("gwZonesTable");
+        zoneView->selectRow(aquifer->appendRow());
+        QVERIFY(zones->isEnabled());
+        zones->click();
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(asked.last().at(0).value<QList<int>>(), (QList<int>{0, 1})); // all cells
+
+        QVERIFY(aquifer->setData(aquifer->index(0, Mesh2DAquiferModel::ColScope),
+                                 SWMM_GW2D_SCOPE_CELL));
+        QVERIFY(aquifer->setData(aquifer->index(0, Mesh2DAquiferModel::ColTarget), 2));
+        zones->click();
+        QCOMPARE(asked.last().at(0).value<QList<int>>(), QList<int>{1});
+
+        auto *nodes = dialog.findChild<Mesh2DAquiferNodeModel *>();
+        dialog.findChild<QTableView *>("gwNodeBedsTable")->selectRow(nodes->appendRow("J1", 0));
+        beds->click();
+        QCOMPARE(asked.last().at(1).toStringList(), QStringList{"J1"});
+    }
+
+    /**
+     * @brief Verify rows pasted from a spreadsheet are staged in the zones table, and that the line
+     * saying so is shown only while the tables can be edited.
+     */
+    void zonesPasteFromASpreadsheet()
+    {
+        Mesh2DGroundwaterDialog closed(nullptr);
+        QVERIFY(closed.findChild<QLabel *>("gwZonesTableClipboardHint")->isHidden());
+
+        Engine engine;
+        Mesh2DGroundwaterDialog dialog(engine.handle);
+        QVERIFY(!dialog.findChild<QLabel *>("gwZonesTableClipboardHint")->isHidden());
+        auto *view = dialog.findChild<QTableView *>("gwZonesTable");
+        dialog.show();
+        dialog.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&dialog));
+        view->setFocus();
+        QApplication::clipboard()->setText("Cell\t2\t0.002\t4\nTag\tClay\t0.003\t6");
+        QTest::keySequence(view, QKeySequence::Paste);
+        const auto *model = dialog.findChild<Mesh2DAquiferModel *>();
+        QCOMPARE(model->rowCount(), 2);
+        const auto at = [model](int row, int column) {
+            return model->index(row, column).data().toString();
+        };
+        QCOMPARE(at(0, Mesh2DAquiferModel::ColTarget), QString("2"));
+        QCOMPARE(at(0, Mesh2DAquiferModel::ColKs).toDouble(), .002);
+        QCOMPARE(at(1, Mesh2DAquiferModel::ColTarget), QString("Clay"));
+        QCOMPARE(at(1, Mesh2DAquiferModel::ColZs).toDouble(), 6.);
+        int count = -1;
+        QCOMPARE(swmm_gw2d_row_count(engine.handle, &count), SWMM_OK);
+        QCOMPARE(count, 0); // staged until Apply
     }
 };
 

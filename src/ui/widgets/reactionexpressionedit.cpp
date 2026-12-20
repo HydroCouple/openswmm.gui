@@ -335,6 +335,13 @@ void ReactionExpressionEdit::focusInEvent(QFocusEvent *e)
     QTextEdit::focusInEvent(e);
 }
 
+void ReactionExpressionEdit::changeEvent(QEvent *e)
+{
+    QTextEdit::changeEvent(e);
+    if (e->type() == QEvent::PaletteChange && m_highlighter)
+        m_highlighter->setPalette(palette());
+}
+
 void ReactionExpressionEdit::keyPressEvent(QKeyEvent *e)
 {
     QAbstractItemView *pop = m_completer ? m_completer->popup() : nullptr;
