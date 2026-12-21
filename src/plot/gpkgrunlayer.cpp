@@ -68,14 +68,23 @@ GpkgRunLayer::GpkgRunLayer(QString project, QString runId, QString label)
         mError = QStringLiteral("Cannot open %1").arg(mProject);
         return;
     }
-    // A run's options are those of the model it ran: its snapshot, else its own copy.
+    // A run's options are those of the model it ran: its snapshot, else its own copy. A snapshot
+    // may share its options with the snapshot that holds them (prov_snapshot_tables, engine
+    // #401); an engine without that table keeps every snapshot's options under its own ID.
+    const QString model = QStringLiteral("(SELECT coalesce(model_snapshot, simulation_id) FROM "
+                                         "simulations WHERE simulation_id = %1)")
+                              .arg(quoted(mRunId));
+    const QString held = QStringLiteral("coalesce((SELECT held_by FROM prov_snapshot_tables WHERE "
+                                        "snapshot_id = %1 AND table_name = 'options'), %1)")
+                             .arg(model);
     const auto option = [&](const char *key, double *value) {
-        const QString sql =
-            QStringLiteral("SELECT value FROM options WHERE key = %2 AND simulation_id = "
-                           "(SELECT coalesce(model_snapshot, simulation_id) FROM simulations "
-                           "WHERE simulation_id = %1)")
-                .arg(quoted(mRunId), quoted(QString::fromLatin1(key)));
-        return swmm_gpkg_query_double(g.get(), sql.toUtf8().constData(), value) == SWMM_GPKG_OK;
+        const auto read = [&](const QString &partition) {
+            const QString sql =
+                QStringLiteral("SELECT value FROM options WHERE key = %2 AND simulation_id = %1")
+                    .arg(partition, quoted(QString::fromLatin1(key)));
+            return swmm_gpkg_query_double(g.get(), sql.toUtf8().constData(), value) == SWMM_GPKG_OK;
+        };
+        return read(held) || read(model);
     };
     double value = 0.0;
     if (option("START_DATE", &value))
