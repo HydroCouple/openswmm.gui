@@ -18,6 +18,9 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **Builds against MeshKit 0.4.1 (2026-12-21).** `cmake/FetchMeshKit.cmake` pins the MeshKit
+  0.4.1 release (formerly 0.3.3): 0.4.0's size zones, slope match, shape passes and river cell shape,
+  which the meshing panel needs, plus 0.4.1's documentation fixes.
 - **A meshing panel beside the map (2026-12-20).** **Generate Mesh** opens a docked panel instead of
   a dialog, so the map stays usable while a mesh is set up. Its eight pages follow the order a mesh
   is set up (**Area and terrain**, **Cell sizes**, **Rivers and channels**, **Terrain fit**, **Pipes
