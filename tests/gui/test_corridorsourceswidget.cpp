@@ -14,6 +14,7 @@
 #include "map/spatialreferencesystem.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -397,6 +398,10 @@ private slots:
         QTest::newRow("text-along") << 5 << QStringLiteral("oops");
         QTest::newRow("infinite-along") << 5 << QStringLiteral("inf");
         QTest::newRow("negative-along") << 5 << QStringLiteral("-1");
+        QTest::newRow("shape-above-five") << 7 << QStringLiteral("6");
+        QTest::newRow("shape-below-one") << 7 << QStringLiteral("0.5");
+        QTest::newRow("text-n") << 8 << QStringLiteral("oops");
+        QTest::newRow("n-above-one") << 8 << QStringLiteral("2");
     }
 
     /**
@@ -450,6 +455,59 @@ private slots:
         QVERIFY2(widget.sources(&rows, &error), qPrintable(error));
         QCOMPARE(rows.size(), 1);
         QCOMPARE(rows[0].along, 0.0);
+    }
+
+    /**
+     * @brief New corridors start at cell shape 3, the Cell values n and terrain fit on (plan
+     * D3); the form and the table set all three, along spacing is refused while a shape is set,
+     * and two rows with one tag must agree on n.
+     */
+    void newCorridorsTakeShapeNAndTerrainFit()
+    {
+        GISVectorLayer layer(m_path);
+        layer.setSelectedFeatureIds({7});
+        CorridorSourcesWidget widget;
+        widget.setLayers({&layer});
+        control<QPushButton>(widget, "corridorAdd")->click();
+        auto *table = control<QTableWidget>(widget, "corridorSourcesTable");
+        QCOMPARE(table->rowCount(), 1);
+        control<QLineEdit>(widget, "corridorAlong")->setText(QStringLiteral("25"));
+        control<QPushButton>(widget, "corridorAdd")->click();
+        QCOMPARE(table->rowCount(), 1);
+        QVERIFY(control<QLabel>(widget, "corridorMessage")
+                    ->text()
+                    .contains(QStringLiteral("Cell shape")));
+        layer.setSelectedFeatureIds({19});
+        control<QLineEdit>(widget, "corridorShape")->setText(QStringLiteral("0"));
+        control<QLineEdit>(widget, "corridorManningsN")->setText(QStringLiteral("0.05"));
+        control<QCheckBox>(widget, "corridorFitTerrain")->setChecked(false);
+        control<QPushButton>(widget, "corridorAdd")->click();
+        QCOMPARE(table->rowCount(), 2);
+        QVector<mesh::CorridorSource> rows;
+        QString error;
+        QVERIFY2(widget.sources(&rows, &error), qPrintable(error));
+        QCOMPARE(rows[0].shape, 3.0);
+        QCOMPARE(rows[0].along, 0.0);
+        QCOMPARE(rows[0].manningsN, 0.0);
+        QVERIFY(rows[0].fitTerrain);
+        QCOMPARE(rows[1].shape, 0.0);
+        QCOMPARE(rows[1].along, 25.0);
+        QCOMPARE(rows[1].manningsN, 0.05);
+        QVERIFY(!rows[1].fitTerrain);
+        table->item(0, 9)->setCheckState(Qt::Unchecked);
+        table->item(0, 8)->setText(QStringLiteral("0.04"));
+        QVERIFY2(widget.sources(&rows, &error), qPrintable(error));
+        QVERIFY(!rows[0].fitTerrain);
+        QCOMPARE(rows[0].manningsN, 0.04);
+        table->item(0, 6)->setText(QStringLiteral("reach"));
+        table->item(1, 6)->setText(QStringLiteral("reach"));
+        QVERIFY(!widget.sources(&rows, &error));
+        QVERIFY2(error.contains(QStringLiteral("same region tag")), qPrintable(error));
+        table->item(1, 8)->setText(QStringLiteral("0.04"));
+        QVERIFY2(widget.sources(&rows, &error), qPrintable(error));
+        table->item(1, 7)->setText(QStringLiteral("3"));
+        QVERIFY(!widget.sources(&rows, &error)); // along 25 with a shape
+        QCOMPARE(table->currentColumn(), 5);
     }
 
     /**

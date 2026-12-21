@@ -16,6 +16,7 @@
 #include "ui/uiscrollhelpers.h"
 #include "ui/util/tableclipboard.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -65,6 +66,38 @@ QString number(double value)
 {
     return QString::number(value, 'g', 17);
 }
+
+// Table columns added with cell shape (after the original seven).
+constexpr int kShapeColumn = 7, kManningsColumn = 8, kFitColumn = 9;
+
+/**
+ * @brief Read a cell shape: 0 (space cells by Along spacing) or 1 to 5.
+ * @param[in] text Field text.
+ * @param[out] shape Parsed value, set even when invalid.
+ * @return True when the text is a number in range.
+ */
+bool parseShape(const QString &text, double *shape)
+{
+    bool ok = false;
+    *shape = text.trimmed().toDouble(&ok);
+    return ok && (*shape == 0 || (*shape >= 1 && *shape <= 5));
+}
+
+/**
+ * @brief Read a corridor's Manning's n: blank or 0 uses the Cell values default, else 0.001 to 1.
+ * @param[in] text Field text.
+ * @param[out] n Parsed value, 0 for blank, set even when invalid.
+ * @return True when the text is blank or a number in range.
+ */
+bool parseManningsN(const QString &text, double *n)
+{
+    *n = 0;
+    if (text.trimmed().isEmpty())
+        return true;
+    bool ok = false;
+    *n = text.trimmed().toDouble(&ok);
+    return ok && (*n == 0 || (*n >= 0.001 && *n <= 1));
+}
 }
 
 CorridorSourcesWidget::CorridorSourcesWidget(QWidget *parent) : QWidget(parent)
@@ -75,7 +108,8 @@ CorridorSourcesWidget::CorridorSourcesWidget(QWidget *parent) : QWidget(parent)
         tr("Select road or river centerlines, or two bank lines from one map layer. "
            "A bank pair gets its width from the two lines. Endpoints are paired automatically by proximity; "
            "positions at the same fraction of each bank's length are joined, keeping vertices from both banks. "
-           "Along = 0 retains these stations. Width and Along spacing use mesh CRS units."),
+           "Cell shape sets how many times longer than wide each cell is; with Cell shape 0, cells are spaced by "
+           "Along spacing, where 0 retains these stations. Width and Along spacing use mesh CRS units."),
         this);
     hint->setWordWrap(true);
     openswmmvis::ui::theme::applyHintRole(hint);
@@ -123,9 +157,31 @@ CorridorSourcesWidget::CorridorSourcesWidget(QWidget *parent) : QWidget(parent)
     m_across = new QLineEdit(QStringLiteral("2"), this);
     addField(tr("&Across cells:"), m_across, "corridorAcross",
              tr("Positive integer number of cells across the total width."));
+    m_shape = new QLineEdit(QStringLiteral("3"), this);
+    addField(tr("Cell s&hape (length ÷ width):"), m_shape, "corridorShape",
+             tr("How many times longer than wide each cell is, from 1 to 5: 3 makes rows of "
+                "cells that follow the channel. Bank pairs shorten cells where the channel bends. "
+                "Enter 0 to space cells by Along spacing instead."));
     m_along = new QLineEdit(QStringLiteral("0"), this);
     addField(tr("A&long spacing (CRS units):"), m_along, "corridorAlong",
-             tr("Finite spacing at least 0. Enter 0 to keep original centerline vertices."));
+             tr("Used when Cell shape is 0. Finite spacing at least 0. Enter 0 to keep original "
+                "centerline vertices."));
+    m_manningsN = new QLineEdit(this);
+    m_manningsN->setPlaceholderText(tr("Cell values default"));
+    addField(tr("Manning's &n:"), m_manningsN, "corridorManningsN",
+             tr("Roughness of this corridor's cells, from 0.001 to 1. Leave blank to use the "
+                "Manning's n on Cell values."));
+    m_fitTerrain = new QCheckBox(tr("&Fit channel cells to the terrain"), this);
+    m_fitTerrain->setObjectName(QStringLiteral("corridorFitTerrain"));
+    m_fitTerrain->setChecked(true);
+    m_fitTerrain->setToolTip(
+        tr("On: with Unified patch planning or a tolerance that scales with cell size, the "
+           "corridor's cells are held to the terrain tolerance like other cells, and generation "
+           "stops with a message where they miss it. Off: the cells keep the corridor's layout "
+           "where the ground is rough; the Run log counts them."));
+    m_fitTerrain->setAccessibleName(QString(m_fitTerrain->text()).remove('&'));
+    m_fitTerrain->setAccessibleDescription(m_fitTerrain->toolTip());
+    form->addRow(QString(), m_fitTerrain);
     m_tag = new QLineEdit(this);
     addField(tr("Region &tag:"), m_tag, "corridorTag",
              tr("Optional region tag. Leave blank to identify cells by source feature."));
@@ -133,16 +189,18 @@ CorridorSourcesWidget::CorridorSourcesWidget(QWidget *parent) : QWidget(parent)
     m_add->setObjectName(QStringLiteral("corridorAdd"));
     layout->addWidget(m_add, 0, Qt::AlignLeft);
 
-    m_table = new QTableWidget(0, 7, this);
+    m_table = new QTableWidget(0, 10, this);
     m_table->setObjectName(QStringLiteral("corridorSourcesTable"));
     m_table->setAccessibleName(tr("Configured corridor sources"));
     m_table->setAccessibleDescription(tr(
         "Each row captures selected feature IDs as centerlines or a bank pair. "
-        "Edit Across cells, Along spacing or region tag. Centerline rows also allow width field and uniform width edits; "
+        "Edit Across cells, Along spacing, region tag, Cell shape, Manning's n or Fit to terrain. Centerline rows also allow width field and uniform width edits; "
         "bank-pair width comes from the bank geometry. Missing map layers remain available for validation when generating."));
     m_table->setHorizontalHeaderLabels({tr("Source"), tr("Feature IDs"), tr("Width field"),
                                         tr("Uniform total width (CRS units)"), tr("Across cells"),
-                                        tr("Along spacing (CRS units)"), tr("Tag")});
+                                        tr("Along spacing (CRS units)"), tr("Tag"),
+                                        tr("Cell shape"), tr("Manning's n"),
+                                        tr("Fit to terrain")});
     const QStringList descriptions{
         tr("Stored dataset and layer. Assigned source CRS is retained with this recipe."),
         tr("Captured feature IDs; later map selections do not change this row."),
@@ -150,7 +208,10 @@ CorridorSourcesWidget::CorridorSourcesWidget(QWidget *parent) : QWidget(parent)
         tr("Used when Width field is empty. ") + m_width->toolTip(),
         m_across->toolTip(),
         m_along->toolTip(),
-        m_tag->toolTip()};
+        m_tag->toolTip(),
+        m_shape->toolTip(),
+        m_manningsN->toolTip(),
+        m_fitTerrain->toolTip()};
     for (int column = 0; column < descriptions.size(); ++column) {
         m_table->horizontalHeaderItem(column)->setToolTip(descriptions[column]);
         m_table->horizontalHeaderItem(column)->setData(Qt::AccessibleDescriptionRole,
@@ -422,6 +483,23 @@ void CorridorSourcesWidget::addSelection()
             m_along, nullptr);
         return;
     }
+    if (!parseShape(m_shape->text(), &source.shape)) {
+        fail(tr("Cell shape must be 0 (use Along spacing) or a number from 1 to 5."), m_shape,
+             nullptr);
+        return;
+    }
+    if (source.shape > 0 && source.along > 0) {
+        fail(tr("Along spacing is used only when Cell shape is 0. Enter 0 for Along spacing, or "
+                "0 for Cell shape to space cells by Along spacing."),
+             m_along, nullptr);
+        return;
+    }
+    if (!parseManningsN(m_manningsN->text(), &source.manningsN)) {
+        fail(tr("Manning's n must be blank (the Cell values default) or a number from 0.001 to 1."),
+             m_manningsN, nullptr);
+        return;
+    }
+    source.fitTerrain = m_fitTerrain->isChecked();
     source.tag = m_tag->text().trimmed();
     appendSource(source);
     m_message->clear();
@@ -444,7 +522,9 @@ void CorridorSourcesWidget::appendSource(const mesh::CorridorSource &source)
                              source.bankPair ? tr("From banks") : number(source.width),
                              QString::number(source.across),
                              number(source.along),
-                             source.tag};
+                             source.tag,
+                             number(source.shape),
+                             source.manningsN > 0 ? number(source.manningsN) : QString()};
     for (int column = 0; column < values.size(); ++column) {
         auto *item = new QTableWidgetItem(values[column]);
         if (column < 2 || (source.bankPair && (column == 2 || column == 3)))
@@ -459,6 +539,12 @@ void CorridorSourcesWidget::appendSource(const mesh::CorridorSource &source)
         item->setData(Qt::AccessibleDescriptionRole, item->toolTip());
         m_table->setItem(row, column, item);
     }
+    auto *fit = new QTableWidgetItem;
+    fit->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+    fit->setCheckState(source.fitTerrain ? Qt::Checked : Qt::Unchecked);
+    fit->setToolTip(m_table->horizontalHeaderItem(kFitColumn)->toolTip());
+    fit->setData(Qt::AccessibleDescriptionRole, fit->toolTip());
+    m_table->setItem(row, kFitColumn, fit);
     updateSourceLabels();
 }
 
@@ -546,6 +632,31 @@ bool CorridorSourcesWidget::sources(QVector<mesh::CorridorSource> *out, QString 
                     : tr("Along spacing must be a finite number at least 0; enter 0 to retain centerline vertices."),
                 error);
         source.tag = m_table->item(row, 6)->text().trimmed();
+        if (!parseShape(m_table->item(row, kShapeColumn)->text(), &source.shape))
+            return failRow(row, kShapeColumn,
+                           tr("Cell shape must be 0 (use Along spacing) or a number from 1 to 5."),
+                           error);
+        if (source.shape > 0 && source.along > 0)
+            return failRow(
+                row, 5,
+                tr("Along spacing is used only when Cell shape is 0. Enter 0 for Along spacing, "
+                   "or 0 for Cell shape to space cells by Along spacing."),
+                error);
+        if (!parseManningsN(m_table->item(row, kManningsColumn)->text(), &source.manningsN))
+            return failRow(
+                row, kManningsColumn,
+                tr("Manning's n must be blank (the Cell values default) or a number from 0.001 to 1."),
+                error);
+        source.fitTerrain = m_table->item(row, kFitColumn)->checkState() == Qt::Checked;
+        for (int earlier = 0; earlier < result.size(); ++earlier)
+            if (!source.tag.isEmpty() && result[earlier].tag == source.tag &&
+                result[earlier].manningsN != source.manningsN)
+                return failRow(
+                    row, kManningsColumn,
+                    tr("Row %1 has the same region tag but a different Manning's n. Give both "
+                       "rows the same n, or different tags.")
+                        .arg(earlier + 1),
+                    error);
         if (source.widthField != m_sources[row].widthField)
             source.geometryDigest.clear();
         result.append(std::move(source));

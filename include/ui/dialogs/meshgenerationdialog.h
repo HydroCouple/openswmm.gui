@@ -734,6 +734,7 @@ private:
     QCheckBox *m_latticeSeedingBox = nullptr;
     QSpinBox *m_smoothingSpin = nullptr;
     QSpinBox *m_shapePassesSpin = nullptr;      ///< Final shape pass (GenerationOptions::shapePasses).
+    QDoubleSpinBox *m_conduitStripShapeSpin = nullptr; ///< GenerationOptions::conduitStripAspect.
     QDoubleSpinBox *m_slopeMatchSpin = nullptr; ///< Slope match for thinning, degrees; 0 = off.
     QSpinBox *m_maxBreaklinesSpin = nullptr;
     QSpinBox *m_terrainCacheSpin = nullptr;

@@ -157,6 +157,10 @@ private slots:
         QVector<mesh::CorridorSource> restored;
         QVERIFY(MeshCorridorRecipe::decode(encoded, sidecar(), &restored, &error));
         QVERIFY(!restored[0].bankPair);
+        // Recipes before cell shape load with the along rule, the default n and terrain fit on.
+        QCOMPARE(restored[0].shape, 0.0);
+        QCOMPARE(restored[0].manningsN, 0.0);
+        QVERIFY(restored[0].fitTerrain);
         encoded["version"] = 2;
         QVERIFY2(MeshCorridorRecipe::decode(encoded, sidecar(), &restored, &error),
                  qPrintable(error));
@@ -168,7 +172,7 @@ private slots:
     /**
      * @brief Register malformed bank-pair cardinality, duplicate IDs, width field/value, role
      * and version cases.
-     * @note Eight rows include version 1 bank rejection and unknown version 3.
+     * @note Eight rows include version 1 bank rejection and unknown version 4.
      */
     void malformedBankPair_data()
     {
@@ -207,7 +211,7 @@ private slots:
         if (scenario == "unknown-role")
             row["role"] = "pairedBanks";
         if (scenario == "unknown-version")
-            encoded["version"] = 3;
+            encoded["version"] = 4;
         if (scenario == "version-one-bank")
             encoded["version"] = 1;
         encoded["sources"] = QJsonArray{row};
@@ -217,6 +221,89 @@ private slots:
         QCOMPARE(restored.size(), 1);
         QVERIFY(!restored[0].bankPair);
         QCOMPARE(restored[0].featureIds, source().featureIds);
+    }
+    /**
+     * @brief Verify cell shape, Manning's n and terrain fit round-trip in a version 3 recipe,
+     * for centerlines and bank pairs alike.
+     * @note Version 3 is written only when a source sets one of them; local JSON only.
+     */
+    void shapeRoundTrip()
+    {
+        auto shaped = source();
+        shaped.along = 0;
+        shaped.shape = 3;
+        shaped.manningsN = 0.05;
+        shaped.fitTerrain = false;
+        auto bank = source();
+        bank.bankPair = true;
+        bank.widthField.clear();
+        QJsonObject encoded;
+        QString error;
+        QVERIFY2(MeshCorridorRecipe::encode({shaped, bank}, sidecar(), &encoded, &error),
+                 qPrintable(error));
+        QCOMPARE(encoded.value("version").toInt(), 3);
+        const auto rows = encoded.value("sources").toArray();
+        QCOMPARE(rows[0].toObject().value("shape").toDouble(), 3.0);
+        QCOMPARE(rows[1].toObject().value("fitTerrain").toBool(), true);
+        QVector<mesh::CorridorSource> restored;
+        QVERIFY2(MeshCorridorRecipe::decode(encoded, sidecar(), &restored, &error),
+                 qPrintable(error));
+        QCOMPARE(restored.size(), 2);
+        QCOMPARE(restored[0].shape, 3.0);
+        QCOMPARE(restored[0].manningsN, 0.05);
+        QVERIFY(!restored[0].fitTerrain);
+        QCOMPARE(restored[0].along, 0.0);
+        QVERIFY(restored[1].bankPair);
+        QCOMPARE(restored[1].shape, 0.0);
+        QVERIFY(restored[1].fitTerrain);
+    }
+    /**
+     * @brief Register malformed cell shape, Manning's n and terrain fit cases.
+     */
+    void malformedShape_data()
+    {
+        QTest::addColumn<QString>("scenario");
+        for (const char *name : {"shape-above-five", "shape-below-one", "shape-with-along",
+                                 "n-above-one", "n-negative", "fit-not-bool", "missing-shape",
+                                 "shape-in-version-two"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+    /**
+     * @brief Verify a malformed version 3 row refuses with a diagnostic and keeps the prior
+     * recipe.
+     */
+    void malformedShape()
+    {
+        QFETCH(QString, scenario);
+        auto shaped = source();
+        shaped.along = 0;
+        shaped.shape = 3;
+        QJsonObject encoded;
+        QString error;
+        QVERIFY(MeshCorridorRecipe::encode({shaped}, sidecar(), &encoded, &error));
+        auto row = encoded.value("sources").toArray().first().toObject();
+        if (scenario == "shape-above-five")
+            row["shape"] = 6;
+        if (scenario == "shape-below-one")
+            row["shape"] = 0.5;
+        if (scenario == "shape-with-along")
+            row["along"] = 20;
+        if (scenario == "n-above-one")
+            row["manningsN"] = 2;
+        if (scenario == "n-negative")
+            row["manningsN"] = -0.03;
+        if (scenario == "fit-not-bool")
+            row["fitTerrain"] = "yes";
+        if (scenario == "missing-shape")
+            row.remove("shape");
+        if (scenario == "shape-in-version-two")
+            encoded["version"] = 2;
+        encoded["sources"] = QJsonArray{row};
+        QVector<mesh::CorridorSource> restored{source()};
+        QVERIFY(!MeshCorridorRecipe::decode(encoded, sidecar(), &restored, &error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(restored.size(), 1);
+        QCOMPARE(restored[0].shape, 0.0);
     }
     /**
      * @brief Verify encoding and decoding an empty recipe succeeds and clears previously

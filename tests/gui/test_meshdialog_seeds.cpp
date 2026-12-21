@@ -178,6 +178,8 @@ private slots:
         QVERIFY(seam<QCheckBox>(&dlg, "meshStreetQuadsBox")->isChecked());
         QVERIFY(qAbs(seam<QDoubleSpinBox>(&dlg, "meshConduitStripSpin")->value() - 3.048 * toUnit) <
                 1e-3);
+        // Conduit strip cells at most twice as long as wide, the rule before cell shape.
+        QCOMPARE(seam<QDoubleSpinBox>(&dlg, "meshConduitStripShapeSpin")->value(), 2.0);
         QCOMPARE(seam<QComboBox>(&dlg, "meshQuadModeCombo")->currentIndex(), 2);
         QCOMPARE(seam<QSpinBox>(&dlg, "meshSmoothingSpin")->value(), 4);
     }

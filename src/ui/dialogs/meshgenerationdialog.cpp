@@ -624,6 +624,17 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
         featureCorridorRings.append(boundary);
         in.patches.append(patch);
     }
+    // A corridor's own Manning's n reaches its cells as a region row would, keeping that
+    // region's initial depth.
+    for (int i = 0; i < corridors.patches.size(); ++i) {
+        const double n = corridors.patchManningsN.value(i);
+        if (!(n > 0))
+            continue;
+        const QString &tag = corridors.patches[i].tag;
+        auto rh = in.regionHydraulics.value(tag, {in.manningsN, in.initDepth});
+        rh.manningsN = n;
+        in.regionHydraulics.insert(tag, rh);
+    }
 
     // 2026-07-19c — sub-stage timing. The 36 %→38 % band (reprojection,
     // Poisson filter, boundary filter) reported no intermediate progress,
@@ -3047,6 +3058,9 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
             << "| refinement added" << st.refineInserted << "vertices"
             << "| triangles under the angle bound (strip edges, close inputs)"
             << st.trianglesBelowAngle;
+        if (st.terrainExemptCells > 0)
+            reporter.line(meshkit::Severity::Info)
+                << "[Mesh] channel cells not fitted to the terrain" << st.terrainExemptCells;
         if (st.refineCapped)
             reporter.line(meshkit::Severity::Warning)
                 << "[Mesh] refinement hit its safety cap — some triangles miss the size or angle bound.";
@@ -5220,6 +5234,18 @@ void MeshGenerationDialog::buildUi()
                "constrained edges without strip rows."));
         f->addRow(tr("Conduit &quad strip width:"), m_conduitStripSpin);
 
+        m_conduitStripShapeSpin = new QDoubleSpinBox(g);
+        m_conduitStripShapeSpin->setObjectName(QStringLiteral("meshConduitStripShapeSpin"));
+        m_conduitStripShapeSpin->setRange(1.0, 5.0);
+        m_conduitStripShapeSpin->setDecimals(1);
+        m_conduitStripShapeSpin->setSingleStep(0.5);
+        m_conduitStripShapeSpin->setValue(2.0);
+        m_conduitStripShapeSpin->setToolTip(
+            tr("Largest length over width of a conduit strip's cells: 2 makes them at most twice "
+               "as long as wide, 3 three times. The cell size along the conduit still caps the "
+               "length."));
+        f->addRow(tr("Conduit strip cell &shape:"), m_conduitStripShapeSpin);
+
         m_quadRegionSubcatchEdit = new QLineEdit(g);
         m_quadRegionSubcatchEdit->setPlaceholderText(tr("comma-separated subcatchment IDs"));
         m_quadRegionSubcatchEdit->setToolTip(
@@ -6467,6 +6493,7 @@ bool MeshGenerationDialog::collectInputs(PipelineInputs *out, QString *errOut, b
     out->genOpts.maxCells = m_maxCellsSpin->value();
     out->genOpts.quadsBetweenBreaklines = m_streetQuadsBox->isChecked() && out->quadMode != 0;
     out->conduitStripWidth = m_conduitStripSpin->value();
+    out->genOpts.conduitStripAspect = m_conduitStripShapeSpin->value();
 
     // ── Mesh CRS — initialized first so every source can reproject to it ──
     // All PSLG inputs (domain polygons, hole rings, constraint segments,

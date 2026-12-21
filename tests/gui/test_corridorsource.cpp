@@ -226,6 +226,38 @@ private slots:
                 r.resolvedSources.first().geometryDigest);
     }
     /**
+     * @brief A corridor's cell shape reaches MeshKit in place of its along spacing, and its
+     * terrain fit and Manning's n come back with each patch.
+     * @note Swept: 10 m long, 2 m wide, 2 across, shape 3: stations at most 3 m apart, so four
+     * of 2.5 m. Banks 4 m apart, 2 across, shape 3: at most 6 m apart, so two of 5 m.
+     */
+    void cellShapeTerrainFitAndN()
+    {
+        auto s = source();
+        s.along = 0;
+        s.shape = 3;
+        s.fitTerrain = false;
+        s.manningsN = 0.05;
+        auto b = banks();
+        b.along = 0;
+        b.shape = 3;
+        const auto r = readCorridorSources({s, b}, m_wkt);
+        QVERIFY2(r.ok(), qPrintable(r.error));
+        QCOMPARE(r.patches.size(), 2);
+        QCOMPARE(r.patchManningsN, (QVector<double>{0.05, 0.0}));
+        QVERIFY(!r.patches[0].fitTerrain);
+        QVERIFY(r.patches[1].fitTerrain);
+        QCOMPARE(r.patches[0].quads.size(), 8);
+        QCOMPARE(r.patches[1].quads.size(), 4);
+        for (const auto &patch : r.patches)
+            QVERIFY2(validate(patch).isEmpty(), qPrintable(validate(patch)));
+        s.shape = 0;
+        s.along = 2; // the along rule, as recipes before cell shape
+        const auto along = readCorridorSources({s}, m_wkt);
+        QVERIFY2(along.ok(), qPrintable(along.error));
+        QCOMPARE(along.patches.first().quads.size(), 10);
+    }
+    /**
      *
      * @brief Register all four combinations of forward/reversed first and second bank
      * orientation.

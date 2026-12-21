@@ -38,6 +38,13 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   the channel example were dropped. At 28° the mesh follows the cell sizes, and the shape passes
   win back part of the shape without adding cells. Saved projects and saved preferences keep their
   angle; settings saved before shape passes existed load with them off.
+- **Longer river cells, and roughness per river (2026-12-21).** On **Rivers and channels**, each
+  corridor has a **Cell shape**: cells this many times as long as they are wide, 3 for a new
+  corridor and up to 5, so the rows of quads follow the channel; bank pairs shorten cells at bends.
+  A corridor can also have its own **Manning's n**, and **Fit channel cells to the terrain** off
+  keeps its cells as laid out where the ground is rough instead of stopping generation. **Conduit
+  strip cell shape** (Rivers and channels → Advanced, default 2) does the same for conduit strips.
+  Saved corridors keep their along spacing and give the same mesh. Needs MeshKit 0.4.0.
 - **An Adaptive Mesh tab for 2D runs (2026-12-20).** *Simulation Options* › *2D Surface Routing*
   gains an **Adaptive Mesh** tab for `[2D_OPTIONS] AMR` and its five settings (terrain tolerance and
   ratio, surface tolerance, adapt interval, coarsest level). The tab shows the mesh's refinement

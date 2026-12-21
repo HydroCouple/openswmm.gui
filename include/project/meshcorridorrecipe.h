@@ -24,12 +24,12 @@ class MeshCorridorRecipe
 {
 public:
     /**
-     * @brief Validate a version-1/2 explicit-feature corridor recipe and resolve its referenced paths.
+     * @brief Validate a version-1/2/3 explicit-feature corridor recipe and resolve its referenced paths.
      * @param[in] value Recipe object; unknown keys/versions/roles are rejected.
      * @param[in] sidecar Project sidecar filename whose parent anchors relative references.
      * @param[out] sources Required destination, replaced only after every source validates.
      * @param[out] error Optional diagnostic, cleared on entry and prefixed with recipe/source context on failure.
-     * @return False leaves sources unchanged. True accepts positive finite width, nonnegative finite along spacing and positive integral across count; bank pairs require version 2, two distinct feature IDs and no width field.
+     * @return False leaves sources unchanged. True accepts positive finite width, nonnegative finite along spacing and positive integral across count; bank pairs require version 2 or 3, two distinct feature IDs and no width field. Version 3 rows also carry shape (0, or 1 to 5 with along 0), manningsN (0, or 0.001 to 1) and fitTerrain; versions 1 and 2 load with shape 0, manningsN 0 and fitTerrain true.
      * @note Feature IDs are canonical nonnegative 64-bit decimal strings; geometry digests, when set, are 64 lowercase hexadecimal characters. This validates stored metadata without opening GIS data.
      */
     static bool decode(const QJsonValue &value, const QString &sidecar,
@@ -50,8 +50,9 @@ public:
         if (!onlyKeys(object, {"version", "sources"}))
             return fail(QStringLiteral("unsupported recipe fields."));
         const double version = object.value("version").toDouble(-1);
-        if (!object.value("version").isDouble() || (version != 1 && version != 2))
-            return fail(QStringLiteral("unsupported or missing version (expected 1 or 2)."));
+        if (!object.value("version").isDouble() || (version != 1 && version != 2 && version != 3))
+            return fail(QStringLiteral("unsupported or missing version (expected 1, 2 or 3)."));
+        const bool withShape = version == 3; // cell shape, Manning's n and terrain fit
         if (!object.value("sources").isArray())
             return fail(QStringLiteral("sources must be an array."));
         QVector<mesh::CorridorSource> parsed;
@@ -63,15 +64,21 @@ public:
             if (!rows[index].isObject())
                 return bad(QStringLiteral("expected an object."));
             const auto row = rows[index].toObject();
-            if (!onlyKeys(row, {"role", "selection", "path", "layerName", "sourceCRSWkt",
-                                "meshCRSWkt", "featureIds", "widthField", "width", "along",
-                                "across", "tag", "geometryDigest", "sourceFiles"}))
+            if (!(withShape ? onlyKeys(row, {"role", "selection", "path", "layerName",
+                                             "sourceCRSWkt", "meshCRSWkt", "featureIds",
+                                             "widthField", "width", "along", "across", "shape",
+                                             "manningsN", "fitTerrain", "tag", "geometryDigest",
+                                             "sourceFiles"})
+                            : onlyKeys(row, {"role", "selection", "path", "layerName",
+                                             "sourceCRSWkt", "meshCRSWkt", "featureIds",
+                                             "widthField", "width", "along", "across", "tag",
+                                             "geometryDigest", "sourceFiles"})))
                 return bad(QStringLiteral("unsupported source fields."));
             const QString role = row.value("role").toString();
             if (role != QStringLiteral("centerline") &&
-                !(version == 2 && role == QStringLiteral("bankPair")))
-                return bad(
-                    QStringLiteral("unsupported source role; bankPair requires recipe version 2."));
+                !(version >= 2 && role == QStringLiteral("bankPair")))
+                return bad(QStringLiteral(
+                    "unsupported source role; bankPair requires recipe version 2 or later."));
             if (row.value("selection").toString() != QStringLiteral("features"))
                 return bad(QStringLiteral("an explicit feature selection is required."));
             for (const auto &key : {"path", "layerName", "sourceCRSWkt", "meshCRSWkt", "widthField",
@@ -136,6 +143,25 @@ public:
                 return bad(QStringLiteral(
                     "width must be positive, along-spacing nonnegative and across-count a positive integer."));
             source.across = int(across);
+            if (withShape) {
+                for (const auto &key : {"shape", "manningsN"})
+                    if (!row.value(QLatin1String(key)).isDouble() ||
+                        !std::isfinite(row.value(QLatin1String(key)).toDouble()))
+                        return bad(QStringLiteral("%1 must be a finite number.")
+                                       .arg(QLatin1String(key)));
+                if (!row.value("fitTerrain").isBool())
+                    return bad(QStringLiteral("fitTerrain must be true or false."));
+                source.shape = row.value("shape").toDouble();
+                source.manningsN = row.value("manningsN").toDouble();
+                source.fitTerrain = row.value("fitTerrain").toBool();
+                if (source.shape != 0 && !(source.shape >= 1 && source.shape <= 5))
+                    return bad(QStringLiteral("shape must be 0 or from 1 to 5."));
+                if (source.shape > 0 && source.along > 0)
+                    return bad(QStringLiteral("along must be 0 when shape is set."));
+                if (source.manningsN != 0 &&
+                    !(source.manningsN >= 0.001 && source.manningsN <= 1))
+                    return bad(QStringLiteral("manningsN must be 0 or from 0.001 to 1."));
+            }
             if (!row.value("sourceFiles").isArray())
                 return bad(QStringLiteral("sourceFiles must be an array."));
             for (const auto &fileValue : row.value("sourceFiles").toArray()) {
@@ -157,13 +183,15 @@ public:
      * @param[in] sidecar Destination sidecar filename for relative path conversion.
      * @param[out] object Optional result, replaced only after validation; null permits validation only.
      * @param[out] error Optional validation diagnostic, cleared by decode().
-     * @return True emits version 2 when any bank pair is present, otherwise version 1; false leaves object unchanged.
+     * @return True emits version 3 when any source sets shape, manningsN or fitTerrain off, otherwise version 2 when any bank pair is present, otherwise version 1; false leaves object unchanged.
      */
     static bool encode(const QVector<mesh::CorridorSource> &sources, const QString &sidecar,
                        QJsonObject *object, QString *error)
     {
         QJsonArray rows;
-        bool hasBanks = false;
+        bool hasBanks = false, withShape = false;
+        for (const auto &source : sources)
+            withShape |= source.shape != 0 || source.manningsN != 0 || !source.fitTerrain;
         for (const auto &source : sources) {
             hasBanks |= source.bankPair;
             QJsonArray ids, files;
@@ -171,8 +199,7 @@ public:
                 ids.append(QString::number(id));
             for (const auto &file : source.sourceFiles)
                 files.append(ProjectSerializer::toRelativePath(file, sidecar));
-            rows.append(
-                QJsonObject{{"role", source.bankPair ? "bankPair" : "centerline"},
+            QJsonObject row{{"role", source.bankPair ? "bankPair" : "centerline"},
                             {"selection", "features"},
                             {"path", ProjectSerializer::toRelativePath(source.path, sidecar)},
                             {"layerName", source.layerName},
@@ -185,9 +212,15 @@ public:
                             {"across", source.across},
                             {"tag", source.tag},
                             {"geometryDigest", source.geometryDigest},
-                            {"sourceFiles", files}});
+                            {"sourceFiles", files}};
+            if (withShape) {
+                row.insert("shape", source.shape);
+                row.insert("manningsN", source.manningsN);
+                row.insert("fitTerrain", source.fitTerrain);
+            }
+            rows.append(row);
         }
-        const QJsonObject result{{"version", hasBanks ? 2 : 1}, {"sources", rows}};
+        const QJsonObject result{{"version", withShape ? 3 : hasBanks ? 2 : 1}, {"sources", rows}};
         QVector<mesh::CorridorSource> checked;
         if (!decode(result, sidecar, &checked, error))
             return false;

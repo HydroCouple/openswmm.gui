@@ -240,6 +240,24 @@ around a point; blank means no cap. **Use Z** takes elevations from 3D features.
 and the drawn layer is used as a size zone. **Simplify footprints to the minimum
 cell size** generalizes polygon outlines that are finer than the minimum cell size.
 
+**Rivers and channels page — corridors.** Select centerlines, or the two bank lines
+of a channel, on the map and choose **Add selected features**; each corridor is a row
+of the table below the form, where its values can be changed.
+
+| Field | What it does | New corridor |
+| --- | --- | --- |
+| **Corridor input** | **Centerline with width**, or **Bank pair**, whose width comes from the two banks | Centerline with width |
+| **Total width / Width field** | Centerlines only: one width, or a numeric field per feature | 10 |
+| **Across cells** | Cells across the width | 2 |
+| **Cell shape (length ÷ width)** | Each cell is this many times as long as it is wide, from 1 to 5, so the rows follow the channel. A bank pair shortens cells where the channel bends (no cell turns the flow by more than 15°) and where a bank would stray more than a tenth of the width from a cell edge. **0** spaces cells by **Along spacing** instead | 3 |
+| **Along spacing** | Used when **Cell shape** is 0; 0 keeps the line's own vertices | 0 |
+| **Manning's n** | Roughness of the corridor's cells, from 0.001 to 1; blank uses the n on **Cell values**. Rows with the same region tag must have the same n | Blank |
+| **Fit channel cells to the terrain** | On: with **Unified patch planning** or a tolerance that scales with cell size, the corridor's cells are held to the terrain tolerance like other cells, and generation stops with a message where they miss it. Off: the cells keep the corridor's layout where the ground is rough, and the Run log counts them | On |
+| **Region tag** | Tags the corridor's cells; blank tags them by feature | Blank |
+
+Corridors saved before **Cell shape** existed load with shape 0, the default n and
+terrain fit on, so they give the same mesh.
+
 **Pipes and nodes page — 1D geometry influence** — these shape the PSLG only; the 1D–2D
 coupling itself is authored after generation.
 
@@ -386,6 +404,7 @@ measurements.
 | **Shape passes** (Cell sizes → Advanced) | After thinning, passes that move free vertices toward equilateral triangles when the move keeps every check: the minimum angle, local sizes and, with terrain fitting, the elevation tolerance. Constraint, node and quad-region vertices never move. They add no cells. Settings saved before this control existed load with it off | 3 |
 | **Quads between facing break lines** (Rivers and channels → Advanced) | Build aligned quads in suitable streets and ditches | On |
 | **Conduit quad strip width / region layer / corridors** | Explicit local alignment and spacing requirements | 10 ft / 3.048 m conduit strips; no region override |
+| **Conduit strip cell shape** (Rivers and channels → Advanced) | Largest length over width of conduit strip cells; the cell size along the conduit still caps the length | 2 |
 | **Trim boundary vertices: max turn / max deviation** (Area and terrain → Advanced) | Simplify boundary, hole and auxiliary-line geometry within the requested deviation | 5° / minimum target ÷ 10 |
 | **Cell budget** (Run log → Advanced) | Stop refinement and report the unmet requirements at the resource limit | 20,000,000 |
 | **Terrain cache** (Run log → Advanced) | Budget per DEM-tile or feature-mask cache. **Automatic** uses one eighth of physical memory, from 256 MiB to 8 GiB. A larger cache speeds up large DEMs and never changes the mesh. Large feature masks spill to disk; mesh arrays, summaries and feature chains use additional memory | Automatic |

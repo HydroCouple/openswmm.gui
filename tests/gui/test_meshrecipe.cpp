@@ -16,8 +16,12 @@
 #include "core/unitsystem.h"
 #include "layers/gisrasterlayer.h"
 #include "layers/gisvectorlayer.h"
+#include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmmodellayer.h"
+#include "map/channelmeshadoptioncommand.h"
 #include "map/mapcanvas.h"
+#include "map/mapundostack.h"
+#include "map/spatialreferencesystem.h"
 #include "mesh/corridorsource.h"
 #include "project/meshcorridorrecipe.h"
 #include "project/openswmmvisworkspace.h"
@@ -51,6 +55,7 @@
 #include <memory>
 
 #include <ogr_spatialref.h>
+#include <openswmm/engine/openswmm_engine.h>
 
 namespace {
 
@@ -222,22 +227,34 @@ QJsonObject snapshot(const Inputs &in, const QDir &root)
                                {"verifiedSizing", in.genOpts.verifiedSizing},
                                {"unifiedCellPlanning", in.genOpts.unifiedCellPlanning},
                                {"patchSnapEps", rounded(in.genOpts.patchSnapEps)}};
+    if (in.genOpts.conduitStripAspect != 2.0) { // recorded only when set, as records before it
+        QJsonObject genOpts = s["genOpts"].toObject();
+        genOpts["conduitStripAspect"] = rounded(in.genOpts.conduitStripAspect);
+        s["genOpts"] = genOpts;
+    }
     QJsonArray corridors;
     for (const auto &c : in.corridorSources) {
         QJsonArray ids;
         for (qint64 fid : c.featureIds)
             ids.append(QString::number(fid));
-        corridors.append(QJsonObject{{"path", path(c.path)},
-                                     {"layerName", c.layerName},
-                                     {"featureIds", ids},
-                                     {"bankPair", c.bankPair},
-                                     {"widthField", c.widthField},
-                                     {"width", rounded(c.width)},
-                                     {"along", rounded(c.along)},
-                                     {"across", c.across},
-                                     {"tag", c.tag},
-                                     {"hasSourceCRS", !c.sourceCRSWkt.isEmpty()},
-                                     {"hasMeshCRS", !c.meshCRSWkt.isEmpty()}});
+        QJsonObject corridor{{"path", path(c.path)},
+                             {"layerName", c.layerName},
+                             {"featureIds", ids},
+                             {"bankPair", c.bankPair},
+                             {"widthField", c.widthField},
+                             {"width", rounded(c.width)},
+                             {"along", rounded(c.along)},
+                             {"across", c.across},
+                             {"tag", c.tag},
+                             {"hasSourceCRS", !c.sourceCRSWkt.isEmpty()},
+                             {"hasMeshCRS", !c.meshCRSWkt.isEmpty()}};
+        // Cell shape, n and terrain fit are recorded only when set, as in records before them.
+        if (c.shape != 0 || c.manningsN != 0 || !c.fitTerrain) {
+            corridor["shape"] = rounded(c.shape);
+            corridor["manningsN"] = rounded(c.manningsN);
+            corridor["fitTerrain"] = c.fitTerrain;
+        }
+        corridors.append(corridor);
     }
     s["corridorSources"] = corridors;
     QJsonArray regions;
@@ -718,6 +735,113 @@ private slots:
         delegate.setModelData(spin, &model, size);
         QVERIFY(std::abs(model.rows()[2].sizeM - 3.048) < 1e-9);
         QCOMPARE(size.data().toString(), QStringLiteral("10 ft"));
+    }
+
+    /**
+     * Phase 6 check (MESH_SIZE_ZONES plan, section 13 6c): a river at cell shape 3 with its own
+     * Manning's n on the channel example generates quads about three times as long as wide that
+     * carry that n, its recipe saves and reloads with the same inputs, and the model with the
+     * mesh runs in the engine. Model, mesh, report and records go to fixtures/river_shape3.
+     */
+    void riverAtCellShapeThree()
+    {
+        const QString dir = makeChannelFixture("river_shape3", channelExampleOptions());
+        QVERIFY(!dir.isEmpty());
+        auto workspace = std::unique_ptr<OpenSWMMVisWorkspace>(
+            OpenSWMMVisWorkspace::newInstance(QString(), nullptr));
+        auto window = openChannelFixture(dir, workspace.get());
+        QVERIFY(window);
+        UnitSystem::setActiveProject(window->unitSystem());
+        const auto inactive = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+        using Use = MeshRecipeModel::Use;
+        mesh::CorridorSource river;
+        river.path = QDir(dir).filePath("river_line.geojson");
+        river.layerName = "river_line";
+        river.sourceCRSWkt = river.meshCRSWkt = epsg3857Wkt();
+        river.featureIds = {0};
+        river.width = 4;
+        river.across = 2;
+        river.along = 0;
+        river.shape = 3;
+        river.manningsN = 0.05;
+        river.tag = "creek";
+        river.sourceFiles = {river.path};
+        MeshGenerationDialog::PipelineResult result;
+        {
+            MeshGenerationDialog dialog(window.get(), nullptr);
+            MeshRecipeModel *model = dialog.m_recipe;
+            QVERIFY(model->setUse(model->rowOf(kDomainId), Use::MeshArea));
+            QVERIFY(model->setUse(model->rowOf(kRiverId), Use::River));
+            dialog.m_corridorSources->setSources({river});
+            Inputs in;
+            QString error;
+            QVERIFY2(dialog.collectInputs(&in, &error), qPrintable(error));
+            QCOMPARE(in.corridorSources.size(), 1);
+            QCOMPARE(in.corridorSources[0].shape, 3.0);
+            QCOMPARE(in.corridorSources[0].manningsN, 0.05);
+            QPromise<MeshGenerationDialog::PipelineResult> promise;
+            auto future = promise.future();
+            promise.start();
+            MeshGenerationDialog::runMeshPipeline(promise, in);
+            promise.finish();
+            QVERIFY(future.resultCount() > 0);
+            result = future.result();
+            QVERIFY2(result.ok, qPrintable(result.errorMsg));
+            // The 28 m river, 4 m wide, 2 cells across: stations at most 6 m apart, so five
+            // of 5.6 m, ten cells of 5.6 by 2 m.
+            int creek = 0;
+            double ratio = 0;
+            QString csv = QStringLiteral("tag,corners,length_over_width,mannings\n");
+            for (const auto &t : result.meshResult.triangles) {
+                const auto &v = result.meshResult.vertices;
+                if (t.tag == QStringLiteral("creek")) {
+                    QCOMPARE(t.v3 >= 0, true);
+                    QCOMPARE(t.mannings, 0.05);
+                    const double a = QLineF(v[t.v0].xy, v[t.v1].xy).length();
+                    const double b = QLineF(v[t.v1].xy, v[t.v2].xy).length();
+                    ratio += std::max(a, b) / std::min(a, b);
+                    ++creek;
+                    csv += QStringLiteral("creek,4,%1,%2\n")
+                               .arg(std::max(a, b) / std::min(a, b))
+                               .arg(t.mannings);
+                } else {
+                    QCOMPARE(t.mannings, in.manningsN);
+                }
+            }
+            QVERIFY(writeBytes(QDir(dir).filePath("river_cells.csv"), csv.toUtf8()));
+            QCOMPARE(creek, 10);
+            QVERIFY2(std::abs(ratio / creek - 2.8) < 1e-6, qPrintable(QString::number(ratio / creek)));
+            dialog.reject(); // saves the options
+        }
+        recordAndRoundTrip(window.get(), "river_shape3", QDir(dir));
+        const QJsonObject recipe = window->meshGenerationOptions().value("corridorDraft").toObject();
+        QCOMPARE(recipe.value("version").toInt(), 3);
+
+        // Adopt the mesh as the panel does, save the model with it, and run the engine.
+        const bool external = result.outputMode == mesh::MeshOutputMode::External;
+        const QString model = QDir(dir).filePath("river_shape3.inp");
+        auto *layer = new SWMM2DMeshLayer(result.meshResult, external ? result.meshPath : model);
+        layer->setExternalMesh(external);
+        layer->setOwnsGeneratedTopology(true);
+        layer->setMeshUnitsSI(result.meshUnitsSI);
+        layer->setActiveMesh(true);
+        if (window->modelLayer()->srs())
+            layer->setSRS(new SpatialReferenceSystem(*window->modelLayer()->srs(), layer), true);
+        auto adoption =
+            std::make_unique<ChannelMeshAdoptionCommand>(window.get(), layer, result.corridorSources);
+        QString error;
+        QVERIFY2(adoption->prepare({}, &error), qPrintable(error));
+        window->canvas()->undoStack()->push(adoption.release());
+        window->attachMeshLayer(layer);
+        window->setCorridorSources(result.corridorSources);
+        QVERIFY2(window->saveAs(model, &error), qPrintable(error));
+        const QString stem = QDir(dir).filePath("river_shape3");
+        QCOMPARE(swmm_engine_run(model.toUtf8().constData(), (stem + ".rpt").toUtf8().constData(),
+                                 (stem + ".out").toUtf8().constData(), nullptr),
+                 0);
+        QFile report(stem + ".rpt");
+        QVERIFY(report.open(QIODevice::ReadOnly));
+        QVERIFY(!report.readAll().contains("ERROR"));
     }
 
     /**

@@ -27,6 +27,12 @@ struct CorridorSource {
     QString widthField;
     double width = 10.0, along = 0.0;
     int across = 2;
+    // Cell length over width, 1 to 5; 0 uses `along` instead (recipes before cell shape).
+    double shape = 0.0;
+    // Manning's n of this corridor's cells; 0 uses the Cell values default.
+    double manningsN = 0.0;
+    // False exempts this corridor's cells from the terrain tolerance (PatchMesh::fitTerrain).
+    bool fitTerrain = true;
     QString tag;
     QString geometryDigest; // Empty captures the first successful read.
     QStringList sourceFiles;
@@ -39,6 +45,7 @@ struct CorridorSourceStamp {
 
 struct CorridorReadResult {
     QVector<PatchMesh> patches;
+    QVector<double> patchManningsN; // Parallel to patches: the source's manningsN.
     QVector<CorridorSource> resolvedSources;
     QVector<CorridorSourceStamp> sourceStamps;
     QString error;
