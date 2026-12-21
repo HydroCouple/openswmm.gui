@@ -1379,6 +1379,12 @@ void TestTerrainTiles::anotherSourceDropsTheOnlineOne()
     source.setModelExtent(TileBounds{10.4, 50.4, 10.6, 50.6});
     source.setSource(onlineSource(server));
     QTRY_VERIFY_WITH_TIMEOUT(!server.requests.isEmpty(), 5000);
+    // The server reads every request sent so far before the switch: on a busy machine the probe's
+    // four tiles come in one by one, and one read after the switch looked asked after it.
+    const auto *web = source.findChild<BasemapTileSource *>();
+    QVERIFY(web);
+    QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(), qsizetype(web->counters().networkRequests),
+                              5000);
     source.setSource(TerrainSource{}); // The Ground is something else now.
     server.release();
     const qsizetype asked = server.requests.size();
