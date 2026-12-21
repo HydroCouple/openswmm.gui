@@ -192,6 +192,10 @@ signals:
      */
     void verticalUnitChanged(const QString &unit);
 
+    /*! \brief "Online terrain (Mapterhorn)" was picked in the DEM list. Who listens downloads the
+     *  model's area and makes it the terrain; the list keeps the terrain it had until then. */
+    void onlineTerrainRequested();
+
 private slots:
     /**
      * @param[in] layer Optional borrowed added layer; only GISRasterLayer triggers rebuild.
@@ -246,6 +250,9 @@ private:
     /** @note Copies the bound model's display values into the Terrain Display controls without
      *   writing them back. */
     void syncDisplayFromModel();
+    /*! \brief Save Online Terrain and Mapterhorn in the DEM list: on while the map is on the
+     *  Earth. */
+    void syncOnlineAvailable();
 
     QComboBox *m_terrainCombo = nullptr;
     QComboBox *m_verticalUnitCombo = nullptr;
@@ -266,6 +273,7 @@ private:
     bool m_syncingDisplay = false;    // syncDisplayFromModel() is writing the controls
     QPointer<MapCanvas> m_canvas;     // canvas dies with its project window; we outlive it
     bool m_userChoseNone = false;     // deliberate "(none)" pick
+    int m_shownIndex = 0;             // the DEM list's terrain, kept while Mapterhorn downloads
 };
 
 #endif // TERRAINTOOLBAR_H

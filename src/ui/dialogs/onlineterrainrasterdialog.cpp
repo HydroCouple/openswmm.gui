@@ -10,6 +10,7 @@
 #include "ui/dialogs/onlineterrainrasterdialog.h"
 
 #include "core/swmmunits.h"
+#include "core/unitsystem.h"
 #include "ui/theme/themehelpers.h"
 
 #include <QComboBox>
@@ -63,7 +64,7 @@ OnlineTerrainRasterDialog::OnlineTerrainRasterDialog(const Context &context, QWi
     setObjectName(QStringLiteral("OnlineTerrainRasterDialog")); // DialogLayoutWatcher: its size
     setWindowTitle(tr("Save Online Terrain as Raster"));
     resize(560, 380);
-    const QString unit = context.metric ? tr("m") : tr("ft");
+    const QString unit = UnitSystem::instance()->lengthLabel();
 
     m_choices = new QWidget(this);
     auto *form = new QFormLayout(m_choices);
@@ -91,7 +92,7 @@ OnlineTerrainRasterDialog::OnlineTerrainRasterDialog(const Context &context, QWi
     m_margin->setDecimals(0);
     m_margin->setRange(0.0, 100000.0);
     m_margin->setSingleStep(100.0);
-    m_margin->setValue(context.metric ? 500.0 : 1500.0);
+    m_margin->setValue(UnitSystem::instance()->isSI() ? kMarginMeters : kMarginFeet);
     m_margin->setSuffix(QLatin1Char(' ') + unit);
     form->addRow(tr("&Margin:"), m_margin);
 
@@ -215,18 +216,9 @@ MapExtent OnlineTerrainRasterDialog::area() const
         return m_context.view;
     if (m_area->currentData().toInt() == DrawnArea)
         return m_drawn;
-    const auto grown = [this](double by) {
-        const MapExtent &e = m_context.model;
-        return MapExtent(e.xMin() - by, e.yMin() - by, e.xMax() + by, e.yMax() + by);
-    };
-    // Map units in a meter on the ground at the model, which may be a single point.
-    const scene::OnlineRasterPlan here =
-        scene::planOnlineRaster(grown(1.0 / m_frame.metersPerUnit()), m_frame, 0);
-    if (!(here.cellMeters > 0.0))
-        return m_context.model;
-    const double meters =
-        std::max(1.0, m_margin->value() * (m_context.metric ? 1.0 : core::units::kFtToM));
-    return grown(meters * here.cell / here.cellMeters);
+    const double meters = std::max(
+        1.0, m_margin->value() * (UnitSystem::instance()->isSI() ? 1.0 : core::units::kFtToM));
+    return scene::grownByMeters(m_context.model, meters, m_frame);
 }
 
 void OnlineTerrainRasterDialog::refresh()
@@ -266,9 +258,9 @@ void OnlineTerrainRasterDialog::save()
     m_path = QDir::cleanPath(QDir(m_context.folder).absoluteFilePath(name));
     setBusy(true);
     showStatus(tr("Downloading from Mapterhorn…"), false);
-    m_raster.start(m_plan, m_context.wkt,
-                   m_add->value() * (m_context.metric ? 1.0 : core::units::kFtToM), m_path,
-                   filled());
+    const double add =
+        m_add->value() * (UnitSystem::instance()->isSI() ? 1.0 : core::units::kFtToM);
+    m_raster.start(m_plan, m_context.wkt, add, m_path, filled());
 }
 
 void OnlineTerrainRasterDialog::setBusy(bool busy)

@@ -1270,6 +1270,8 @@ void SWMMVis::initializeTerrainToolBar()
     mTerrainToolbar->addProfileAction(actTerrainProfile);
     connect(mTerrainToolbar->saveOnlineAction(), &QAction::triggered, this,
             &SWMMVis::onSaveOnlineTerrain);
+    connect(mTerrainToolbar, &TerrainToolbar::onlineTerrainRequested, this,
+            &SWMMVis::onUseOnlineTerrainAsDem);
 }
 
 void SWMMVis::openTerrainProfilePlotFor(const QVector<QPointF> &scenePolyline)
@@ -13452,7 +13454,8 @@ void SWMMVis::onAddRasterLayer()
 }
 
 void SWMMVis::openRasterLayer(const QPointer<MapCanvas> &canvas, const QString &path,
-                              bool zoomToAll, const std::function<void()> &done)
+                              bool zoomToAll, const std::function<void()> &done,
+                              const QString &name)
 {
     beginFileOpen(path);
     QElapsedTimer t;
@@ -13479,8 +13482,10 @@ void SWMMVis::openRasterLayer(const QPointer<MapCanvas> &canvas, const QString &
     });
     connect(
         layer, &GISRasterLayer::openFinished, this,
-        [this, layer, path, t, canvas, zoomToAll, done](bool ok) {
+        [this, layer, path, t, canvas, zoomToAll, done, name](bool ok) {
             if (ok && canvas) {
+                if (!name.isEmpty())
+                    layer->setName(name);
                 canvas->addLayer(layer, true);
                 if (zoomToAll)
                     canvas->zoomToFullExtent();
@@ -13512,7 +13517,6 @@ void SWMMVis::onSaveOnlineTerrain()
     context.view = canvas->extent();
     context.terrain = window->terrainDisplay()->source();
     context.wkt = canvas->canvasSRS()->toWkt();
-    context.metric = UnitSystem::instance()->isSI();
     const QString model = window->modelFilePath();
     context.folder = model.isEmpty() ? QDir::homePath() : QFileInfo(model).absolutePath();
     auto *dialog = new OnlineTerrainRasterDialog(context, this);
@@ -13535,6 +13539,96 @@ void SWMMVis::onSaveOnlineTerrain()
     // While a box is drawn the project can be closed.
     connect(canvas, &QObject::destroyed, dialog, &QObject::deleteLater);
     dialog->open();
+}
+
+void SWMMVis::onUseOnlineTerrainAsDem()
+{
+    using namespace openswmmvis::scene;
+    using openswmmvis::ui::OnlineTerrainRasterDialog;
+    SWMMVisProjectWindow *window = activeProjectWindow();
+    if (!window || !window->terrainDisplay()->onlineAvailable() ||
+        window->findChild<OnlineTerrainRaster *>(QStringLiteral("onlineDemDownload")))
+        return;
+    MapCanvas *canvas = window->canvas();
+    const QString model = window->modelFilePath();
+    const MapExtent network = window->modelLayer()
+                                  ? canvas->layerExtentInCanvasCRS(window->modelLayer())
+                                  : MapExtent();
+    // Without a folder of its own or a network to cover, the user says where and what.
+    if (model.isEmpty() || network.isNull())
+        return onSaveOnlineTerrain();
+    const QString wkt = canvas->canvasSRS()->toWkt();
+    const SpatialReferenceSystem srs(wkt, nullptr);
+    const GeoFrame frame(&srs);
+    const double margin = UnitSystem::instance()->isSI()
+                              ? OnlineTerrainRasterDialog::kMarginMeters
+                              : OnlineTerrainRasterDialog::kMarginFeet * swmmunits::kFtToM;
+    // The export's default detail, the one there is worldwide.
+    const OnlineRasterPlan plan =
+        planOnlineRaster(grownByMeters(network, margin, frame), frame, 12);
+    const auto warn = [this](const QString &text) {
+        auto *box = new QMessageBox(QMessageBox::Warning, tr("Online Terrain"), text,
+                                    QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+    };
+    if (!plan.problem.isEmpty())
+        return warn(plan.problem);
+    // A name of its own: an earlier download is the terrain until this one is.
+    const QFileInfo info(model);
+    const QString stem = info.completeBaseName() + QStringLiteral("_mapterhorn");
+    QString path = info.absoluteDir().filePath(stem + QStringLiteral(".tif"));
+    for (int i = 2; QFileInfo::exists(path); ++i)
+        path = info.absoluteDir().filePath(QStringLiteral("%1_%2.tif").arg(stem).arg(i));
+
+    auto *raster = new OnlineTerrainRaster(window);
+    raster->setObjectName(QStringLiteral("onlineDemDownload"));
+    auto *progress = new QProgressDialog(tr("Downloading the model's area from Mapterhorn…"),
+                                         tr("Cancel"), 0, 100, this);
+    progress->setObjectName(QStringLiteral("onlineDemProgress"));
+    progress->setWindowTitle(tr("Online Terrain"));
+    progress->setAttribute(Qt::WA_DeleteOnClose);
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setMinimumDuration(0);
+    progress->setAutoClose(false);
+    progress->setAutoReset(false);
+    connect(raster, &OnlineTerrainRaster::progressed, progress, &QProgressDialog::setValue);
+    connect(progress, &QProgressDialog::canceled, raster, &QObject::deleteLater);
+    connect(raster, &QObject::destroyed, progress, &QWidget::close);
+    connect(raster, &OnlineTerrainRaster::finished, this,
+            [this, raster, path, stem, warn, canvas = QPointer<MapCanvas>(canvas),
+             window = QPointer<SWMMVisProjectWindow>(window)](bool saved, const QString &message) {
+                raster->deleteLater();
+                if (!saved)
+                    return warn(message);
+                const auto done = [canvas, window, path, stem] {
+                    if (!canvas || !window)
+                        return;
+                    const QRegularExpression earlier(QStringLiteral("^%1(_\\d+)?\\.tif$")
+                                                         .arg(QRegularExpression::escape(stem)));
+                    GISRasterLayer *added = nullptr;
+                    QList<GISRasterLayer *> replaced;
+                    for (OpenSWMMVisLayer *layer : canvas->layers()) {
+                        auto *r = qobject_cast<GISRasterLayer *>(layer);
+                        const QFileInfo file(r ? r->filePath() : QString());
+                        if (r && r->filePath() == path)
+                            added = r;
+                        else if (r && file.absolutePath() == QFileInfo(path).absolutePath() &&
+                                 earlier.match(file.fileName()).hasMatch())
+                            replaced.append(r);
+                    }
+                    if (!added)
+                        return; // logged
+                    // The unit first, as SWMMVisProjectWindow::chooseTerrainByPath() does.
+                    window->setTerrainVerticalUnit(added->detectVerticalUnit());
+                    window->setActiveTerrain(added);
+                    // Out of the map as Remove Layer takes it, undoably; the file stays.
+                    for (GISRasterLayer *old : replaced)
+                        canvas->takeLayer(canvas->layers().indexOf(old));
+                };
+                openRasterLayer(canvas, path, false, done, tr("Mapterhorn"));
+            });
+    raster->start(plan, wkt, 0.0, path);
 }
 
 void SWMMVis::repairDataSource(UnavailableLayer *layer)

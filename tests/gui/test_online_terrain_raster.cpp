@@ -3,7 +3,7 @@
  * @brief     Save Online Terrain as Raster (plan 2026-12-19): what is written equals the 3D ground,
  *            nothing is written when a tile is missing, and a 2D mesh can be made from it. With a
  *            terrain of the project (2026-12-20) the file is that terrain with its gaps filled; the
- *            area can be a box drawn on the map.
+ *            area can be a box drawn on the map. The Terrain tab takes Mapterhorn as a DEM.
  * @details   Against a server on this machine (HeightTileServer); the internet is never used. The
  *            rasters, projects and settings are written to tests/output/globe3d/online/raster.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
@@ -32,6 +32,7 @@
 #include "ui/dialogs/meshgenerationdialog.h"
 #include "ui/dialogs/onlineterrainrasterdialog.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
+#include "ui/toolbars/terraintoolbar.h"
 
 #include <QAction>
 #include <QComboBox>
@@ -40,10 +41,12 @@
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPromise>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStandardItemModel>
 #include <QTest>
 
 #include <gdal_priv.h>
@@ -197,6 +200,7 @@ private slots:
     void theCommandAddsTheLayer();
     void aBoxIsDrawnOnTheMap_data();
     void aBoxIsDrawnOnTheMap();
+    void theTerrainTabTakesMapterhorn();
 
 private:
     static MeshGenerationDialog::PipelineResult meshOver(const QString &raster, double x, double y);
@@ -610,8 +614,8 @@ void TestOnlineTerrainRaster::theDialogDownloadsOnlyOnSave()
     context.model = MapExtent(kX + 1000, kY + 1000, kX + 1400, kY + 1300);
     context.view = kArea;
     context.wkt = wktOf(3857);
-    context.metric = false;
     context.folder = output(QString());
+    QVERIFY2(!UnitSystem::instance()->isSI(), "no project: US customary units");
     OnlineTerrainRasterDialog dialog(context);
     dialog.show();
     const auto child = [&dialog](auto *type, const char *name) {
@@ -893,6 +897,97 @@ void TestOnlineTerrainRaster::aBoxIsDrawnOnTheMap()
     QTRY_VERIFY(drawing());
     delete dialog;
     QCOMPARE(canvas->activeTool(), before);
+    window->setHasChanges(false); // closes without asking to save
+}
+
+/*! \brief The Terrain tab offers Mapterhorn as a DEM. Picked, the model's area and a margin are
+ *  saved beside the project and become its terrain; picked again, a fresh download takes the place
+ *  of the first. Not offered without a real-world map; a failure keeps the terrain there is. */
+void TestOnlineTerrainRaster::theTerrainTabTakesMapterhorn()
+{
+    const QString model = output(QStringLiteral("dem.inp"));
+    QFile::remove(model);
+    for (const QString &old :
+         QDir(output(QString())).entryList({QStringLiteral("dem_mapterhorn*")}, QDir::Files))
+        QFile::remove(output(old));
+    QVERIFY(QFile::copy(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+                            .filePath(QStringLiteral("scene_network.inp")),
+                        model));
+    qputenv("SWMMVIS_OPEN_ON_STARTUP", model.toUtf8());
+    SWMMVis app(nullptr);
+    qunsetenv("SWMMVIS_OPEN_ON_STARTUP");
+    app.resize(1200, 800);
+    app.show();
+    QTRY_COMPARE_WITH_TIMEOUT(app.findChildren<SWMMVisProjectWindow *>().size(), 1, 20000);
+    auto *window = app.findChildren<SWMMVisProjectWindow *>().first();
+    QTRY_VERIFY_WITH_TIMEOUT(window->terrainDisplay()->onlineAvailable(), 20000);
+    auto *tab = app.findChild<TerrainToolbar *>();
+    auto *dem = tab->findChild<QComboBox *>(QStringLiteral("terrainDemCombo"));
+    QVERIFY(dem);
+    const auto online = [dem] {
+        return qobject_cast<QStandardItemModel *>(dem->model())->item(dem->count() - 1);
+    };
+    QTRY_COMPARE(online()->text(), QStringLiteral("Online terrain (Mapterhorn)"));
+    QVERIFY(online()->isEnabled());
+    QCOMPARE(dem->currentIndex(), 0); // "(none)": nothing is downloaded unasked
+    window->terrainDisplay()->setOnlineAvailable(false);
+    QVERIFY(!online()->isEnabled());
+    window->terrainDisplay()->setOnlineAvailable(true);
+    QVERIFY(online()->isEnabled());
+    QVERIFY(m_server->requests.isEmpty());
+
+    const auto rasters = [window] {
+        QList<GISRasterLayer *> out;
+        for (OpenSWMMVisLayer *layer : window->canvas()->layers())
+            if (auto *raster = qobject_cast<GISRasterLayer *>(layer))
+                out.append(raster);
+        return out;
+    };
+    const auto pick = [dem] { dem->setCurrentIndex(dem->count() - 1); };
+    pick();
+    QCOMPARE(dem->currentIndex(), 0); // the tab waits for the file
+    const QString first = output(QStringLiteral("dem_mapterhorn.tif"));
+    QTRY_COMPARE_WITH_TIMEOUT(window->activeTerrainLayerPath(), first, 30000);
+    QCOMPARE(rasters().size(), 1);
+    QCOMPARE(rasters().first()->name(), QStringLiteral("Mapterhorn"));
+    QCOMPARE(window->terrainVerticalUnit(), QStringLiteral("m"));
+    QTRY_COMPARE(tab->activeTerrain(), rasters().first());
+    QCOMPARE(dem->currentText(), QStringLiteral("Mapterhorn"));
+    // It covers the model and the export's margin around it.
+    const SpatialReferenceSystem srs(window->canvas()->canvasSRS()->toWkt(), nullptr);
+    const MapExtent wanted = grownByMeters(
+        window->canvas()->layerExtentInCanvasCRS(window->modelLayer()),
+        UnitSystem::instance()->isSI() ? OnlineTerrainRasterDialog::kMarginMeters
+                                       : OnlineTerrainRasterDialog::kMarginFeet * 0.3048,
+        GeoFrame(&srs));
+    {
+        GDALDatasetUniquePtr file(GDALDataset::Open(first.toUtf8().constData(), GDAL_OF_RASTER));
+        QVERIFY(file);
+        double g[6] = {};
+        QCOMPARE(file->GetGeoTransform(g), CE_None);
+        const double right = g[0] + g[1] * file->GetRasterXSize();
+        const double bottom = g[3] + g[5] * file->GetRasterYSize();
+        QVERIFY2(g[0] <= wanted.xMin() && right >= wanted.xMax() && bottom <= wanted.yMin() &&
+                     g[3] >= wanted.yMax(),
+                 "the raster leaves out part of the model and its margin");
+    }
+
+    pick(); // again: downloaded afresh, in place of the first
+    QCOMPARE(dem->currentIndex(), 1);
+    const QString second = output(QStringLiteral("dem_mapterhorn_2.tif"));
+    QTRY_COMPARE_WITH_TIMEOUT(window->activeTerrainLayerPath(), second, 30000);
+    QCOMPARE(rasters().size(), 1);
+    QTRY_COMPARE(tab->activeTerrain(), rasters().first());
+    QCOMPARE(dem->count(), 3); // (none), Mapterhorn, and the choice to download again
+
+    m_server->answer = HeightTileServer::Answer::NotFound;
+    pick();
+    QMessageBox *box = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT((box = app.findChild<QMessageBox *>()) && box->isVisible(), 30000);
+    box->close();
+    QCOMPARE(window->activeTerrainLayerPath(), second);
+    QCOMPARE(rasters().size(), 1);
+    QCOMPARE(QDir(output(QString())).entryList({QStringLiteral("dem_mapterhorn*.tif")}).size(), 2);
     window->setHasChanges(false); // closes without asking to save
 }
 

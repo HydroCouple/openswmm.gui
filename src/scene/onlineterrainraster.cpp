@@ -336,6 +336,18 @@ OnlineRasterPlan planOnlineRaster(const MapExtent &area, const GeoFrame &frame, 
     return plan;
 }
 
+MapExtent grownByMeters(const MapExtent &area, double meters, const GeoFrame &frame)
+{
+    const auto grown = [&area](double by) {
+        return MapExtent(area.xMin() - by, area.yMin() - by, area.xMax() + by, area.yMax() + by);
+    };
+    // Map units in a meter on the ground at the area.
+    const OnlineRasterPlan here = planOnlineRaster(grown(1.0 / frame.metersPerUnit()), frame, 0);
+    if (!(here.cellMeters > 0.0))
+        return area;
+    return grown(meters * here.cell / here.cellMeters);
+}
+
 OnlineTerrainRaster::OnlineTerrainRaster(QObject *parent) : QObject(parent)
 {
     m_again.setInterval(1000);

@@ -1166,13 +1166,19 @@ private slots:
     void onAddRasterLayer();
 
     /*! @brief Opens a raster on a worker and adds it to \p canvas, with undo; a failure is logged.
-     *  \p zoomToAll fits the map afterwards; \p done is called either way. */
+     *  \p zoomToAll fits the map afterwards; \p done is called either way. A \p name, when
+     *  given, is the layer's from the start instead of the file's. */
     void openRasterLayer(const QPointer<MapCanvas> &canvas, const QString &path, bool zoomToAll,
-                         const std::function<void()> &done);
+                         const std::function<void()> &done, const QString &name = {});
 
     /*! @brief Terrain tab: the dialog that saves online terrain of the active project's area as a
      *  raster, which then joins the project as a layer. */
     void onSaveOnlineTerrain();
+
+    /*! @brief Terrain tab, Mapterhorn in the DEM list: the model's area and the export's margin,
+     *  downloaded beside the model and made the terrain, in place of an earlier download. Without
+     *  a saved model or a network, the export dialog instead. */
+    void onUseOnlineTerrainAsDem();
 
     /**
      * @brief "Repair Data Source…": ask for the file of a layer that could not be reopened

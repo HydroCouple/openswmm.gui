@@ -26,10 +26,12 @@
 #include <QLabel>
 #include <QSizePolicy>
 #include <QSlider>
+#include <QStandardItemModel>
 
 namespace swmmunits = openswmmvis::core::units;
 
 static const int kNoneIndex = 0;
+static const int kOnlineRole = Qt::UserRole + 1; // the DEM list's Mapterhorn, not a raster
 
 TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar(title, parent)
 {
@@ -49,6 +51,7 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
 
     // ── DEM selector ──────────────────────────────────────────────────────────
     m_terrainCombo = new QComboBox(this);
+    m_terrainCombo->setObjectName(QStringLiteral("terrainDemCombo"));
     m_terrainCombo->setToolTip(
         tr("Active terrain raster used for Z sampling and invert elevation estimation."));
     m_terrainCombo->setMinimumWidth(160);
@@ -421,6 +424,8 @@ void TerrainToolbar::restoreState(const QString &terrainLayerPath, double nodeOf
         }
     }
 
+    m_shownIndex = m_terrainCombo->currentIndex();
+
     // Restore vertical unit; fall back to auto-detect if not saved.
     if (!vertUnit.isEmpty()) {
         const int idx = m_verticalUnitCombo->findData(vertUnit);
@@ -457,6 +462,14 @@ void TerrainToolbar::onLayerRemoved(OpenSWMMVisLayer *layer)
 
 void TerrainToolbar::onComboIndexChanged(int index)
 {
+    if (m_terrainCombo->itemData(index, kOnlineRole).toBool()) {
+        // Not a raster yet: the list shows the terrain there is until the download is one.
+        QSignalBlocker b(m_terrainCombo);
+        m_terrainCombo->setCurrentIndex(m_shownIndex);
+        emit onlineTerrainRequested();
+        return;
+    }
+    m_shownIndex = index;
     // Remember a deliberate "(none)" pick so rebuildCombo never overrides
     // it with the auto-selection below.
     m_userChoseNone = (index == kNoneIndex);
@@ -473,11 +486,13 @@ void TerrainToolbar::rebuildCombo()
     QSignalBlocker b(m_terrainCombo);
     m_terrainCombo->clear();
     m_terrainCombo->addItem(tr("(none)"), QVariant::fromValue<quintptr>(0));
+    m_shownIndex = kNoneIndex;
 
     if (!m_canvas)
         return;
 
     int restoreIndex = kNoneIndex;
+    int firstRaster = kNoneIndex;
     for (OpenSWMMVisLayer *l : m_canvas->layers()) {
         auto *raster = qobject_cast<GISRasterLayer *>(l);
         if (!raster)
@@ -486,15 +501,21 @@ void TerrainToolbar::rebuildCombo()
                                 QVariant::fromValue<quintptr>(reinterpret_cast<quintptr>(raster)));
         if (raster == previous)
             restoreIndex = m_terrainCombo->count() - 1;
+        if (firstRaster == kNoneIndex)
+            firstRaster = m_terrainCombo->count() - 1;
     }
+    m_terrainCombo->addItem(tr("Online terrain (Mapterhorn)"), QVariant::fromValue<quintptr>(0));
+    m_terrainCombo->setItemData(m_terrainCombo->count() - 1, true, kOnlineRole);
+    syncOnlineAvailable();
 
     // Iteration 4 — auto-select the first DEM when nothing is chosen yet,
     // so hover-Z sampling works the moment a raster is added. A deliberate
     // "(none)" pick (m_userChoseNone) is respected.
-    if (restoreIndex == kNoneIndex && !m_userChoseNone && m_terrainCombo->count() > 1)
-        restoreIndex = kNoneIndex + 1;
+    if (restoreIndex == kNoneIndex && !m_userChoseNone)
+        restoreIndex = firstRaster;
 
     m_terrainCombo->setCurrentIndex(restoreIndex);
+    m_shownIndex = restoreIndex;
 
     // Emit only if the active layer actually changed. The combo signal is
     // blocked, so mirror onComboIndexChanged's unit refresh here.
@@ -523,10 +544,28 @@ void TerrainToolbar::setDisplayModel(openswmmvis::scene::TerrainDisplayModel *mo
                 &TerrainToolbar::syncDisplayFromModel);
         syncDisplayFromModel();
         connect(model, &openswmmvis::scene::TerrainDisplayModel::groundChoicesChanged, this,
-                [this] { m_saveOnlineAction->setEnabled(m_displayModel->onlineAvailable()); });
+                &TerrainToolbar::syncOnlineAvailable);
     }
-    m_saveOnlineAction->setEnabled(model && model->onlineAvailable());
+    syncOnlineAvailable();
     m_groupDisplay->setEnabled(model != nullptr);
+}
+
+void TerrainToolbar::syncOnlineAvailable()
+{
+    const bool available = m_displayModel && m_displayModel->onlineAvailable();
+    m_saveOnlineAction->setEnabled(available);
+    auto *items = qobject_cast<QStandardItemModel *>(m_terrainCombo->model());
+    for (int i = 0; items && i < m_terrainCombo->count(); ++i) {
+        if (!m_terrainCombo->itemData(i, kOnlineRole).toBool())
+            continue;
+        items->item(i)->setEnabled(available);
+        m_terrainCombo->setItemData(
+            i,
+            available ? tr("Download the model's area from Mapterhorn and use it as the DEM. "
+                           "Picked again, it is downloaded afresh.")
+                      : tr("Online terrain needs a map with a real-world coordinate system."),
+            Qt::ToolTipRole);
+    }
 }
 
 void TerrainToolbar::syncDisplayFromModel()

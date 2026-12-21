@@ -70,7 +70,7 @@ editing, in three groups:
 
 | Group | Control | What it does |
 | --- | --- | --- |
-| **Active Terrain** | Raster combo | The raster used for Z sampling and invert estimation; **(none)** disables it |
+| **Active Terrain** | Raster combo | The raster used for Z sampling and invert estimation; **(none)** disables it. **Online terrain (Mapterhorn)** downloads one, see below |
 | **Vertical Units** | **DEM** combo | The DEM's vertical unit — **m (meters)** or **ft (feet)** |
 | | **×** factor | Multiplier applied to raw DEM values to reach model vertical units; derived from the two units, editable |
 | **Invert Offsets** | **Node Δ** | Signed offset added to the converted DEM elevation for a new node's invert |
@@ -103,6 +103,16 @@ has data, read at the cell size of **Detail**, so a fine DTM loses detail. Aroun
 each gap the two blend over 4 cells. Keep your own DTM for the parts that
 need its detail. The new raster joins the DEM list on the **Terrain** tab; choose
 it there to use it.
+
+**Online terrain (Mapterhorn)**, last in the Terrain tab's DEM list, does this in
+one step. It downloads the model and a margin of 500 m (1,500 ft in US units) at
+the worldwide detail into *model*`_mapterhorn.tif` beside the model, and makes it
+the active terrain, listed as **Mapterhorn**. Picking it again downloads it
+afresh into a new file and takes the earlier one off the map; that file stays on
+disk. The list keeps its terrain until the download is done, and **Cancel** or a
+failure leaves it as it was. A model that has not been saved, or that has no
+network yet, gets the dialog instead. The Terrain tab shows once the project has a
+raster or online terrain is the 3D view's Ground.
 
 Use it for rough models only. Much of the world comes from a 30 m *surface*
 model, so buildings and trees are in the heights, and they can be meters off

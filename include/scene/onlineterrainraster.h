@@ -58,6 +58,9 @@ struct OnlineRasterPlan {
 [[nodiscard]] OnlineRasterPlan planOnlineRaster(const MapExtent &area, const GeoFrame &frame,
                                                 int zoom);
 
+/*! \brief \p area, which may be a single point, grown by \p meters on the ground on every side. */
+[[nodiscard]] MapExtent grownByMeters(const MapExtent &area, double meters, const GeoFrame &frame);
+
 /*!
  * \class OnlineTerrainRaster
  * \brief Downloads a plan's tiles and writes them as a GeoTIFF, one job at a time.

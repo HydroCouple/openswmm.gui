@@ -38,13 +38,15 @@ class OnlineTerrainRasterDialog : public QDialog
     Q_OBJECT
 
 public:
+    static constexpr double kMarginMeters = 500.0; ///< Around the model, in a metric project.
+    static constexpr double kMarginFeet = 1500.0;  ///< Around the model, in feet.
+
     /*! \brief What the dialog needs of the project. */
     struct Context {
         MapExtent model; ///< The model's extent in map coordinates; null without a network.
         MapExtent view;  ///< What the 2D map shows.
         scene::TerrainSource terrain; ///< The project's active terrain; without a path, none.
         QString wkt;     ///< The map's coordinate system.
-        bool metric = true;
         QString folder; ///< Where the file goes, the project's.
     };
 

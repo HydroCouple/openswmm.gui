@@ -265,7 +265,7 @@ Shown on the **Terrain** tab.
 
 | Group | Controls | What it does |
 |---|---|---|
-| **Active Terrain** | **DEM** raster picker | Chooses the DEM used for Z sampling and invert estimation |
+| **Active Terrain** | **DEM** raster picker | Chooses the DEM used for Z sampling and invert estimation. **Online terrain (Mapterhorn)**, last in the list, downloads the model's area and uses it, see \ref manual_save_online_terrain |
 | | **Save Online Terrain** | Downloads worldwide terrain of an area as a raster of the project, see \ref manual_save_online_terrain |
 | **Vertical Units** | **Units** combo (m / ft); conversion label; **×** factor spin box | `ModelZ = DEM_Z × factor` — auto-detected from the raster CRS and the project flow units; override when the detection is wrong |
 | **Invert Offsets** | **Node Δ** and **Link Δ** spin boxes with unit labels, one above the other | `InvertElev = DEM_Z × factor + Δ`, signed, in model vertical units |
