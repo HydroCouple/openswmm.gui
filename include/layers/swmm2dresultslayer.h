@@ -2501,10 +2501,12 @@ public:
     /**
      * @param[in] newCanvasSRS Borrowed destination CRS, nullable; valid differing declared
      *   source/destination CRS builds an owned OGR transform.
-     * @note Undeclared source with no transform is a no-op. Destroys prior transform, rebuilds
-     *   scene geometry/index/revision and reapplies/refits displayed field; invalid transform
-     *   creation falls through to identity reprojection. Source SI coordinates first convert to
-     *   model units, then CRS transform, then Y inversion. No independent repaint signal here.
+     * @note Undeclared source with no transform is a no-op, and so is a canvas needing no
+     *   transform when none was in use (the geometry and shown frame stand). Otherwise destroys
+     *   prior transform, rebuilds scene geometry/index/revision and reapplies/refits displayed
+     *   field; invalid transform creation falls through to identity reprojection. Source SI
+     *   coordinates first convert to model units, then CRS transform, then Y inversion. No
+     *   independent repaint signal here.
      */
     void onCanvasCRSChanged(const SpatialReferenceSystem *newCanvasSRS) override;
 

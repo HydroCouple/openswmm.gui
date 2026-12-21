@@ -5730,6 +5730,7 @@ void SWMM2DResultsLayer::onCanvasCRSChanged(const SpatialReferenceSystem *newCan
     // Same transform path as SWMM2DMeshLayer::onCanvasCRSChanged — without it
     // the results sat in model coordinates on a reprojected canvas while the
     // mesh layer moved, separating terrain from inundation. Issue #155.
+    const bool hadTransform = m_transform != nullptr;
     OGRCoordinateTransformation::DestroyCT(m_transform);
     m_transform = nullptr;
 
@@ -5739,6 +5740,12 @@ void SWMM2DResultsLayer::onCanvasCRSChanged(const SpatialReferenceSystem *newCan
         m_transform = OGRCreateCoordinateTransformation(srs()->ogrSpatialReference(),
                                                         newCanvasSRS->ogrSpatialReference());
     }
+
+    // No transform before and none now (a canvas in the layer's own CRS, as MapCanvas::addLayer
+    // gives it the model's): the geometry and the shown frame stand. Rebuilding them cost a 10 M
+    // cell open 7.5-9.2 s on the GUI thread.
+    if (!hadTransform && !m_transform)
+        return;
 
     rebuildSceneGeometry_();
     // The rebuild drops the published surface: reload the shown frame (asking for it again loads

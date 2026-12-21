@@ -2357,10 +2357,11 @@ private slots:
         QCOMPARE(reopened.toJson(), style->toJson());
     }
     /**
-     * @brief 3D globe viewer P5.8c: a canvas CRS change (as a canvas makes when the layer is
-     * added) rebuilds the layer's geometry and reloads the shown frame, so the native streaks
-     * get their field without a step. The shown frame was not reloaded, and asking for it again
-     * loads nothing, so the particles never came (the 3D view's streaks).
+     * @brief 3D globe viewer P5.8c: a canvas CRS change that reprojects rebuilds the layer's
+     * geometry and reloads the shown frame, so the native streaks get their field without a step.
+     * The shown frame was not reloaded, and asking for it again loads nothing, so the particles
+     * never came (the 3D view's streaks). A canvas in the layer's own CRS rebuilds nothing
+     * (aCanvasInTheLayersCrsKeepsItsGeometry).
      */
     void aCanvasCrsChangeKeepsTheStreaks()
     {
@@ -2371,13 +2372,41 @@ private slots:
         layer.setSRS(new SpatialReferenceSystem(utm, &layer), true);
         const int shown = layer.currentTimeIndex();
         QVERIFY(shown >= 0);
-        layer.onCanvasCRSChanged(&utm);
+        const auto built = layer.geomRevision();
+        SpatialReferenceSystem nextZone(QStringLiteral("EPSG"), 32633);
+        layer.onCanvasCRSChanged(&nextZone);
+        QVERIFY(layer.geomRevision() > built); // the rebuild it guards
         QCOMPARE(layer.currentTimeIndex(), shown);
         layer.setCurrentTimeIndex(shown); // the shown frame: nothing to load
         layer.flowStreakSublayer()->setVisible(true);
         QVERIFY2(layer.prepareFlowStreaksForCapture(layer.m_sceneBBox, 16),
                  qPrintable(layer.flowStreakStatus()));
         QVERIFY(layer.flowParticles(layer.m_sceneBBox, 16, layer.frameRevision()));
+    }
+    /**
+     * @brief 10M open (2026-12-21): a canvas in the layer's own CRS, as MapCanvas::addLayer gives
+     * it the model's, needs no transform, and none was in use: the geometry setSource built
+     * stands, and the shown frame with it. It was built again with the frame refitted, 7.5-9.2 s
+     * on the GUI thread at 10 M cells. A canvas that reprojects still rebuilds, and so does the
+     * way back.
+     */
+    void aCanvasInTheLayersCrsKeepsItsGeometry()
+    {
+        SWMM2DResultsLayer layer;
+        layer.setSource(std::make_unique<FlowSource>());
+        SpatialReferenceSystem utm(QStringLiteral("EPSG"), 32632);
+        layer.setSRS(new SpatialReferenceSystem(utm, &layer), true);
+        const auto built = layer.geomRevision();
+        const auto shown = layer.frameRevision();
+        layer.onCanvasCRSChanged(&utm);
+        QCOMPARE(layer.geomRevision(), built);
+        QCOMPARE(layer.frameRevision(), shown);
+        SpatialReferenceSystem nextZone(QStringLiteral("EPSG"), 32633);
+        layer.onCanvasCRSChanged(&nextZone); // reprojects: rebuilt
+        QVERIFY(layer.geomRevision() > built);
+        const auto reprojected = layer.geomRevision();
+        layer.onCanvasCRSChanged(&utm); // back: rebuilt without it
+        QVERIFY(layer.geomRevision() > reprojected);
     }
     /**
      *
