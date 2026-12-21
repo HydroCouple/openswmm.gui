@@ -5789,6 +5789,27 @@ void TestGlobeMeshView::terrainBandsLandingAtTheBedAreDropped()
     QTRY_VERIFY2_WITH_TIMEOUT(bandsHold(*h.globe, kGround), "the bands never held the terrain",
                               15000);
     QTRY_VERIFY(!h.globe->meshBandsPending() && !h.globe->meshLocatorPending());
+    // 2026-12-21: the terrain's last tiles re-place the mesh kDrapeSettleMs after they land
+    // (GlobeView::onDrapeSettled) and build the bands again; a settle once the pool is held below
+    // builds the bed's own bands before the check that the terrain's are kept (a race: 9 of 44
+    // contended runs). So the drape first stands still for a second, the bands take its last
+    // revision, and that build is done.
+    TerrainTileSource *terrain = h.globe->terrain();
+    quint64 drape = terrain->drapeRevision();
+    QElapsedTimer still;
+    still.start();
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     if (terrain->drapeRevision() != drape) {
+                         drape = terrain->drapeRevision();
+                         still.restart();
+                     }
+                     return still.elapsed() >= 1000;
+                 },
+                 15000),
+             "the terrain's tiles kept landing under the mesh");
+    QVERIFY(QMetaObject::invokeMethod(h.globe, "invalidateMeshBands", Qt::DirectConnection));
+    QTRY_VERIFY(!h.globe->meshBandsPending() && !h.globe->meshLocatorPending());
     const auto locator = h.globe->meshLocator();
 
     QThreadPool *pool = QThreadPool::globalInstance();
