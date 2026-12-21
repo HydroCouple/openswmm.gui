@@ -5124,10 +5124,10 @@ void MeshGenerationDialog::buildUi()
         m_minAngleSpin->setDecimals(1);
         m_minAngleSpin->setSuffix(QStringLiteral("°"));
         m_minAngleSpin->setToolTip(tr(
-            "Requested minimum triangle angle. Higher values, especially near 33 degrees, "
-            "can greatly increase the cell count and spend the budget before terrain refinement. "
-            "Small input angles, fixed strip edges, the cascade floor and the cell budget "
-            "can prevent the target from being reached."));
+            "Requested minimum triangle angle. Above 30 degrees with near-equilateral seeding, "
+            "and near 33 degrees in any case, refinement can multiply the cell count and spend "
+            "the budget before terrain refinement. Small input angles, fixed strip edges, the "
+            "cascade floor and the cell budget can prevent the target from being reached."));
         f->addRow(tr("Minimum &angle:"), m_minAngleSpin);
         m_qualityOrderBox = new QCheckBox(tr("Prioritize worst triangle angles"), g);
         m_qualityOrderBox->setObjectName(QStringLiteral("meshQualityOrderBox"));
@@ -5155,7 +5155,7 @@ void MeshGenerationDialog::buildUi()
         m_shapePassesSpin = new QSpinBox(g);
         m_shapePassesSpin->setObjectName(QStringLiteral("meshShapePassesSpin"));
         m_shapePassesSpin->setRange(0, 10);
-        m_shapePassesSpin->setValue(0);
+        m_shapePassesSpin->setValue(3); // D8: on for new recipes
         m_shapePassesSpin->setSpecialValueText(tr("off"));
         m_shapePassesSpin->setToolTip(
             tr("After thinning, passes that move free vertices toward equilateral triangles, "
@@ -5946,6 +5946,9 @@ void MeshGenerationDialog::restoreOptions()
         else if (auto *edit = qobject_cast<QLineEdit *>(w); edit && it->isString())
             edit->setText(it->toString());
     }
+    // Settings saved before shape passes existed keep their recipe: no shape pass (D8).
+    if (!controls.contains(m_shapePassesSpin->objectName()))
+        m_shapePassesSpin->setValue(0);
     double extentM = 0;
     if (m_pw->modelLayer()) {
         const auto e = m_pw->modelLayer()->extent();

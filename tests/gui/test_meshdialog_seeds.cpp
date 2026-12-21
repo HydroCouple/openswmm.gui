@@ -171,9 +171,10 @@ private slots:
         QCOMPARE(seam<QSpinBox>(&dlg, "meshTerrainCacheSpin")->specialValueText(),
                  QStringLiteral("Automatic"));
         QCOMPARE(seam<QSpinBox>(&dlg, "meshMaxCellsSpin")->value(), 20'000'000);
-        // A 33° bound, quads in streets, 10 ft conduit strips, open-block quads,
-        // 4 smoothing passes.
-        QCOMPARE(seam<QDoubleSpinBox>(&dlg, "meshMinAngleSpin")->value(), 33.0);
+        // A 28° bound (MESH_MIN_ANGLE_CASCADE_FINDINGS_2026-12-21.md), quads in streets,
+        // 10 ft conduit strips, open-block quads, 4 smoothing passes, 3 shape passes.
+        QCOMPARE(seam<QDoubleSpinBox>(&dlg, "meshMinAngleSpin")->value(), 28.0);
+        QCOMPARE(seam<QSpinBox>(&dlg, "meshShapePassesSpin")->value(), 3);
         QVERIFY(seam<QCheckBox>(&dlg, "meshStreetQuadsBox")->isChecked());
         QVERIFY(qAbs(seam<QDoubleSpinBox>(&dlg, "meshConduitStripSpin")->value() - 3.048 * toUnit) <
                 1e-3);
@@ -363,6 +364,7 @@ private slots:
         MeshGenerationDialog dialog(m_window, m_window);
         const double toUnit = UnitSystem::instance()->isSI() ? 1 : 1 / .3048;
         QCOMPARE(seam<QComboBox>(&dialog, "meshMaximumMode")->currentIndex(), 1);
+        QCOMPARE(seam<QSpinBox>(&dialog, "meshShapePassesSpin")->value(), 0);
         QVERIFY(std::abs(seam<QDoubleSpinBox>(&dialog, "meshMaxCellSizeSpin")->value() -
                          6096 * toUnit) < .001);
         auto *breakline = seam<QDoubleSpinBox>(&dialog, "meshBreaklineTolSpin");
@@ -383,6 +385,8 @@ private slots:
         {
             MeshGenerationDialog restored(m_window, m_window);
             QCOMPARE(seam<QComboBox>(&restored, "meshMaximumMode")->currentIndex(), 0);
+            // Saved before shape passes existed: the recipe keeps none (D8).
+            QCOMPARE(seam<QSpinBox>(&restored, "meshShapePassesSpin")->value(), 0);
         }
         m_window->setMeshGenerationOptions({});
     }

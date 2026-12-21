@@ -1229,8 +1229,9 @@ public:
             return r;
         }
         /// Every triangle's smallest angle reaches this (degrees, 20–33;
-        /// MESH_TRIANGLE_ENGINE_PLAN_2026-09-30.md D10).
-        double meshMinAngleDeg = 33.0;
+        /// MESH_TRIANGLE_ENGINE_PLAN_2026-09-30.md D10). 28: above 30 with lattice
+        /// seeding, refinement cascades (MESH_MIN_ANGLE_CASCADE_FINDINGS_2026-12-21.md).
+        double meshMinAngleDeg = 28.0;
         /// Facing terrain break lines with lower ground between them (streets,
         /// ditches) become aligned quad strips (D12.3).
         bool meshQuadsBetweenBreaklines = true;

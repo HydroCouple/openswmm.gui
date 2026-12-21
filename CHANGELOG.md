@@ -30,8 +30,14 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   rules allow and estimates the cell count (within about 45% on three example models at a minimum
   angle up to 28°). On **Terrain fit**, **Slope match** keeps vertices whose removal would tilt a
   cell away from the terrain's slope, and **Shape passes** (Cell sizes → Advanced) move free
-  vertices toward equilateral triangles; both are off by default. Saved meshing settings load
+  vertices toward equilateral triangles; slope match is off by default. Saved meshing settings load
   into the new table unchanged. Needs MeshKit 0.4.0.
+- **New meshes default to a 28° minimum angle and 3 shape passes (2026-12-21).** At the former 33°,
+  with near-equilateral seeding on, refinement re-meshed open ground several times finer than the
+  cell sizes asked: 2.6 to 28 times the cells on the example models, and the river quad strips of
+  the channel example were dropped. At 28° the mesh follows the cell sizes, and the shape passes
+  win back part of the shape without adding cells. Saved projects and saved preferences keep their
+  angle; settings saved before shape passes existed load with them off.
 - **An Adaptive Mesh tab for 2D runs (2026-12-20).** *Simulation Options* › *2D Surface Routing*
   gains an **Adaptive Mesh** tab for `[2D_OPTIONS] AMR` and its five settings (terrain tolerance and
   ratio, surface tolerance, adapt interval, coarsest level). The tab shows the mesh's refinement

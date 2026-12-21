@@ -381,9 +381,9 @@ measurements.
 
 | Control | What it does | Default |
 | --- | --- | --- |
-| **Minimum angle** (Cell sizes → Advanced) | Smallest requested triangle angle; constrained acute corners and fixed strips can prevent it. Above about 28° shape refinement can cascade and give several times the cells the sizes ask for | 33° |
+| **Minimum angle** (Cell sizes → Advanced) | Smallest requested triangle angle; constrained acute corners and fixed strips can prevent it. Above 30° with **Seed near-equilateral points** on, and near 33° in any case, shape refinement can cascade and give several times the cells the sizes ask for; the cell estimate holds up to 28° | 28° |
 | **Prioritize worst triangle angles** (Cell sizes → Advanced) | Process poor angles first; turn off to compare FIFO refinement | On |
-| **Shape passes** (Cell sizes → Advanced) | After thinning, passes that move free vertices toward equilateral triangles (and quads toward right angles) when the move keeps every check: the minimum angle, local sizes and, with terrain fitting, the elevation tolerance. Constraint, node and quad-region vertices never move | off |
+| **Shape passes** (Cell sizes → Advanced) | After thinning, passes that move free vertices toward equilateral triangles when the move keeps every check: the minimum angle, local sizes and, with terrain fitting, the elevation tolerance. Constraint, node and quad-region vertices never move. They add no cells. Settings saved before this control existed load with it off | 3 |
 | **Quads between facing break lines** (Rivers and channels → Advanced) | Build aligned quads in suitable streets and ditches | On |
 | **Conduit quad strip width / region layer / corridors** | Explicit local alignment and spacing requirements | 10 ft / 3.048 m conduit strips; no region override |
 | **Trim boundary vertices: max turn / max deviation** (Area and terrain → Advanced) | Simplify boundary, hole and auxiliary-line geometry within the requested deviation | 5° / minimum target ÷ 10 |
