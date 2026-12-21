@@ -323,6 +323,62 @@ bool readMagnitude(const V &derived, int timeIdx, const Mesh2DFaceVariableReader
     }
     return true;
 }
+
+const QString kRefinementLevelDataset = QStringLiteral("amr_refinement_level");
+
+/** @return The engine's AMR DYNAMIC level dataset (int8 per cell and report). */
+V levelInput()
+{
+    V v;
+    v.dataset = QStringLiteral("Mesh2_face_level");
+    v.domain = V::Domain::Surface;
+    return v;
+}
+
+/**
+ * @param[in] native Catalog.
+ * @return The refinement level descriptor when the run wrote `Mesh2_face_level`, else empty.
+ */
+V refinementLevelVariable(const QVector<V> &native)
+{
+    const QString levelKey = levelInput().key();
+    for (const auto &v : native) {
+        if (v.derived || v.key() != levelKey)
+            continue;
+        V out;
+        out.dataset = kRefinementLevelDataset;
+        out.label = QStringLiteral("Surface — Refinement level (derived)");
+        out.units = QStringLiteral("1");
+        out.unitsKnown = true;
+        out.domain = V::Domain::Surface;
+        out.temporal = v.temporal;
+        out.frameCount = v.frameCount;
+        out.derived = true;
+        out.derivedFrom = {levelKey};
+        return out;
+    }
+    return {};
+}
+
+/**
+ * @brief Read `Mesh2_face_level` and give each cell the level of the run cell holding it: the
+ *   engine stores a green half of a coarse leaf as -(level+1), so a negative value v is level
+ *   -v-1.
+ */
+bool readRefinementLevel(const V &derived, int timeIdx, const Mesh2DFaceVariableReader &read,
+                         std::vector<float> &values, std::vector<S> &status)
+{
+    if (derived.derivedFrom.size() != 1)
+        return false;
+    const V input = plainVariableFromKey(derived.derivedFrom[0]);
+    if (input.dataset.isEmpty() || !read(input, timeIdx, values, status) ||
+        status.size() != values.size())
+        return false;
+    for (size_t c = 0; c < values.size(); ++c)
+        if (status[c] == S::Valid && std::isfinite(values[c]) && values[c] < 0.f)
+            values[c] = -values[c] - 1.f;
+    return true;
+}
 } // namespace
 
 QVector<Mesh2DResultVariable> derivedResultVariables(const QVector<Mesh2DResultVariable> &native,
@@ -333,6 +389,8 @@ QVector<Mesh2DResultVariable> derivedResultVariables(const QVector<Mesh2DResultV
         out.append(moisture);
     for (const auto &vector : pairResultVectors(native))
         out.append(magnitudeVariable(vector));
+    if (const auto level = refinementLevelVariable(native); !level.dataset.isEmpty())
+        out.append(level);
     return out;
 }
 
@@ -348,6 +406,8 @@ bool readDerivedVariableAt(const Mesh2DResultVariable &derived, int timeIdx,
         return readMoisture(derived, timeIdx, read, values, status);
     if (derived.dataset.startsWith(kMagnitudePrefix))
         return readMagnitude(derived, timeIdx, read, values, status);
+    if (derived.dataset == kRefinementLevelDataset)
+        return readRefinementLevel(derived, timeIdx, read, values, status);
     if (!definition(derived.dataset))
         return false;
     std::vector<float> ground, table;

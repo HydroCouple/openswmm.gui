@@ -6719,6 +6719,19 @@ target_link_libraries(test_livesurfacevariables PRIVATE ${HDF5_C_LIBRARIES})
 target_compile_definitions(test_livesurfacevariables PRIVATE
     SWMMVIS_PHASE4A_OUTPUT="${SWMMVIS_PHASE4A_OUTPUT_DIR}")
 
+# G′2 of the 2D AMR program: the "Refinement level" scalar derived from an AMR
+# DYNAMIC run's Mesh2_face_level (fixtures under one reviewable folder).
+add_swmmvis_gui_test(test_mesh2drefinementlevel
+    test_mesh2drefinementlevel.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/mesh2dderivedvariables.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/mesh2dresultvector.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/mesh2dh5reader.cpp
+    ${CMAKE_SOURCE_DIR}/include/io/mesh2dh5reader.h)
+target_include_directories(test_mesh2drefinementlevel PRIVATE ${HDF5_INCLUDE_DIRS})
+target_link_libraries(test_mesh2drefinementlevel PRIVATE ${HDF5_C_LIBRARIES})
+target_compile_definitions(test_mesh2drefinementlevel PRIVATE
+    SWMMVIS_AMR_G2_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/amr_g2_2026-12-20")
+
 # V1 gate: derived groundwater variables through the saved/live sources, the
 # map frame, cell series and the CSV/GeoTIFF exports (full app sources).
 add_swmmvis_gui_test(test_mesh2dderivedvariables

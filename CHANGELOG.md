@@ -18,6 +18,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **The refinement level of an adaptive 2D run (2026-12-20).** The 2D results of a run with
+  `[2D_OPTIONS] AMR DYNAMIC` list a **Surface — Refinement level (derived)** field: at each report,
+  the tree level of the run cell that holds each mesh cell (0 for a base triangle of the
+  hierarchical mesh; a cell the run keeps as authored shows its own level). Add it from the
+  styling dialog's field list. Results without the engine's `Mesh2_face_level` dataset list nothing
+  new.
 - **Online terrain in the 3D view (2026-12-19).** A project with no terrain and no 2D mesh can show
   real relief instead of a flat plane, from Mapterhorn, a free worldwide elevation service that is
   updated regularly. The 3D view asks first, and nothing is downloaded without a yes. **Show** turns

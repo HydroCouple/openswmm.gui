@@ -231,7 +231,10 @@ level, up to **Largest refinement level** (1 to 4), through the engine's refinem
 forest (2:1 balance, green closure). Each new midpoint takes the terrain elevation
 at that point, and the Averaged DEM is averaged at the finest cell size by default.
 The mesh keeps its refinement tree (`[2D_REFINEMENT]`), so the engine can coarsen it
-where the water is flat and return to the authored cells where it is not. Such a
+where the water is flat and return to the authored cells where it is not. The
+results of such a run (`AMR DYNAMIC`) offer a **Surface — Refinement level (derived)**
+field: the tree level of the run cell holding each cell at each report (0 for a base
+triangle; a cell kept as authored shows its own level). Such a
 mesh is all triangles: automatic quads are off for the run and authored quad regions
 or patches are refused. The summary reports the cells the level cap left above the
 tolerance. Editing the mesh's cells afterwards leaves a tree the engine ignores with
