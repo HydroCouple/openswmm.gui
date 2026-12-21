@@ -3070,20 +3070,15 @@ target_include_directories(test_mesh2dh5reader PRIVATE ${HDF5_INCLUDE_DIRS})
 target_link_libraries(test_mesh2dh5reader PRIVATE ${HDF5_C_LIBRARIES})
 
 # Particle tracer sidecar file, job and report (workplans/PARTICLE_TRACER_PLAN_2026-12-09.md
-# phases 4 and 8). Writes a synthetic 2D results fixture and the traces it computes to a
-# reviewable folder under tests/gui/data.
+# phases 4 and 8; the tracer itself is the engine's particle tracking API since
+# workplans/PARTICLE_TRACKING_ENGINE_API_2026-12-21.md). Writes a synthetic 2D results fixture
+# (HDF5 directly) and the traces the engine computes to a reviewable folder under tests/gui/data.
 add_swmmvis_gui_test(test_particletracefile
     test_particletracefile.cpp
-    ${CMAKE_SOURCE_DIR}/src/output/particletracesolver.cpp
     ${CMAKE_SOURCE_DIR}/src/output/particletracerun.cpp
     ${CMAKE_SOURCE_DIR}/src/output/particletracefile.cpp
     ${CMAKE_SOURCE_DIR}/src/output/particletracejob.cpp
     ${CMAKE_SOURCE_DIR}/src/output/particletracereport.cpp
-    ${CMAKE_SOURCE_DIR}/src/render/flowparticlemesh.cpp
-    ${CMAKE_SOURCE_DIR}/src/layers/meshspatialgrid.cpp
-    ${CMAKE_SOURCE_DIR}/src/io/mesh2dh5reader.cpp
-    ${CMAKE_SOURCE_DIR}/include/io/mesh2dh5reader.h
-    ${CMAKE_SOURCE_DIR}/include/io/hdf5lock.h
     ${CMAKE_SOURCE_DIR}/include/output/particletracesolver.h
     ${CMAKE_SOURCE_DIR}/include/output/particletracerun.h
     ${CMAKE_SOURCE_DIR}/include/output/particletracefile.h

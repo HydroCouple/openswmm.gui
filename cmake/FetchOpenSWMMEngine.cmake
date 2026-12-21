@@ -87,6 +87,7 @@ set(_oe_api_sentinels
     "openswmm_edit.h:swmm_convert_types"
     "openswmm_nodes.h:swmm_node_get_rim_depth"
     "openswmm_nodes.h:swmm_node_get_storage_area"
+    "openswmm_particle_tracking.h:swmm_ptrack_run"
     "openswmm_nodes.h:swmm_node_set_storage_area"
     "openswmm_infrastructure.h:swmm_street_rename"
     "openswmm_trace.h:swmm_trace_prepare_live"

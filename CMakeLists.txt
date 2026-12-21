@@ -1804,7 +1804,6 @@ set(
         src/output/tracedata.cpp
         src/output/tracesnapshot.cpp
         src/output/traceanalysisstore.cpp
-        src/output/particletracesolver.cpp
         src/output/particletracerun.cpp
         src/output/particletracefile.cpp
         src/output/particletracereport.cpp

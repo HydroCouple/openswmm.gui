@@ -18,6 +18,14 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **Particle tracking runs in the engine (2026-12-21).** The 2D particle tracer (mesh flux
+  reconstruction, random walk, sidecar writer) now lives in `openswmm.engine` as a post-processor
+  with a C API (`openswmm_particle_tracking.h`), also bound in the engine's Python and WASM
+  packages. **Particle Tracking** keeps its dialogs, panel, layer, report and project settings;
+  `runParticleTrace` drives a `SWMM_ParticleTracker` and `ParticleTraceReader` reads the same
+  `.ptrace-<n>.h5` sidecars through `swmm_ptrace_*`, so existing traces open unchanged. The GUI
+  needs an engine with that header (build gate sentinel `swmm_ptrack_run`); the tracer's numerical
+  tests moved to the engine (`tests/unit/output/test_particle_tracker.cpp`).
 - **Builds against MeshKit 0.4.1 (2026-12-21).** `cmake/FetchMeshKit.cmake` pins the MeshKit
   0.4.1 release (formerly 0.3.3): 0.4.0's size zones, slope match, shape passes and river cell shape,
   which the meshing panel needs, plus 0.4.1's documentation fixes.

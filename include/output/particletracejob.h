@@ -3,8 +3,9 @@
 /**
  * @file      particletracejob.h
  * @brief     One particle tracer job: read a saved 2D results file, run the
- *            tracer, write the sidecar file. Self-contained, so it can run on
- *            a worker thread (QtConcurrent::run) or directly in a test.
+ *            engine's particle tracker, write the sidecar file. Self-contained,
+ *            so it can run on a worker thread (QtConcurrent::run) or directly
+ *            in a test.
  *
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -40,9 +41,10 @@ QString defaultParticleTracePath(const QString &resultsPath);
 
 using ParticleTraceProgress = std::function<void(double fraction, const QString &stage)>;
 
-/** @brief Run the job. The job owns its own results reader (one HDF5 call at a time under the
- * shared lock), refuses a file without `Mesh2_edge_flux`, and leaves no file behind on error
- * or cancellation. */
+/** @brief Run the job through the engine's particle tracking API (openswmm_particle_tracking.h).
+ * The engine owns the results reader, refuses a file without `Mesh2_edge_flux`, and leaves no
+ * file behind on error or cancellation. Stage names arrive translated in the
+ * "ParticleTraceJob" context. */
 ParticleTraceReply runParticleTrace(const ParticleTraceRequest &request,
                                     const std::atomic_bool &cancel,
                                     const ParticleTraceProgress &progress = {});
