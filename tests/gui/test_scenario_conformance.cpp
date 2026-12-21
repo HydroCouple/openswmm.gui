@@ -35,6 +35,7 @@
 #include "ui/panels/scenariochangespanel.h"
 #include "ui/panels/scenariocomparebar.h"
 #include "ui/panels/scenariospanel.h"
+#include "ui/theme/chromestyle.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
@@ -63,6 +64,7 @@
 #include <QRadioButton>
 #include <QSettings>
 #include <QStatusBar>
+#include <QStyleFactory>
 #include <QTableWidget>
 #include <QTimer>
 #include <QToolButton>
@@ -203,6 +205,11 @@ void TestScenarioConformance::initTestCase()
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
                        kOutput + QStringLiteral("/settings"));
     QSettings().clear();
+    // The app's style, installed before the window is built as SWMMVisApplication does: without
+    // it Fusion fills the status bar's chips with the light palette's white base under their white
+    // text (finding 5b of the phase 2 report was this capture, not the app).
+    qApp->setStyle(
+        new openswmmvis::ui::ChromeStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
     ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
     // The fixture's author rather than the login name, for the Commit dialog's Author.
     qputenv("OPENSWMM_AUTHOR", "Ada Modeler");

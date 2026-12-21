@@ -47,6 +47,7 @@
 #include <QStatusBar>
 #include <QStyleFactory>
 #include <QStyleOptionButton>
+#include <QStyleOptionComboBox>
 #include <QStyleOptionToolButton>
 #include <QTabBar>
 #include <QTimeZone>
@@ -192,6 +193,7 @@ private slots:
     void errorFieldShowsTheErrorWithoutABox();
     void statusBarIsAnInkBar();
     void statusBarFieldShowsTheBar();
+    void statusBarChipsShowTheirText();
     void dialogStatusBarsKeepTheDialogSurface();
     void popupsAndViewsAreStyled();
     void rowColorsFromTheModelSurviveTheSheet();
@@ -447,6 +449,61 @@ void TestChromeStyle::statusBarFieldShowsTheBar()
             QVERIFY2(edge.alpha() == 0 || edge.rgb() == c.barSurface.rgb(),
                      qPrintable(edge.name(QColor::HexArgb)));
         }
+    }
+}
+
+/** @brief Phase 2 finding 5b: a capture of the status bar without ChromeStyle showed its Engine and
+ *  Flow units chips as empty boxes in the light scheme. Under ChromeStyle, as the app runs, a chip
+ *  shows the ink bar through its fill (the spec's white at 9 %) and its text stands off that fill,
+ *  in both schemes. */
+void TestChromeStyle::statusBarChipsShowTheirText()
+{
+    using namespace openswmmvis::ui;
+    const QString output = QStringLiteral(DOCK_CHROME_TEST_OUTPUT);
+    QVERIFY(QDir().mkpath(output));
+    qApp->setStyle(new ChromeStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
+    auto *theme = ThemeManager::instance();
+    theme->setContrastPreference(ThemeManager::Preference::Off);
+    for (const ThemeManager::Mode mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
+        theme->setMode(mode);
+        theme->apply();
+        const ThemeColors &c = theme->colors();
+        const QString scheme = QLatin1String(mode == ThemeManager::Mode::Light ? "light" : "dark");
+        QWidget window;
+        auto *layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto *bar = new QStatusBar(&window);
+        layout->addWidget(bar);
+        auto *combo = new QComboBox(bar);
+        combo->setProperty("chromeChip", true);
+        combo->addItem(QStringLiteral("CFS"));
+        combo->setFocusPolicy(Qt::NoFocus); // no focus ring over the fill being read
+        bar->addPermanentWidget(combo);
+        window.resize(300, 40);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const QImage image =
+            window.grab(QRect(combo->mapTo(&window, QPoint()), combo->size())).toImage();
+        QVERIFY(image.save(
+            QDir(output).filePath(QStringLiteral("status_bar_chip_%1.png").arg(scheme))));
+        const qreal dpr = image.devicePixelRatio();
+        const QColor fill = image.pixelColor(QPoint(3, combo->height() / 2) * dpr);
+        QVERIFY2(qAbs(qGray(fill.rgb()) - qGray(c.barSurface.rgb())) < 40,
+                 qPrintable(QStringLiteral("%1: chip fill %2 on bar %3")
+                                .arg(scheme, fill.name(), c.barSurface.name())));
+        // Text pixels in the field, the arrow left out.
+        QStyleOptionComboBox option;
+        option.initFrom(combo);
+        option.frame = combo->hasFrame();
+        option.subControls = QStyle::SC_All;
+        const QRect field = combo->style()->subControlRect(QStyle::CC_ComboBox, &option,
+                                                           QStyle::SC_ComboBoxEditField, combo);
+        const QRect pixels(field.topLeft() * dpr, field.size() * dpr);
+        int ink = 0;
+        for (int y = pixels.top(); y <= pixels.bottom(); ++y)
+            for (int x = pixels.left(); x <= pixels.right(); ++x)
+                ink += qAbs(qGray(image.pixel(x, y)) - qGray(fill.rgb())) > 60 ? 1 : 0;
+        QVERIFY2(ink > 20, qPrintable(QStringLiteral("%1: %2 text pixels").arg(scheme).arg(ink)));
     }
 }
 
