@@ -63,6 +63,14 @@ public:
     RasterProfilePlotDialog(GISRasterLayer *raster, double vertFactor,
                             const QVector<QPointF> &scenePolyline,
                             SWMMVisProjectWindow *projectWindow, QWidget *parent = nullptr);
+    /*! \brief As above, over a raster file that is no layer of the map: Mapterhorn's heights for
+     *  a profile traced without a terrain raster (owner 2026-12-21). Its band 1 is read.
+     * @param[in] rasterPath The raster, on disk or in GDAL's memory; the caller keeps it while the
+     *   panel lives.
+     */
+    RasterProfilePlotDialog(const QString &rasterPath, double vertFactor,
+                            const QVector<QPointF> &scenePolyline,
+                            SWMMVisProjectWindow *projectWindow, QWidget *parent = nullptr);
     /**
      * @brief Restore marker tool when still active, detach own overlay binding and manually delete
      *   overlay before child destruction.
@@ -81,8 +89,14 @@ public:
      *   fuzzy factor no-op; no result/engine writes or undo.
  */
     void setVerticalFactor(double vertFactor);
+    /*! \brief The section the chart shows. */
+    [[nodiscard]] const ProfileSection::Section &profile() const { return m_profile; }
 
 private:
+    /*! \brief The constructors' work: a layer's raster, or else the file \p rasterPath. */
+    RasterProfilePlotDialog(GISRasterLayer *raster, const QString &rasterPath, double vertFactor,
+                            const QVector<QPointF> &scenePolyline,
+                            SWMMVisProjectWindow *projectWindow, QWidget *parent);
     /**
      * @brief Create owned plot/options toolbar and marker toggle with
      *   project/global length labels.
@@ -149,6 +163,7 @@ private:
     void openDisplayOptions();
 
     QPointer<GISRasterLayer> m_raster;
+    QString m_path; ///< A raster file of no layer; empty with a layer.
     QPointer<SWMMVisProjectWindow> m_projectWindow;
     QVector<QPointF> m_scenePolyline;
     double m_vertFactor = 1.0;

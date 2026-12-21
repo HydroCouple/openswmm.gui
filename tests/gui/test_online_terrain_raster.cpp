@@ -4,7 +4,7 @@
  *            nothing is written when a tile is missing, and a 2D mesh can be made from it. With a
  *            terrain of the project (2026-12-20) the file is that terrain with its gaps filled; the
  *            area can be a box drawn on the map. The Terrain tab takes Mapterhorn as a DEM, and
- *            shows for any map on the Earth.
+ *            shows for any map on the Earth. A terrain profile without a raster reads Mapterhorn.
  * @details   Against a server on this machine (HeightTileServer); the internet is never used. The
  *            rasters, projects and settings are written to tests/output/globe3d/online/raster.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
@@ -15,6 +15,8 @@
 
 #include "heighttileserver.h"
 
+#include "core/preferencesmanager.h"
+#include "core/swmmunits.h"
 #include "core/unitsystem.h"
 #include "layers/gisrasterlayer.h"
 #include "map/mapcanvas.h"
@@ -32,24 +34,30 @@
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/meshgenerationdialog.h"
 #include "ui/dialogs/onlineterrainrasterdialog.h"
+#include "ui/dialogs/rasterprofileplotdialog.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include "ui/toolbars/terraintoolbar.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMdiArea>
 #include <QMessageBox>
 #include <QPromise>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStandardItemModel>
 #include <QTest>
+#include <QTimer>
 
+#include <cpl_vsi.h>
 #include <gdal_priv.h>
 
 #include <cmath>
@@ -203,6 +211,8 @@ private slots:
     void aBoxIsDrawnOnTheMap();
     void theTerrainTabTakesMapterhorn();
     void theTerrainTabComesWithAPlaceOnTheEarth();
+    void aProfileWithoutARasterReadsMapterhorn_data();
+    void aProfileWithoutARasterReadsMapterhorn();
 
 private:
     static MeshGenerationDialog::PipelineResult meshOver(const QString &raster, double x, double y);
@@ -1020,6 +1030,124 @@ void TestOnlineTerrainRaster::theTerrainTabComesWithAPlaceOnTheEarth()
     QVERIFY(dem);
     QVERIFY(qobject_cast<QStandardItemModel *>(dem->model())->item(dem->count() - 1)->isEnabled());
     QVERIFY(m_server->requests.isEmpty());
+    window->setHasChanges(false); // closes without asking to save
+}
+
+void TestOnlineTerrainRaster::aProfileWithoutARasterReadsMapterhorn_data()
+{
+    using Choice = PreferencesManager::OnlineTerrain;
+    QTest::addColumn<int>("use");    // the online terrain preference
+    QTest::addColumn<int>("answer"); // to the question, or 0 for none
+    QTest::addColumn<bool>("plotted");
+    QTest::newRow("Always: at once") << int(Choice::Always) << 0 << true;
+    QTest::newRow("Ask, yes") << int(Choice::Ask) << int(QMessageBox::Yes) << true;
+    QTest::newRow("Ask, no: nothing asked of Mapterhorn")
+        << int(Choice::Ask) << int(QMessageBox::No) << false;
+    QTest::newRow("Never: a DEM is asked for") << int(Choice::Never) << 0 << false;
+}
+
+/*! \brief Owner 2026-12-21: a terrain profile traced with no terrain raster, on a map on the Earth,
+ *  plots Mapterhorn's heights, asked for as the online terrain preference says. They are held in
+ *  memory while the plot is open: nothing is written beside the project or added to the map, and
+ *  the terrain stays as it was. */
+void TestOnlineTerrainRaster::aProfileWithoutARasterReadsMapterhorn()
+{
+    using Choice = PreferencesManager::OnlineTerrain;
+    QFETCH(int, use);
+    QFETCH(int, answer);
+    QFETCH(bool, plotted);
+    PreferencesManager::instance()->setOnlineTerrain(Choice(use));
+    const auto restore =
+        qScopeGuard([] { PreferencesManager::instance()->setOnlineTerrain(Choice::Ask); });
+    const QString model = output(QStringLiteral("profile.inp"));
+    QFile::remove(model);
+    QVERIFY(QFile::copy(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+                            .filePath(QStringLiteral("scene_network.inp")),
+                        model));
+    const QStringList rastersBefore =
+        QDir(output(QString())).entryList({QStringLiteral("*.tif")}, QDir::Files);
+    qputenv("SWMMVIS_OPEN_ON_STARTUP", model.toUtf8());
+    SWMMVis app(nullptr);
+    qunsetenv("SWMMVIS_OPEN_ON_STARTUP");
+    app.resize(1200, 800);
+    app.show();
+    QTRY_COMPARE_WITH_TIMEOUT(app.findChildren<SWMMVisProjectWindow *>().size(), 1, 20000);
+    auto *window = app.findChildren<SWMMVisProjectWindow *>().first();
+    QTRY_VERIFY_WITH_TIMEOUT(window->terrainDisplay()->onlineAvailable(), 20000);
+    // The application takes the window's traces once it is the active one.
+    QTRY_COMPARE_WITH_TIMEOUT(app.findChild<QMdiArea *>()->activeSubWindow(), window, 20000);
+    QVERIFY(window->activeTerrainLayerPath().isEmpty());
+
+    // Across the network, in scene coordinates (the map's, y flipped), as the tool traces it.
+    const MapExtent network = window->canvas()->layerExtentInCanvasCRS(window->modelLayer());
+    const double y = (network.yMin() + network.yMax()) / 2.0;
+    QString told; // a message that waits for an answer, closed as it comes (no title on macOS)
+    QTimer closer;
+    connect(&closer, &QTimer::timeout, &closer, [&told] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (box && box->objectName() != QLatin1String("onlineTerrainProfileQuestion")) {
+            told = box->text();
+            box->close();
+        }
+    });
+    closer.start(50);
+    emit window->terrainProfileTraced({QPointF(network.xMin(), -y), QPointF(network.xMax(), -y)});
+    if (answer) {
+        QMessageBox *question = nullptr;
+        QTRY_VERIFY(question = app.findChild<QMessageBox *>(
+                        QStringLiteral("onlineTerrainProfileQuestion")));
+        QVERIFY(m_server->requests.isEmpty()); // nothing before the answer
+        question->button(QMessageBox::StandardButton(answer))->click();
+    }
+    if (!plotted) {
+        QTest::qWait(1000);
+        QVERIFY(!app.findChild<RasterProfilePlotDialog *>());
+        QVERIFY(m_server->requests.isEmpty());
+        if (use == int(Choice::Never))
+            QVERIFY2(told.startsWith(QLatin1String("Pick a DEM")), qPrintable(told));
+        else
+            QVERIFY2(told.isEmpty(), qPrintable(told));
+        window->setHasChanges(false); // closes without asking to save
+        return;
+    }
+    RasterProfilePlotDialog *profile = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT((profile = app.findChild<RasterProfilePlotDialog *>()) != nullptr,
+                             30000);
+    QCOMPARE(profile->windowTitle(), QStringLiteral("Terrain — Mapterhorn"));
+    QVERIFY(!m_server->requests.isEmpty());
+    const GeoFrame frame(window->canvas()->canvasSRS());
+    const double toModel =
+        UnitSystem::instance()->isSI() ? 1.0 : 1.0 / openswmmvis::core::units::kFtToM;
+    double worst = 0.0;
+    int compared = 0;
+    for (const auto &sample : profile->profile().samples) {
+        double lon = 0.0;
+        double lat = 0.0;
+        QVERIFY(frame.canvasToGeodetic(sample.scenePt.x(), -sample.scenePt.y(), lon, lat));
+        QVERIFY2(std::isfinite(sample.ground), qPrintable(QString::number(sample.chainage)));
+        worst = std::max(worst, std::abs(sample.ground - hills(lon, lat) * toModel));
+        ++compared;
+    }
+    QVERIFY2(compared > 10, qPrintable(QString::number(compared)));
+    QVERIFY2(worst < 0.05 * toModel, qPrintable(QString::number(worst)));
+
+    // Nothing on the map or beside the project, and the terrain is as it was.
+    for (OpenSWMMVisLayer *layer : window->canvas()->layers())
+        QVERIFY(!qobject_cast<GISRasterLayer *>(layer));
+    QVERIFY(window->activeTerrainLayerPath().isEmpty());
+    QCOMPARE(QDir(output(QString())).entryList({QStringLiteral("*.tif")}, QDir::Files),
+             rastersBefore);
+    // The heights go with the plot.
+    const auto held = [] {
+        const CPLStringList names(VSIReadDir("/vsimem/"));
+        int count = 0;
+        for (int i = 0; i < names.size(); ++i)
+            count += QString::fromUtf8(names[i]).contains(QStringLiteral("mapterhorn_profile"));
+        return count;
+    };
+    QCOMPARE(held(), 1);
+    delete profile;
+    QCOMPARE(held(), 0);
     window->setHasChanges(false); // closes without asking to save
 }
 

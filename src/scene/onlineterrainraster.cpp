@@ -16,12 +16,12 @@
 
 #include <QDateTime>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QPromise>
 #include <QtConcurrent>
 
 #include <cpl_string.h>
+#include <cpl_vsi.h>
 #include <gdal_priv.h>
 #include <gdal_utils.h>
 
@@ -190,6 +190,13 @@ void describe(GDALDataset *out, const OnlineRasterPlan &plan, double addMeters,
         tag("ONLINE_TERRAIN_FILLS", terrain.name);
 }
 
+/*! \brief Whether \p path names a file, on disk or in GDAL's memory (/vsimem/). */
+bool exists(const QString &path)
+{
+    VSIStatBufL stat;
+    return VSIStatL(path.toUtf8().constData(), &stat) == 0;
+}
+
 /*! \brief Writes the raster to a partial file and renames it. \return What went wrong. */
 QString writeRaster(const OnlineRasterPlan &plan, const TerrainTileSource::WebTiles &tiles,
                     const QString &wkt, double addMeters, const QString &path,
@@ -281,8 +288,9 @@ QString writeRaster(const OnlineRasterPlan &plan, const TerrainTileSource::WebTi
         progress(int(100.0 * (top + rows) / plan.rows));
     }
     ok = GDALClose(out) == CE_None && ok;
-    if (!ok || holes || canceled || QFileInfo::exists(path) || !QFile::rename(partial, path)) {
-        QFile::remove(partial);
+    if (!ok || holes || canceled || exists(path) ||
+        VSIRename(partial.toUtf8().constData(), path.toUtf8().constData()) != 0) {
+        VSIUnlink(partial.toUtf8().constData());
         return holes ? noTerrain(plan.zoom) : cannot;
     }
     return {};
@@ -381,9 +389,9 @@ void OnlineTerrainRaster::start(const OnlineRasterPlan &plan, const QString &wkt
     m_running = true;
     if (!plan.problem.isEmpty())
         return finish(false, plan.problem);
-    if (QFileInfo::exists(path))
+    if (exists(path))
         return finish(false, tr("%1 exists. Choose another name.").arg(QFileInfo(path).fileName()));
-    if (!QFileInfo(path).dir().exists())
+    if (!path.startsWith(QLatin1String("/vsimem/")) && !QFileInfo(path).dir().exists())
         return finish(false, tr("The folder does not exist: %1").arg(QFileInfo(path).path()));
 
     BasemapTileSource::Layer layer;

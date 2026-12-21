@@ -1749,8 +1749,16 @@ private slots:
      * returns/prompts. Passes current raster-to-model vertical factor, binds subsequent factor
      * updates only while that same raster stays selected, and leaves raster/project externally
      * owned. Does not retrace against a newly selected raster or mutate elevations.
+     * Without a raster, on a map on the Earth, plots Mapterhorn's heights when the online
+     * terrain preference is Always or the project's Ground is online terrain, asks first when it
+     * is Ask, and prompts for a DEM when it is Never (owner 2026-12-21).
      */
     void openTerrainProfilePlotFor(const QVector<QPointF> &scenePolyline);
+    /*! \brief Downloads Mapterhorn's heights around \p scenePolyline into GDAL's memory and
+     *  opens a terrain profile of them, titled "Terrain — Mapterhorn"; the memory goes with the
+     *  profile. A failure is a message. */
+    void openOnlineTerrainProfilePlotFor(SWMMVisProjectWindow *pw,
+                                         const QVector<QPointF> &scenePolyline);
 
     /**
      * @brief Arm the active project's network profile selection tool.

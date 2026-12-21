@@ -90,7 +90,9 @@ bool DTMSampler::open(const QString &path, int band)
     m_errorMsg.clear();
     m_band = band;
 
-    if (path.isEmpty() || !QFileInfo::exists(path)) {
+    // A raster in GDAL's memory (/vsimem/) too: a terrain profile's online terrain.
+    const bool inMemory = path.startsWith(QLatin1String("/vsimem/"));
+    if (path.isEmpty() || (!inMemory && !QFileInfo::exists(path))) {
         m_errorMsg = QStringLiteral("Raster path missing: %1").arg(path);
         return false;
     }

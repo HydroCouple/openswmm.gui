@@ -44,8 +44,25 @@ RasterProfilePlotDialog::RasterProfilePlotDialog(GISRasterLayer *raster, double 
                                                  const QVector<QPointF> &scenePolyline,
                                                  SWMMVisProjectWindow *projectWindow,
                                                  QWidget *parent)
-    : openswmmvis::ui::PlotPanelView(parent), m_raster(raster), m_projectWindow(projectWindow),
-      m_scenePolyline(scenePolyline), m_vertFactor(vertFactor)
+    : RasterProfilePlotDialog(raster, QString(), vertFactor, scenePolyline, projectWindow, parent)
+{
+}
+
+RasterProfilePlotDialog::RasterProfilePlotDialog(const QString &rasterPath, double vertFactor,
+                                                 const QVector<QPointF> &scenePolyline,
+                                                 SWMMVisProjectWindow *projectWindow,
+                                                 QWidget *parent)
+    : RasterProfilePlotDialog(nullptr, rasterPath, vertFactor, scenePolyline, projectWindow, parent)
+{
+}
+
+RasterProfilePlotDialog::RasterProfilePlotDialog(GISRasterLayer *raster, const QString &rasterPath,
+                                                 double vertFactor,
+                                                 const QVector<QPointF> &scenePolyline,
+                                                 SWMMVisProjectWindow *projectWindow,
+                                                 QWidget *parent)
+    : openswmmvis::ui::PlotPanelView(parent), m_raster(raster), m_path(rasterPath),
+      m_projectWindow(projectWindow), m_scenePolyline(scenePolyline), m_vertFactor(vertFactor)
 {
     setWindowTitle(tr("Terrain Profile"));
     // Iteration 2 (D2) — naming wires the app-wide layout persistence.
@@ -161,7 +178,7 @@ void RasterProfilePlotDialog::buildLayout()
 
 void RasterProfilePlotDialog::rebuildProfile()
 {
-    if (!m_raster) {
+    if (!m_raster && m_path.isEmpty()) {
         // The DEM was removed from the canvas — blank the chart rather than
         // leave a stale ground line that no longer has a source.
         m_profile = {};
@@ -173,7 +190,8 @@ void RasterProfilePlotDialog::rebuildProfile()
                                                   : nullptr;
 
     m_profile = RasterProfileSampler::buildRasterProfile(
-        m_raster->filePath(), m_raster->renderBand(), canvasSRS, m_scenePolyline, m_vertFactor);
+        m_raster ? m_raster->filePath() : m_path, m_raster ? m_raster->renderBand() : 1, canvasSRS,
+        m_scenePolyline, m_vertFactor);
     m_plot->setProfile(m_profile);
 }
 

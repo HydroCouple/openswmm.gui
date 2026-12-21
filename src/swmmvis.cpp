@@ -95,6 +95,7 @@
 #include <cmath>
 
 #include <cpl_conv.h> // CPLGetLastErrorMsg — GDAL open-failure detail
+#include <cpl_vsi.h>  // VSIUnlink — a profile's Mapterhorn heights live in GDAL's memory
 
 #include "swmmvis.h"
 #include "ui/util/usernotice.h"
@@ -1252,7 +1253,8 @@ void SWMMVis::initializeTerrainToolBar()
     actTerrainProfile->setCheckable(true);
     actTerrainProfile->setToolTip(
         tr("Draw a polyline over the active terrain raster to plot its ground "
-           "elevation profile. Click to add vertices, double-click or Enter to "
+           "elevation profile; without one, on a map on the Earth, Mapterhorn's online "
+           "terrain can be plotted. Click to add vertices, double-click or Enter to "
            "finish, right-click to undo, Esc to cancel."));
     connect(actTerrainProfile, &QAction::toggled, this, [this, actTerrainProfile](bool checked) {
         auto *pw = activeProjectWindow();
@@ -1283,6 +1285,32 @@ void SWMMVis::openTerrainProfilePlotFor(const QVector<QPointF> &scenePolyline)
         return;
 
     GISRasterLayer *raster = mTerrainToolbar ? mTerrainToolbar->activeTerrain() : nullptr;
+    // No terrain raster on a map on the Earth (owner 2026-12-21): Mapterhorn's heights, asked for
+    // as the online terrain preference says; with Never, the message below.
+    const openswmmvis::scene::TerrainDisplayModel *ground = pw->terrainDisplay();
+    const PreferencesManager::OnlineTerrain use = PreferencesManager::instance()->onlineTerrain();
+    const bool agreed = use == PreferencesManager::OnlineTerrain::Always ||
+                        ground->heightSource() == openswmmvis::scene::HeightSource::Online;
+    if (!raster && ground->onlineAvailable() && agreed)
+        return openOnlineTerrainProfilePlotFor(pw, scenePolyline);
+    if (!raster && ground->onlineAvailable() && use == PreferencesManager::OnlineTerrain::Ask) {
+        auto *ask = new QMessageBox(
+            QMessageBox::Question, tr("Terrain Profile"),
+            tr("There is no terrain raster. Plot the ground from Mapterhorn, a free worldwide "
+               "elevation service? The area around the line is requested from "
+               "tiles.mapterhorn.com."),
+            QMessageBox::Yes | QMessageBox::No, this);
+        ask->setObjectName(QStringLiteral("onlineTerrainProfileQuestion"));
+        ask->setAttribute(Qt::WA_DeleteOnClose);
+        const QPointer<SWMMVisProjectWindow> project(pw);
+        connect(ask, &QMessageBox::buttonClicked, this,
+                [this, ask, project, scenePolyline](QAbstractButton *button) {
+                    if (project && ask->standardButton(button) == QMessageBox::Yes)
+                        openOnlineTerrainProfilePlotFor(project, scenePolyline);
+                });
+        ask->open();
+        return;
+    }
     if (!raster) {
         QMessageBox::information(
             this, tr("No terrain raster"),
@@ -1311,6 +1339,59 @@ void SWMMVis::openTerrainProfilePlotFor(const QVector<QPointF> &scenePolyline)
 
     mTerrainProfilesDock->addView(view, tr("%1 — %2").arg(pw->windowTitle(), view->windowTitle()),
                                   pw);
+}
+
+void SWMMVis::openOnlineTerrainProfilePlotFor(SWMMVisProjectWindow *pw,
+                                              const QVector<QPointF> &scenePolyline)
+{
+    // Around the line, at the export's default detail, held in GDAL's memory while the plot is
+    // open: nothing beside the project, nothing on the map.
+    using namespace openswmmvis::scene;
+    double xMin = scenePolyline.first().x(), xMax = xMin;
+    double yMin = -scenePolyline.first().y(), yMax = yMin;
+    for (const QPointF &point : scenePolyline) {
+        xMin = std::min(xMin, point.x());
+        xMax = std::max(xMax, point.x());
+        yMin = std::min(yMin, -point.y());
+        yMax = std::max(yMax, -point.y());
+    }
+    const QString wkt = pw->canvas()->canvasSRS()->toWkt();
+    const SpatialReferenceSystem srs(wkt, nullptr);
+    const GeoFrame frame(&srs);
+    const auto warn = [this](const QString &text) {
+        auto *box = new QMessageBox(QMessageBox::Warning, tr("Terrain Profile"), text,
+                                    QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+    };
+    // A margin beyond the ends, for the heights between pixels there.
+    const MapExtent around = grownByMeters(MapExtent(xMin, yMin, xMax, yMax), 100.0, frame);
+    const OnlineRasterPlan plan = planOnlineRaster(around, frame, 12);
+    if (!plan.problem.isEmpty())
+        return warn(plan.problem);
+    const QString path = QStringLiteral("/vsimem/mapterhorn_profile_%1.tif")
+                             .arg(QUuid::createUuid().toString(QUuid::Id128));
+    auto *download = new OnlineTerrainRaster(pw); // goes with the project, without finished()
+    statusBar()->showMessage(tr("Downloading the profile's terrain from Mapterhorn…"));
+    connect(download, &OnlineTerrainRaster::finished, this,
+            [this, pw, download, path, scenePolyline, warn](bool saved,
+                                                            const QString &message) {
+                download->deleteLater();
+                statusBar()->clearMessage();
+                if (!saved)
+                    return warn(message);
+                // Mapterhorn's heights are in meters.
+                const double toModel =
+                    UnitSystem::instance()->isSI() ? 1.0 : 1.0 / swmmunits::kFtToM;
+                auto *view = new RasterProfilePlotDialog(path, toModel, scenePolyline, pw,
+                                                         mTerrainProfilesDock);
+                view->setWindowTitle(tr("Terrain — Mapterhorn"));
+                connect(view, &QObject::destroyed, this,
+                        [path] { VSIUnlink(path.toUtf8().constData()); });
+                mTerrainProfilesDock->addView(
+                    view, tr("%1 — %2").arg(pw->windowTitle(), view->windowTitle()), pw);
+            });
+    download->start(plan, wkt, 0.0, path);
 }
 
 /**

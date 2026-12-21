@@ -54,6 +54,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   checked, saved with the project, and shown only. **Save Online Terrain as Raster…** can also save
   **A box drawn on the map**, dragged on the 2D map or the 3D view, and can fill the gaps of the
   project's terrain, so that one raster covers the whole mesh.
+- **Terrain profiles of online terrain (2026-12-21).** A terrain profile traced with no terrain
+  raster, on a map with a real-world coordinate system, plots Mapterhorn's heights along the line
+  instead of asking for a DEM. The area around the line is downloaded when the tracing ends and is
+  held in memory while the profile is open; nothing is written to disk or added to the map. It
+  follows the online terrain preference: at once with *Always* or an online Ground, after a
+  question with *Ask*, and not at all with *Never*.
 - **Mapterhorn as the DEM (2026-12-20).** The Terrain tab's DEM list ends with **Online terrain
   (Mapterhorn)**. Picking it downloads the model and a margin beside the model and makes that the
   active terrain, listed as **Mapterhorn**, so inverts, Z, profiles, imports and meshes use it.

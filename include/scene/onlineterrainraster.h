@@ -80,6 +80,7 @@ public:
      *        plan has a problem or \p path exists: finished() then comes at once.
      * \param wkt       The map's coordinate system, the plan's.
      * \param addMeters Added to every online height.
+     * \param path      The GeoTIFF to write; a GDAL memory path (/vsimem/…) keeps it off the disk.
      * \param terrain   The project's terrain to fill the gaps of; without a path, none.
      */
     void start(const OnlineRasterPlan &plan, const QString &wkt, double addMeters,

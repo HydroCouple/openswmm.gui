@@ -10,7 +10,7 @@ opens its own window:
 |------|-----------------|-------|
 | **Plot 1D Profile** | A routed path of nodes and links | Inverts, crowns, node structures, ground, animated HGL / EGL and their maximum envelopes, plus optional attribute tracks |
 | **Plot 2D Profile** | A polyline you draw across the 2D mesh | Bed elevation, animated water depth and surface, and the maximum-depth envelope |
-| **Terrain Profile** | A polyline you draw over a DEM raster | Ground elevation only |
+| **Terrain Profile** | A polyline you draw over a DEM raster, or over Mapterhorn's online terrain when there is none | Ground elevation only |
 
 \fig{23_profile_overview.png, A real 1D profile between O1 and J3 with the current HGL and EGL at the first report time}
 
@@ -339,6 +339,18 @@ units using the terrain toolbar's **DEM vertical unit** and **× factor** contro
 Change either and profiles bound to the currently selected DEM re-sample in model
 units. Existing tabs stay bound to their original raster when you select another
 DEM; trace again to create a profile of the new terrain.
+
+With no terrain raster, on a map with a real-world coordinate system, the profile
+can read **Mapterhorn**'s online terrain instead: the area around the line is
+downloaded at the worldwide detail (cells of about 19 m at the equator) when you
+finish tracing, and the tab is named **Terrain — Mapterhorn**. Nothing is written
+to disk or added to the map; the heights are held in memory while the tab is open.
+Mapterhorn's heights are in meters and are converted to the project's units.
+
+Whether it downloads follows **Ground → Online terrain when a project has none**
+in **Preferences ▸ 3D View**: with **Always**, or when the project's **Ground** is **Online terrain**, it
+downloads at once; with **Ask**, it asks each time; with **Never**, the tool asks
+for a DEM, as it does on a map nowhere on the Earth.
 
 \figtodo{23_terrain_profile.png, A terrain profile traced over a DEM with the position marker on the map}
 
