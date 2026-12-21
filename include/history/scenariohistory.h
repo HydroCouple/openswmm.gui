@@ -105,7 +105,6 @@ struct Run {
     QString parentRevisionId;
     QDateTime createdAt;
     QDateTime finishedAt;
-    QString status;
     QString engineVersion; ///< Engine that ran it, "6.0.0-alpha.4"; empty when not recorded.
     bool hasContinuity = false;
     double runoffError = 0.0; ///< Continuity error, percent.
