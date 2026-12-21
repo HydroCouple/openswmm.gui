@@ -304,6 +304,7 @@ private slots:
     void theWallsShareTheBedsCorners();
     void aLeafsGridLiesUnderItsBed();
     void aFarGridTakesItsNeighborsFromTheirBins();
+    void theAreaOrderClipsOnlyTheSidesThatCut();
     // Scalability S5c (2026-12-12): the far grids built across the pool
     void theTablesDoNotDependOnTheThreads_data();
     void theTablesDoNotDependOnTheThreads();
@@ -1299,6 +1300,37 @@ void TestSceneMeshLocator::aFarGridTakesItsNeighborsFromTheirBins()
                                        "triangles")
                             .arg(locator->farGridTested)
                             .arg(neighbors)));
+}
+
+void TestSceneMeshLocator::theAreaOrderClipsOnlyTheSidesThatCut()
+{
+    // Step A (2026-12-21): each bin's candidates are ordered by the area of their triangle
+    // inside the bin (G-D2), the triangle clipped by the bin's four sides in turn. Every side
+    // was clipped, though a side every point is inside of leaves the polygon as it is: on the
+    // 10M mesh 65.6 M areas took 2.9 CPU s. Such a side is now skipped, and the areas are the
+    // same to the bit. One area for each candidate of a bin holding two or more (counted here
+    // from the tables), and fewer than two sides clipped an area (about four before).
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    const MeshTopology topology = bumpyQuads(QPointF(500000.0, -6100000.0), 320, 2.0, 3.0, 37.0,
+                                             [](int, int) { return true; });
+    const std::shared_ptr<const MeshLocatorSnapshot> locator =
+        buildMeshLocator(topology, frame, nullptr);
+    QVERIFY(locator);
+    quint64 areas = 0;
+    for (std::size_t b = 0; b + 1 < locator->bins.size(); b += 2)
+        if (locator->bins[b + 1] >= 2)
+            areas += locator->bins[b + 1];
+    QVERIFY2(areas >= 100000, qPrintable(QStringLiteral("%1 areas: too few").arg(areas)));
+    QVERIFY2(locator->orderAreas == areas,
+             qPrintable(QStringLiteral("the area order took %1 areas; the bins holding two or "
+                                       "more candidates have %2 candidates")
+                            .arg(locator->orderAreas)
+                            .arg(areas)));
+    QVERIFY2(locator->orderClipSides > 0 && locator->orderClipSides < 2 * locator->orderAreas,
+             qPrintable(QStringLiteral("the area order clipped %1 sides for %2 areas")
+                            .arg(locator->orderClipSides)
+                            .arg(locator->orderAreas)));
 }
 
 void TestSceneMeshLocator::theTablesDoNotDependOnTheThreads_data()

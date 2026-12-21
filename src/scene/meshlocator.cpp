@@ -118,41 +118,58 @@ bool barycentric(double x, double y, const float *a, const float *b, const float
 
 /*!
  * \brief G-D2 (2026-12-16): the area of triangle \p a, \p b, \p c inside the rectangle
- *        [\p x0, \p x1] x [\p y0, \p y1]: the triangle clipped by each side in turn.
+ *        [\p x0, \p x1] x [\p y0, \p y1]: the triangle clipped by each side in turn. Step A
+ *        (2026-12-21): a side every point is inside of is skipped (its pass would keep the
+ *        polygon as it is), and the polygon goes back and forth between two buffers; the points
+ *        and the area come from the same expressions as before, so the areas are the same to the
+ *        bit. Adds to \p sides the sides it clips.
  */
 double areaInRect(const float *a, const float *b, const float *c, double x0, double y0, double x1,
-                  double y1)
+                  double y1, quint64 &sides)
 {
     // Each side adds a corner at most: seven after the four.
-    std::array<std::array<double, 2>, 8> poly{{{a[0], a[1]}, {b[0], b[1]}, {c[0], c[1]}}};
-    std::array<std::array<double, 2>, 8> next{};
+    std::array<std::array<double, 2>, 8> one{{{a[0], a[1]}, {b[0], b[1]}, {c[0], c[1]}}};
+    std::array<std::array<double, 2>, 8> two;
+    std::array<double, 2> *poly = one.data();
+    std::array<double, 2> *next = two.data();
     int n = 3;
     const int axes[4] = {0, 0, 1, 1};
     const double bounds[4] = {x0, x1, y0, y1};
     const double inward[4] = {1.0, -1.0, 1.0, -1.0};
+    double d[8]; // each point's distance inside the side
     for (int side = 0; side < 4; ++side) {
+        const std::size_t axis = std::size_t(axes[side]);
+        bool inside = true;
+        for (int i = 0; i < n; ++i) {
+            d[i] = inward[side] * (poly[i][axis] - bounds[side]);
+            inside = inside && d[i] >= 0.0;
+        }
+        if (inside)
+            continue;
+        ++sides;
         int m = 0;
         for (int i = 0; i < n; ++i) {
-            const std::array<double, 2> &p = poly[std::size_t(i)];
-            const std::array<double, 2> &q = poly[std::size_t((i + 1) % n)];
-            const double dp = inward[side] * (p[std::size_t(axes[side])] - bounds[side]);
-            const double dq = inward[side] * (q[std::size_t(axes[side])] - bounds[side]);
+            const int j = i + 1 == n ? 0 : i + 1;
+            const std::array<double, 2> &p = poly[i];
+            const std::array<double, 2> &q = poly[j];
+            const double dp = d[i];
+            const double dq = d[j];
             if (dp >= 0.0)
-                next[std::size_t(m++)] = p;
+                next[m++] = p;
             if ((dp >= 0.0) != (dq >= 0.0)) {
                 const double t = dp / (dp - dq);
-                next[std::size_t(m++)] = {p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])};
+                next[m++] = {p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])};
             }
         }
-        poly = next;
+        std::swap(poly, next);
         n = m;
         if (n < 3)
             return 0.0;
     }
     double twice = 0.0;
     for (int i = 0; i < n; ++i) {
-        const std::array<double, 2> &p = poly[std::size_t(i)];
-        const std::array<double, 2> &q = poly[std::size_t((i + 1) % n)];
+        const std::array<double, 2> &p = poly[i];
+        const std::array<double, 2> &q = poly[i + 1 == n ? 0 : i + 1];
         twice += p[0] * q[1] - q[0] * p[1];
     }
     return 0.5 * std::abs(twice);
@@ -968,6 +985,8 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
     std::vector<quint32> leafCandidates(out->leaves.size(), 0); // the first walk's
     std::vector<quint32> firstCandidate(out->leaves.size(), 0);
     std::vector<quint32> wallWords; // rim walls: the leaves' walls, two words each
+    std::atomic<quint64> orderAreas{0};     // Step A: the bins' order's areas
+    std::atomic<quint64> orderClipSides{0}; // and the sides they clipped
     const auto walkLeaf = [&](std::size_t l, LocalIds &localVertex, LocalIds &localEdge,
                               std::vector<std::vector<quint16>> &binLists, bool write) {
         MeshLocatorLeaf &leaf = out->leaves[l];
@@ -1045,6 +1064,8 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
         // triangle soonest; the set is the same.
         if (write) {
             std::vector<std::pair<double, quint16>> byArea;
+            quint64 areas = 0;
+            quint64 sides = 0;
             for (std::size_t b = 0; b < binLists.size(); ++b) {
                 std::vector<quint16> &list = binLists[b];
                 if (list.size() < 2)
@@ -1054,15 +1075,19 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
                 byArea.clear();
                 for (const quint16 local : list) {
                     const std::array<int, 3> &t = fan[order[run.first + local]];
-                    byArea.emplace_back(
-                        -areaInRect(&xy[std::size_t(t[0]) * 2], &xy[std::size_t(t[1]) * 2],
-                                    &xy[std::size_t(t[2]) * 2], x0, y0, x0 + stepX, y0 + stepY),
-                        local);
+                    byArea.emplace_back(-areaInRect(&xy[std::size_t(t[0]) * 2],
+                                                    &xy[std::size_t(t[1]) * 2],
+                                                    &xy[std::size_t(t[2]) * 2], x0, y0, x0 + stepX,
+                                                    y0 + stepY, sides),
+                                        local);
                 }
+                areas += list.size();
                 std::sort(byArea.begin(), byArea.end());
                 for (std::size_t k = 0; k < list.size(); ++k)
                     list[k] = byArea[k].second;
             }
+            orderAreas += areas;
+            orderClipSides += sides;
         }
         quint32 candidate = firstCandidate[l];
         for (std::size_t b = 0; b < binLists.size(); ++b) {
@@ -1212,6 +1237,8 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
         out->wallFeet.resize(std::size_t(walls) * 8);
     }
     walkLeaves(true);
+    out->orderAreas = orderAreas;
+    out->orderClipSides = orderClipSides;
     // S4c: the leaves with a cell on the mesh's rim (an edge of theirs no other located triangle
     // has; a quad's diagonal is no mesh edge).
     std::vector<char> rim(out->leaves.size(), 0);
