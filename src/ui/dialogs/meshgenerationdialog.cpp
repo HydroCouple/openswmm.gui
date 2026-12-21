@@ -16,6 +16,7 @@ namespace swmmunits = openswmmvis::core::units;
 #include "ui/theme/themehelpers.h"
 #include "ui/widgets/meshregiondefaultswidget.h"
 #include "ui/widgets/corridorsourceswidget.h"
+#include "ui/models/meshrecipemodel.h"
 
 #include "ui/uiscrollhelpers.h"
 
@@ -105,8 +106,6 @@ namespace swmmunits = openswmmvis::core::units;
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLineEdit>
-#include <QListWidget>
-#include <QListWidgetItem>
 #include <QLoggingCategory>
 #include <QMessageBox>
 #include <QPolygonF>
@@ -116,6 +115,7 @@ namespace swmmunits = openswmmvis::core::units;
 #include <QSet>
 #include <QSpinBox>
 #include <QStringList>
+#include <QTableView>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QVBoxLayout>
@@ -1413,6 +1413,116 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
                 << "region vertex(es) failed reprojection and were dropped";
         stageMark("quad region layer read");
     }
+    // Size zones (MESH_SIZE_ZONES_RIVER_QUADS_AND_DIALOG_REDESIGN_PLAN section A): no cell
+    // touching a polygon is larger than its size. Read here with a fresh GDAL handle, like the
+    // region layers. A zone that cannot be read stops the run: meshing on would deliver cells
+    // larger than asked.
+    struct SizeZone {
+        QPolygonF ring;
+        QVector<QPolygonF> holes;
+        double size = 0;
+    };
+    QVector<SizeZone> sizeZones;
+    if (!in.sizeZoneLayers.isEmpty()) {
+        progress(19, QObject::tr("Reading size zones…"));
+        qsizetype zonesWithoutSize = 0, zoneXformFailed = 0;
+        for (const auto &spec : std::as_const(in.sizeZoneLayers)) {
+            OGRCoordinateTransformation *zoneCT = nullptr; // zone layer → mesh CRS
+            if (!spec.crsWkt.isEmpty() && !in.meshCRSWkt.isEmpty()) {
+                OGRSpatialReference zSRS, mSRS;
+                zSRS.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+                mSRS.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+                if (zSRS.importFromWkt(spec.crsWkt.toUtf8().constData()) != OGRERR_NONE ||
+                    mSRS.importFromWkt(in.meshCRSWkt.toUtf8().constData()) != OGRERR_NONE ||
+                    (!zSRS.IsSame(&mSRS) &&
+                     !(zoneCT = OGRCreateCoordinateTransformation(&zSRS, &mSRS)))) {
+                    fail(QObject::tr("The size zone layer %1 cannot be transformed to the mesh projection.")
+                             .arg(spec.layerName));
+                    return;
+                }
+            }
+            const auto destroyCT = qScopeGuard([&zoneCT] {
+                if (zoneCT)
+                    OGRCoordinateTransformation::DestroyCT(zoneCT);
+            });
+            GDALDataset *ds = static_cast<GDALDataset *>(
+                GDALOpenEx(spec.path.toUtf8().constData(), GDAL_OF_VECTOR | GDAL_OF_READONLY,
+                           nullptr, nullptr, nullptr));
+            OGRLayer *layer = !ds                      ? nullptr
+                              : spec.layerName.isEmpty() ? ds->GetLayer(0)
+                                  : ds->GetLayerByName(spec.layerName.toUtf8().constData());
+            if (!layer) {
+                if (ds)
+                    GDALClose(ds);
+                fail(QObject::tr("The size zone layer %1 could not be read: %2")
+                         .arg(spec.layerName, spec.path));
+                return;
+            }
+            layer->ResetReading();
+            /** @brief Ring points in mesh coordinates; unprojectable points are dropped. */
+            const auto toMesh = [&](const OGRLinearRing *ring) {
+                const int n = ring ? ring->getNumPoints() : 0;
+                QVector<double> xs(n), ys(n);
+                for (int i = 0; i < n; ++i) {
+                    xs[i] = ring->getX(i);
+                    ys[i] = ring->getY(i);
+                }
+                if (zoneCT && n > 0)
+                    zoneXformFailed += transformChecked(zoneCT, n, xs.data(), ys.data());
+                QPolygonF pts;
+                for (int i = 0; i < n; ++i)
+                    if (std::isfinite(xs[i]) && std::isfinite(ys[i]))
+                        pts.append(QPointF(xs[i], ys[i]));
+                return pts;
+            };
+            while (OGRFeature *f = layer->GetNextFeature()) {
+                double size = spec.maximumSize;
+                if (!(size > 0))
+                    for (const char *name : {"max_size", "h", "quad_spacing"})
+                        if (const int i = f->GetFieldIndex(name);
+                            i >= 0 && f->IsFieldSetAndNotNull(i)) {
+                            size = f->GetFieldAsDouble(i);
+                            break;
+                        }
+                const OGRGeometry *geom = f->GetGeometryRef();
+                if (!(size > 0) || !std::isfinite(size)) {
+                    zonesWithoutSize += geom != nullptr;
+                } else if (geom) {
+                    const auto addPolygon = [&](const OGRPolygon *poly) {
+                        SizeZone zone;
+                        zone.ring = toMesh(poly->getExteriorRing());
+                        if (zone.ring.size() < 3)
+                            return;
+                        for (int h = 0; h < poly->getNumInteriorRings(); ++h)
+                            if (QPolygonF hole = toMesh(poly->getInteriorRing(h));
+                                hole.size() >= 3)
+                                zone.holes.append(std::move(hole));
+                        zone.size = size;
+                        sizeZones.append(std::move(zone));
+                    };
+                    const OGRwkbGeometryType t = wkbFlatten(geom->getGeometryType());
+                    if (t == wkbPolygon)
+                        addPolygon(geom->toPolygon());
+                    else if (t == wkbMultiPolygon)
+                        for (const auto *poly : *geom->toMultiPolygon())
+                            addPolygon(poly);
+                }
+                OGRFeature::DestroyFeature(f);
+            }
+            GDALClose(ds);
+        }
+        if (zonesWithoutSize > 0)
+            reporter.line(meshkit::Severity::Warning)
+                << "[Mesh][zones]" << zonesWithoutSize
+                << "size zone feature(s) have no size (max_size, h or quad_spacing) and were skipped";
+        if (zoneXformFailed > 0)
+            reporter.line(meshkit::Severity::Warning)
+                << "[Mesh][zones]" << zoneXformFailed
+                << "size zone vertex(es) failed reprojection and were dropped";
+        reporter.line(meshkit::Severity::Info)
+            << "[Mesh][zones]" << sizeZones.size() << "size zone polygon(s) read";
+        stageMark("size zones read");
+    }
     const int nLayerQuadRegions = quadRegions.size();
     for (const mesh::QuadRegion &src : std::as_const(in.quadRegions)) {
         mesh::QuadRegion r = src;
@@ -1693,6 +1803,8 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
     // quadRegionReports() is indexed in).
     for (const mesh::QuadRegion &qr : std::as_const(quadRegions))
         g.addQuadRegion(qr);
+    for (const SizeZone &zone : std::as_const(sizeZones))
+        g.addSizeZone(zone.ring, zone.holes, zone.size);
 
     // ── DTM (optional) — open once, shared for all elevation sampling ──
     // The DEM drives three steps: feature z-interpolation, terrain
@@ -1955,6 +2067,22 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
             }
             sizeOptions.regions.append({region.ring, region.spacing});
         }
+    // Size zones cap the graded field the refinement follows, so a zone binds with a refine
+    // hook too. A zone below the smallest cell cannot be met.
+    for (const SizeZone &zone : std::as_const(sizeZones)) {
+        if (zone.size < in.minCellSize * (1 - 1e-9)) {
+            fail(QObject::tr("A size zone asks for cells of %1, below the smallest cell size %2. "
+                             "Raise the zone's size or lower the smallest cell.")
+                     .arg(zone.size)
+                     .arg(in.minCellSize));
+            return;
+        }
+        mesh::SizeFieldOptions::Region region;
+        region.ring = zone.ring;
+        region.h = zone.size;
+        region.holes = zone.holes;
+        sizeOptions.regions.append(region);
+    }
     for(const auto &region:quadRegions)if(region.directionalSpacing) {
         const double fine=std::min(region.hAlong,region.hAcross);
         if(!(fine>0) || !std::isfinite(fine)){fail(QObject::tr("Directional region spacing must be finite and positive."));return;}
@@ -2548,6 +2676,14 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
             hook.footprintMaximumSize=[&](const QRectF &box) {
                 double bound=useGrading ? sizeField.minimumSizeInBox(box) : 0;
                 if(in.maximumCellSize>0) bound=bound>0?std::min(bound,in.maximumCellSize):in.maximumCellSize;
+                // The graded field already holds the size zones; without it, cap here (this
+                // hook replaces the generator's own zone test). Holes are not subtracted, so
+                // this errs small.
+                if(!useGrading)
+                    for(const SizeZone &zone:std::as_const(sizeZones))
+                        if(zone.ring.boundingRect().intersects(box) &&
+                           zone.ring.intersects(QPolygonF(box)))
+                            bound=bound>0?std::min(bound,zone.size):zone.size;
                 return bound;
             };
         g.setRefineHook(hook);
@@ -2615,7 +2751,22 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
         const mesh::QuadBlockGrid grid = mesh::quadBlockGridFromMesh(result, pitch, blockers);
         mesh::QuadBlockOptions blockOptions;
         blockOptions.minSpacing = 2.0 * minCell;
-        const auto blocks = mesh::placeQuadBlocks(grid, blockOptions);
+        auto blocks = mesh::placeQuadBlocks(grid, blockOptions);
+        // Under verified sizes a size zone is a maximum. Block spacings come in steps of the
+        // band ratio, so a block in a zone can be coarser than the zone: it stays triangles.
+        if (in.genOpts.verifiedSizing && !sizeZones.isEmpty()) {
+            const qsizetype placed = blocks.size();
+            blocks.removeIf([&](const mesh::QuadRegion &block) {
+                for (const SizeZone &zone : std::as_const(sizeZones))
+                    if (block.spacing > zone.size && zone.ring.intersects(block.ring))
+                        return true;
+                return false;
+            });
+            if (blocks.size() < placed)
+                reporter.line(meshkit::Severity::Info)
+                    << "[Mesh][zones]" << placed - blocks.size()
+                    << "open quad block(s) coarser than a size zone they meet stay triangles";
+        }
         stageMark("open quad block placement");
         if (!blocks.isEmpty()) {
             const int quadsBefore = result.quadCount();
@@ -3945,9 +4096,8 @@ MeshGenerationDialog::MeshGenerationDialog(SWMMVisProjectWindow *pw, QWidget *pa
     m_nodeMinSepSpin->setProperty("meshDistance", true);
     m_trimDeviationSpin->setProperty("meshDistance", true);
     m_initDepthSpin->setProperty("meshDistance", true);
+    m_drawZoneSizeSpin->setProperty("meshDistance", true);
     m_dtmCombo->setProperty("meshLayerPicker", true);
-    m_boundaryLayerCombo->setProperty("meshLayerPicker", true);
-    m_quadRegionLayerCombo->setProperty("meshLayerPicker", true);
     seedDefaults();
     restoreOptions();
     m_resolutionWidget->setTerrainAvailable(m_dtmCombo->currentData().value<void *>() != nullptr);
@@ -4174,22 +4324,63 @@ void MeshGenerationDialog::buildUi()
         sourcesVBox->addWidget(g);
     }
 
-    // Auxiliary feature layers group
+    // Layers that shape the mesh (MESH_SIZE_ZONES_RIVER_QUADS_AND_DIALOG_REDESIGN_PLAN
+    // section E): one row per layer, each with what it is used as.
     {
-        auto *g = new QGroupBox(tr("Auxiliary feature layers (optional)"), sourcesPage);
+        auto *g = new QGroupBox(tr("Layers that shape the mesh"), sourcesPage);
         auto *lay = new QVBoxLayout(g);
 
-        auto *boundaryRow = new QHBoxLayout;
-        boundaryRow->addWidget(new QLabel(tr("Boundary polygon:"), g));
-        m_boundaryLayerCombo = new QComboBox(g);
-        m_boundaryLayerCombo->setObjectName(QStringLiteral("meshBoundaryLayerCombo"));
-        m_boundaryLayerCombo->setToolTip(
-            tr("Polygon layer whose features define the meshing boundary.  "
-               "Interior rings (holes) in those polygons are respected — "
-               "The mesher leaves those regions unmeshed.  When (none), the mesh "
-               "domain falls back to the SWMM model bounding rectangle + 5%."));
-        boundaryRow->addWidget(m_boundaryLayerCombo, 1);
-        lay->addLayout(boundaryRow);
+        m_recipe = new MeshRecipeModel(this);
+        m_recipeTable = new QTableView(g);
+        m_recipeTable->setObjectName(QStringLiteral("meshLayersTable"));
+        m_recipeTable->setModel(m_recipe);
+        m_recipeTable->setItemDelegate(new MeshRecipeDelegate(m_recipeTable));
+        m_recipeTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+        m_recipeTable->setSelectionMode(QAbstractItemView::SingleSelection);
+        m_recipeTable->setEditTriggers(QAbstractItemView::AllEditTriggers);
+        m_recipeTable->verticalHeader()->hide();
+        m_recipeTable->horizontalHeader()->setSectionResizeMode(MeshRecipeModel::LayerColumn,
+                                                                 QHeaderView::Stretch);
+        for (int column : {int(MeshRecipeModel::UseColumn), int(MeshRecipeModel::SizeColumn),
+                           int(MeshRecipeModel::ZColumn)})
+            m_recipeTable->horizontalHeader()->setSectionResizeMode(
+                column, QHeaderView::ResizeToContents);
+        m_recipeTable->setMinimumHeight(150);
+        m_recipeTable->setToolTip(
+            tr("What each layer does to the mesh. Mesh area: the mesh covers these polygons "
+               "(none: the model's bounding rectangle + 5%). Size zone: no cell touching a "
+               "polygon is larger than the size. Region: outlines become cell edges and tag "
+               "the cells; four-sided ones get quads. Break line and fixed point: cell edges "
+               "and vertices. River or channel: rows of quads along selected lines."));
+        lay->addWidget(m_recipeTable);
+        connect(m_recipe, &QAbstractItemModel::dataChanged, this,
+                [this] { syncCorridorEditor(); });
+        connect(m_recipe, &QAbstractItemModel::modelReset, this,
+                [this] { syncCorridorEditor(); });
+
+        auto *drawRow = new QHBoxLayout;
+        auto *drawZone = new QPushButton(tr("&Draw size zone on map"), g);
+        drawZone->setObjectName(QStringLiteral("meshDrawZoneButton"));
+        drawZone->setToolTip(
+            tr("Close this dialog and draw a polygon in the \"Mesh size zones\" layer; the "
+               "dialog opens again when it is drawn. The polygon's largest cell is the size "
+               "beside this button."));
+        m_drawZoneSizeSpin = new QDoubleSpinBox(g);
+        m_drawZoneSizeSpin->setObjectName(QStringLiteral("meshDrawZoneSizeSpin"));
+        m_drawZoneSizeSpin->setRange(0.001, 1e6);
+        m_drawZoneSizeSpin->setDecimals(3);
+        m_drawZoneSizeSpin->setToolTip(tr("Largest cell size in the next zone drawn."));
+        drawRow->addWidget(drawZone);
+        drawRow->addWidget(new QLabel(tr("Largest cell:"), g));
+        drawRow->addWidget(m_drawZoneSizeSpin);
+        drawRow->addStretch(1);
+        lay->addLayout(drawRow);
+        connect(drawZone, &QPushButton::clicked, this, [this] {
+            if (m_watcher && m_watcher->isRunning())
+                return;
+            saveOptions();
+            done(DrawZoneResult);
+        });
         m_conditionBoundaryBox =
             new QCheckBox(tr("Simplify footprints to the minimum cell size"), g);
         m_conditionBoundaryBox->setObjectName(QStringLiteral("meshConditionBoundaryBox"));
@@ -4201,25 +4392,26 @@ void MeshGenerationDialog::buildUi()
             "slow the simulation; the log reports what changed."));
         lay->addWidget(m_conditionBoundaryBox);
 
-        lay->addWidget(new QLabel(tr("Constraining points (check to include):"), g));
-        m_pointLayersList = new QListWidget(g);
-        m_pointLayersList->setObjectName(QStringLiteral("meshPointLayersList"));
-        m_pointLayersList->setToolTip(
-            tr("Every feature in each checked layer is added as a Steiner point."));
-        m_pointLayersList->setMaximumHeight(100);
-        m_pointLayersList->setSelectionMode(QAbstractItemView::NoSelection);
-        lay->addWidget(m_pointLayersList);
-
-        lay->addWidget(new QLabel(tr("Constraining lines (check to include):"), g));
-        m_lineLayersList = new QListWidget(g);
-        m_lineLayersList->setObjectName(QStringLiteral("meshLineLayersList"));
-        m_lineLayersList->setToolTip(
-            tr("Every feature in each checked layer becomes a constraint segment."));
-        m_lineLayersList->setMaximumHeight(100);
-        m_lineLayersList->setSelectionMode(QAbstractItemView::NoSelection);
-        lay->addWidget(m_lineLayersList);
-
         sourcesVBox->addWidget(g);
+
+        // Corridor recipes (formerly the Corridors settings page): shown while a row is a
+        // river or channel.
+        m_corridorGroup = new QGroupBox(tr("Rivers and channels"), sourcesPage);
+        auto *corridorLayout = new QVBoxLayout(m_corridorGroup);
+        if (m_pw && !m_pw->corridorRecipeLoadError().isEmpty()) {
+            auto *warning = new QLabel(
+                tr("The saved corridor recipe could not be loaded: %1\n"
+                   "Review the source settings. Generating a new mesh can replace this recipe; canceling preserves it.")
+                    .arg(m_pw->corridorRecipeLoadError()),
+                m_corridorGroup);
+            warning->setWordWrap(true);
+            warning->setAccessibleName(tr("Saved corridor recipe needs review"));
+            corridorLayout->addWidget(warning);
+        }
+        m_corridorSources = new CorridorSourcesWidget(m_corridorGroup);
+        corridorLayout->addWidget(m_corridorSources);
+        m_corridorGroup->setVisible(false);
+        sourcesVBox->addWidget(m_corridorGroup);
     }
 
     // 1D geometry-influence group (Plan Part B — decoupled from coupling:
@@ -4466,12 +4658,11 @@ void MeshGenerationDialog::buildUi()
     m_terrainReportLabel = m_resolutionWidget->report;
     auto *localTargets = m_resolutionWidget->findChild<QLabel *>("meshLocalTargetsLink");
     localTargets->setText(tr(
-        "Local targets: <a href=\"regions\">region settings</a> and <a href=\"corridors\">corridor settings</a>."));
+        "Local targets: size zones, regions and rivers in the <a href=\"layers\">layers table</a>."));
     localTargets->show();
-    connect(localTargets, &QLabel::linkActivated, this, [this](const QString &link) {
-        QWidget *target = link == "regions" ? static_cast<QWidget *>(m_quadRegionLayerCombo)
-                                            : static_cast<QWidget *>(m_corridorSources);
-        m_resolutionWidget->showSettingsPage(target);
+    connect(localTargets, &QLabel::linkActivated, this, [this] {
+        m_tabs->setCurrentIndex(0);
+        m_recipeTable->setFocus();
     });
     connect(m_terrainReportLabel, &QLabel::linkActivated, this, [this] {
         if (!m_pw)
@@ -4583,18 +4774,6 @@ void MeshGenerationDialog::buildUi()
                "constrained edges without strip rows."));
         f->addRow(tr("Conduit &quad strip width:"), m_conduitStripSpin);
 
-        m_quadRegionLayerCombo = new QComboBox(g);
-        m_quadRegionLayerCombo->setObjectName(QStringLiteral("meshQuadRegionLayerCombo"));
-        m_quadRegionLayerCombo->setToolTip(
-            tr("Polygon layer of quad regions (exterior rings only; read in the "
-               "worker and reprojected to the mesh CRS). A four-sided polygon is "
-               "filled with quads aligned to its sides; any other shape keeps "
-               "its outline as cell edges with triangles inside.\n\n"
-               "Optional per-feature attributes:\n"
-               "  h / quad_spacing   cell size inside the polygon (map units)\n"
-               "  tag                cell tag"));
-        f->addRow(tr("Region &layer:"), m_quadRegionLayerCombo);
-
         m_quadRegionSubcatchEdit = new QLineEdit(g);
         m_quadRegionSubcatchEdit->setPlaceholderText(tr("comma-separated subcatchment IDs"));
         m_quadRegionSubcatchEdit->setToolTip(
@@ -4605,22 +4784,6 @@ void MeshGenerationDialog::buildUi()
 
         m_resolutionWidget->addSettingsPage(tr("Quads and regions"), g);
     }
-
-    auto *corridorGroup = new QGroupBox(tr("Corridors"), qualityPage);
-    auto *corridorLayout = new QVBoxLayout(corridorGroup);
-    if (m_pw && !m_pw->corridorRecipeLoadError().isEmpty()) {
-        auto *warning = new QLabel(
-            tr("The saved corridor recipe could not be loaded: %1\n"
-               "Review the source settings. Generating a new mesh can replace this recipe; canceling preserves it.")
-                .arg(m_pw->corridorRecipeLoadError()),
-            corridorGroup);
-        warning->setWordWrap(true);
-        warning->setAccessibleName(tr("Saved corridor recipe needs review"));
-        corridorLayout->addWidget(warning);
-    }
-    m_corridorSources = new CorridorSourcesWidget(corridorGroup);
-    corridorLayout->addWidget(m_corridorSources);
-    m_resolutionWidget->addSettingsPage(tr("Corridors"), corridorGroup);
 
     // Boundaries
     {
@@ -4999,6 +5162,10 @@ void MeshGenerationDialog::updateUnitDisplay()
         m_geometryZSpin->setSuffix(suf);
     if (m_constraintSources)
         m_constraintSources->setUnits(us->isSI() ? 1. : .3048, len);
+    if (m_recipe)
+        m_recipe->setDisplayUnit(us->isSI() ? 1. : 1. / .3048, len);
+    if (m_drawZoneSizeSpin)
+        m_drawZoneSizeSpin->setSuffix(suf);
 }
 
 void MeshGenerationDialog::seedDefaults()
@@ -5039,8 +5206,6 @@ void MeshGenerationDialog::seedDefaults()
     if (m_corridorSources && m_pw)
         m_corridorSources->setSources(m_pw->corridorSources());
     if(m_requireMappedRegions)m_requireMappedRegions->setChecked(false);
-    if (m_quadRegionLayerCombo)
-        m_quadRegionLayerCombo->setCurrentIndex(0);
     if (m_quadRegionSubcatchEdit)
         m_quadRegionSubcatchEdit->clear();
     m_manningsValueSpin->setValue(t.meshManningsN);
@@ -5049,7 +5214,17 @@ void MeshGenerationDialog::seedDefaults()
     m_initDepthSpin->setValue(t.meshInitDepth);
     m_outputExternal->setChecked(t.meshOutputExternal);
     updateUnitDisplay(); // set suffixes and tooltip after values are seeded
+    m_holdCorridorSync = true;
     populateLayerCombos();
+    // A new recipe: each layer's feature role chooses what it is used as, and the project's
+    // corridor layers are rivers. Saved options replace this in restoreOptions().
+    m_recipe->applyRoleDefaults();
+    if (m_pw)
+        for (const auto &corridor : m_pw->corridorSources())
+            m_recipe->setUse(corridorRow(corridor), MeshRecipeModel::Use::River);
+    m_holdCorridorSync = false;
+    syncCorridorEditor();
+    m_drawZoneSizeSpin->setValue(m_cellSizeSpin->value());
     if (m_pw && m_pw->activeTerrain()) {
         for (int i = 0; i < m_dtmCombo->count(); ++i)
             if (m_dtmCombo->itemData(i).value<void *>() == m_pw->activeTerrain())
@@ -5119,21 +5294,6 @@ void MeshGenerationDialog::saveOptions()
         else if (auto *edit = qobject_cast<QLineEdit *>(w))
             controls[key] = edit->text();
     }
-    QJsonArray sources;
-    /**
-     * @brief Append auxiliary selection drafts to option JSON. Argument `rows`: borrowed row
-     * metadata with live layer/include/useZ pointers. Returns: no value; stores stable layer IDs
-     * and check states, skips null layer entries.
-     */
-    auto addSources = [&](const QVector<AuxLayerRow> &rows) {
-        for (const auto &row : rows)
-            if (row.layer)
-                sources.append(QJsonObject{{QStringLiteral("id"), row.layer->layerId()},
-                                           {QStringLiteral("include"), row.include->isChecked()},
-                                           {QStringLiteral("useZ"), row.useZ->isChecked()}});
-    };
-    addSources(m_pointLayerRows);
-    addSources(m_lineLayerRows);
     QJsonObject options = m_pw->meshGenerationOptions();
     if (options.value("version").toInt() == 1) {
         const auto previous = options.value("controls").toObject();
@@ -5145,7 +5305,9 @@ void MeshGenerationDialog::saveOptions()
     options[QStringLiteral("version")] = 2;
     options[QStringLiteral("resolution")] = m_resolutionWidget->settings().toJson();
     options[QStringLiteral("controls")] = controls;
-    options[QStringLiteral("sources")] = sources;
+    // The layers table replaces the earlier "sources" list and layer pickers.
+    options.remove(QStringLiteral("sources"));
+    options[QStringLiteral("layers")] = m_recipe->toJson();
     if (m_constraintSources)
         options[QStringLiteral("constraintSourcePolicies")] = m_constraintSources->toJson();
     QJsonArray regions;
@@ -5201,6 +5363,11 @@ void MeshGenerationDialog::restoreOptions()
         return;
     const auto controls = options.value(QStringLiteral("controls")).toObject();
     const double fromSI = UnitSystem::instance()->isSI() ? 1.0 : 1.0 / .3048;
+    m_holdCorridorSync = true;
+    const auto syncCorridors = qScopeGuard([this] {
+        m_holdCorridorSync = false;
+        syncCorridorEditor();
+    });
     // Source/unit combos emit dependent updates. Restore those first, then
     // exact saved scalar values such as a manually overridden Z conversion.
     for (QComboBox *combo : findChildren<QComboBox *>()) {
@@ -5251,34 +5418,48 @@ void MeshGenerationDialog::restoreOptions()
                   .arg(resolution.maximumM.value_or(0) * fromSI)
                   .arg(UnitSystem::instance()->lengthLabel())
             : QString();
-    /**
-     * @brief Restore auxiliary checkbox drafts by stable layer ID. Argument `rows`: borrowed
-     * metadata with live controls/layers. Returns: no value; applies include and useZ only if the
-     * row geometry supports it, leaving unmatched rows unchanged.
-     */
-    auto restoreSources = [&](const QVector<AuxLayerRow> &rows) {
-        for (const auto &value : options.value(QStringLiteral("sources")).toArray()) {
-            const auto entry = value.toObject();
-            for (const auto &row : rows)
-                if (row.layer &&
-                    row.layer->layerId() == entry.value(QStringLiteral("id")).toString()) {
-                    row.include->setChecked(entry.value(QStringLiteral("include")).toBool());
-                    row.useZ->setChecked(row.is3D && entry.value(QStringLiteral("useZ")).toBool());
-                }
-        }
-    };
-    restoreSources(m_pointLayerRows);
-    restoreSources(m_lineLayerRows);
     if (m_constraintSources)
         m_constraintSources->fromJson(options.value(QStringLiteral("constraintSourcePolicies")).toArray());
+    QVector<mesh::CorridorSource> corridors = m_pw->corridorSources(); // seedDefaults' choice
     if (m_corridorSources && m_pw->modelLayer() &&
         options.contains(QStringLiteral("corridorDraft"))) {
-        QVector<mesh::CorridorSource> corridors;
+        QVector<mesh::CorridorSource> draft;
         const QString sidecar =
             ProjectSerializer::sidecarPathFor(m_pw->modelLayer()->modelFilePath());
         if (MeshCorridorRecipe::decode(options.value(QStringLiteral("corridorDraft")), sidecar,
-                                       &corridors, nullptr))
-            m_corridorSources->setSources(corridors);
+                                       &draft, nullptr)) {
+            m_corridorSources->setSources(draft);
+            corridors = draft;
+        }
+    }
+    if (options.contains(QStringLiteral("layers"))) {
+        m_recipe->applyJson(options.value(QStringLiteral("layers")).toArray());
+    } else {
+        // Saved before the layers table: the layers were named in a boundary picker, a
+        // region picker, point and line include lists and the corridor recipes.
+        using Use = MeshRecipeModel::Use;
+        m_recipe->clearUses();
+        m_recipe->setUse(
+            m_recipe->rowOf(controls.value(QStringLiteral("meshBoundaryLayerCombo")).toString()),
+            Use::MeshArea);
+        m_recipe->setUse(
+            m_recipe->rowOf(controls.value(QStringLiteral("meshQuadRegionLayerCombo")).toString()),
+            Use::Region);
+        for (const auto &value : options.value(QStringLiteral("sources")).toArray()) {
+            const auto entry = value.toObject();
+            const int row = m_recipe->rowOf(entry.value(QStringLiteral("id")).toString());
+            if (row < 0)
+                continue;
+            if (entry.value(QStringLiteral("include")).toBool())
+                m_recipe->setUse(row, m_recipe->rows()[row].geometry ==
+                                              MeshRecipeModel::Geometry::Point
+                                          ? Use::FixedPoint
+                                          : Use::BreakLine);
+            m_recipe->setUseZ(row, entry.value(QStringLiteral("useZ")).toBool());
+        }
+        // A layer with corridor recipes is a river, even if it was also an included line layer.
+        for (const auto &corridor : std::as_const(corridors))
+            m_recipe->setUse(corridorRow(corridor), Use::River);
     }
     const auto last = options.value(QStringLiteral("lastRun")).toObject();
     if (!last.isEmpty() && last.value(QStringLiteral("toleranceM")).toDouble() > 0)
@@ -5424,9 +5605,6 @@ void MeshGenerationDialog::populateLayerCombos()
         return v->name();
     };
 
-    if (m_corridorSources)
-        m_corridorSources->setLayers(pickable(GeomClass::Line, FeatureLayerRole::Corridor));
-
     m_dtmCombo->clear();
     // Allow generation without a DTM — elevations fall back to IDW from
     // junction rim elevations (invert + maxDepth on each SWMM node).
@@ -5438,22 +5616,6 @@ void MeshGenerationDialog::populateLayerCombos()
 
     // Trigger the DTM-changed connection to update the detected vertical unit label.
     emit m_dtmCombo->currentIndexChanged(m_dtmCombo->currentIndex());
-
-    m_boundaryLayerCombo->clear();
-    m_boundaryLayerCombo->addItem(tr("(none)"), QVariant::fromValue<void *>(nullptr));
-    m_boundaryLayerCombo->addItem(tr("Use SWMM subcatchment polygons"),
-                                  QVariant::fromValue<void *>(reinterpret_cast<void *>(0x1)));
-    for (auto *v : pickable(GeomClass::Polygon, FeatureLayerRole::DomainBoundary))
-        m_boundaryLayerCombo->addItem(labelFor(v), QVariant::fromValue<void *>(v));
-
-    // Quad region layer: same payload as the boundary combo (no subcatchment
-    // pseudo-entry — subcatchments are named in the edit).
-    if (m_quadRegionLayerCombo) {
-        m_quadRegionLayerCombo->clear();
-        m_quadRegionLayerCombo->addItem(tr("(none)"), QVariant::fromValue<void *>(nullptr));
-        for (auto *v : pickable(GeomClass::Polygon, FeatureLayerRole::Region))
-            m_quadRegionLayerCombo->addItem(labelFor(v), QVariant::fromValue<void *>(v));
-    }
 
     // Decide whether a vector layer carries 3D geometry — uses the declared
     // layer type when known, otherwise probes the first feature.
@@ -5480,60 +5642,96 @@ void MeshGenerationDialog::populateLayerCombos()
         return is3d;
     };
 
-    // Each row gets an "include" checkbox and a "use Z" checkbox; the latter
-    // is enabled only when the layer's geometry is 3D.  Rows are stashed so
-    // collectInputs() can read both checkbox states directly.
-    /**
-     * @brief Replace auxiliary source row controls. Argument `list`: required borrowed Qt list
-     * owning item widgets. Argument `rows`: output metadata vector cleared/replaced, borrowing
-     * listed layers and row controls. Argument `want`: Point or Line class. Returns: no value;
-     * use-Z enabled only for detected 3D, empty lists get an informational item.
-     */
-    auto fillList = [&](QListWidget *list, QVector<AuxLayerRow> &rows, GeomClass want) {
-        list->clear();
-        rows.clear();
-        for (auto *v : pickable(want, FeatureLayerRole::Breakline)) {
-            const bool is3D = detect3D(v);
-
-            auto *item = new QListWidgetItem(list);
-            auto *row = new QWidget(list);
-            auto *h = new QHBoxLayout(row);
-            h->setContentsMargins(4, 1, 4, 1);
-            h->setSpacing(8);
-
-            auto *inc = new QCheckBox(labelFor(v), row);
-            auto *uz = new QCheckBox(tr("use Z"), row);
-            uz->setEnabled(is3D);
-            uz->setToolTip(is3D ? tr("Use the feature's Z coordinate as the vertex elevation\n"
-                                     "(taken as-is in mesh vertical units; not reprojected).\n"
-                                     "2D features in this layer fall back to the DTM.")
-                                : tr("Layer has no Z values — elevation comes from the DTM."));
-
-            h->addWidget(inc, 1);
-            h->addWidget(uz);
-
-            item->setSizeHint(row->sizeHint());
-            list->setItemWidget(item, row);
-
-            rows.append({v, inc, uz, is3D});
+    // The layers table: the SWMM subcatchments, then every vector layer in canvas order.
+    QVector<MeshRecipeModel::Row> rows;
+    MeshRecipeModel::Row subcatchments;
+    subcatchments.sourceId = MeshRecipeModel::kSubcatchments;
+    subcatchments.label = tr("SWMM subcatchments");
+    subcatchments.geometry = MeshRecipeModel::Geometry::Polygon;
+    rows.append(subcatchments);
+    for (auto *L : layers)
+        if (auto *v = qobject_cast<GISVectorLayer *>(L)) {
+            MeshRecipeModel::Row row;
+            row.sourceId = v->layerId();
+            row.label = labelFor(v);
+            row.geometry = MeshRecipeModel::Geometry(int(geomClass(v)));
+            row.is3D = row.geometry != MeshRecipeModel::Geometry::Polygon && detect3D(v);
+            if (auto *fl = qobject_cast<FeatureLayer *>(v))
+                row.role = fl->role();
+            rows.append(row);
         }
-        if (list->count() == 0)
-            list->addItem(want == GeomClass::Point ? tr("(no point layers)")
-                                                   : tr("(no line layers)"));
-    };
-    fillList(m_pointLayersList, m_pointLayerRows, GeomClass::Point);
-    fillList(m_lineLayersList, m_lineLayerRows, GeomClass::Line);
+    m_recipe->setRows(rows);
+
     if (m_constraintSources) {
+        // Same sources, in the same order, as the earlier boundary picker and line list.
         QVector<MeshConstraintSourcesWidget::Source> sources;
-        for (int i = 0; i < m_boundaryLayerCombo->count(); ++i)
-            sources.append({"boundary:" + meshPickerIdentity(m_boundaryLayerCombo, i),
-                tr("Boundary — %1").arg(m_boundaryLayerCombo->itemText(i)), false, false});
+        sources.append({QStringLiteral("boundary:none"), tr("Boundary — %1").arg(tr("(none)")),
+                        false, false});
+        sources.append({QStringLiteral("boundary:subcatchments"),
+                        tr("Boundary — %1").arg(tr("Use SWMM subcatchment polygons")), false,
+                        false});
+        for (auto *v : pickable(GeomClass::Polygon, FeatureLayerRole::DomainBoundary))
+            sources.append({"boundary:" + v->layerId(), tr("Boundary — %1").arg(labelFor(v)),
+                            false, false});
         sources.append({"model:conduits", tr("Model conduit alignments"), false, true});
-        for (const auto &row : m_lineLayerRows)
-            if (row.layer) sources.append({"line:" + row.layer->layerId(),
-                tr("Line layer — %1").arg(row.layer->name()), row.is3D, false});
+        for (auto *v : pickable(GeomClass::Line, FeatureLayerRole::Breakline))
+            sources.append({"line:" + v->layerId(), tr("Line layer — %1").arg(v->name()),
+                            detect3D(v), false});
         m_constraintSources->setSources(sources);
     }
+}
+
+GISVectorLayer *MeshGenerationDialog::recipeLayer(const QString &sourceId) const
+{
+    if (!m_pw || !m_pw->canvas())
+        return nullptr;
+    for (auto *L : m_pw->canvas()->layers())
+        if (auto *v = qobject_cast<GISVectorLayer *>(L); v && v->layerId() == sourceId)
+            return v;
+    return nullptr;
+}
+
+int MeshGenerationDialog::corridorRow(const mesh::CorridorSource &source) const
+{
+    if (!m_pw || !m_pw->canvas())
+        return -1;
+    // The corridor editor's match: same file and OGR layer.
+    for (auto *L : m_pw->canvas()->layers())
+        if (auto *v = qobject_cast<GISVectorLayer *>(L);
+            v && v->filePath() == source.path && v->ogrLayerName() == source.layerName)
+            return m_recipe->rowOf(v->layerId());
+    return -1;
+}
+
+void MeshGenerationDialog::syncCorridorEditor()
+{
+    if (!m_corridorSources || !m_recipe || m_holdCorridorSync)
+        return;
+    QList<GISVectorLayer *> rivers;
+    for (const auto &row : m_recipe->rows())
+        if (row.use == MeshRecipeModel::Use::River)
+            if (auto *v = recipeLayer(row.sourceId))
+                rivers.append(v);
+    m_corridorSources->setLayers(rivers);
+    // Recipes of a layer that stopped being a river leave the editor. Unreadable edits are kept
+    // for collectInputs() to report.
+    QVector<mesh::CorridorSource> recipes, kept;
+    if (m_corridorSources->sources(&recipes, nullptr)) {
+        for (const auto &recipe : std::as_const(recipes)) {
+            const int row = corridorRow(recipe);
+            if (row < 0 || m_recipe->rows()[row].use == MeshRecipeModel::Use::River)
+                kept.append(recipe);
+        }
+        if (kept.size() != recipes.size())
+            m_corridorSources->setSources(kept);
+    }
+    if (m_corridorGroup)
+        m_corridorGroup->setVisible(!rivers.isEmpty() || !kept.isEmpty());
+}
+
+double MeshGenerationDialog::drawZoneSizeM() const
+{
+    return m_drawZoneSizeSpin->value() * (UnitSystem::instance()->isSI() ? 1.0 : .3048);
 }
 
 // ---------------------------------------------------------------------------
@@ -5615,8 +5813,32 @@ bool MeshGenerationDialog::collectInputs(PipelineInputs *out, QString *errOut, b
     out->refineAtFeatures = m_refineFeaturesBox->isChecked();
     out->terrainCacheMiB = resolvedTerrainCacheMiB(m_terrainCacheSpin->value());
     out->geometryMode = m_geometryModeCombo->currentIndex();
-    out->boundarySourceId = "boundary:" + meshPickerIdentity(m_boundaryLayerCombo, m_boundaryLayerCombo->currentIndex());
-    out->boundarySourceLabel = m_boundaryLayerCombo->currentText();
+    // The layers table's mesh area: none, the SWMM subcatchments or a polygon layer.
+    const MeshRecipeModel::Row *area = nullptr;
+    for (const auto &row : m_recipe->rows())
+        if (row.use == MeshRecipeModel::Use::MeshArea)
+            area = &row;
+    const bool areaIsSubcatch = area && area->sourceId == MeshRecipeModel::kSubcatchments;
+    GISVectorLayer *const areaLayer =
+        area && !areaIsSubcatch ? recipeLayer(area->sourceId) : nullptr;
+    out->boundarySourceId = QStringLiteral("boundary:") +
+                            (areaIsSubcatch ? QStringLiteral("subcatchments")
+                             : areaLayer    ? areaLayer->layerId()
+                                            : QStringLiteral("none"));
+    out->boundarySourceLabel = areaIsSubcatch ? tr("Use SWMM subcatchment polygons")
+                               : areaLayer    ? area->label
+                                              : tr("(none)");
+    /**
+     * @brief Table rows used as @p use, Breakline-role layers first as the earlier point and
+     * line lists ordered them, otherwise in canvas order.
+     */
+    const auto rowsUsedAs = [&](MeshRecipeModel::Use use) {
+        QVector<MeshRecipeModel::Row> first, rest;
+        for (const auto &row : m_recipe->rows())
+            if (row.use == use)
+                (row.role == FeatureLayerRole::Breakline ? first : rest).append(row);
+        return first + rest;
+    };
     if (m_constraintSources) {
         out->boundaryPolicy = m_constraintSources->policy(out->boundarySourceId);
         out->conduitPolicy = m_constraintSources->policy("model:conduits");
@@ -5729,15 +5951,13 @@ bool MeshGenerationDialog::collectInputs(PipelineInputs *out, QString *errOut, b
     // building-footprint holes must never freeze the GUI thread.
     out->modelExtent = modelExt;
 
-    void *boundaryPtr = m_boundaryLayerCombo->currentData().value<void *>();
-    void *const kSubcatch = reinterpret_cast<void *>(0x1);
 
     // Conservative aux-layer prefilter rect (mesh CRS).  The exact in-domain
     // test moved to the worker, so this rect only bounds how much the aux
     // OGR reads below scan — too large reads more, it is never wrong.
     QRectF auxBBox;
 
-    if (boundaryPtr == kSubcatch) {
+    if (areaIsSubcatch) {
         // Subcatchment polygons are in the model's native CRS (= mesh CRS).
         out->boundaryKind = PipelineInputs::BoundaryKind::Subcatchments;
         for (int i = 0; i < layer->cachedSubcatchCount(); ++i) {
@@ -5754,7 +5974,7 @@ bool MeshGenerationDialog::collectInputs(PipelineInputs *out, QString *errOut, b
         }
         if (out->subcatchPolys.isEmpty())
             return fail(tr("No subcatchment polygons found in the model."));
-    } else if (auto *bLayer = static_cast<GISVectorLayer *>(boundaryPtr)) {
+    } else if (auto *bLayer = areaLayer) {
         out->boundaryKind = PipelineInputs::BoundaryKind::VectorFile;
         out->boundaryPath = bLayer->filePath();
         out->boundaryLayerName = bLayer->ogrLayerName();
@@ -5898,17 +6118,15 @@ bool MeshGenerationDialog::collectInputs(PipelineInputs *out, QString *errOut, b
     // Apply a spatial filter to the OGR layer so only features within the
     // domain bbox are returned — avoids full-file scans of large shapefiles.
     // Reproject coordinates to mesh CRS when the layer CRS differs.
-    for (const AuxLayerRow &rowP : std::as_const(m_pointLayerRows)) {
-        if (!rowP.include || !rowP.include->isChecked())
-            continue;
-        auto *vp = rowP.layer;
+    for (const auto &rowP : rowsUsedAs(MeshRecipeModel::Use::FixedPoint)) {
+        auto *vp = recipeLayer(rowP.sourceId);
         if (!vp || !vp->ogrLayer())
             continue;
 
         // useFZ: read feature Z as elevation (only honored for 3D layers).
         // When no DTM is selected and the layer cannot supply Z, the points
         // have no elevation source → hard-block.
-        const bool useFZ = rowP.useZ && rowP.useZ->isChecked() && rowP.is3D;
+        const bool useFZ = rowP.useZ && rowP.is3D;
         if (!haveDTM && !useFZ) {
             blockedLayers.append(vp->name());
             continue;
@@ -5976,14 +6194,12 @@ bool MeshGenerationDialog::collectInputs(PipelineInputs *out, QString *errOut, b
     }
 
     // ── Aux line layers (may be in a different CRS) ───────────────────
-    for (const AuxLayerRow &rowL : std::as_const(m_lineLayerRows)) {
-        if (!rowL.include || !rowL.include->isChecked())
-            continue;
-        auto *vl = rowL.layer;
+    for (const auto &rowL : rowsUsedAs(MeshRecipeModel::Use::BreakLine)) {
+        auto *vl = recipeLayer(rowL.sourceId);
         if (!vl || !vl->ogrLayer())
             continue;
 
-        const bool useFZ = rowL.useZ && rowL.useZ->isChecked() && rowL.is3D;
+        const bool useFZ = rowL.useZ && rowL.is3D;
         if (!haveDTM && !useFZ) {
             blockedLayers.append(vl->name());
             continue;
@@ -6142,22 +6358,38 @@ bool MeshGenerationDialog::collectInputs(PipelineInputs *out, QString *errOut, b
 
     // ── Quad regions: layer identity (read on the worker) and named
     // subcatchments (rings already cached in the mesh CRS) ─────────────
-    if (m_quadRegionLayerCombo)
-        if (auto *qLayer = static_cast<GISVectorLayer *>(
-                m_quadRegionLayerCombo->currentData().value<void *>())) {
+    /**
+     * @brief The layer's CRS as WKT. The layer object, not the file, is authoritative for the
+     * CRS (the user may have overridden it) — same as boundaryCRSWkt above.
+     */
+    const auto layerWkt = [](GISVectorLayer *v) {
+        QString text;
+        if (v->srs())
+            if (auto *srs = v->srs()->ogrSpatialReference()) {
+                char *wkt = nullptr;
+                if (srs->exportToWkt(&wkt) == OGRERR_NONE)
+                    text = QString::fromUtf8(wkt);
+                CPLFree(wkt);
+            }
+        return text;
+    };
+    for (const auto &regionRow : rowsUsedAs(MeshRecipeModel::Use::Region))
+        if (auto *qLayer = recipeLayer(regionRow.sourceId)) {
             PipelineInputs::QuadRegionLayerSpec spec;
             spec.path = qLayer->filePath();
             spec.layerName = qLayer->ogrLayerName();
-            // Layer object, not file, is authoritative for the CRS (the user
-            // may have overridden it) — same as boundaryCRSWkt above.
-            if (qLayer->srs())
-                if (auto *qSRS = qLayer->srs()->ogrSpatialReference()) {
-                    char *wkt = nullptr;
-                    if (qSRS->exportToWkt(&wkt) == OGRERR_NONE)
-                        spec.crsWkt = QString::fromUtf8(wkt);
-                    CPLFree(wkt);
-                }
+            spec.crsWkt = layerWkt(qLayer);
             out->quadRegionLayers.append(std::move(spec));
+        }
+    // ── Size zones: layer identity and size (polygons read on the worker) ──
+    for (const auto &zoneRow : rowsUsedAs(MeshRecipeModel::Use::SizeZone))
+        if (auto *zLayer = recipeLayer(zoneRow.sourceId)) {
+            PipelineInputs::SizeZoneLayerSpec spec;
+            spec.path = zLayer->filePath();
+            spec.layerName = zLayer->ogrLayerName();
+            spec.crsWkt = layerWkt(zLayer);
+            spec.maximumSize = zoneRow.sizeM / out->meshLinearUnitToSI;
+            out->sizeZoneLayers.append(std::move(spec));
         }
     if (m_quadRegionSubcatchEdit) {
         const QStringList ids =
@@ -6201,6 +6433,11 @@ bool MeshGenerationDialog::collectInputs(PipelineInputs *out, QString *errOut, b
         for (auto &source : out->corridorSources)
             if (source.meshCRSWkt.isEmpty())
                 source.meshCRSWkt = out->meshCRSWkt;
+        // Only river rows' recipes mesh (syncCorridorEditor() normally drops the others).
+        out->corridorSources.removeIf([this](const mesh::CorridorSource &source) {
+            const int row = corridorRow(source);
+            return row >= 0 && m_recipe->rows()[row].use != MeshRecipeModel::Use::River;
+        });
     }
 
     // ── Output ───────────────────────────────────────────────────────

@@ -202,6 +202,7 @@ class SWMMVis : public QMainWindow
     friend class TestToolScenarios;            ///< A tool's edit in a scenario of its own (G12).
     friend class TestScenarioConformance;      ///< The scenario mockups' screens, captured (S10).
     friend class TestTraceJourney; ///< Flow balance / travel time progress in the status bar.
+    friend class TestMeshRecipe; ///< The mesh dialog's draw-zone step.
 
 public:
     /**
@@ -535,6 +536,14 @@ private:
      * Does not check filesystem existence/writability or use the project sidecar path.
      */
     [[nodiscard]] QString featureGpkgPathFor(SWMMVisProjectWindow *pw) const;
+    /**
+     * @brief "Draw size zone on map" from the mesh dialog: open (or create) the project's
+     * "Mesh size zones" layer, make it a size zone in the mesh options, start drawing a polygon
+     * whose max_size is @p sizeM, and reopen the Generate Mesh dialog when one is drawn.
+     * @param pw Required borrowed project window; refuses (with a message) before it is saved.
+     * @param sizeM Largest cell size for new zones, metres.
+     */
+    void beginMeshSizeZoneDrawing(SWMMVisProjectWindow *pw, double sizeM);
     /**
      * @brief Prompt for a feature schema, create its table in the saved model's feature
      * GeoPackage and add it to canvas.

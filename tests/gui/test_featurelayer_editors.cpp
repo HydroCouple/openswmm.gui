@@ -31,6 +31,7 @@
 #include "selection/selectionmanager.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/meshgenerationdialog.h"
+#include "ui/models/meshrecipemodel.h"
 #include "ui/panels/attributetablepanel.h"
 #include "ui/panels/featurefielddelegate.h"
 #include "ui/panels/featurelayerpanel.h"
@@ -40,7 +41,6 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
-#include <QListWidget>
 #include <QSet>
 #include <QSettings>
 #include <QStyleOptionViewItem>
@@ -99,20 +99,6 @@ FeatureGeometry square(double x, double w)
     Part p;
     p.exterior = r;
     FeatureGeometry g(GeometryType::Polygon);
-    g.addPart(p);
-    return g;
-}
-
-/** @brief Build a diagonal point fixture.
- * @param[in] x Coordinate used for both axes.
- * @return Independent Point at (x,x). */
-FeatureGeometry point(double x)
-{
-    Ring r;
-    r.pts << QPointF(x, x);
-    Part p;
-    p.exterior = r;
-    FeatureGeometry g(GeometryType::Point);
     g.addPart(p);
     return g;
 }
@@ -349,9 +335,10 @@ private slots:
                  QStringLiteral("Mapped"));
     }
 
-    /** @brief Verify mesh input pickers filter point/line/polygon geometry and rank/label the matching Region role first.
+    /** @brief Verify the mesh layers table offers each layer the uses its geometry allows and
+     * labels feature layers with their role.
      * Adds four owned fixture layers to the shared canvas and explicitly removes/deletes them after inspection. */
-    void meshPickersFilterByGeometryAndShowTheRole()
+    void meshLayersTableOffersUsesByGeometryAndShowsTheRole()
     {
         MapCanvas *canvas = m_window->canvas();
         QVERIFY(canvas);
@@ -368,56 +355,47 @@ private slots:
                                          featureLayerRoleTemplate(FeatureLayerRole::General),
                                          FeatureLayerRole::General);
         QVERIFY(regions && zones && lines && points);
-        // Zones first, so "matching role first" is a real reorder.
         for (FeatureLayer *l : {zones, regions, lines, points})
             canvas->addLayer(l, false);
-        QVERIFY(regions->addFeature(Feature{kInvalidFeatureId, square(0, 10), {}}) !=
-                kInvalidFeatureId);
-        QVERIFY(lines->addFeature(Feature{kInvalidFeatureId, line(5), {}}) != kInvalidFeatureId);
-        QVERIFY(points->addFeature(Feature{kInvalidFeatureId, point(3), {}}) != kInvalidFeatureId);
 
         MeshGenerationDialog dlg(m_window, m_window);
-        auto *regionCombo = dlg.findChild<QComboBox *>(QStringLiteral("meshQuadRegionLayerCombo"));
-        auto *domainCombo = dlg.findChild<QComboBox *>(QStringLiteral("meshBoundaryLayerCombo"));
-        auto *lineList = dlg.findChild<QListWidget *>(QStringLiteral("meshLineLayersList"));
-        auto *pointList = dlg.findChild<QListWidget *>(QStringLiteral("meshPointLayersList"));
-        QVERIFY(regionCombo && domainCombo && lineList && pointList);
-
-        /** @brief Copy combo item labels for geometry/role ordering assertions.
-         * Argument `c`: required borrowed combo.
-         * Returns: independent item-text list in display order. */
-        const auto texts = [](QComboBox *c) {
-            QStringList t;
-            for (int i = 0; i < c->count(); ++i)
-                t << c->itemText(i);
-            return t;
+        auto *table = dlg.findChild<QTableView *>(QStringLiteral("meshLayersTable"));
+        QVERIFY(table && table->model());
+        const QAbstractItemModel *model = table->model();
+        /** @brief Row whose layer label contains @p name, or -1. */
+        const auto rowNamed = [model](const char *name) {
+            for (int r = 0; r < model->rowCount(); ++r)
+                if (model->index(r, MeshRecipeModel::LayerColumn)
+                        .data()
+                        .toString()
+                        .contains(QLatin1String(name)))
+                    return r;
+            return -1;
         };
-        const QStringList regionItems = texts(regionCombo);
-        QVERIFY2(regionItems.size() >= 3, qPrintable(regionItems.join(" | ")));
-        // "(none)", then the Region-role layer, labeled with its role.
-        QVERIFY2(regionItems.at(1).contains(QStringLiteral("picker_regions")) &&
-                     regionItems.at(1).contains(featureLayerRoleLabel(FeatureLayerRole::Region)),
-                 qPrintable(regionItems.join(" | ")));
-        QVERIFY(regionItems.join(' ').contains(QStringLiteral("picker_zones")));
-        for (const QString &t : regionItems + texts(domainCombo)) {
-            QVERIFY2(!t.contains(QStringLiteral("picker_breaklines")), qPrintable(t));
-            QVERIFY2(!t.contains(QStringLiteral("picker_points")), qPrintable(t));
-        }
-
-        /** @brief Collect mesh input list checkbox labels.
-         * Argument `list`: required borrowed list widget searched recursively for QCheckBox children.
-         * Returns: checkbox text joined by vertical bars, in Qt child-search order. */
-        const auto listTexts = [](QListWidget *list) {
-            QStringList t;
-            for (QCheckBox *b : list->findChildren<QCheckBox *>())
-                t << b->text();
-            return t.join(QLatin1Char('|'));
+        /** @brief The uses offered on @p row, as Use values. */
+        const auto uses = [model](int row) {
+            QList<MeshRecipeModel::Use> out;
+            for (const QVariant &use : model->index(row, MeshRecipeModel::UseColumn)
+                                           .data(MeshRecipeModel::ChoicesRole)
+                                           .toList())
+                out << MeshRecipeModel::Use(use.toInt());
+            return out;
         };
-        QVERIFY(listTexts(lineList).contains(QStringLiteral("picker_breaklines")));
-        QVERIFY(!listTexts(lineList).contains(QStringLiteral("picker_regions")));
-        QVERIFY(!listTexts(lineList).contains(QStringLiteral("picker_points")));
-        QVERIFY(listTexts(pointList).contains(QStringLiteral("picker_points")));
-        QVERIFY(!listTexts(pointList).contains(QStringLiteral("picker_breaklines")));
+        using Use = MeshRecipeModel::Use;
+        const QList<Use> polygonUses{Use::NotUsed, Use::MeshArea, Use::SizeZone, Use::Region};
+        const int regionRow = rowNamed("picker_regions");
+        QVERIFY(regionRow >= 0);
+        QVERIFY(model->index(regionRow, MeshRecipeModel::LayerColumn)
+                    .data()
+                    .toString()
+                    .contains(featureLayerRoleLabel(FeatureLayerRole::Region)));
+        QCOMPARE(uses(regionRow), polygonUses);
+        QCOMPARE(uses(rowNamed("picker_zones")), polygonUses);
+        QCOMPARE(uses(rowNamed("picker_breaklines")),
+                 (QList<Use>{Use::NotUsed, Use::BreakLine, Use::River}));
+        QCOMPARE(uses(rowNamed("picker_points")), (QList<Use>{Use::NotUsed, Use::FixedPoint}));
+        // The SWMM subcatchments can only be the mesh area.
+        QCOMPARE(uses(rowNamed("SWMM subcatchments")), (QList<Use>{Use::NotUsed, Use::MeshArea}));
 
         for (FeatureLayer *l : {zones, regions, lines, points})
             delete canvas->takeLayer(canvas->layers().indexOf(l), /*pushUndo=*/false);

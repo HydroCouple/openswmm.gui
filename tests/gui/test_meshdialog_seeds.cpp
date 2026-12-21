@@ -45,6 +45,7 @@
 #include <QSpinBox>
 #include <QTest>
 #include <QTabWidget>
+#include <QTableView>
 
 #include <cmath>
 
@@ -446,8 +447,7 @@ private slots:
         auto *pages = seam<QStackedWidget>(&dialog, "meshSettingsPages");
         const QStringList names = {"Cell size",        "Local refinement", "Terrain accuracy",
                                    "Terrain features", "Cell shape",       "Quads and regions",
-                                   "Corridors",        "Boundaries",       "Source limits",
-                                   "Limits"};
+                                   "Boundaries",       "Source limits",    "Limits"};
         QCOMPARE(categories->topLevelItemCount(), names.size());
         categories->setFocus();
         for (int i = 0; i < names.size(); ++i) {
@@ -459,23 +459,21 @@ private slots:
             auto *scroll = qobject_cast<QScrollArea *>(pages->currentWidget());
             QVERIFY(scroll);
             QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
-            if (names[i] != "Corridors")
-                QCOMPARE(scroll->verticalScrollBar()->maximum(), 0);
+            QCOMPARE(scroll->verticalScrollBar()->maximum(), 0);
             QVERIFY(
                 dialog.grab().save(QDir(m_output).filePath(QString("mesh-quality-%1.png").arg(i))));
         }
         QVERIFY(seam<QSpinBox>(&dialog, "meshMaxCellsSpin")->isVisible());
-        // Links must reveal the target page before focusing its control.
+        // Local targets live in the layers table: the link shows it.
         categories->setCurrentItem(categories->topLevelItem(1));
         auto *links = seam<QLabel>(&dialog, "meshLocalTargetsLink");
         QVERIFY(QMetaObject::invokeMethod(links, "linkActivated", Qt::DirectConnection,
-                                          Q_ARG(QString, "regions")));
-        QCOMPARE(categories->currentItem()->text(0), QString("Quads and regions"));
-        QVERIFY(seam<QComboBox>(&dialog, "meshQuadRegionLayerCombo")->isVisible());
-        categories->setCurrentItem(categories->topLevelItem(1));
-        QVERIFY(QMetaObject::invokeMethod(links, "linkActivated", Qt::DirectConnection,
-                                          Q_ARG(QString, "corridors")));
-        QCOMPARE(categories->currentItem()->text(0), QString("Corridors"));
+                                          Q_ARG(QString, "layers")));
+        QTRY_VERIFY(seam<QTableView>(&dialog, "meshLayersTable")->isVisible());
+        QCOMPARE(tabs->currentIndex(), 0);
+        for (int i = 0; i < tabs->count(); ++i)
+            if (tabs->tabText(i).contains("Quality"))
+                tabs->setCurrentIndex(i);
         // Native themes and enlarged UI fonts must not clip the category text.
         categories->setCurrentItem(categories->topLevelItem(5));
         for (int points : {12, 24}) {

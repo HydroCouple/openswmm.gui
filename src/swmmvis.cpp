@@ -4960,6 +4960,107 @@ void SWMMVis::onNewFeatureLayer()
         statusBar()->showMessage(tr("Added feature layer \"%1\".").arg(layer->name()), 6000);
 }
 
+void SWMMVis::beginMeshSizeZoneDrawing(SWMMVisProjectWindow *pw, double sizeM)
+{
+    using namespace openswmmvis::feature;
+    if (!pw || !pw->canvas() || !pw->modelLayer())
+        return;
+    const QString gpkg = featureGpkgPathFor(pw);
+    if (gpkg.isEmpty()) {
+        QMessageBox::information(this, tr("Draw Size Zone"),
+                                 tr("Save the project before drawing a size zone.\n\n"
+                                    "Drawn features are stored in a GeoPackage beside the model "
+                                    "file, which does not exist yet."));
+        return;
+    }
+    FeatureLayer *layer = nullptr;
+    for (auto *L : pw->canvas()->layers())
+        if (auto *fl = qobject_cast<FeatureLayer *>(L);
+            fl && fl->role() == FeatureLayerRole::SizeZone && fl->isEditable() &&
+            fl->schema().field(QStringLiteral("max_size"))) {
+            layer = fl;
+            break;
+        }
+    QString err;
+    if (!layer) {
+        const SpatialReferenceSystem *srs = pw->canvas()->canvasSRS();
+        if (!FeatureStore::ensureGeoPackage(gpkg, &err) ||
+            !(layer = FeatureLayer::create(gpkg, tr("Mesh size zones"), GeometryType::Polygon,
+                                           ZPolicy{},
+                                           featureLayerRoleTemplate(FeatureLayerRole::SizeZone),
+                                           srs ? srs->toWkt() : QString(),
+                                           FeatureLayerRole::SizeZone, &err, nullptr))) {
+            QMessageBox::warning(this, tr("Draw Size Zone"),
+                                 tr("Could not create the size zone layer:\n%1").arg(err));
+            return;
+        }
+        pw->canvas()->addLayer(layer);
+        if (mFeatureLayerPanel)
+            mFeatureLayerPanel->refreshLayerList();
+    }
+    // New polygons take the size asked for. Feature sizes are in map (mesh) units, as region
+    // sizes are.
+    FieldDef sizeField = *layer->schema().field(QStringLiteral("max_size"));
+    const auto *modelSRS = pw->modelLayer()->srs();
+    const auto unit = modelSRS ? modelSRS->planarLinearUnit()
+                               : SpatialReferenceSystem::LinearUnitInfo{};
+    sizeField.defaultValue = sizeM / (unit.usable ? unit.metresPerUnit : 1.0);
+    if (!layer->setFieldMetadata(sizeField.name, sizeField, &err)) {
+        QMessageBox::warning(this, tr("Draw Size Zone"),
+                             tr("Could not set the zone size:\n%1").arg(err));
+        return;
+    }
+    // The mesh recipe uses the layer as a size zone, each polygon with its own size.
+    QJsonObject options = pw->meshGenerationOptions();
+    QJsonArray recipe;
+    for (const auto &value : options.value(QStringLiteral("layers")).toArray())
+        if (value.toObject().value(QStringLiteral("source")).toString() != layer->layerId())
+            recipe.append(value);
+    recipe.append(QJsonObject{{QStringLiteral("source"), layer->layerId()},
+                              {QStringLiteral("use"), QStringLiteral("size_zone")}});
+    options[QStringLiteral("layers")] = recipe;
+    pw->setMeshGenerationOptions(options);
+    pw->setHasChanges(true);
+
+    if (mFeatureLayerPanel)
+        mFeatureLayerPanel->selectLayer(layer);
+    if (mFeatureDock) {
+        mFeatureDock->show();
+        mFeatureDock->raise();
+    }
+    layer->setEditing(true);
+    syncFeatureEditState();
+    if (auto *draw = findChild<QAction *>(QStringLiteral("actionFeatureDrawPolygon")))
+        draw->trigger();
+    // Reopen the dialog once a polygon is added; stop waiting if another tool is chosen.
+    auto added = std::make_shared<QMetaObject::Connection>();
+    auto toolChanged = std::make_shared<QMetaObject::Connection>();
+    const auto stop = [added, toolChanged] {
+        QObject::disconnect(*added);
+        QObject::disconnect(*toolChanged);
+    };
+    *added = connect(layer, &FeatureLayer::featuresChanged, this,
+                     [this, stop](const QVector<qint64> &ids) {
+                         if (ids.isEmpty())
+                             return;
+                         stop();
+                         QTimer::singleShot(0, this, [this] {
+                             if (ui->actionGenerateMesh)
+                                 ui->actionGenerateMesh->trigger();
+                         });
+                     });
+    *toolChanged = connect(pw->canvas(), &MapCanvas::activeToolChanged, this,
+                           [stop](OpenSWMMVisMapTool *tool) {
+                               if (!qobject_cast<OpenSWMMVisMapToolDrawPolygon *>(tool))
+                                   stop();
+                           });
+    if (statusBar())
+        statusBar()->showMessage(
+            tr("Draw the size zone: double-click or Enter closes it, Esc cancels. "
+               "Generate Mesh opens again when it is drawn."),
+            10000);
+}
+
 void SWMMVis::initializeFeatureLayerActions()
 {
     // One tool instance per project window, created on first use and
@@ -6186,7 +6287,12 @@ void SWMMVis::initializeMenus()
                 return;
             }
             MeshGenerationDialog dlg(pw, this);
-            if (dlg.exec() == QDialog::Accepted) {
+            const int result = dlg.exec();
+            if (result == MeshGenerationDialog::DrawZoneResult) {
+                beginMeshSizeZoneDrawing(pw, dlg.drawZoneSizeM());
+                return;
+            }
+            if (result == QDialog::Accepted) {
                 onLogMessage(tr("2D mesh generated and written."));
 
                 // Creating a mesh is what activates the 2D module. The

@@ -22,6 +22,7 @@
 #include "mesh/channelburnprofile.h"
 #include "project/generatedmeshartifacts.h"
 #include "ui/widgets/corridorsourceswidget.h"
+#include "ui/models/meshrecipemodel.h"
 #include "ui/widgets/meshresolutionwidget.h"
 #include "ui/widgets/meshconstraintsourceswidget.h"
 #include "ui/widgets/meshconstraintpreviewwidget.h"
@@ -1162,10 +1163,8 @@ private slots:
             dialog.m_dtmCombo->findData(QVariant::fromValue<void *>(terrain()));
         QVERIFY(terrainIndex >= 0);
         dialog.m_dtmCombo->setCurrentIndex(terrainIndex);
-        const int index =
-            dialog.m_boundaryLayerCombo->findData(QVariant::fromValue<void *>(boundary()));
-        QVERIFY(index >= 0);
-        dialog.m_boundaryLayerCombo->setCurrentIndex(index);
+        QVERIFY(dialog.m_recipe->setUse(dialog.m_recipe->rowOf(boundary()->layerId()),
+                                        MeshRecipeModel::Use::MeshArea));
         const auto terrainFilesBefore = QDir(dir.filePath("terrain")).entryList(QDir::Files);
         Inputs in;
         QVERIFY2(dialog.collectInputs(&in, &error), qPrintable(error));
@@ -2281,10 +2280,9 @@ NODE C interior
         const int demIndex = dialog.m_dtmCombo->findData(QVariant::fromValue<void *>(dem));
         QVERIFY(demIndex >= 0);
         dialog.m_dtmCombo->setCurrentIndex(demIndex);
-        const int bIndex = dialog.m_boundaryLayerCombo->findData(QVariant::fromValue<void *>(
-            boundary ? static_cast<void *>(boundary) : reinterpret_cast<void *>(0x1)));
-        QVERIFY(bIndex >= 0);
-        dialog.m_boundaryLayerCombo->setCurrentIndex(bIndex);
+        QVERIFY(dialog.m_recipe->setUse(
+            dialog.m_recipe->rowOf(boundary ? boundary->layerId() : MeshRecipeModel::kSubcatchments),
+            MeshRecipeModel::Use::MeshArea));
         auto spin = [&](const char *name, const char *env) {
             if (!qEnvironmentVariableIsSet(env))
                 return;

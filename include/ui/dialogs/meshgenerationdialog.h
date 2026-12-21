@@ -54,7 +54,9 @@ class MeshResolutionWidget;
 class MeshRunLogWidget;
 class MeshConstraintSourcesWidget;
 class MeshConstraintPreviewWidget;
+class MeshRecipeModel;
 class QTabWidget;
+class QTableView;
 
 class QCheckBox;
 class QComboBox;
@@ -62,7 +64,6 @@ class QDoubleSpinBox;
 class QGroupBox;
 class QLabel;
 class QLineEdit;
-class QListWidget;
 class QProgressBar;
 class QPushButton;
 class QRadioButton;
@@ -263,6 +264,15 @@ public:
             QString path, layerName, crsWkt;
         };
         QVector<QuadRegionLayerSpec> quadRegionLayers;
+        /*! Size zone layers (mesh zones plan section A), read by the worker: no cell touching
+         *  a polygon is larger than maximumSize (mesh units), or, when that is 0, than the
+         *  feature's max_size, h or quad_spacing field (map units). They add no cell edge,
+         *  quad or tag. */
+        struct SizeZoneLayerSpec {
+            QString path, layerName, crsWkt;
+            double maximumSize = 0;
+        };
+        QVector<SizeZoneLayerSpec> sizeZoneLayers;
         // Vertical unit conversion: multiply all DTM-sampled Z values by this
         // factor before writing to the mesh.  Accounts for DTM being in a
         // different vertical unit than the SWMM model.
@@ -389,6 +399,11 @@ public:
      * selected project/global units; shared resolution settings are SI-canonical.
      */
     explicit MeshGenerationDialog(SWMMVisProjectWindow *pw, QWidget *parent = nullptr);
+    /// exec() result when the user asked to draw a size zone on the map: the options are saved
+    /// and the caller starts the drawing, with drawZoneSizeM() as the new zones' size.
+    static constexpr int DrawZoneResult = 2;
+    /** @brief Size the user gave a zone to draw, in metres. */
+    double drawZoneSizeM() const;
     /**
      * @brief Request cancellation of an active future and disconnect owner guards before widget
      * teardown.
@@ -459,6 +474,7 @@ private:
     friend class TestMeshOverhaulBellinge;
     friend class TestMeshHierarchicalPipeline;
     friend class TestOnlineTerrainRaster;
+    friend class TestMeshRecipe;
     /**
      * @brief Run the widget-free mesh pipeline and translate computation exceptions into failed
      * results.
@@ -518,6 +534,13 @@ private:
      * controls and notifies DTM-dependent UI.
      */
     void populateLayerCombos();
+    /** @brief The project's vector layer for a recipe row's source id, or null. */
+    GISVectorLayer *recipeLayer(const QString &sourceId) const;
+    /** @brief The recipe row a corridor recipe's layer has, or -1. */
+    int corridorRow(const mesh::CorridorSource &source) const;
+    /** @brief Show the corridor editor for the river rows; drop recipes of rows that stopped
+     * being rivers. */
+    void syncCorridorEditor();
     /**
      * @brief Refresh distance suffixes and shared resolution unit conversion from global
      * UnitSystem.
@@ -608,23 +631,15 @@ private:
     QComboBox *m_meshVertCRSCombo = nullptr; // output mesh vertical unit
     QDoubleSpinBox *m_zFactorSpin = nullptr; // user-editable Z conversion factor
 
-    // ── Auxiliary feature-layer constraints (all optional) ──────────
-    QComboBox *m_boundaryLayerCombo = nullptr;
+    // ── Layers that shape the mesh (mesh zones plan section E) ──────
+    MeshRecipeModel *m_recipe = nullptr; ///< One row per vector layer, plus the subcatchments.
+    QTableView *m_recipeTable = nullptr;
     QCheckBox *m_conditionBoundaryBox = nullptr; // footprint conditioning (D-R3)
-    QListWidget *m_pointLayersList = nullptr;
-    QListWidget *m_lineLayersList = nullptr;
-
-    // One row per vector layer in the point / line lists.  Each row carries
-    // an "include" checkbox and a "use feature Z" checkbox; the latter is
-    // enabled only when the layer's geometry is 3D.
-    struct AuxLayerRow {
-        GISVectorLayer *layer = nullptr;
-        QCheckBox *include = nullptr;
-        QCheckBox *useZ = nullptr;
-        bool is3D = false;
-    };
-    QVector<AuxLayerRow> m_pointLayerRows;
-    QVector<AuxLayerRow> m_lineLayerRows;
+    QDoubleSpinBox *m_drawZoneSizeSpin = nullptr; ///< Size of a zone drawn next (display units).
+    QGroupBox *m_corridorGroup = nullptr; ///< Corridor recipes, shown while a row is a river.
+    /// Set while defaults or saved options are applied: rows change one at a time then, so
+    /// syncCorridorEditor() waits for the end instead of dropping recipes of rows not yet set.
+    bool m_holdCorridorSync = false;
 
     // ── Constraints (SWMM-aware tagging) ────────────────────────────
     QCheckBox *m_includeJunctions = nullptr;
@@ -678,8 +693,6 @@ private:
     QCheckBox *m_streetQuadsBox = nullptr;    ///< quads between facing break lines
     QDoubleSpinBox *m_conduitStripSpin =
         nullptr; ///< conduit quad strip width (map units); (off) at 0
-    QComboBox *m_quadRegionLayerCombo =
-        nullptr; ///< "(none)" + polygon GISVectorLayers (fields h, angle, tag)
     QLineEdit *m_quadRegionSubcatchEdit = nullptr; ///< comma-separated subcatchment IDs
     CorridorSourcesWidget *m_corridorSources = nullptr;
     // Boundaries

@@ -4642,6 +4642,20 @@ add_swmmvis_gui_test(test_meshdialog_seeds
 )
 swmmvis_link_full_app_deps(test_meshdialog_seeds)
 
+# The mesh layers table (mesh zones plan phase 4): the recipe model, size zones
+# reaching and capping the mesh, river rows, the draw-zone button, and pipeline
+# inputs from projects saved before the table (old options must give the same
+# inputs, and so must closing and reopening the dialog). Records and a cell CSV
+# go to tests/output for review.
+add_swmmvis_gui_test(test_meshrecipe
+    test_meshrecipe.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_meshrecipe)
+set_tests_properties(test_meshrecipe PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=60000;SWMMVIS_MESH_RECIPE_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/mesh_zones_2026-12/phase4")
+
 # Feature layers are REACHABLE from the real main window (§6.2). Catalog and
 # ribbon tests run against synthetic rigs, so only a real SWMMVis catches the
 # case where the whole stack compiles but nothing constructs it.

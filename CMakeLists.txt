@@ -734,6 +734,7 @@ set(
         include/inlet/inletregistry.h
         include/inlet/inletundocommands.h
         include/ui/models/inletlistmodel.h
+        include/ui/models/meshrecipemodel.h
         include/ui/dialogs/inletpropertybag.h
         include/ui/dialogs/inleteditordialog.h
         include/ui/widgets/inletdrawingview.h
@@ -1732,6 +1733,7 @@ set(
         src/inlet/inletregistry.cpp
         src/inlet/inletundocommands.cpp
         src/ui/models/inletlistmodel.cpp
+        src/ui/models/meshrecipemodel.cpp
         src/ui/dialogs/inletpropertybag.cpp
         src/ui/dialogs/inleteditordialog.cpp
         src/ui/widgets/inletdrawingview.cpp
