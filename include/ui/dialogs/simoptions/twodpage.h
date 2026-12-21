@@ -7,11 +7,12 @@
  *
  * Simulation Options → 2D Surface Routing.
  *
- * Tabs: Hydrodynamics · Wetting & Drying · Coupling · Processes ·
- * Transport. Five rather than PLAN §2's four: §1.3 reserved "a
+ * Tabs: Hydrodynamics · Adaptive Mesh · Wetting & Drying · Coupling ·
+ * Processes · Transport. Five rather than PLAN §2's four: §1.3 reserved "a
  * Processes tab after Coupling", and that content (the 2D process switches and
  * the groundwater enables, U1/U5) now exists. Transport holds what the mesh
- * carries and how it disperses.
+ * carries and how it disperses. Adaptive Mesh holds the AMR keys and the mesh's
+ * refinement tree status (2D AMR options page plan, 2026-12-20).
  *
  * Two tab names depart from §2 because the content moved out from under them:
  * "Rainfall & Output" lost its rainfall to the Processes tab, and "Mesh &
@@ -121,7 +122,14 @@ public:
     [[nodiscard]] QWidget *backendEditor() const;
 
     /*! \brief Tab order, so the dialog can name tabs without magic numbers. */
-    enum Tab { TabHydrodynamics = 0, TabWetDry, TabCoupling, TabProcesses, TabTransport };
+    enum Tab {
+        TabHydrodynamics = 0,
+        TabAdaptiveMesh,
+        TabWetDry,
+        TabCoupling,
+        TabProcesses,
+        TabTransport
+    };
 
     /**
      * @brief Expose the owned tab container for host navigation.
@@ -290,6 +298,19 @@ private:
      * or query/write engine species state.
      */
     void setReportSpeciesText(const QString &text);
+    /**
+     * @brief Read the refinement tree the next run will see and show its status.
+     * Uses the active mesh layer's own topology when it was generated in this session (the
+     * engine model lags it until the project reopens); otherwise the engine's rows and its
+     * closure check. Sets the AMR_MIN_LEVEL range and the Dynamic item's enablement. Does not
+     * change the selected mode or write any option.
+     */
+    void readRefinementTree();
+    /**
+     * @brief List the current drafts and model rows the engine refuses under AMR DYNAMIC.
+     * @return One line per conflict, naming where it is set; empty unless Dynamic is selected.
+     */
+    [[nodiscard]] QStringList amrConflicts() const;
 
     QTabWidget *m_tabs = nullptr;
     QWidget *m_outputPage = nullptr;
@@ -384,6 +405,20 @@ private:
     QComboBox *m_gw2DEtCombo = nullptr;
     QLabel *m_gw2DStatusLabel = nullptr;
     QPushButton *m_gw2DEditBtn = nullptr;
+
+    // Adaptive Mesh tab: [2D_OPTIONS] AMR, AMR_TERRAIN_TOL, AMR_TERRAIN_RATIO, AMR_SURFACE_TOL,
+    // AMR_INTERVAL, AMR_MIN_LEVEL.
+    QWidget *m_amrTab = nullptr;
+    QComboBox *m_amrModeCombo = nullptr;             ///< AMR: OFF | DYNAMIC
+    QDoubleSpinBox *m_amrTerrainTolSpin = nullptr;   ///< AMR_TERRAIN_TOL (m, always)
+    QDoubleSpinBox *m_amrTerrainRatioSpin = nullptr; ///< AMR_TERRAIN_RATIO
+    QDoubleSpinBox *m_amrSurfaceTolSpin = nullptr;   ///< AMR_SURFACE_TOL (m, always)
+    QSpinBox *m_amrIntervalSpin = nullptr;           ///< AMR_INTERVAL (routing steps)
+    QSpinBox *m_amrMinLevelSpin = nullptr;           ///< AMR_MIN_LEVEL (0 .. tree depth)
+    QLabel *m_amrTreeStatusLabel = nullptr;
+    QLabel *m_amrConflictsLabel = nullptr;
+    bool m_amrTreeValid = false; ///< rows present, closure is the cells, no quads
+    QString m_amrTreeReason;     ///< why the tree is not valid; empty when valid
 };
 
 } // namespace openswmmvis::ui

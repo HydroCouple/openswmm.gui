@@ -41,6 +41,7 @@
 #include <openswmm/engine/openswmm_transport.h>
 #include <QAbstractItemModelTester>
 #include <QDir>
+#include <QStandardItemModel>
 #include <QGroupBox>
 #include <QLabel>
 #include "ui/dialogs/climatologydialog.h"
@@ -73,6 +74,8 @@
 #include <QObject>
 #include <QScrollArea>
 #include "ui/dialogs/simoptions/enginecapabilities.h"
+#include "ui/dialogs/simoptions/twodpage.h"
+#include "amr_tree_deck.h"
 #include <QScrollBar>
 #include <QSet>
 #include <QStackedWidget>
@@ -254,6 +257,16 @@ private slots:
      *  when the attached engine knows the key, reads LEGACY, and applies EXACT to the opened
      *  model and LEGACY back again (GUI issue #15). */
     void xsectGeometryAppliesUnderEveryRoutingWhenTheEngineKnowsIt();
+    /** @brief AMR: Dynamic is offered only on a mesh whose [2D_REFINEMENT] tree the engine
+     *  accepts; the tab names the fix on a mesh without one and caps the coarsest level at the
+     *  tree's depth on a mesh with one. */
+    void amrDynamicNeedsAValidTree();
+    /** @brief AMR: a model that already says DYNAMIC on a mesh without a tree keeps it, and
+     *  Apply warns without blocking. */
+    void amrDynamicWithoutATreeWarns();
+    /** @brief AMR: a setting the engine refuses under DYNAMIC (here RK2 at order 2) is listed
+     *  on the tab with the tab that sets it, Apply warns, and the list follows the settings. */
+    void amrConflictsAreListedAndWarned();
     /** @brief Review G-02: the ARD transport table models offer the model's nodes, conduits
      *  and reaction species, refuse each bad row by name, and write the rows they validate. */
     void ardTransportRowsAreCheckedBeforeApply();
@@ -1010,8 +1023,9 @@ void TestSimulationOptionsGates::structure()
         // (U1/U5) now exists. The 2D backend, once a Performance tab of its
         // own here, is shown on System / Performance (computeBackendsLiveOnPerformance).
         {"twoDTabs",
-         {QStringLiteral("Hydrodynamics"), QStringLiteral("Wetting & Drying"),
-          QStringLiteral("Coupling"), QStringLiteral("Processes"), QStringLiteral("Transport")}},
+         {QStringLiteral("Hydrodynamics"), QStringLiteral("Adaptive Mesh"),
+          QStringLiteral("Wetting & Drying"), QStringLiteral("Coupling"),
+          QStringLiteral("Processes"), QStringLiteral("Transport")}},
     };
     for (const auto &set : kTabSets) {
         auto *tabs = dlg.findChild<QTabWidget *>(QLatin1String(set.tabs));
@@ -2529,4 +2543,147 @@ void TestSimulationOptionsGates::ardTransportPageAppliesUndoesAndSaves()
     QVERIFY(components->removeRows(row, 1));
     QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
     QVERIFY(swmm_process_component_find(e, kArdComponent) < 0);
+}
+
+namespace
+{
+/** @brief The dialog's editor tagged with @p key, or null.
+ * @param[in] dlg Live dialog whose children are searched.
+ * @param[in] key Option key matched against each widget's comma-separated optionKey tag. */
+QWidget *amrOptionEditor(QWidget &dlg, const char *key)
+{
+    for (QWidget *w : dlg.findChildren<QWidget *>())
+        if (w->property("optionKey")
+                .toString()
+                .split(QLatin1Char(','))
+                .contains(QLatin1String(key)))
+            return w;
+    return nullptr;
+}
+
+/** @brief Whether @p combo's item with data @p value is enabled (false when absent). */
+bool amrItemEnabled(QComboBox *combo, const char *value)
+{
+    const int row = combo->findData(QLatin1String(value));
+    auto *model = qobject_cast<QStandardItemModel *>(combo->model());
+    return row >= 0 && model && model->item(row)->isEnabled();
+}
+
+/** @brief True when the attached engine knows [2D_OPTIONS] AMR. */
+bool engineKnowsAmr(SWMM_Engine e)
+{
+    char buf[32] = {};
+    return swmm_options_get_ext(e, "AMR", buf, sizeof buf) == 0 && buf[0] != '\0';
+}
+
+/** @brief The generated decks live here, for review. */
+QString amrDeck(const QString &name)
+{
+    const QString dir = fixture(QStringLiteral("amr_options_out"));
+    QDir().mkpath(dir);
+    return QDir(dir).filePath(name);
+}
+} // namespace
+
+void TestSimulationOptionsGates::amrDynamicNeedsAValidTree()
+{
+    {
+        auto layer = openLayer(fixture(QStringLiteral("mini_2d.inp")));
+        QVERIFY(layer);
+        if (!engineKnowsAmr(layer->engine()))
+            QSKIP("The attached engine predates [2D_OPTIONS] AMR.");
+        SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                    nullptr);
+        auto *mode = qobject_cast<QComboBox *>(amrOptionEditor(dlg, "AMR"));
+        auto *status = dlg.findChild<QLabel *>(QStringLiteral("amrTreeStatusLabel"));
+        QVERIFY(mode && status);
+        QCOMPARE(mode->currentData().toString(), QStringLiteral("OFF"));
+        QVERIFY(amrItemEnabled(mode, "OFF"));
+        QVERIFY2(!amrItemEnabled(mode, "DYNAMIC"), "Dynamic offered on a mesh without a tree");
+        QVERIFY2(status->text().contains(QStringLiteral("Hierarchical")),
+                 qPrintable(status->text()));
+        for (const char *key : {"AMR_TERRAIN_TOL", "AMR_TERRAIN_RATIO", "AMR_SURFACE_TOL",
+                                "AMR_INTERVAL", "AMR_MIN_LEVEL"})
+            QVERIFY2(amrOptionEditor(dlg, key), key);
+    }
+    const QString deck = amrDeck(QStringLiteral("amr_tree.inp"));
+    QVERIFY(writeAmrTreeDeck(deck));
+    auto layer = openLayer(deck);
+    QVERIFY2(layer, "the generated tree deck does not open");
+    int valid = 0;
+    char why[256] = {};
+    QCOMPARE(swmm_2d_refinement_check(layer->engine(), &valid, why, sizeof why), 0);
+    QVERIFY2(valid == 1, why);
+    SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                nullptr);
+    auto *mode = qobject_cast<QComboBox *>(amrOptionEditor(dlg, "AMR"));
+    auto *minLevel = qobject_cast<QSpinBox *>(amrOptionEditor(dlg, "AMR_MIN_LEVEL"));
+    auto *status = dlg.findChild<QLabel *>(QStringLiteral("amrTreeStatusLabel"));
+    QVERIFY(mode && minLevel && status);
+    QVERIFY2(amrItemEnabled(mode, "DYNAMIC"), qPrintable(status->text()));
+    QCOMPARE(minLevel->maximum(), 1); // one red split: the tree is one level deep
+    QVERIFY2(status->text().contains(QStringLiteral("2 base")), qPrintable(status->text()));
+}
+
+void TestSimulationOptionsGates::amrDynamicWithoutATreeWarns()
+{
+    QFile source(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY(source.open(QIODevice::ReadOnly));
+    QByteArray text = source.readAll();
+    text.replace("[2D_OPTIONS]\n", "[2D_OPTIONS]\nAMR DYNAMIC\n");
+    const QString deck = amrDeck(QStringLiteral("amr_dynamic_no_tree.inp"));
+    {
+        QFile out(deck);
+        QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(out.write(text), text.size());
+    }
+    auto layer = openLayer(deck);
+    QVERIFY(layer);
+    if (!engineKnowsAmr(layer->engine()))
+        QSKIP("The attached engine predates [2D_OPTIONS] AMR.");
+    SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                nullptr);
+    auto *mode = qobject_cast<QComboBox *>(amrOptionEditor(dlg, "AMR"));
+    auto *page = dlg.findChild<openswmmvis::ui::TwoDPage *>();
+    QVERIFY(mode && page);
+    QCOMPARE(mode->currentData().toString(), QStringLiteral("DYNAMIC"));
+    QString warn;
+    QVERIFY2(page->validate(&warn), qPrintable(warn)); // a warning, not a refusal
+    QVERIFY2(warn.contains(QStringLiteral("refinement tree")), qPrintable(warn));
+    // Apply is not invoked: the warning opens a modal "Apply anyway?" box.
+}
+
+void TestSimulationOptionsGates::amrConflictsAreListedAndWarned()
+{
+    const QString deck = amrDeck(QStringLiteral("amr_tree_rk2.inp"));
+    QVERIFY(writeAmrTreeDeck(deck, "AMR DYNAMIC\nMOMENTUM_EQUATION FULL_SWE\n"
+                                   "RECONSTRUCTION_ORDER 2\nORDER2_TIME_SCHEME RK2\n"));
+    auto layer = openLayer(deck);
+    QVERIFY(layer);
+    if (!engineKnowsAmr(layer->engine()))
+        QSKIP("The attached engine predates [2D_OPTIONS] AMR.");
+    SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                nullptr);
+    auto *mode = qobject_cast<QComboBox *>(amrOptionEditor(dlg, "AMR"));
+    auto *scheme = qobject_cast<QComboBox *>(amrOptionEditor(dlg, "ORDER2_TIME_SCHEME"));
+    auto *conflicts = dlg.findChild<QLabel *>(QStringLiteral("amrConflictsLabel"));
+    auto *page = dlg.findChild<openswmmvis::ui::TwoDPage *>();
+    QVERIFY(mode && scheme && conflicts && page);
+    QCOMPARE(mode->currentData().toString(), QStringLiteral("DYNAMIC"));
+    QVERIFY2(conflicts->text().contains(QStringLiteral("RK2")) &&
+                 conflicts->text().contains(QStringLiteral("Hydrodynamics")),
+             qPrintable(conflicts->text()));
+    QString warn;
+    QVERIFY2(page->validate(&warn), qPrintable(warn));
+    QVERIFY2(warn.contains(QStringLiteral("RK2")), qPrintable(warn));
+
+    scheme->setCurrentIndex(scheme->findData(QStringLiteral("HANCOCK")));
+    QVERIFY2(!conflicts->text().contains(QStringLiteral("RK2")), qPrintable(conflicts->text()));
+    warn.clear();
+    QVERIFY(page->validate(&warn));
+    QVERIFY2(!warn.contains(QStringLiteral("RK2")), qPrintable(warn));
+
+    scheme->setCurrentIndex(scheme->findData(QStringLiteral("RK2")));
+    mode->setCurrentIndex(mode->findData(QStringLiteral("OFF")));
+    QVERIFY2(!conflicts->text().contains(QStringLiteral("RK2")), qPrintable(conflicts->text()));
 }

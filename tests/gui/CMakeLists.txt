@@ -6719,6 +6719,13 @@ target_link_libraries(test_livesurfacevariables PRIVATE ${HDF5_C_LIBRARIES})
 target_compile_definitions(test_livesurfacevariables PRIVATE
     SWMMVIS_PHASE4A_OUTPUT="${SWMMVIS_PHASE4A_OUTPUT_DIR}")
 
+# AMR options page, decision D4: a cavity splice drops the mesh's [2D_REFINEMENT] tree.
+add_swmmvis_gui_test(test_amr_cavity_tree
+    test_amr_cavity_tree.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_amr_cavity_tree)
+
 # G′2 of the 2D AMR program: the "Refinement level" scalar derived from an AMR
 # DYNAMIC run's Mesh2_face_level (fixtures under one reviewable folder).
 add_swmmvis_gui_test(test_mesh2drefinementlevel

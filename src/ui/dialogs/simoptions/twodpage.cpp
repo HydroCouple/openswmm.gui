@@ -44,13 +44,17 @@
 #include <openswmm/engine/openswmm_gw_transport.h> // U5: [GW_*] row count
 #include <openswmm/engine/openswmm_gw2d.h>
 #include <openswmm/engine/openswmm_infil2d.h> // U1: INFILTRATION AUTO label
+#include <openswmm/engine/openswmm_snow2d.h>  // AMR: mesh snow rows
+#include <openswmm/engine/openswmm_subcatchments.h> // AMR: [2D_FROZEN_GROUND] rows
 
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
 #include "core/preferencesmanager.h"
+#include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmmodellayer.h"
+#include "map/mapcanvas.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/simulationoptionsdialog.h"
 #include "ui/widgets/fractionaltimespan.h"
@@ -414,6 +418,77 @@ void TwoDPage::buildUi()
         "an available GPU and supported surface physics. Pin CPU when a "
         "model measures slower on the accelerator. The OPENSWMM_2D_BACKEND "
         "environment variable overrides this setting when set."));
+
+    // Adaptive Mesh (2D AMR options page plan, 2026-12-20, D1): the AMR keys. The authored mesh
+    // is the finest level; Dynamic runs coarser families of its [2D_REFINEMENT] tree where the
+    // water allows. The engine stops a Dynamic run it cannot carry, so the tab shows the tree
+    // (D2) and lists the settings the engine refuses (D3).
+    m_amrTab = new QWidget(m_tabs);
+    auto *t2AmrLay = new QVBoxLayout(m_amrTab);
+    auto *amrGroup = new QGroupBox(tr("Adaptive mesh"), m_amrTab);
+    auto *amrForm = new QFormLayout(amrGroup);
+    m_amrModeCombo = new QComboBox(amrGroup);
+    m_amrModeCombo->setObjectName(QStringLiteral("amrModeCombo"));
+    m_amrModeCombo->addItem(tr("Off; default"), QStringLiteral("OFF"));
+    m_amrModeCombo->addItem(tr("Dynamic"), QStringLiteral("DYNAMIC"));
+    m_amrModeCombo->setToolTip(
+        tr("Adaptive mesh refinement (AMR). Off runs the mesh as authored. Dynamic joins families "
+           "of cells of the mesh's refinement tree where the water is absent or calm and the "
+           "terrain allows, and splits them back as a front arrives; the authored mesh is the "
+           "finest level. Results are written on the authored cells either way. Dynamic runs on "
+           "the built-in CPU marcher; an accelerator without adaptive support is skipped."));
+    amrForm->addRow(tr("Mode:"), m_amrModeCombo);
+    m_amrTreeStatusLabel = new QLabel(amrGroup);
+    m_amrTreeStatusLabel->setObjectName(QStringLiteral("amrTreeStatusLabel"));
+    m_amrTreeStatusLabel->setWordWrap(true);
+    amrForm->addRow(tr("Refinement tree:"), m_amrTreeStatusLabel);
+    m_amrConflictsLabel = new QLabel(amrGroup);
+    m_amrConflictsLabel->setObjectName(QStringLiteral("amrConflictsLabel"));
+    m_amrConflictsLabel->setWordWrap(true);
+    amrForm->addRow(m_amrConflictsLabel);
+    t2AmrLay->addWidget(amrGroup);
+
+    auto *amrJoinGroup = new QGroupBox(tr("When a family may coarsen"), m_amrTab);
+    auto *amrJoinForm = new QFormLayout(amrJoinGroup);
+    auto amrSpin = [&](QDoubleSpinBox *&spin, const QString &label, const char *suffix,
+                       const QString &tip) {
+        spin = new QDoubleSpinBox(amrJoinGroup);
+        spin->setRange(0.0, 1.0e6);
+        spin->setDecimals(6);
+        spin->setSingleStep(0.001);
+        if (suffix)
+            spin->setSuffix(QLatin1String(suffix));
+        spin->setToolTip(tip);
+        amrJoinForm->addRow(label, spin);
+    };
+    amrSpin(m_amrTerrainTolSpin, tr("Terrain tolerance:"), " m",
+            tr("The bed-height mismatch a coarsened family may hide outright (AMR_TERRAIN_TOL). "
+               "Always meters, whatever the flow units (default 0.05 m)."));
+    amrSpin(m_amrTerrainRatioSpin, tr("Terrain ratio:"), nullptr,
+            tr("The share of a wet family's mean depth the terrain mismatch may also hide "
+               "(AMR_TERRAIN_RATIO, default 0.25)."));
+    amrSpin(m_amrSurfaceTolSpin, tr("Surface tolerance:"), " m",
+            tr("The spread of the children's water surfaces a family may hide, and the surface "
+               "step that splits a coarse cell back (AMR_SURFACE_TOL). Always meters (default "
+               "0.002 m)."));
+    t2AmrLay->addWidget(amrJoinGroup);
+
+    auto *amrScheduleGroup = new QGroupBox(tr("Schedule"), m_amrTab);
+    auto *amrScheduleForm = new QFormLayout(amrScheduleGroup);
+    m_amrIntervalSpin = new QSpinBox(amrScheduleGroup);
+    m_amrIntervalSpin->setRange(1, 1000000);
+    m_amrIntervalSpin->setSuffix(tr(" steps"));
+    m_amrIntervalSpin->setToolTip(tr("2D steps between adapt checks (AMR_INTERVAL, default 1)."));
+    amrScheduleForm->addRow(tr("Adapt every:"), m_amrIntervalSpin);
+    m_amrMinLevelSpin = new QSpinBox(amrScheduleGroup);
+    m_amrMinLevelSpin->setRange(0, 0);
+    m_amrMinLevelSpin->setToolTip(
+        tr("The coarsest level a cell may reach (AMR_MIN_LEVEL): 0 is the base of the tree, the "
+           "tree's depth keeps the authored mesh (default 0)."));
+    amrScheduleForm->addRow(tr("Coarsest level:"), m_amrMinLevelSpin);
+    t2AmrLay->addWidget(amrScheduleGroup);
+    connect(m_amrModeCombo, &QComboBox::currentIndexChanged, this, [this] { refreshGates(); });
+    connect(m_order2SchemeCombo, &QComboBox::currentIndexChanged, this, [this] { refreshGates(); });
 
     // Not "Mesh": every knob here is a depth below which the solver stops
     // treating a cell as wet. Nothing in it describes the mesh.
@@ -812,8 +887,11 @@ void TwoDPage::buildUi()
                "1D side is unaffected.")
                 .arg(QLatin1String(transport2DKey(c))));
         trLay->addWidget(m_transport2DBox[c]);
-        connect(m_transport2DBox[c], &QCheckBox::toggled, this,
-                [this](bool) { emit transportSelectionChanged(); });
+        connect(m_transport2DBox[c], &QCheckBox::toggled, this, [this, c](bool) {
+            emit transportSelectionChanged();
+            if (c == SWMM_TRANSPORT_CLASS_TEMPERATURE)
+                refreshGates(); // an Adaptive Mesh conflict
+        });
     }
     trLay->addStretch();
     transportForm->addRow(tr("Transport on the mesh:"), trBox);
@@ -1204,12 +1282,14 @@ void TwoDPage::buildUi()
     outputLay->addStretch();
 
     t2HydLay->addStretch();
+    t2AmrLay->addStretch();
     t2MshLay->addStretch();
     t2CplLay->addStretch();
     t2PrcLay->addStretch();
     t2TrnLay->addStretch();
 
     m_tabs->addTab(t2Hyd, tr("Hydrodynamics"));
+    m_tabs->addTab(m_amrTab, tr("Adaptive Mesh"));
     m_tabs->addTab(t2Msh, tr("Wetting && Drying"));
     m_tabs->addTab(t2Cpl, tr("Coupling"));
     m_tabs->addTab(t2Prc, tr("Processes"));
@@ -1286,6 +1366,12 @@ void TwoDPage::tagWidgets()
     tagOption(m_gw2DEtCombo, "GW_ET");
     tagOption(m_gwLinkCombo, "LINK_SEEPAGE");
     tagOption(m_gwWilting, "WILTING_SUCTION");
+    tagOption(m_amrModeCombo, "AMR");
+    tagOption(m_amrTerrainTolSpin, "AMR_TERRAIN_TOL");
+    tagOption(m_amrTerrainRatioSpin, "AMR_TERRAIN_RATIO");
+    tagOption(m_amrSurfaceTolSpin, "AMR_SURFACE_TOL");
+    tagOption(m_amrIntervalSpin, "AMR_INTERVAL");
+    tagOption(m_amrMinLevelSpin, "AMR_MIN_LEVEL");
 }
 
 int TwoDPage::groundwaterRequested() const
@@ -1296,6 +1382,17 @@ int TwoDPage::groundwaterRequested() const
 
 bool TwoDPage::validate(QString *warn)
 {
+    // Adaptive Mesh (D2, D3): warnings, not refusals. The engine stops such a run at start.
+    if (warn && m_amrModeCombo->property("engineSupported").toBool() &&
+        m_amrModeCombo->currentData() == QLatin1String("DYNAMIC")) {
+        if (!m_amrTreeValid)
+            warn->append(tr("2D Surface Routing › Adaptive Mesh: Dynamic needs a valid refinement "
+                            "tree (%1); the run will stop at start.\n")
+                             .arg(m_amrTreeReason));
+        for (const QString &conflict : amrConflicts())
+            warn->append(tr("2D Surface Routing › Adaptive Mesh: Dynamic does not run with %1.\n")
+                             .arg(conflict));
+    }
     auto fail = [&](const QString &text) { if (warn) *warn = text; return false; };
     if (m_dispersionCoefficient->property("engineSupported").toBool()) {
         const QString text = m_dispersionCoefficient->text().trimmed();
@@ -1375,6 +1472,16 @@ void TwoDPage::refreshGates()
                                     momentum == QLatin1String("FULL_SWE") &&
                                     m_reconOrder2DSpin->value() == 2);
 
+    // Adaptive Mesh: list what the engine would refuse; change nothing (D3).
+    if (m_amrConflictsLabel) {
+        const QStringList conflicts = amrConflicts();
+        m_amrConflictsLabel->setVisible(!conflicts.isEmpty());
+        m_amrConflictsLabel->setText(
+            conflicts.isEmpty() ? QString()
+                                : tr("Dynamic does not run with:") + QStringLiteral("\n• ") +
+                                      conflicts.join(QStringLiteral("\n• ")));
+    }
+
     if (!m_gw2DGroup)
         return;
     // Tri-state: only an explicit "On" is a definite yes. Under Automatic the
@@ -1436,6 +1543,143 @@ void TwoDPage::refreshGates()
            "Groundwater temperature transport carries heat with exchanged water. "
            "Porous soil heat storage and conduction are separate, opt-in processes: select POROUS_EQUILIBRIUM in Assign Groundwater and enable the required groundwater and heat-temperature transport parents. "
            "Their boundaries, material mixing and thermal resolution are configured under Assign Groundwater → Transport and thermal settings."));
+}
+
+void TwoDPage::readRefinementTree()
+{
+    // The tree the next run sees. A mesh generated in this session lives in its layer, and the
+    // engine model keeps the old topology until the project reopens (swmm2dmeshlayer.h), so
+    // the layer is the source then. Otherwise the engine's rows and its own closure check.
+    // The layer is chosen as Save chooses the mesh it writes: the active one, else a sole one.
+    const SWMM2DMeshLayer *generated = nullptr;
+    if (SWMMVisProjectWindow *pw = ctx_.projectWindow(); pw && pw->canvas()) {
+        SWMM2DMeshLayer *active = nullptr, *sole = nullptr;
+        int count = 0;
+        for (OpenSWMMVisLayer *l : pw->canvas()->layers())
+            if (auto *ml = qobject_cast<SWMM2DMeshLayer *>(l)) {
+                ++count;
+                sole = ml;
+                if (ml->isActiveMesh() && !active)
+                    active = ml;
+            }
+        SWMM2DMeshLayer *chosen = active ? active : (count == 1 ? sole : nullptr);
+        if (chosen && chosen->ownsGeneratedTopology())
+            generated = chosen;
+    }
+    std::vector<int> base, split; // 3 and 4 ints a row
+    int quads = 0, engineValid = 1;
+    char why[512] = {};
+    if (generated) {
+        const mesh::MeshResult &m = generated->mesh();
+        for (const auto &r : m.refineBase)
+            base.insert(base.end(), {r.v1, r.v2, r.v3});
+        for (const auto &r : m.refineSplit)
+            split.insert(split.end(), {r.node, r.m12, r.m23, r.m31});
+        quads = m.quadCount();
+    } else if (SWMM_Engine e = ctx_.engine()) {
+        int nb = 0, ns = 0;
+        if (swmm_2d_refinement_count(e, &nb, &ns) == SWMM_OK && nb > 0) {
+            base.resize(3 * static_cast<std::size_t>(nb));
+            split.resize(4 * static_cast<std::size_t>(ns));
+            if (swmm_2d_refinement_get(e, base.data(), static_cast<int>(base.size()),
+                                       split.empty() ? nullptr : split.data(),
+                                       static_cast<int>(split.size())) != SWMM_OK ||
+                swmm_2d_refinement_check(e, &engineValid, why, sizeof why) != SWMM_OK) {
+                base.clear();
+                split.clear();
+            }
+        }
+        swmm_2d_quad_count(e, &quads);
+    }
+
+    // Base nodes are 0..nb-1; split row i makes nodes nb+4i..nb+4i+3 the children of its node
+    // (RefinementForest.hpp), one level below it. The depth is the deepest level.
+    const int nb = static_cast<int>(base.size() / 3), ns = static_cast<int>(split.size() / 4);
+    std::vector<int> level(static_cast<std::size_t>(nb) + 4 * static_cast<std::size_t>(ns), 0);
+    int depth = 0;
+    bool rowsInOrder = true;
+    for (int i = 0; i < ns && rowsInOrder; ++i) {
+        const int node = split[4 * static_cast<std::size_t>(i)];
+        rowsInOrder = node >= 0 && node < nb + 4 * i;
+        if (!rowsInOrder)
+            break;
+        for (int k = 0; k < 4; ++k)
+            level[static_cast<std::size_t>(nb + 4 * i + k)] = level[node] + 1;
+        depth = std::max(depth, level[node] + 1);
+    }
+
+    const QString remedy = tr("Generate the mesh with the terrain refinement method "
+                              "Hierarchical (refinable) to run Dynamic.");
+    m_amrTreeReason.clear();
+    if (nb == 0)
+        m_amrTreeReason = tr("the mesh has no refinement tree");
+    else if (quads > 0)
+        m_amrTreeReason = tr("the mesh has quadrilateral cells");
+    else if (!rowsInOrder)
+        m_amrTreeReason = tr("a split row names a cell that does not exist yet");
+    else if (!engineValid)
+        m_amrTreeReason = QString::fromUtf8(why).trimmed();
+    m_amrTreeValid = m_amrTreeReason.isEmpty();
+
+    const QString rows = (nb == 1 ? tr("1 base cell") : tr("%1 base cells").arg(nb)) +
+                         QStringLiteral(", ") +
+                         (ns == 1 ? tr("1 split") : tr("%1 splits").arg(ns)) +
+                         QStringLiteral(", ") + tr("depth %1").arg(depth);
+    m_amrTreeStatusLabel->setText(
+        nb == 0 ? tr("None.") + QLatin1Char(' ') + remedy
+        : m_amrTreeValid
+            ? rows + (generated
+                          ? tr(". The engine checks it against the cells when the run starts.")
+                          : QStringLiteral("."))
+            : rows + tr("; not usable: %1.").arg(m_amrTreeReason) + QLatin1Char(' ') + remedy);
+    m_amrMinLevelSpin->setMaximum(depth);
+    if (auto *items = qobject_cast<QStandardItemModel *>(m_amrModeCombo->model()))
+        if (auto *item = items->item(m_amrModeCombo->findData(QStringLiteral("DYNAMIC"))))
+            item->setEnabled(m_amrTreeValid); // D2; a model already saying Dynamic keeps it
+}
+
+QStringList TwoDPage::amrConflicts() const
+{
+    // What the engine refuses under AMR DYNAMIC (SurfaceRouter2D.cpp, initialize and
+    // attachSolver), from the drafts on this page and the rows the model holds.
+    QStringList out;
+    if (!m_amrModeCombo || m_amrModeCombo->currentData() != QLatin1String("DYNAMIC"))
+        return out;
+    if (m_reconOrder2DSpin->value() == 2 &&
+        m_order2SchemeCombo->currentData() == QLatin1String("RK2"))
+        out << tr("the two-stage RK2 order-2 time scheme (Hydrodynamics, Reconstruction order)");
+    if (m_momentumPhysicsGroup->property("engineSupported").toBool() &&
+        (m_coriolisCombo->currentData() != QLatin1String("OFF") ||
+         m_turbulenceCombo->currentData() != QLatin1String("NONE")))
+        out << tr("Coriolis or turbulent mixing (Hydrodynamics, Optional momentum physics)");
+    SWMM_Engine e = ctx_.engine();
+    if (!e)
+        return out;
+    auto ext = [e](const char *key) {
+        char buf[80] = {};
+        swmm_options_get_ext(e, key, buf, sizeof buf);
+        return QString::fromUtf8(buf).trimmed();
+    };
+    using SOD = SimulationOptionsDialog;
+    if (SOD::parseEngineBool(ctx_.option("HEAT_TRANSPORT", QStringLiteral("NO"))) == Qt::Checked &&
+        (m_transport2DBox[SWMM_TRANSPORT_CLASS_TEMPERATURE]->isChecked() ||
+         ext("HEAT_MODEL").compare(QLatin1String("COUPLED"), Qt::CaseInsensitive) == 0))
+        out << tr("heat transport on the mesh (Quality & Transport, Heat transport; Transport, "
+                  "Temperature)");
+    char configured[80] = {};
+    swmm_gw2d_option_get(e, "CONFIGURED", configured, sizeof configured);
+    if (groundwaterRequested() != 0 && QString::fromUtf8(configured) == QLatin1String("YES"))
+        out << tr("2D groundwater (Processes, Groundwater)");
+    int snowMode = 0;
+    double snowStep = 0.0;
+    swmm_snow2d_get_options(e, &snowMode, &snowStep);
+    if (SOD::parseEngineBool(ctx_.option("IGNORE_SNOWMELT", QStringLiteral("NO"))) != Qt::Checked &&
+        snowMode != 2 && swmm_snow2d_defaults_count(e) + swmm_snow2d_cells_count(e) > 0)
+        out << tr("mesh snow (the mesh's snow assignments)");
+    int frozen = 0;
+    if (swmm_frozen_ground_count(e, 1, &frozen) == SWMM_OK && frozen > 0)
+        out << tr("frozen ground on the mesh ([2D_FROZEN_GROUND] rows)");
+    return out;
 }
 
 unsigned TwoDPage::reportVarsMask() const
@@ -1872,6 +2116,24 @@ void TwoDPage::read()
     const bool us = QStringList{"CFS", "GPM", "MGD"}.contains(flow.toUpper());
     m_gwWilting->setSuffix(us ? " ft" : " m");
     m_gwWilting->setValue(QString::fromUtf8(effective).toDouble());
+
+    // Adaptive Mesh. An engine that reports nothing for AMR predates it: the tab is hidden and
+    // no AMR key is written.
+    const QString amrMode = getExt("AMR", QString());
+    m_amrModeCombo->setProperty("engineSupported", !amrMode.isEmpty());
+    m_tabs->setTabVisible(m_tabs->indexOf(m_amrTab), !amrMode.isEmpty());
+    {
+        QSignalBlocker block(m_amrModeCombo);
+        selectComboByData(m_amrModeCombo,
+                          amrMode.isEmpty() ? QStringLiteral("OFF") : amrMode.toUpper());
+    }
+    m_amrTerrainTolSpin->setValue(extDouble("AMR_TERRAIN_TOL", 0.05));
+    m_amrTerrainRatioSpin->setValue(extDouble("AMR_TERRAIN_RATIO", 0.25));
+    m_amrSurfaceTolSpin->setValue(extDouble("AMR_SURFACE_TOL", 0.002));
+    m_amrIntervalSpin->setValue(extInt("AMR_INTERVAL", 1));
+    readRefinementTree();
+    // The tree bounds the level; a saved level beyond it is shown at the bound.
+    m_amrMinLevelSpin->setValue(extInt("AMR_MIN_LEVEL", 0));
     refreshGates();
     ctx_.captureEditors(this);
     // The output controls are hosted outside this widget subtree by FilesPage.
@@ -1950,6 +2212,15 @@ int TwoDPage::write()
     writeIfChanged("RECONSTRUCTION_ORDER", QString::number(m_reconOrder2DSpin->value()));
     if (m_order2SchemeCombo->property("engineSupported").toBool())
         writeIfChanged("ORDER2_TIME_SCHEME", m_order2SchemeCombo->currentData().toString());
+    if (m_amrModeCombo->property("engineSupported").toBool()) {
+        writeIfChanged("AMR", m_amrModeCombo->currentData().toString());
+        writeIfChanged("AMR_TERRAIN_TOL", QString::number(m_amrTerrainTolSpin->value(), 'g', 17));
+        writeIfChanged("AMR_TERRAIN_RATIO",
+                       QString::number(m_amrTerrainRatioSpin->value(), 'g', 17));
+        writeIfChanged("AMR_SURFACE_TOL", QString::number(m_amrSurfaceTolSpin->value(), 'g', 17));
+        writeIfChanged("AMR_INTERVAL", QString::number(m_amrIntervalSpin->value()));
+        writeIfChanged("AMR_MIN_LEVEL", QString::number(m_amrMinLevelSpin->value()));
+    }
     if (m_momentumPhysicsGroup->property("engineSupported").toBool()) {
         writeIfChanged("CORIOLIS", m_coriolisCombo->currentData().toString());
         writeIfChanged("CORIOLIS_LATITUDE", m_coriolisLatitude->text().trimmed().isEmpty()

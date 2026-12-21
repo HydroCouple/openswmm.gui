@@ -18,6 +18,14 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **An Adaptive Mesh tab for 2D runs (2026-12-20).** *Simulation Options* › *2D Surface Routing*
+  gains an **Adaptive Mesh** tab for `[2D_OPTIONS] AMR` and its five settings (terrain tolerance and
+  ratio, surface tolerance, adapt interval, coarsest level). The tab shows the mesh's refinement
+  tree and offers **Dynamic** only for a mesh generated with the **Hierarchical (refinable)**
+  method. It lists the settings the engine refuses under Dynamic (two-stage RK2, Coriolis or
+  turbulence, heat transport on the mesh, 2D groundwater, mesh snow, frozen ground), and **OK**
+  warns before applying them. A channel burn now drops the mesh's refinement tree and says so,
+  since the burned cells no longer match it.
 - **The refinement level of an adaptive 2D run (2026-12-20).** The 2D results of a run with
   `[2D_OPTIONS] AMR DYNAMIC` list a **Surface — Refinement level (derived)** field: at each report,
   the tree level of the run cell that holds each mesh cell (0 for a base triangle of the

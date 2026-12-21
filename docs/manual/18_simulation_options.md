@@ -27,7 +27,7 @@ what they apply to, so no page is a single long scrolling column:
 | **Dates & Times** | Simulation Window / Time Steps / Events |
 | **Routing & Hydraulics** | Routing / Dynamic Wave / Finite Volume / Unsteady Friction |
 | **Quality & Transport** | General / Eulerian ARD / Lagrangian (LARD) / Reserved Species |
-| **2D Surface Routing** | Hydrodynamics / Wetting & Drying / Coupling / Processes / Transport |
+| **2D Surface Routing** | Hydrodynamics / Adaptive Mesh / Wetting & Drying / Coupling / Processes / Transport |
 
 Tabs and sidebar rows are **activated contextually**: a tab that does not apply
 to the current selection grays out rather than disappearing, and its tooltip
@@ -576,7 +576,7 @@ project has no value for a key, the page shows the corresponding default from
 *Preferences* › *Simulation Defaults* › the **2D** tabs
 (\ref manual_preferences) — the same value **File → New** would synthesize.
 
-Five tabs: **Hydrodynamics**, **Wetting & Drying**, **Coupling**,
+Six tabs: **Hydrodynamics**, **Adaptive Mesh**, **Wetting & Drying**, **Coupling**,
 **Processes** and **Transport**. Output controls are under **Files / Output / Plugins → Output →
 2D Results**; the 2D compute backend is under **System / Performance →
 Compute backends**.
@@ -641,6 +641,43 @@ Enabling these processes selects conservative shared-face stresses, nonlinear st
 
 Tangential friction on wall edges is an edge attribute rather than a routing
 option; see \ref manual_wall_friction "Friction on selected wall edges".
+
+#### Adaptive Mesh
+
+Adaptive mesh refinement (AMR) runs a coarser mesh where the water allows and
+returns to the authored cells where it does not. The authored mesh is the finest
+level: **Dynamic** joins families of cells of the mesh's refinement tree
+(`[2D_REFINEMENT]`) where the water is absent or calm and the terrain allows, and
+splits them back as a front arrives. Results are written on the authored cells
+either way; the results layer offers **Surface — Refinement level (derived)** to
+show the level each cell ran at (\ref manual_2d_mesh). The tab is hidden when the
+selected engine predates AMR.
+
+| Control | Meaning | Writes |
+|---|---|---|
+| **Mode** | **Off** (default) runs the mesh as authored. **Dynamic** adapts the mesh during the run. Dynamic runs on the built-in CPU marcher; an accelerator backend without adaptive support is skipped with a note | `AMR` |
+| **Refinement tree** | Read-only: the tree the run will see, as base cells, splits and depth. **Dynamic** is offered only when the mesh has a usable tree: generate the mesh with the terrain refinement method **Hierarchical (refinable)**. A model that already says Dynamic keeps it, and **OK** warns | — |
+| **Terrain tolerance** | The bed-height mismatch a coarsened family may hide outright. Always meters, whatever the flow units (default 0.05 m) | `AMR_TERRAIN_TOL` |
+| **Terrain ratio** | The share of a wet family's mean depth the terrain mismatch may also hide (default 0.25) | `AMR_TERRAIN_RATIO` |
+| **Surface tolerance** | The spread of the children's water surfaces a family may hide, and the surface step that splits a coarse cell back. Always meters (default 0.002 m) | `AMR_SURFACE_TOL` |
+| **Adapt every** | 2D steps between adapt checks (default 1) | `AMR_INTERVAL` |
+| **Coarsest level** | The coarsest level a cell may reach: 0 is the base of the tree, the tree's depth keeps the authored mesh (default 0). The range follows the tree | `AMR_MIN_LEVEL` |
+
+The engine stops a Dynamic run it cannot carry. The tab lists such settings and
+where each is set, and **OK** warns before it applies them; nothing is changed for
+you:
+
+- order 2 with the two-stage RK2 time scheme (**Hydrodynamics**; the single-stage
+  scheme runs);
+- Coriolis or turbulent mixing (**Hydrodynamics** › **Optional momentum physics**);
+- heat transport on the mesh (*Quality & Transport* › heat transport, and the
+  **Temperature** box on **Transport**);
+- 2D groundwater (**Processes**);
+- mesh snow or frozen ground on the mesh;
+- a mesh with quadrilateral cells, or a tree that no longer matches the cells
+  (shown under **Refinement tree**).
+
+A run that keeps engine checkpoints runs Dynamic as Off, with a report line.
 
 #### Wetting & Drying
 

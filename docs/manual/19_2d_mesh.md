@@ -247,8 +247,10 @@ field: the tree level of the run cell holding each cell at each report (0 for a 
 triangle; a cell kept as authored shows its own level). Such a
 mesh is all triangles: automatic quads are off for the run and authored quad regions
 or patches are refused. The summary reports the cells the level cap left above the
-tolerance. Editing the mesh's cells afterwards leaves a tree the engine ignores with
-a warning; regenerate to restore it.
+tolerance. A channel burn changes cells, so it drops the tree and says so. A tree
+that no longer matches the cells is ignored with a warning under `AMR OFF`; under
+`AMR DYNAMIC` the run stops at start. Regenerate to restore it. The run mode and its
+tolerances are on *Simulation Options* › *2D Surface Routing* › **Adaptive Mesh**.
 
 **Sizing rules**, on **Cell size**, selects a versioned contract. **Legacy
 targets** retains saved construction behavior. **Verified sizes — report

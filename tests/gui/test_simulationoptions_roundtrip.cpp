@@ -10,6 +10,7 @@
 #include <QSpinBox>
 #include "ui/dialogs/simoptions/datespage.h"
 #include "ui/dialogs/simoptions/twodpage.h"
+#include "amr_tree_deck.h"
 #include "ui/dialogs/simoptions/filespage.h"
 #include "ui/dialogs/simoptions/titlenotespage.h"
 #include <QTextEdit>
@@ -851,6 +852,78 @@ private slots:
             QCOMPARE(QString::fromLatin1(value), QStringLiteral("HANCOCK"));
         }
         roundTrip(deck, QStringLiteral("simopts_roundtrip_2d_hancock"));
+    }
+
+    /** @brief AMR: the Adaptive Mesh tab's six keys, edited on a mesh with a refinement tree,
+     *  reach the engine on Apply, survive a save and reopen, and an unedited Apply of the saved
+     *  model writes nothing. The deck is generated in amr_options_out/. Skips on an engine
+     *  without the keys. */
+    void amrKeysPersist()
+    {
+        const QString dir = fixture(QStringLiteral("amr_options_out"));
+        QVERIFY(QDir().mkpath(dir));
+        const QString deck = QDir(dir).filePath(QStringLiteral("amr_tree_roundtrip.inp"));
+        QVERIFY(writeAmrTreeDeck(deck));
+        auto layer = openLayer(deck);
+        QVERIFY(layer);
+        SWMM_Engine e = layer->engine();
+        auto get = [](SWMM_Engine engine, const char *key) {
+            char value[64] = {};
+            return swmm_options_get_ext(engine, key, value, sizeof value) == 0
+                       ? QString::fromLatin1(value).trimmed()
+                       : QString();
+        };
+        if (get(e, "AMR").isEmpty())
+            QSKIP("The linked engine predates [2D_OPTIONS] AMR.");
+        SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+        auto editor = [&](const char *key) -> QWidget * {
+            for (QWidget *w : dlg.findChildren<QWidget *>())
+                if (w->property("optionKey")
+                        .toString()
+                        .split(QLatin1Char(','))
+                        .contains(QLatin1String(key)))
+                    return w;
+            return nullptr;
+        };
+        auto *mode = qobject_cast<QComboBox *>(editor("AMR"));
+        auto *terrainTol = qobject_cast<QDoubleSpinBox *>(editor("AMR_TERRAIN_TOL"));
+        auto *terrainRatio = qobject_cast<QDoubleSpinBox *>(editor("AMR_TERRAIN_RATIO"));
+        auto *surfaceTol = qobject_cast<QDoubleSpinBox *>(editor("AMR_SURFACE_TOL"));
+        auto *interval = qobject_cast<QSpinBox *>(editor("AMR_INTERVAL"));
+        auto *minLevel = qobject_cast<QSpinBox *>(editor("AMR_MIN_LEVEL"));
+        QVERIFY(mode && terrainTol && terrainRatio && surfaceTol && interval && minLevel);
+        // The engine's defaults, shown as read.
+        QCOMPARE(mode->currentData().toString(), QStringLiteral("OFF"));
+        QCOMPARE(terrainTol->value(), 0.05);
+        QCOMPARE(terrainRatio->value(), 0.25);
+        QCOMPARE(surfaceTol->value(), 0.002);
+        QCOMPARE(interval->value(), 1);
+        QCOMPARE(minLevel->value(), 0);
+
+        mode->setCurrentIndex(mode->findData(QStringLiteral("DYNAMIC")));
+        QCOMPARE(mode->currentData().toString(), QStringLiteral("DYNAMIC"));
+        terrainTol->setValue(0.07);
+        terrainRatio->setValue(0.3);
+        surfaceTol->setValue(0.005);
+        interval->setValue(2);
+        minLevel->setValue(1);
+        QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+        QVERIFY(dlg.wroteAnyChanges());
+        auto expectSaved = [&](SWMM_Engine engine) {
+            QCOMPARE(get(engine, "AMR"), QStringLiteral("DYNAMIC"));
+            QCOMPARE(get(engine, "AMR_TERRAIN_TOL").toDouble(), 0.07);
+            QCOMPARE(get(engine, "AMR_TERRAIN_RATIO").toDouble(), 0.3);
+            QCOMPARE(get(engine, "AMR_SURFACE_TOL").toDouble(), 0.005);
+            QCOMPARE(get(engine, "AMR_INTERVAL").toInt(), 2);
+            QCOMPARE(get(engine, "AMR_MIN_LEVEL").toInt(), 1);
+        };
+        expectSaved(e);
+        const QString saved = QDir(dir).filePath(QStringLiteral("amr_tree_saved.inp"));
+        QCOMPARE(swmm_model_write(e, saved.toUtf8().constData()), 0);
+        auto restored = openLayer(saved);
+        QVERIFY(restored);
+        expectSaved(restored->engine());
+        roundTrip(saved, QStringLiteral("amr_options_out/amr_tree_saved"));
     }
 
     /** @brief Preserve theta precision and save/reload the physical-time smoothing interval. */
