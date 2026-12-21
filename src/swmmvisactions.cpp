@@ -927,6 +927,7 @@ void SWMMVis::updateContextualTabs()
     disconnect(mMeshTabConnAdd);
     disconnect(mMeshTabConnRemove);
     disconnect(mTerrainTabConn);
+    disconnect(mTerrainTabChoicesConn);
 
     auto *pw = activeProjectWindow();
     MapCanvas *canvas = pw ? pw->canvas() : nullptr;
@@ -967,12 +968,13 @@ void SWMMVis::updateContextualTabs()
         return false;
     };
 
-    // So does online terrain as the Ground: Save Online Terrain as Raster is on that tab, and who
-    // needs it has no raster yet.
+    // So does a map on the Earth (owner 2026-12-20), and online terrain as the Ground: the tab
+    // saves online terrain as a raster and takes Mapterhorn as the DEM, for who has no raster yet.
     auto *ground = pw ? pw->terrainDisplay() : nullptr;
     const auto hasTerrain = [hasRaster, ground](MapCanvas *c) {
         return hasRaster(c) ||
-               (ground && ground->heightSource() == openswmmvis::scene::HeightSource::Online);
+               (ground && (ground->onlineAvailable() ||
+                           ground->heightSource() == openswmmvis::scene::HeightSource::Online));
     };
 
     // The playback strip shows with any results layer (1D or 2D, including
@@ -1016,6 +1018,9 @@ void SWMMVis::updateContextualTabs()
         mMeshTabConnRemove = connect(canvas, &MapCanvas::layerRemoved, mCompactToolbar, refresh);
         mTerrainTabConn =
             connect(ground, &openswmmvis::scene::TerrainDisplayModel::displayChanged,
+                    mCompactToolbar, refresh);
+        mTerrainTabChoicesConn =
+            connect(ground, &openswmmvis::scene::TerrainDisplayModel::groundChoicesChanged,
                     mCompactToolbar, refresh);
     }
 }

@@ -3,7 +3,8 @@
  * @brief     Save Online Terrain as Raster (plan 2026-12-19): what is written equals the 3D ground,
  *            nothing is written when a tile is missing, and a 2D mesh can be made from it. With a
  *            terrain of the project (2026-12-20) the file is that terrain with its gaps filled; the
- *            area can be a box drawn on the map. The Terrain tab takes Mapterhorn as a DEM.
+ *            area can be a box drawn on the map. The Terrain tab takes Mapterhorn as a DEM, and
+ *            shows for any map on the Earth.
  * @details   Against a server on this machine (HeightTileServer); the internet is never used. The
  *            rasters, projects and settings are written to tests/output/globe3d/online/raster.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
@@ -201,6 +202,7 @@ private slots:
     void aBoxIsDrawnOnTheMap_data();
     void aBoxIsDrawnOnTheMap();
     void theTerrainTabTakesMapterhorn();
+    void theTerrainTabComesWithAPlaceOnTheEarth();
 
 private:
     static MeshGenerationDialog::PipelineResult meshOver(const QString &raster, double x, double y);
@@ -759,16 +761,16 @@ void TestOnlineTerrainRaster::theCommandAddsTheLayer()
     auto *window = opened.findChildren<SWMMVisProjectWindow *>().first();
     command = opened.findChild<QAction *>(QStringLiteral("actionSaveOnlineTerrain"));
     QTRY_VERIFY_WITH_TIMEOUT(command->isEnabled(), 20000);
-    // The Terrain tab comes with a raster; online terrain as the Ground brings it too.
+    // The map is on the Earth: the Terrain tab is there before any raster, whatever the Ground.
     const auto terrainTab = [&opened] {
         return opened.findChild<CompactToolbarController *>()->isTabVisible(
             QStringLiteral("terrain"));
     };
-    QVERIFY(!terrainTab());
+    QVERIFY(terrainTab());
     window->terrainDisplay()->setHeightSource(HeightSource::Online);
     QVERIFY(terrainTab());
     window->terrainDisplay()->setHeightSource(HeightSource::ReferencePlane);
-    QVERIFY(!terrainTab());
+    QVERIFY(terrainTab());
     window->terrainDisplay()->setHeightSource(HeightSource::Online);
     command->trigger();
     OnlineTerrainRasterDialog *dialog = nullptr;
@@ -988,6 +990,36 @@ void TestOnlineTerrainRaster::theTerrainTabTakesMapterhorn()
     QCOMPARE(window->activeTerrainLayerPath(), second);
     QCOMPARE(rasters().size(), 1);
     QCOMPARE(QDir(output(QString())).entryList({QStringLiteral("dem_mapterhorn*.tif")}).size(), 2);
+    window->setHasChanges(false); // closes without asking to save
+}
+
+/*! \brief Owner 2026-12-20: the Terrain tab shows for a project whose map is on the Earth, with no
+ *  raster, so Mapterhorn can be its first DEM. A new map is nowhere on the Earth and has no Terrain
+ *  tab until it gets a real-world coordinate system. Showing it downloads nothing. */
+void TestOnlineTerrainRaster::theTerrainTabComesWithAPlaceOnTheEarth()
+{
+    SWMMVis app(nullptr);
+    app.resize(1200, 800);
+    app.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&app));
+    QVERIFY(QMetaObject::invokeMethod(&app, "onNewProject", Qt::DirectConnection));
+    QTRY_COMPARE_WITH_TIMEOUT(app.findChildren<SWMMVisProjectWindow *>().size(), 1, 20000);
+    auto *window = app.findChildren<SWMMVisProjectWindow *>().first();
+    auto *tabs = app.findChild<CompactToolbarController *>();
+    const auto terrainTab = [tabs] { return tabs->isTabVisible(QStringLiteral("terrain")); };
+    QVERIFY(!window->terrainDisplay()->onlineAvailable());
+    QVERIFY2(!terrainTab(), "a new map is nowhere on the Earth");
+
+    window->canvas()->setCanvasSRS(
+        SpatialReferenceSystem::fromAuthCode(QStringLiteral("EPSG"), 3857, window->canvas()),
+        true);
+    QTRY_VERIFY(window->terrainDisplay()->onlineAvailable());
+    QVERIFY2(terrainTab(), "no raster, but a place on the Earth");
+    auto *dem = app.findChild<TerrainToolbar *>()->findChild<QComboBox *>(
+        QStringLiteral("terrainDemCombo"));
+    QVERIFY(dem);
+    QVERIFY(qobject_cast<QStandardItemModel *>(dem->model())->item(dem->count() - 1)->isEnabled());
+    QVERIFY(m_server->requests.isEmpty());
     window->setHasChanges(false); // closes without asking to save
 }
 

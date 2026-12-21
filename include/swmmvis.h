@@ -2123,6 +2123,7 @@ private:
     QMetaObject::Connection mMeshTabConnAdd;
     QMetaObject::Connection mMeshTabConnRemove;
     QMetaObject::Connection mTerrainTabConn; ///< The active project's Ground.
+    QMetaObject::Connection mTerrainTabChoicesConn; ///< Whether its map is on the Earth.
 
     QSettings mSettings;
     QStandardItemModel *mLogMessagesModel = nullptr;

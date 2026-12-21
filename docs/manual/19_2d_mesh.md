@@ -111,8 +111,8 @@ the active terrain, listed as **Mapterhorn**. Picking it again downloads it
 afresh into a new file and takes the earlier one off the map; that file stays on
 disk. The list keeps its terrain until the download is done, and **Cancel** or a
 failure leaves it as it was. A model that has not been saved, or that has no
-network yet, gets the dialog instead. The Terrain tab shows once the project has a
-raster or online terrain is the 3D view's Ground.
+network yet, gets the dialog instead. The Terrain tab shows for any map with a
+real-world coordinate system, so a project with no raster can start here.
 
 Use it for rough models only. Much of the world comes from a 30 m *surface*
 model, so buildings and trees are in the heights, and they can be meters off

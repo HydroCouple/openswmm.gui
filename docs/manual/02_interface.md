@@ -199,11 +199,11 @@ results; check it to bring it back. The choice persists under
 
 | Tab | Appears when |
 |---|---|
-| **Terrain** | The active project's canvas holds at least one raster layer, or its 3D ground is online terrain |
+| **Terrain** | The active project's canvas holds at least one raster layer, its map has a real-world coordinate system (so **Online terrain (Mapterhorn)** can be the first DEM), or its 3D ground is online terrain |
 | **Mesh 2D** | The active project's canvas holds a 2D mesh layer or a 2D results layer |
 
 A small dot beside the label marks a contextual tab. Both are hidden again as
-soon as the last qualifying layer is removed, and they follow the active project
+soon as what brought them goes, and they follow the active project
 tab. The playback strip follows the same rule for results layers.
 
 GUI extensions can add their own named ribbon tabs and command groups. An

@@ -49,7 +49,8 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 - **Mapterhorn as the DEM (2026-12-20).** The Terrain tab's DEM list ends with **Online terrain
   (Mapterhorn)**. Picking it downloads the model and a margin beside the model and makes that the
   active terrain, listed as **Mapterhorn**, so inverts, Z, profiles, imports and meshes use it.
-  Picking it again downloads it afresh in place of the earlier one.
+  Picking it again downloads it afresh in place of the earlier one. The Terrain tab now shows for
+  any map with a real-world coordinate system, so a project with no raster can start there.
 - **The active terrain comes back (2026-12-20).** A project with more than one raster opened with
   whichever of them loaded first as its terrain, and a vertical unit set by hand was replaced by
   the one detected from the raster. It now opens with the terrain and the unit it was saved with,

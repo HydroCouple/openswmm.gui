@@ -404,7 +404,8 @@ page's **User Manual** link instead.
   message to a file. Useful on Windows, where the application has no console.
 - **The Terrain and Mesh 2D tabs appear only when they apply.** **Mesh 2D** shows up
   once a mesh or 2D-results layer is loaded, **Terrain** once any raster is
-  loaded or the 3D ground is online terrain — they are contextual ribbon tabs, not missing features.
+  loaded, the map has a real-world coordinate system, or the 3D ground is online terrain — they are
+  contextual ribbon tabs, not missing features.
 
 ## Related
 
