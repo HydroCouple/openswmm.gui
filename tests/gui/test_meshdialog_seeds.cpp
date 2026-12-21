@@ -419,36 +419,38 @@ private slots:
     }
 
     /**
-     * @brief Verify all ten meshing categories, keyboard navigation, crosslinks and
+     * @brief Verify the panel's pages, keyboard navigation, Advanced sections, crosslinks and
      * enlarged-font labels remain usable.
-     * @note Shows live dialog, checks category/page synchronization and no horizontal overflow;
-     * screenshots mesh-quality-options.png,mesh-quality-0..9.png,mesh-category-large-font.png
-     * written under review root. Tests 12/24 point category text width via QTRYevents and
-     * region/corridorlinks before focus. Requires GUI painting; modifies local controls only, no
+     * @note Shows live dialog, checks page list/page synchronization and no horizontal overflow;
+     * screenshots mesh-quality-options.png, mesh-quality-0..7.png, mesh-category-large-font.png
+     * written under review root. Requires GUI painting; modifies local controls only, no
      * meshing or model files.
      */
     void qualityControlsAreVisible()
     {
         m_window->setMeshGenerationOptions({});
         MeshGenerationDialog dialog(m_window, m_window);
-        auto *tabs = dialog.findChild<QTabWidget *>();
-        QVERIFY(tabs);
-        for (int i = 0; i < tabs->count(); ++i)
-            if (tabs->tabText(i).contains("Quality"))
-                tabs->setCurrentIndex(i);
         dialog.show();
         QTest::qWait(100);
-        QVERIFY(!seam<QComboBox>(&dialog, "meshTerrainModeCombo")->isVisible());
-        QVERIFY(seam<QComboBox>(&dialog, "meshMaximumMode")->isVisible());
-        QVERIFY(!seam<QSpinBox>(&dialog, "meshMaxCellsSpin")->isVisible());
-        QVERIFY(seam<QCheckBox>(&dialog, "meshQualityOrderBox")->isChecked());
-        QVERIFY(dialog.grab().save(QDir(m_output).filePath("mesh-quality-options.png")));
         auto *categories = seam<QTreeWidget>(&dialog, "meshSettingsCategories");
         auto *pages = seam<QStackedWidget>(&dialog, "meshSettingsPages");
-        const QStringList names = {"Cell size",        "Local refinement", "Terrain accuracy",
-                                   "Terrain features", "Cell shape",       "Quads and regions",
-                                   "Boundaries",       "Source limits",    "Limits"};
+        const QStringList names = {"Area and terrain", "Cell sizes",      "Rivers and channels",
+                                   "Terrain fit",      "Pipes and nodes", "Cell values",
+                                   "Run log",          "Constraint preview"};
         QCOMPARE(categories->topLevelItemCount(), names.size());
+        // Cell sizes shows the three sizes; sizing rules wait under Advanced.
+        categories->setCurrentItem(categories->topLevelItem(1));
+        QCoreApplication::processEvents();
+        QVERIFY(seam<QComboBox>(&dialog, "meshMaximumMode")->isVisible());
+        QVERIFY(!seam<QComboBox>(&dialog, "meshSizingMode")->isVisible());
+        QVERIFY(!seam<QComboBox>(&dialog, "meshTerrainModeCombo")->isVisible());
+        QVERIFY(!seam<QSpinBox>(&dialog, "meshMaxCellsSpin")->isVisible());
+        QVERIFY(seam<QCheckBox>(&dialog, "meshQualityOrderBox")->isChecked());
+        seam<QToolButton>(&dialog, "meshAdvancedSizes")->setChecked(true);
+        QCoreApplication::processEvents();
+        QVERIFY(seam<QComboBox>(&dialog, "meshSizingMode")->isVisible());
+        QVERIFY(dialog.grab().save(QDir(m_output).filePath("mesh-quality-options.png")));
+        categories->setCurrentItem(categories->topLevelItem(0));
         categories->setFocus();
         for (int i = 0; i < names.size(); ++i) {
             if (i)
@@ -456,25 +458,23 @@ private slots:
             QCoreApplication::processEvents();
             QCOMPARE(categories->currentItem()->text(0), names[i]);
             QCOMPARE(pages->currentIndex(), i);
-            auto *scroll = qobject_cast<QScrollArea *>(pages->currentWidget());
-            QVERIFY(scroll);
-            QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
-            QCOMPARE(scroll->verticalScrollBar()->maximum(), 0);
+            // Pages scroll down in a side panel, never sideways.
+            if (auto *scroll = qobject_cast<QScrollArea *>(pages->currentWidget()))
+                QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
             QVERIFY(
                 dialog.grab().save(QDir(m_output).filePath(QString("mesh-quality-%1.png").arg(i))));
         }
-        QVERIFY(seam<QSpinBox>(&dialog, "meshMaxCellsSpin")->isVisible());
+        // The run limits are under the run log's Advanced section.
+        seam<QToolButton>(&dialog, "meshAdvancedLog")->setChecked(true);
+        categories->setCurrentItem(categories->topLevelItem(6));
+        QTRY_VERIFY(seam<QSpinBox>(&dialog, "meshMaxCellsSpin")->isVisible());
         // Local targets live in the layers table: the link shows it.
-        categories->setCurrentItem(categories->topLevelItem(1));
         auto *links = seam<QLabel>(&dialog, "meshLocalTargetsLink");
         QVERIFY(QMetaObject::invokeMethod(links, "linkActivated", Qt::DirectConnection,
                                           Q_ARG(QString, "layers")));
         QTRY_VERIFY(seam<QTableView>(&dialog, "meshLayersTable")->isVisible());
-        QCOMPARE(tabs->currentIndex(), 0);
-        for (int i = 0; i < tabs->count(); ++i)
-            if (tabs->tabText(i).contains("Quality"))
-                tabs->setCurrentIndex(i);
-        // Native themes and enlarged UI fonts must not clip the category text.
+        QCOMPARE(categories->currentItem()->text(0), QStringLiteral("Cell sizes"));
+        // Native themes and enlarged UI fonts must not clip the page names.
         categories->setCurrentItem(categories->topLevelItem(5));
         for (int points : {12, 24}) {
             QFont font = categories->font();
@@ -492,32 +492,28 @@ private slots:
     }
 
     /**
-     * @brief Verify the Source limits page says why it is disabled and links to the policy.
+     * @brief Verify the source limits say why they are disabled and link to the policy.
      * @note The default policy (existing trimming settings) disables the limits and shows the
-     * hint; its link opens Boundaries; another policy enables the limits and hides the hint.
-     * Screenshot mesh-source-limits-hint.png under the review root.
+     * hint; its link opens Area and terrain with its Advanced section; another policy enables the
+     * limits and hides the hint. Screenshot mesh-source-limits-hint.png under the review root.
      */
     void sourceLimitsExplainDisabledPolicy()
     {
         m_window->setMeshGenerationOptions({});
         MeshGenerationDialog dialog(m_window, m_window);
-        auto *tabs = dialog.findChild<QTabWidget *>();
-        QVERIFY(tabs);
-        for (int i = 0; i < tabs->count(); ++i)
-            if (tabs->tabText(i).contains("Quality"))
-                tabs->setCurrentIndex(i);
         dialog.show();
         QTest::qWait(100);
         auto *categories = seam<QTreeWidget>(&dialog, "meshSettingsCategories");
         auto *policy = seam<QComboBox>(&dialog, "meshGeometryPolicy");
         auto *hint = seam<QLabel>(&dialog, "meshSourceLimitsPolicyHint");
         auto *limits = seam<QWidget>(&dialog, "meshConstraintSources");
-        QVERIFY(categories && policy && hint && limits);
-        const auto showSourceLimits = [categories] {
-            categories->setCurrentItem(
-                categories->findItems(QStringLiteral("Source limits"), Qt::MatchExactly).value(0));
+        auto *advanced = seam<QToolButton>(&dialog, "meshAdvancedArea");
+        QVERIFY(categories && policy && hint && limits && advanced);
+        const auto showSourceLimits = [categories, advanced] {
+            categories->setCurrentItem(categories->topLevelItem(0));
+            advanced->setChecked(true);
             QCoreApplication::processEvents();
-            return categories->currentItem()->text(0) == QStringLiteral("Source limits");
+            return categories->currentItem()->text(0) == QStringLiteral("Area and terrain");
         };
 
         QCOMPARE(policy->currentIndex(), 0);
@@ -525,9 +521,13 @@ private slots:
         QVERIFY(hint->isVisible());
         QVERIFY(!limits->isEnabled());
         QVERIFY(dialog.grab().save(QDir(m_output).filePath("mesh-source-limits-hint.png")));
+        // From another page with Advanced closed, the link still reaches the policy.
+        advanced->setChecked(false);
+        categories->setCurrentItem(categories->topLevelItem(1));
         QVERIFY(QMetaObject::invokeMethod(hint, "linkActivated", Qt::DirectConnection,
                                           Q_ARG(QString, "boundaries")));
-        QCOMPARE(categories->currentItem()->text(0), QString("Boundaries"));
+        QCoreApplication::processEvents();
+        QCOMPARE(categories->currentItem()->text(0), QString("Area and terrain"));
         QVERIFY(policy->isVisible());
 
         policy->setCurrentIndex(1);

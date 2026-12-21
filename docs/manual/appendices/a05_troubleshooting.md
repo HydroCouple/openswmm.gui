@@ -246,7 +246,7 @@ no 2D solver**.
 
 ### Mesh generation fails
 
-The **Generate 2D Mesh** dialog reports the reason directly.
+The **Generate 2D Mesh** panel reports the reason directly.
 
 **By far the most common: the CRS.**
 

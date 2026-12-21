@@ -133,6 +133,64 @@ private slots:
         QVERIFY(q.maxError < 1e-10);
     }
     /**
+     * @brief Slope match: the angle between a triangle and the terrain's normals under it, as
+     * MeshKit's native check measures it.
+     * @note 65 square float grids (so angles agree to about 1e-4 degrees): on a plane every angle
+     * is zero; a known tilt gives its angle;
+     * halving heights with a doubled vertical factor changes nothing; a swale's angle is atan of
+     * its side slope, and a smaller limit stops the scan past it; a missing sample is unknown.
+     */
+    void slopeAngleMatchesTheTerrainNormals()
+    {
+        constexpr int n = 65;
+        constexpr double kDeg = 57.29577951308232;
+        const auto build = [](TerrainErrorField &f, QVector<float> &z, auto height) {
+            for (int r = 0; r < n; ++r)
+                for (int c = 0; c < n; ++c)
+                    z[r * n + c] = float(height(c + .5, r + .5));
+            return f.buildFromGrid(z.data(), n, n);
+        };
+        const QPointF p[3] = {{4, 4}, {60, 6}, {20, 58}};
+        QVector<float> z(n * n);
+        TerrainErrorField plane;
+        const auto planeAt = [](double x, double y) { return 2 + .1 * x - .05 * y; };
+        QVERIFY(build(plane, z, planeAt));
+        double on[3];
+        for (int k = 0; k < 3; ++k)
+            on[k] = planeAt(p[k].x(), p[k].y());
+        QVERIFY(plane.slopeAngle(p, on, 1, 2) < 1e-3);
+        // Tilted by 0.2 in x: the angle between (-0.1, 0.05, 1) and (-0.3, 0.05, 1).
+        double tilted[3];
+        for (int k = 0; k < 3; ++k)
+            tilted[k] = on[k] + .2 * p[k].x();
+        const double expected =
+            std::acos((.1 * .3 + .05 * .05 + 1) /
+                      (std::sqrt(.01 + .0025 + 1) * std::sqrt(.09 + .0025 + 1))) * kDeg;
+        QVERIFY(std::abs(plane.slopeAngle(p, tilted, 1, 45) - expected) < 1e-3);
+        // Heights in half units with a doubled vertical factor: the same angle.
+        QVector<float> half(n * n);
+        TerrainErrorField halved;
+        QVERIFY(build(halved, half, [&](double x, double y) { return planeAt(x, y) / 2; }));
+        double halfTilted[3];
+        for (int k = 0; k < 3; ++k)
+            halfTilted[k] = tilted[k] / 2;
+        QVERIFY(std::abs(halved.slopeAngle(p, halfTilted, 2, 45) - expected) < 1e-3);
+        // A swale 2% each side under a flat triangle: atan(0.02); a 0.5 degree limit stops past it.
+        QVector<float> swaleZ(n * n);
+        TerrainErrorField swale;
+        QVERIFY(build(swale, swaleZ, [](double x, double) { return .02 * std::abs(x - 32.25); }));
+        const double flat[3] = {0, 0, 0};
+        QVERIFY(std::abs(swale.slopeAngle(p, flat, 1, 5) - std::atan(.02) * kDeg) < 1e-3);
+        QVERIFY(swale.slopeAngle(p, flat, 1, .5) > .5);
+        // A missing sample under the triangle: unknown.
+        QVector<float> holeZ(n * n);
+        TerrainErrorField hole;
+        build(hole, holeZ, planeAt);
+        holeZ[30 * n + 30] = std::numeric_limits<float>::quiet_NaN();
+        QVERIFY(hole.buildFromGrid(holeZ.data(), n, n));
+        QVERIFY(std::isnan(hole.slopeAngle(p, on, 1, 2)));
+    }
+    /**
      * @brief Verify a bilinear saddle is not incorrectly certified as an affine triangular
      * plane.
      * @note 65 square z=.01*c*r against zero triangle gives error 10.24 within 1e-5

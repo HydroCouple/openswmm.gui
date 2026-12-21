@@ -251,24 +251,6 @@
     "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model",
     "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
-  "19_generate_mesh_sources.png": {
-    "reviewedAt": "2026-12-06T15:18:58.237172+00:00",
-    "sha256": "99effbfb05c776010b9d06bfb4e3050d5a988a52c4bb65035dc756d39b4e98c4",
-    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-workflows-site-site_drainage_model-site_drainage_model",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
-  },
-  "19_generate_mesh_quality.png": {
-    "reviewedAt": "2026-12-06T15:18:58.237172+00:00",
-    "sha256": "ab3652fbc2ba523ed3ec3136fa0d574e4164bbb83419e7a934c0e08e19970987",
-    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-workflows-site-site_drainage_model-site_drainage_model",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
-  },
-  "19_generate_mesh_hydraulics.png": {
-    "reviewedAt": "2026-10-01T18:44:47.183744+00:00",
-    "sha256": "3ce50e2a56cf8d83394d9709e4d73c3a1fb7ebb007c3243880320c46f82d6696",
-    "baseline": "workflows-site",
-    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
-  },
   "23_profile_overview.png": {
     "reviewedAt": "2026-10-01T18:44:47.184313+00:00",
     "sha256": "a8a6b1c1691f85a90b73a1cde469ab4c7ee1102347475a11bbb6edb3990db52b",

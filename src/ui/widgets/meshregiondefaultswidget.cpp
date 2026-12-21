@@ -275,7 +275,7 @@ MeshRegionDefaultsWidget::MeshRegionDefaultsWidget(QWidget *parent) : QWidget(pa
     lay->addWidget(m_table, 1);
 
     auto *hint = new QLabel(tr("The * row applies to every cell. Region rows are added when "
-                               "\"Subcatchments → triangle regions\" is on (Sources tab); each one "
+                               "\"Subcatchments → triangle regions\" is on (Pipes and nodes); each one "
                                "applies to the cells inside that subcatchment. Blank roughness or "
                                "initial-condition cells inherit the * row. Leaving a method at "
                                "\"None\" writes "

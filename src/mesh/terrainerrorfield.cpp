@@ -1165,6 +1165,89 @@ TerrainErrorField::Query TerrainErrorField::queryTriangle(const QPointF *xy, con
     return out;
 }
 
+double TerrainErrorField::slopeAngle(const QPointF *xy, const double *z, double verticalToXY,
+                                     double limitDegrees) const
+{
+    Impl::Triangle T;
+    if (!(verticalToXY > 0) || !std::isfinite(verticalToXY) || !d->prepare(xy, z, T))
+        return nan;
+    const QPointF *p = T.p;
+    const double dx = T.dx, dy = T.dy, ex = T.ex, ey = T.ey, det = T.det;
+    const double s2 = verticalToXY * verticalToXY, a = T.plane.a, b = T.plane.b;
+    const double tn = 1 / std::sqrt(1 + s2 * (a * a + b * b));
+    // A sample's centre (relative to the origin) and height, override applied. Read at once:
+    // a later tile load may evict this tile.
+    const auto sample = [&](int c, int r, double &x, double &y) {
+        const Tile *t = d->tile(c, r);
+        if (!t)
+            return nan;
+        const int i = (r - t->y) * t->cols + c - t->x;
+        d->meshXY(t, c, r, i, x, y);
+        const double zz = d->z(t, i);
+        return d->queryOverride ? d->queryOverride(x + d->origin.x(), y + d->origin.y(), zz) : zz;
+    };
+    double worst = 0;
+    bool known = true;
+    int visited = 0;
+    auto visit = [&](auto &&self, int level, int c, int r) -> void {
+        if (!known || worst > limitDegrees)
+            return;
+        if ((++visited & 255) == 0 && d->cancelled && d->cancelled()) {
+            known = false;
+            return;
+        }
+        const Level &l = d->levels[level];
+        const Node &n = l.nodes[r * l.cols + c];
+        if ((!n.count && !n.missing) || n.x1 < T.x0 || n.x0 > T.x1 || n.y1 < T.y0 || n.y0 > T.y1)
+            return;
+        if (level) {
+            const Level &child = d->levels[level - 1];
+            for (int dr = 0; dr < 2; ++dr)
+                for (int dc = 0; dc < 2; ++dc)
+                    if (2 * c + dc < child.cols && 2 * r + dr < child.rows)
+                        self(self, level - 1, 2 * c + dc, 2 * r + dr);
+            return;
+        }
+        const int bx = d->c0 + c * kLeaf, by = d->r0 + r * kLeaf;
+        for (int rr = by; rr < std::min(by + kLeaf, d->r0 + d->rows); ++rr)
+            for (int cc = bx; cc < std::min(bx + kLeaf, d->c0 + d->cols); ++cc) {
+                double x, y;
+                const double zc = sample(cc, rr, x, y);
+                if (x < T.x0 || x > T.x1 || y < T.y0 || y > T.y1)
+                    continue;
+                const double px = x - p[0].x(), py = y - p[0].y();
+                const double u = (px * ey - py * ex) / det, v = (dx * py - dy * px) / det;
+                if (u < -1e-12 || v < -1e-12 || u + v > 1 + 1e-12)
+                    continue;
+                // Neighbours left, right, down and up; the sample itself at the raster's edge.
+                double nx[4] = {x, x, x, x}, ny[4] = {y, y, y, y}, nz[4] = {zc, zc, zc, zc};
+                const int at[4][2] = {{cc - 1, rr}, {cc + 1, rr}, {cc, rr + 1}, {cc, rr - 1}};
+                for (int k = 0; k < 4; ++k)
+                    if (at[k][0] >= 0 && at[k][0] < d->width && at[k][1] >= 0 && at[k][1] < d->height)
+                        nz[k] = sample(at[k][0], at[k][1], nx[k], ny[k]);
+                // Solve g . (R - L) = zR - zL and g . (U - D) = zU - zD.
+                const double ax = nx[1] - nx[0], ay = ny[1] - ny[0];
+                const double bx2 = nx[3] - nx[2], by2 = ny[3] - ny[2];
+                const double gdet = ax * by2 - ay * bx2;
+                const double dzx = nz[1] - nz[0], dzy = nz[3] - nz[2];
+                if (!std::isfinite(zc) || !std::isfinite(dzx) || !std::isfinite(dzy) ||
+                    !std::isfinite(gdet) || gdet == 0) {
+                    known = false;
+                    return;
+                }
+                const double gx = (dzx * by2 - dzy * ay) / gdet;
+                const double gy = (ax * dzy - bx2 * dzx) / gdet;
+                const double pn = 1 / std::sqrt(1 + s2 * (gx * gx + gy * gy));
+                const double cosine = std::clamp((s2 * (a * gx + b * gy) + 1) * tn * pn, -1.0, 1.0);
+                worst = std::max(worst, std::acos(cosine) * 57.29577951308232); // degrees
+                if (worst > limitDegrees)
+                    return;
+            }
+    };
+    visit(visit, d->levels.size() - 1, 0, 0);
+    return known ? worst : nan;
+}
+
 TerrainErrorField::Query TerrainErrorField::queryWorst(const QPointF *xy, const double *z,
                                                        double tolerance) const
 {

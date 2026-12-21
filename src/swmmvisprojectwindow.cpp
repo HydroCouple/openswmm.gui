@@ -2556,6 +2556,7 @@ bool SWMMVisProjectWindow::externalMeshHasUnsavedEdits() const
 
 bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, bool copyExternalMesh)
 {
+    emit aboutToSave();
     QString localError;
     if (!errorOut)
         errorOut = &localError;

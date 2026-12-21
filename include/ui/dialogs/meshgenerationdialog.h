@@ -32,10 +32,14 @@
 #include "mesh/meshresolution.h"
 #include "mesh/inpmeshwriter.h"
 #include "map/mapextent.h"
+#include "map/mapoverlay.h"
 
 #include <QDialog>
 #include <QFutureWatcher>
+#include <QColor>
 #include <QPointer>
+#include <QPolygonF>
+#include <QRectF>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -55,7 +59,6 @@ class MeshRunLogWidget;
 class MeshConstraintSourcesWidget;
 class MeshConstraintPreviewWidget;
 class MeshRecipeModel;
-class QTabWidget;
 class QTableView;
 
 class QCheckBox;
@@ -69,6 +72,7 @@ class QPushButton;
 class QRadioButton;
 class QSpinBox;
 class QTableWidget;
+class QTimer;
 
 class MeshGenerationDialog : public QDialog
 {
@@ -227,6 +231,8 @@ public:
         int geometryMode = 0;       // 0 legacy recipe, 1 preserve, 2 bounded simplification
         mesh::ConstraintSimplificationPolicy geometryPolicy;
         bool constraintPreviewOnly = false;
+        /*! Stop after the size field and return the size preview (no terrain, no mesh). */
+        bool sizePreviewOnly = false;
         /*! Conduit quad strip width (map units); 0 = conduits are plain
          *  constrained edges (MESH_TRIANGLE_ENGINE_PLAN_2026-09-30.md D12.4). */
         double conduitStripWidth = 0.0;
@@ -373,6 +379,12 @@ public:
         QJsonObject metrics;
         bool constraintPreviewOnly = false;
         mesh::ConstraintPreview constraintPreview;
+        /*! The size preview: squares over the mesh area (mesh CRS), each with the smallest cell
+         *  size inside it, and the estimated cell count. Set only by a sizePreviewOnly run. */
+        bool sizePreviewOnly = false;
+        QVector<QRectF> sizeSquares;
+        QVector<float> sizeSquareSizes;
+        double estimatedCells = 0.0;
         QVector<int> exceptionCells;
         QStringList alignmentWarnings; ///< Visible completion notes for degraded quad alignment.
         mesh::MeshResult meshResult;
@@ -399,11 +411,15 @@ public:
      * selected project/global units; shared resolution settings are SI-canonical.
      */
     explicit MeshGenerationDialog(SWMMVisProjectWindow *pw, QWidget *parent = nullptr);
-    /// exec() result when the user asked to draw a size zone on the map: the options are saved
-    /// and the caller starts the drawing, with drawZoneSizeM() as the new zones' size.
-    static constexpr int DrawZoneResult = 2;
     /** @brief Size the user gave a zone to draw, in metres. */
     double drawZoneSizeM() const;
+    /** @brief The project this panel meshes. */
+    SWMMVisProjectWindow *projectWindow() const { return m_pw; }
+    /**
+     * @brief Use the layer @p layerId as a size zone, each polygon with its own largest cell
+     * (`max_size`). Rereads the project's layers first, so a layer just created has a row.
+     */
+    void useAsSizeZone(const QString &layerId);
     /**
      * @brief Request cancellation of an active future and disconnect owner guards before widget
      * teardown.
@@ -412,6 +428,18 @@ public:
      * files.
      */
     ~MeshGenerationDialog() override;
+    /** How far the cell estimate fell from the generated count on the test models, in percent
+     *  (workplan section 12.3); the panel states it beside the estimate. */
+    static constexpr int kEstimateBandPercent = 45;
+
+signals:
+    /** @brief A generated mesh was applied to the project (the 2D module is now in use). */
+    void meshApplied();
+    /**
+     * @brief The user asked to draw a size zone on the map whose largest cell is @p sizeM metres.
+     * The panel stays open; the owner starts the drawing and calls useAsSizeZone().
+     */
+    void drawZoneRequested(double sizeM);
 
 public slots:
     /**
@@ -429,6 +457,8 @@ protected:
      * Does not block for worker completion or publish final mesh/model files.
      */
     void closeEvent(QCloseEvent *event) override;
+    /** @brief Docked beside the map, Esc and Enter do not close the panel or start a run. */
+    void keyPressEvent(QKeyEvent *event) override;
 
 private slots:
     /**
@@ -475,6 +505,7 @@ private:
     friend class TestMeshHierarchicalPipeline;
     friend class TestOnlineTerrainRaster;
     friend class TestMeshRecipe;
+    friend class TestMeshPanel;
     /**
      * @brief Run the widget-free mesh pipeline and translate computation exceptions into failed
      * results.
@@ -541,6 +572,22 @@ private:
     /** @brief Show the corridor editor for the river rows; drop recipes of rows that stopped
      * being rivers. */
     void syncCorridorEditor();
+    /**
+     * @brief Reread the project's layers after one was added or removed: the raster list and the
+     * layers table, keeping the chosen raster and each row's use (a new layer is Not used).
+     */
+    void refreshLayers();
+    /** @brief Show the page holding @p control, open the Advanced section around it, focus it. */
+    void showControl(QWidget *control);
+    /**
+     * @brief Run the size preview on a worker while "Preview sizes" is on: the size field without
+     * terrain or triangles. A run already going is canceled and this one follows it.
+     */
+    void startSizePreview();
+    /** @brief Draw the finished size preview on the map and show its cell estimate. */
+    void onSizePreviewFinished();
+    /** @brief Take the size squares off the map and clear the estimate. */
+    void clearSizePreview();
     /**
      * @brief Refresh distance suffixes and shared resolution unit conversion from global
      * UnitSystem.
@@ -637,9 +684,11 @@ private:
     QCheckBox *m_conditionBoundaryBox = nullptr; // footprint conditioning (D-R3)
     QDoubleSpinBox *m_drawZoneSizeSpin = nullptr; ///< Size of a zone drawn next (display units).
     QGroupBox *m_corridorGroup = nullptr; ///< Corridor recipes, shown while a row is a river.
+    QLabel *m_noRiversHint = nullptr;     ///< Rivers page, shown while no row is a river.
     /// Set while defaults or saved options are applied: rows change one at a time then, so
     /// syncCorridorEditor() waits for the end instead of dropping recipes of rows not yet set.
     bool m_holdCorridorSync = false;
+    bool m_refreshQueued = false; ///< A refreshLayers() is waiting for the event loop.
 
     // ── Constraints (SWMM-aware tagging) ────────────────────────────
     QCheckBox *m_includeJunctions = nullptr;
@@ -684,6 +733,8 @@ private:
     QCheckBox *m_requireMappedRegions = nullptr;
     QCheckBox *m_latticeSeedingBox = nullptr;
     QSpinBox *m_smoothingSpin = nullptr;
+    QSpinBox *m_shapePassesSpin = nullptr;      ///< Final shape pass (GenerationOptions::shapePasses).
+    QDoubleSpinBox *m_slopeMatchSpin = nullptr; ///< Slope match for thinning, degrees; 0 = off.
     QSpinBox *m_maxBreaklinesSpin = nullptr;
     QSpinBox *m_terrainCacheSpin = nullptr;
     QSpinBox *m_maxCellsSpin = nullptr;
@@ -725,11 +776,29 @@ private:
     QProgressBar *m_progressBar = nullptr;
     QLabel *m_progressLabel = nullptr;
     MeshRunLogWidget *m_runLog = nullptr;
-    QTabWidget *m_tabs = nullptr;
+    /// Pages (and parts) of settings, disabled while a run is in progress.
+    QList<QWidget *> m_inputPages;
     bool m_meshApplied = false; ///< Keep exec() acceptance semantics while retaining the run log.
     QPushButton *m_generateBtn = nullptr; ///< "Generate" — disabled while running.
     QPushButton *m_previewBtn = nullptr;
     bool m_runningPreview = false;
+    // ── Size preview ──
+    /** @brief The size preview on the map: squares coloured by the largest cell allowed in them. */
+    class SizeOverlay final : public MapOverlay
+    {
+    public:
+        QVector<QPolygonF> squares; ///< Scene coordinates (x, -y of the map's CRS).
+        QVector<QColor> colors;
+        void paintOverlay(QPainter &p, const SceneToPixel &toPixel) const override;
+    };
+    QPushButton *m_sizePreviewBtn = nullptr; ///< "Preview sizes", checkable.
+    QLabel *m_estimateLabel = nullptr;       ///< The cell estimate and size range.
+    QTimer *m_sizeTimer = nullptr;           ///< Waits for a pause in changes before a re-run.
+    QFutureWatcher<PipelineResult> *m_sizeWatcher = nullptr;
+    bool m_sizeRerun = false;            ///< Inputs changed while a preview was running.
+    QString m_sizePreviewCrs;            ///< Mesh CRS of the preview that is running.
+    QString m_sizePreviewUnit;           ///< Its length unit, "m" or "ft".
+    std::unique_ptr<SizeOverlay> m_sizeOverlay;
     QPushButton *m_cancelBtn = nullptr;   ///< "Cancel" / "Cancel Generation".
 };
 

@@ -450,8 +450,8 @@ three values and re-run:
 
 ### Cell size
 
-Regenerate the mesh with a tighter **Max triangle area:** or a smaller
-**Minimum cell size:** on the **Quality** tab of **Generate 2D Mesh**. Finer
+Regenerate the mesh with a smaller **Maximum target cell size** or
+**Minimum target cell size** on the **Cell sizes** page of **Generate 2D Mesh**. Finer
 cells change the terrain approximation and computation cost; peak depth may
 increase or decrease. Compare the same cell
 location's depth series across the two runs in one Comparison Plot.

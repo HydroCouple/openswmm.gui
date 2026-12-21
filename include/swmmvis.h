@@ -165,6 +165,7 @@ namespace openswmmvis::ui
 class FeatureLayerPanel;
 }
 class FeatureLayer;
+class MeshGenerationDialog;
 class SWMMVisProjectWindow;
 namespace openswmmvis::ui
 {
@@ -537,13 +538,21 @@ private:
      */
     [[nodiscard]] QString featureGpkgPathFor(SWMMVisProjectWindow *pw) const;
     /**
-     * @brief "Draw size zone on map" from the mesh dialog: open (or create) the project's
-     * "Mesh size zones" layer, make it a size zone in the mesh options, start drawing a polygon
-     * whose max_size is @p sizeM, and reopen the Generate Mesh dialog when one is drawn.
+     * @brief "Draw size zone on map" from the meshing panel: open (or create) the project's
+     * "Mesh size zones" layer, make it a size zone in the mesh options and start drawing a
+     * polygon whose max_size is @p sizeM.
      * @param pw Required borrowed project window; refuses (with a message) before it is saved.
      * @param sizeM Largest cell size for new zones, metres.
+     * @return The zone layer, or null when refused.
      */
-    void beginMeshSizeZoneDrawing(SWMMVisProjectWindow *pw, double sizeM);
+    FeatureLayer *beginMeshSizeZoneDrawing(SWMMVisProjectWindow *pw, double sizeM);
+    /**
+     * @brief Show the meshing panel for @p pw in its dock beside the map. A panel open for
+     * another project is closed first (its settings saved).
+     */
+    void openMeshPanel(SWMMVisProjectWindow *pw);
+    /** @brief Close the meshing panel, saving its settings, and hide its dock. */
+    void closeMeshPanel();
     /**
      * @brief Prompt for a feature schema, create its table in the saved model's feature
      * GeoPackage and add it to canvas.
@@ -2161,6 +2170,10 @@ private:
     // target.
     openswmmvis::ui::FeatureLayerPanel *mFeatureLayerPanel = nullptr;
     class QDockWidget *mFeatureDock = nullptr;
+    // Meshing panel (MESH_SIZE_ZONES_RIVER_QUADS_AND_DIALOG_REDESIGN_PLAN phase 5): the Generate
+    // Mesh settings, docked beside the map so zones and rivers can be drawn while it is open.
+    class QDockWidget *mMeshDock = nullptr;
+    QPointer<MeshGenerationDialog> mMeshPanel;
     openswmmvis::ui::PlotDock *mTimeSeriesDock = nullptr;
     openswmmvis::ui::PlotDock *mProfiles1DDock = nullptr;
     openswmmvis::ui::PlotDock *mProfiles2DDock = nullptr;

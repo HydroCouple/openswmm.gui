@@ -246,7 +246,7 @@ Remaining: 146 figures, 0 videos. Published so far: 191.
 - [ ] `t06_depth_animation_frame.png` (line 272) — A mid-drainage animation frame — a wedge of water against the west wall and a thin film upslope
 - [ ] `t06_cell_timeseries.png` (line 288) — A comparison plot with depth traces from a crest cell and a toe cell
 - [ ] `t06_flat_vs_vfr.png` (line 331) — Depth along the ramp under FLAT and under VFR at the same drainage time
-- [ ] `t06_generate_mesh_dialog.png` (line 382) — The Generate 2D Mesh dialog on the Sources tab
+- [ ] `t06_generate_mesh_dialog.png` (line 380) — The Generate 2D Mesh panel on its Area and terrain page
 
 ## tutorials/t07_transport.md
 

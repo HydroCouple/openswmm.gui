@@ -158,19 +158,25 @@ private slots:
         QGroupBox *sizes = groupTitled(m_dlg, QStringLiteral("Cell size"));
         QGroupBox *local = groupTitled(m_dlg, QStringLiteral("Local refinement"));
         QGroupBox *terrain = groupTitled(m_dlg, QStringLiteral("Terrain accuracy"));
-        QGroupBox *shape = groupTitled(m_dlg, QStringLiteral("Shape"));
+        QGroupBox *shape = groupTitled(m_dlg, QStringLiteral("Cell shape"));
         QGroupBox *bnd = groupTitled(m_dlg, QStringLiteral("Boundaries"));
-        QVERIFY(sizes && local && terrain && shape && bnd);
-        QCOMPARE(sizes->findChildren<QDoubleSpinBox *>().size(), 4);
+        QGroupBox *rules = groupTitled(m_dlg, QStringLiteral("Sizing rules"));
+        QVERIFY(sizes && local && terrain && shape && bnd && rules);
+        // Smallest, largest and transition on Cell sizes; the minimum edge under Advanced.
+        QCOMPARE(sizes->findChildren<QDoubleSpinBox *>().size(), 3);
+        QCOMPARE(rules->findChildren<QDoubleSpinBox *>().size(), 1);
         QCOMPARE(local->findChildren<QDoubleSpinBox *>().size(), 1);
         QCOMPARE(terrain->findChildren<QDoubleSpinBox *>().size(), 5);
         QVERIFY(!m_dlg->findChild<QDoubleSpinBox *>("meshCoarsenSpin"));
         QCOMPARE(shape->findChildren<QComboBox *>().size(), 0); // quad controls have their own page
-        QVERIFY(groupTitled(m_dlg,QStringLiteral("Cell shape"))->findChild<QComboBox *>("meshCoarseningOrder"));
+        QVERIFY(groupTitled(m_dlg,QStringLiteral("Thin flat ground"))->findChild<QComboBox *>("meshCoarseningOrder"));
         QCOMPARE(shape->findChildren<QDoubleSpinBox *>().size(), 1); // minimum angle
         QCOMPARE(shape->findChildren<QCheckBox *>().size(),
                  2); // worst angles first, lattice seeding
-        QCOMPARE(shape->findChildren<QSpinBox *>().size(), 1);     // smoothing passes
+        QCOMPARE(shape->findChildren<QSpinBox *>().size(), 2); // smoothing and shape passes
+        QVERIFY(shape->findChild<QSpinBox *>(QStringLiteral("meshShapePassesSpin")));
+        QVERIFY(groupTitled(m_dlg, QStringLiteral("Thin flat ground"))
+                    ->findChild<QDoubleSpinBox *>(QStringLiteral("meshSlopeMatchSpin")));
         // Source-specific limits have their own page, Source limits (46fcf803e).
         QCOMPARE(bnd->findChildren<QDoubleSpinBox *>().size(), 4);
         QVERIFY(!bnd->findChild<MeshConstraintSourcesWidget *>());
@@ -232,13 +238,18 @@ private slots:
     void navigationFillsTheRealDialogAndAcceptsLargeTransitions()
     {
         auto *categories = m_dlg->findChild<QTreeWidget *>("meshSettingsCategories");
-        auto *tabs = m_dlg->findChild<QTabWidget *>();
         auto *transition = m_dlg->findChild<QDoubleSpinBox *>("meshSizeRatioSpin");
-        QVERIFY(categories && tabs && transition);
-        for (int i = 0; i < tabs->count(); ++i)
-            if (tabs->tabText(i) == QStringLiteral("Quality"))
-                tabs->setCurrentIndex(i);
-        categories->setCurrentItem(categories->topLevelItem(0));
+        QVERIFY(categories && transition);
+        /** @brief Show the page titled @p title with its Advanced section open. */
+        const auto showPage = [this, categories](const QString &title) {
+            for (int i = 0; i < categories->topLevelItemCount(); ++i)
+                if (categories->topLevelItem(i)->text(0) == title)
+                    categories->setCurrentItem(categories->topLevelItem(i));
+            for (auto *button : m_dlg->findChildren<QToolButton *>())
+                if (button->text() == QStringLiteral("Advanced"))
+                    button->setChecked(true);
+        };
+        showPage(QStringLiteral("Cell sizes"));
         m_dlg->resize(900, 620);
         m_dlg->show();
         QTRY_VERIFY(categories->isVisible());
@@ -265,9 +276,7 @@ private slots:
         if (!output.isEmpty())
             QVERIFY(m_dlg->grab().save(output + "/verified-sizing-dialog-wide.png"));
         m_dlg->findChild<QComboBox *>("meshGeometryPolicy")->setCurrentIndex(2);
-        for (int i = 0; i < categories->topLevelItemCount(); ++i)
-            if (categories->topLevelItem(i)->text(0) == "Boundaries")
-                categories->setCurrentItem(categories->topLevelItem(i));
+        showPage(QStringLiteral("Area and terrain"));
         QTest::qWait(50);
         if (!output.isEmpty())
             QVERIFY(m_dlg->grab().save(output + "/boundary-dialog-native-wide.png"));
@@ -276,17 +285,16 @@ private slots:
         if (!output.isEmpty())
             QVERIFY(m_dlg->grab().save(output + "/boundary-dialog-native.png"));
         auto *required=m_dlg->findChild<QCheckBox *>("meshRequireMappedRegions");required->setChecked(true);
-        for(int i=0;i<categories->topLevelItemCount();++i)
-            if(categories->topLevelItem(i)->text(0)=="Quads and regions")categories->setCurrentItem(categories->topLevelItem(i));
+        showPage(QStringLiteral("Rivers and channels"));
         m_dlg->resize(1200,800);QTest::qWait(50);
         if(!output.isEmpty())QVERIFY(m_dlg->grab().save(output+"/unified-planning-dialog.png"));
         required->setChecked(false);
         auto *scaling=m_dlg->findChild<QComboBox *>("meshTerrainToleranceScaling");scaling->setCurrentIndex(1);
-        for(int i=0;i<categories->topLevelItemCount();++i)if(categories->topLevelItem(i)->text(0)=="Terrain accuracy")categories->setCurrentItem(categories->topLevelItem(i));
+        showPage(QStringLiteral("Terrain fit"));
         for(auto *button:m_dlg->findChildren<QToolButton *>())if(button->text()=="Advanced terrain settings")button->setChecked(true);
         m_dlg->resize(1200,920);QTest::qWait(50);
         if(!output.isEmpty())QVERIFY(m_dlg->grab().save(output+"/weighted-terrain-dialog.png"));
-        for(int i=0;i<categories->topLevelItemCount();++i)if(categories->topLevelItem(i)->text(0)=="Cell shape")categories->setCurrentItem(categories->topLevelItem(i));
+        showPage(QStringLiteral("Terrain fit"));
         for(auto *button:m_dlg->findChildren<QToolButton *>())if(button->text()=="Advanced coarsening settings")button->setChecked(true);
         m_dlg->findChild<QComboBox *>("meshCoarseningOrder")->setCurrentIndex(1);
         QTest::qWait(50);if(!output.isEmpty())QVERIFY(m_dlg->grab().save(output+"/weighted-coarsening-dialog.png"));

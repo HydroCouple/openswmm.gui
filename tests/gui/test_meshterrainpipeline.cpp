@@ -63,6 +63,7 @@
 #include <QSet>
 #include <QSettings>
 #include <QScopeGuard>
+#include <QStackedWidget>
 #include <QTest>
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
@@ -702,7 +703,10 @@ private slots:
         QVERIFY(dialog.m_generateBtn->isEnabled() && dialog.m_previewBtn->isEnabled());
         QVERIFY2(dialog.m_progressLabel->text().contains("preview ready"),
                  qPrintable(dialog.m_progressLabel->text()));
-        QCOMPARE(dialog.m_tabs->currentWidget(), static_cast<QWidget *>(dialog.m_constraintPreview));
+        // The panel shows its Constraint preview page.
+        auto *pages = dialog.m_resolutionWidget->findChild<QStackedWidget *>("meshSettingsPages");
+        QVERIFY(pages);
+        QCOMPARE(pages->currentWidget(), static_cast<QWidget *>(dialog.m_constraintPreview));
         QCOMPARE(window->canvas()->undoStack()->count(), undoBefore);
         QCOMPARE(window->canvas()->layers().size(), layersBefore);
         QCOMPARE(window->meshGenerationOptions(), optionsBefore);

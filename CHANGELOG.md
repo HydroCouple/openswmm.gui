@@ -18,6 +18,20 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **A meshing panel beside the map (2026-12-20).** **Generate Mesh** opens a docked panel instead of
+  a dialog, so the map stays usable while a mesh is set up. Its eight pages follow the order a mesh
+  is set up (**Area and terrain**, **Cell sizes**, **Rivers and channels**, **Terrain fit**, **Pipes
+  and nodes**, **Cell values**, **Run log**, **Constraint preview**), each with its everyday settings
+  first and the rest under **Advanced**; the manual's chapter 19 maps every old control to its new
+  place. One **Layers that shape the mesh** table replaces the boundary, point, line, region and
+  corridor pickers: each layer is a mesh area, size zone (no cell touching it larger than its
+  size), region, break line, river or channel, or fixed point, and **Draw size zone on map** draws
+  one without leaving the panel. **Preview sizes** colours the map by the largest cell the size
+  rules allow and estimates the cell count (within about 45% on three example models at a minimum
+  angle up to 28°). On **Terrain fit**, **Slope match** keeps vertices whose removal would tilt a
+  cell away from the terrain's slope, and **Shape passes** (Cell sizes → Advanced) move free
+  vertices toward equilateral triangles; both are off by default. Saved meshing settings load
+  into the new table unchanged. Needs MeshKit 0.4.0.
 - **An Adaptive Mesh tab for 2D runs (2026-12-20).** *Simulation Options* › *2D Surface Routing*
   gains an **Adaptive Mesh** tab for `[2D_OPTIONS] AMR` and its five settings (terrain tolerance and
   ratio, surface tolerance, adapt interval, coarsest level). The tab shows the mesh's refinement

@@ -287,7 +287,7 @@ and any prior reference are stripped and replaced with
 FILE  <path relative to this .inp>
 ```
 
-Choose inline or external in the **Generate 2D Mesh** dialog's footer —
+Choose inline or external in the **Generate 2D Mesh** panel's footer —
 **External .2dm** or **Inline in .inp** — with the file filter
 `SWMMVis 2D Mesh (*.2dm)`.
 

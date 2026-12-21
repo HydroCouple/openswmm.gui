@@ -349,37 +349,35 @@ options. Here is the raster route.
    DEM (GeoTIFF, ASCII Grid, Erdas Imagine, SRTMHGT, netCDF, … — the offered
    filter lists only the drivers the running build actually has).
 3. **Open Generate 2D Mesh** (ribbon **Model → 2D Mesh → Generate Mesh**, or
-   **Model → Generate Mesh…**). The dialog has three tabs plus a persistent footer.
+   **Model → Generate Mesh…**). The meshing panel opens beside the map, with
+   its pages in the **Steps** column and a persistent footer.
 
-   **Sources** tab:
-   - **DTM raster:** your slope raster; **DTM vertical unit:**,
-     **Mesh vertical unit:** and **Z conversion (×):** reconcile the units.
-   - **Boundary polygon:** a polygon layer whose features define the meshing
-     boundary; interior rings are respected as holes. With **(none)** the domain
-     falls back to the SWMM model bounding rectangle plus 5 %, which for a
-     network-free project means you *must* supply a boundary polygon.
-   - **Constraining points** and **Constraining lines** add Steiner points and
-     constraint segments from checked layers.
-   - The **1D geometry influence** and **1D ↔ 2D coupling** groups are all
-     irrelevant to a pure-2D model — leave them unchecked.
-   - **Elevation interpolation (no DTM)** — **Method:**, **NN variant:**,
-     **IDW power:** — only matters when you have no raster.
+   **Area and terrain** page:
+   - **DTM raster:** your slope raster; under **Advanced**, **DTM vertical
+     unit:**, **Mesh vertical unit:** and **Z conversion (×):** reconcile the units.
 
-   **Quality** tab: **Max triangle area:**, **Min angle:**,
-   **Size gradation:**, **Max Steiner points:**, then **PSLG Optimization**
-   (**Geometry simplification ε:**, **Steiner snap radius:**),
-   **Minimum Cell Size** (**Minimum cell size:**, **Trim corners sharper
-   than:**) and **Terrain-Adaptive Thinning**.
+   **Cell sizes** page:
+   - **Minimum** and **Maximum target cell size** and **Size transition rate**.
+   - **Layers that shape the mesh:** set a polygon layer's **Use as** to
+     **Mesh area**; interior rings are respected as holes. With no mesh area the
+     domain falls back to the SWMM model bounding rectangle plus 5 %, which for a
+     network-free project means you *must* supply one. Point layers can be
+     **Fixed point** and line layers **Break line**.
 
-   **Hydraulics** tab: **Roughness (Manning's n):** and **Initial depth:** —
+   **Pipes and nodes** page: irrelevant to a pure-2D model — leave it unchecked.
+   **Area and terrain → Advanced → Elevation interpolation (no DTM)** only
+   matters when you have no raster.
+
+   **Cell values** page: **Roughness (Manning's n):** and **Initial depth:** —
    the initial per-cell values written into `[2D_TRIANGLES]`.
 
    **Footer:** the **Output:** radio pair chooses **External .2dm** (a
    standalone mesh file referenced by `[2D_MESH_FILE]`) or **Inline in .inp**
-   (the mesh embedded in the input file, as `vfr_slope.inp` does). Then
+   (the mesh embedded in the input file, as `vfr_slope.inp` does). **Preview
+   sizes** shows the cell sizes on the map with a cell estimate. Then
    **Generate**.
 
-   \figtodo{t06_generate_mesh_dialog.png, The Generate 2D Mesh dialog on the Sources tab}
+   \figtodo{t06_generate_mesh_dialog.png, The Generate 2D Mesh panel on its Area and terrain page}
 
 4. **Generating a mesh activates the 2D module** — the same project flag the
    Simulation Options **Models / Processes → Modules → 2D Surface Routing**

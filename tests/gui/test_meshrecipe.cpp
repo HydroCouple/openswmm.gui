@@ -29,6 +29,9 @@
 #include "ui/widgets/corridorsourceswidget.h"
 #include "ui/widgets/meshresolutionwidget.h"
 
+#include <QDockWidget>
+#include <QSettings>
+#include <QSignalSpy>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -40,7 +43,8 @@
 #include <QGroupBox>
 #include <QPromise>
 #include <QPushButton>
-#include <QTabWidget>
+#include <QLabel>
+#include <QTableView>
 #include <QtTest>
 
 #include <cmath>
@@ -850,12 +854,12 @@ private slots:
         QCOMPARE(model->rows()[model->rowOf(kUnusedId)].use, Use::NotUsed);
         QCOMPARE(model->rows()[model->rowOf(kDomainId)].use, Use::MeshArea);
         QCOMPARE(model->rows()[model->rowOf(kZonesId)].use, Use::Region);
-        QVERIFY(dialog.m_corridorGroup->isVisibleTo(&dialog));
+        QVERIFY(!dialog.m_corridorGroup->isHidden());
+        QVERIFY(dialog.m_noRiversHint->isHidden());
         // A picture of the table as migrated, for review.
         dialog.resize(1000, 820);
         dialog.show();
-        if (auto *tabs = dialog.findChild<QTabWidget *>())
-            tabs->setCurrentIndex(0);
+        dialog.showControl(dialog.m_recipeTable);
         QTest::qWait(50);
         QVERIFY(dialog.grab().save(outputRoot().filePath("layers_table_migrated.png")));
         QVector<mesh::CorridorSource> recipes;
@@ -864,7 +868,8 @@ private slots:
         QVERIFY(model->setUse(river, Use::NotUsed));
         QVERIFY(dialog.m_corridorSources->sources(&recipes, nullptr));
         QVERIFY(recipes.isEmpty());
-        QVERIFY(!dialog.m_corridorGroup->isVisibleTo(&dialog));
+        QVERIFY(dialog.m_corridorGroup->isHidden());
+        QVERIFY(!dialog.m_noRiversHint->isHidden());
         Inputs in;
         QString error;
         QVERIFY2(dialog.collectInputs(&in, &error), qPrintable(error));
@@ -874,8 +879,8 @@ private slots:
         QCOMPARE(model->rows()[model->rowOf(kDomainId)].use, Use::NotUsed);
     }
 
-    /** "Draw size zone on map" saves the recipe and closes with the draw result and size. */
-    void drawZoneButtonClosesWithTheZoneSize()
+    /** "Draw size zone on map" asks for a zone of the given size and leaves the panel open. */
+    void drawZoneButtonAsksForTheZoneAndStaysOpen()
     {
         const QString dir = makeChannelFixture("draw_zone", channelExampleOptions());
         QVERIFY(!dir.isEmpty());
@@ -892,12 +897,13 @@ private slots:
         dialog.show();
         auto *button = dialog.findChild<QPushButton *>("meshDrawZoneButton");
         QVERIFY(button);
+        QSignalSpy asked(&dialog, &MeshGenerationDialog::drawZoneRequested);
         button->click();
-        QCOMPARE(dialog.result(), int(MeshGenerationDialog::DrawZoneResult));
-        QVERIFY(!dialog.isVisible());
-        QCOMPARE(dialog.drawZoneSizeM(), 1.5); // a metric project
-        QVERIFY(window->meshGenerationOptions().value("layers").toArray().contains(
-            QJsonObject{{"source", kDomainId}, {"use", "mesh_area"}}));
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked.first().first().toDouble(), 1.5); // a metric project
+        QVERIFY(dialog.isVisible());
+        QCOMPARE(dialog.result(), 0);
+        dialog.reject();
     }
 
     /**
@@ -908,6 +914,7 @@ private slots:
     void drawZoneCreatesTheSizeZoneLayer()
     {
         using namespace openswmmvis::feature;
+        using Use = MeshRecipeModel::Use;
         const QString dir = makeChannelFixture("draw_zone_layer", channelExampleOptions());
         QVERIFY(!dir.isEmpty());
         QFile::remove(QDir(dir).filePath("channel_burn_boundary.features.gpkg"));
@@ -918,13 +925,24 @@ private slots:
         UnitSystem::setActiveProject(window->unitSystem());
         const auto inactive = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
         auto main = std::make_unique<SWMMVis>(nullptr);
-        main->beginMeshSizeZoneDrawing(window.get(), 1.5);
-        FeatureLayer *layer = nullptr;
+        // A panel open before the layer exists gets its row, as a size zone.
+        MeshGenerationDialog open(window.get(), nullptr);
+        const Use domainUse = open.m_recipe->rows()[open.m_recipe->rowOf(kDomainId)].use;
+        FeatureLayer *layer = main->beginMeshSizeZoneDrawing(window.get(), 1.5);
+        QVERIFY(layer);
+        open.useAsSizeZone(layer->layerId());
+        QCoreApplication::processEvents(); // the queued refresh after layerAdded
+        QCOMPARE(open.m_recipe->rows()[open.m_recipe->rowOf(layer->layerId())].use, Use::SizeZone);
+        QCOMPARE(open.m_recipe->rows()[open.m_recipe->rowOf(kDomainId)].use, domainUse);
+        open.reject();
+        QVERIFY(window->meshGenerationOptions().value("layers").toArray().contains(
+            QJsonObject{{"source", layer->layerId()}, {"use", "size_zone"}}));
+        int found = 0;
         for (auto *L : window->canvas()->layers())
             if (auto *fl = qobject_cast<FeatureLayer *>(L);
                 fl && fl->role() == FeatureLayerRole::SizeZone)
-                layer = fl;
-        QVERIFY(layer);
+                found += fl == layer;
+        QCOMPARE(found, 1);
         QCOMPARE(layer->name(), QStringLiteral("Mesh size zones"));
         QVERIFY(layer->isEditing());
         QCOMPARE(layer->schema().field("max_size")->defaultValue.toDouble(), 1.5);
@@ -962,6 +980,64 @@ private slots:
         QCOMPARE(in.sizeZoneLayers.size(), 1);
         QVERIFY(in.sizeZoneLayers[0].path.endsWith(".features.gpkg"));
         dialog.reject();
+        main.reset();
+    }
+
+    /**
+     * The panel docks beside the map: Generate Mesh opens it in the main window's dock, not as a
+     * window; Esc and Enter leave it open; a project save stores its settings while it stays
+     * open; an applied mesh turns the 2D module on; Close saves and hides the dock.
+     */
+    void panelDocksBesideTheMap()
+    {
+        const QString dir = makeChannelFixture("docked_panel", channelExampleOptions());
+        QVERIFY(!dir.isEmpty());
+        auto workspace = std::unique_ptr<OpenSWMMVisWorkspace>(
+            OpenSWMMVisWorkspace::newInstance(QString(), nullptr));
+        auto window = openChannelFixture(dir, workspace.get());
+        QVERIFY(window);
+        UnitSystem::setActiveProject(window->unitSystem());
+        const auto inactive = qScopeGuard([] { UnitSystem::setActiveProject(nullptr); });
+        auto main = std::make_unique<SWMMVis>(nullptr);
+        main->show();
+        main->openMeshPanel(window.get());
+        auto *dock = main->findChild<QDockWidget *>(QStringLiteral("meshGenerationDock"));
+        QVERIFY(dock);
+        auto *panel = qobject_cast<MeshGenerationDialog *>(dock->widget());
+        QVERIFY(panel);
+        QVERIFY(!panel->isWindow());
+        QTRY_VERIFY(panel->isVisible());
+        // Opening again shows the same panel.
+        main->openMeshPanel(window.get());
+        QCOMPARE(dock->widget(), panel);
+        QTest::keyClick(panel, Qt::Key_Escape);
+        QTest::keyClick(panel, Qt::Key_Return);
+        QVERIFY(panel->isVisible());
+        QVERIFY(!panel->m_watcher);
+        // A save takes the panel's current settings (distances are saved in metres).
+        panel->m_drawZoneSizeSpin->setValue(2.25);
+        emit window->aboutToSave();
+        QCOMPARE(window->meshGenerationOptions()
+                     .value("controls").toObject().value("meshDrawZoneSizeSpin").toDouble(),
+                 panel->drawZoneSizeM());
+        // An applied mesh turns the 2D module on.
+        const QString key = QStringLiteral("SWMMVis/Project/%1/Module2DEnabled")
+                                .arg(window->modelLayer()->modelFilePath());
+        QSettings().remove(key);
+        emit panel->meshApplied();
+        QVERIFY(QSettings().value(key).toBool());
+        QSettings().remove(key);
+        QVERIFY(dock->grab().save(outputRoot().filePath("docked_panel.png")));
+        // Close saves and hides the dock; the panel goes.
+        const QPointer<MeshGenerationDialog> gone(panel);
+        panel->m_drawZoneSizeSpin->setValue(3.5);
+        const double savedM = panel->drawZoneSizeM();
+        QVERIFY(QMetaObject::invokeMethod(panel, "onCancelOrReject", Qt::DirectConnection));
+        QTRY_VERIFY(!gone);
+        QVERIFY(!dock->isVisible());
+        QCOMPARE(window->meshGenerationOptions()
+                     .value("controls").toObject().value("meshDrawZoneSizeSpin").toDouble(),
+                 savedM);
         main.reset();
     }
 };

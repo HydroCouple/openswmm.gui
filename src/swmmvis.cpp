@@ -4960,18 +4960,18 @@ void SWMMVis::onNewFeatureLayer()
         statusBar()->showMessage(tr("Added feature layer \"%1\".").arg(layer->name()), 6000);
 }
 
-void SWMMVis::beginMeshSizeZoneDrawing(SWMMVisProjectWindow *pw, double sizeM)
+FeatureLayer *SWMMVis::beginMeshSizeZoneDrawing(SWMMVisProjectWindow *pw, double sizeM)
 {
     using namespace openswmmvis::feature;
     if (!pw || !pw->canvas() || !pw->modelLayer())
-        return;
+        return nullptr;
     const QString gpkg = featureGpkgPathFor(pw);
     if (gpkg.isEmpty()) {
         QMessageBox::information(this, tr("Draw Size Zone"),
                                  tr("Save the project before drawing a size zone.\n\n"
                                     "Drawn features are stored in a GeoPackage beside the model "
                                     "file, which does not exist yet."));
-        return;
+        return nullptr;
     }
     FeatureLayer *layer = nullptr;
     for (auto *L : pw->canvas()->layers())
@@ -4992,7 +4992,7 @@ void SWMMVis::beginMeshSizeZoneDrawing(SWMMVisProjectWindow *pw, double sizeM)
                                            FeatureLayerRole::SizeZone, &err, nullptr))) {
             QMessageBox::warning(this, tr("Draw Size Zone"),
                                  tr("Could not create the size zone layer:\n%1").arg(err));
-            return;
+            return nullptr;
         }
         pw->canvas()->addLayer(layer);
         if (mFeatureLayerPanel)
@@ -5008,7 +5008,7 @@ void SWMMVis::beginMeshSizeZoneDrawing(SWMMVisProjectWindow *pw, double sizeM)
     if (!layer->setFieldMetadata(sizeField.name, sizeField, &err)) {
         QMessageBox::warning(this, tr("Draw Size Zone"),
                              tr("Could not set the zone size:\n%1").arg(err));
-        return;
+        return nullptr;
     }
     // The mesh recipe uses the layer as a size zone, each polygon with its own size.
     QJsonObject options = pw->meshGenerationOptions();
@@ -5032,33 +5032,76 @@ void SWMMVis::beginMeshSizeZoneDrawing(SWMMVisProjectWindow *pw, double sizeM)
     syncFeatureEditState();
     if (auto *draw = findChild<QAction *>(QStringLiteral("actionFeatureDrawPolygon")))
         draw->trigger();
-    // Reopen the dialog once a polygon is added; stop waiting if another tool is chosen.
-    auto added = std::make_shared<QMetaObject::Connection>();
-    auto toolChanged = std::make_shared<QMetaObject::Connection>();
-    const auto stop = [added, toolChanged] {
-        QObject::disconnect(*added);
-        QObject::disconnect(*toolChanged);
-    };
-    *added = connect(layer, &FeatureLayer::featuresChanged, this,
-                     [this, stop](const QVector<qint64> &ids) {
-                         if (ids.isEmpty())
-                             return;
-                         stop();
-                         QTimer::singleShot(0, this, [this] {
-                             if (ui->actionGenerateMesh)
-                                 ui->actionGenerateMesh->trigger();
-                         });
-                     });
-    *toolChanged = connect(pw->canvas(), &MapCanvas::activeToolChanged, this,
-                           [stop](OpenSWMMVisMapTool *tool) {
-                               if (!qobject_cast<OpenSWMMVisMapToolDrawPolygon *>(tool))
-                                   stop();
-                           });
     if (statusBar())
         statusBar()->showMessage(
-            tr("Draw the size zone: double-click or Enter closes it, Esc cancels. "
-               "Generate Mesh opens again when it is drawn."),
-            10000);
+            tr("Draw the size zone: double-click or Enter closes it, Esc cancels."), 10000);
+    return layer;
+}
+
+void SWMMVis::openMeshPanel(SWMMVisProjectWindow *pw)
+{
+    if (mMeshPanel && mMeshPanel->projectWindow() == pw) {
+        mMeshDock->show();
+        mMeshDock->raise();
+        return;
+    }
+    closeMeshPanel();
+    if (!mMeshDock) {
+        mMeshDock = new QDockWidget(tr("Generate 2D Mesh"), this);
+        mMeshDock->setObjectName(QStringLiteral("meshGenerationDock"));
+        mMeshDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+        // The panel's own Close button closes it (and saves); no title-bar close that would
+        // only hide it.
+        mMeshDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+        addDockWidget(Qt::RightDockWidgetArea, mMeshDock);
+    }
+    auto *panel = new MeshGenerationDialog(pw, mMeshDock);
+    panel->setWindowFlags(Qt::Widget);
+    mMeshPanel = panel;
+    mMeshDock->setWidget(panel);
+    panel->show();
+    connect(panel, &MeshGenerationDialog::meshApplied, this, [this, pw] {
+        onLogMessage(tr("2D mesh generated and applied."));
+        // Creating a mesh is what activates the 2D module. The SimulationOptionsDialog
+        // persists the same flag under this key; writing it here means the next open of that
+        // dialog sees the module already checked.
+        if (auto *ml = pw->modelLayer()) {
+            QSettings s;
+            s.setValue(
+                QStringLiteral("SWMMVis/Project/%1/Module2DEnabled").arg(ml->modelFilePath()), true);
+        }
+    });
+    connect(panel, &MeshGenerationDialog::drawZoneRequested, this, [this, pw, panel](double sizeM) {
+        if (FeatureLayer *layer = beginMeshSizeZoneDrawing(pw, sizeM))
+            panel->useAsSizeZone(layer->layerId());
+    });
+    // Close (or Esc while floating) ends the panel; reject() has saved the settings.
+    connect(panel, &QDialog::finished, this, [this, panel] {
+        if (mMeshPanel == panel)
+            closeMeshPanel();
+    });
+    // Its project closing ends it too.
+    connect(pw, &SWMMVisProjectWindow::aboutToClose, panel, [this, panel] {
+        if (mMeshPanel == panel)
+            closeMeshPanel();
+    });
+    mMeshDock->resize(std::max(mMeshDock->width(), 560), mMeshDock->height());
+    mMeshDock->show();
+    mMeshDock->raise();
+}
+
+void SWMMVis::closeMeshPanel()
+{
+    MeshGenerationDialog *panel = mMeshPanel.data();
+    mMeshPanel = nullptr;
+    if (panel) {
+        // reject() saves the settings and cancels a run; finished() then finds no panel.
+        if (panel->result() == 0 && !panel->isHidden())
+            panel->reject();
+        panel->deleteLater();
+    }
+    if (mMeshDock)
+        mMeshDock->hide();
 }
 
 void SWMMVis::initializeFeatureLayerActions()
@@ -6286,26 +6329,7 @@ void SWMMVis::initializeMenus()
                              OpenSWMMVisLogMessage::LogMessageType::Warning);
                 return;
             }
-            MeshGenerationDialog dlg(pw, this);
-            const int result = dlg.exec();
-            if (result == MeshGenerationDialog::DrawZoneResult) {
-                beginMeshSizeZoneDrawing(pw, dlg.drawZoneSizeM());
-                return;
-            }
-            if (result == QDialog::Accepted) {
-                onLogMessage(tr("2D mesh generated and written."));
-
-                // Creating a mesh is what activates the 2D module. The
-                // SimulationOptionsDialog persists the same flag under this
-                // key; writing it here means the next open of that dialog
-                // will see the module already checked.
-                if (auto *ml = pw->modelLayer()) {
-                    QSettings s;
-                    const QString key = QStringLiteral("SWMMVis/Project/%1/Module2DEnabled")
-                                            .arg(ml->modelFilePath());
-                    s.setValue(key, true);
-                }
-            }
+            openMeshPanel(pw);
         });
 
     if (ui->actionBurnChannels)
@@ -8478,6 +8502,11 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
     refreshProjectTabToolTips();
 
     auto *pw = qobject_cast<SWMMVisProjectWindow *>(window);
+
+    // The meshing panel belongs to one project: another project becoming active closes it
+    // (settings saved). A null window is only focus leaving the MDI area (into the panel).
+    if (mMeshPanel && pw && mMeshPanel->projectWindow() != pw)
+        closeMeshPanel();
 
     // Main-window title follows the active MDI tab so macOS / Linux
     // window managers and the Window menu's app-name slot reflect

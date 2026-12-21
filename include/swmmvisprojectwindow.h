@@ -1371,6 +1371,11 @@ signals:
      *   must drop references then. Does not certify disk save (Discard/direct destruction allowed).
  */
     void aboutToClose();
+    /**
+     * @brief Emitted when saveAs() (and so save()) starts, before anything is written, so open
+     * editors can put their drafts into the project first.
+     */
+    void aboutToSave();
 
 protected:
     /**
