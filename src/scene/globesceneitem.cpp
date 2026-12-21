@@ -214,6 +214,7 @@ public:
                     << (s.pending ? ", pending" : "")
                     << (m_mesh->stats().uploadsPending
                             ? (m_mesh->stats().locatorBytes > 0 ? ", locator uploading"
+                               : m_mesh->stats().cellBytes > 0  ? ", cells uploading"
                                                                 : ", values uploading")
                             : "")
                     << (m_water->stats().uploadsPending ? ", water uploading" : "");

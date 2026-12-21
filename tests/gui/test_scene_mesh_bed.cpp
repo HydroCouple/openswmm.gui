@@ -492,6 +492,11 @@ private slots:
     void theTablesUploadFromTheLocator();
     // Long frames Step 2 (2026-12-20): the tables go up over frames
     void theTablesUploadOverFrames();
+    // Long frames Step 3 (2026-12-20): the per-cell textures fill with the tables; the pipelines
+    // are made while they fill
+    void theCellTexturesFillWithTheTables();
+    void thePipelinesAreMadeWhileTheTablesFill();
+    void theCellTexturesFillRowByRow();
 };
 
 void TestSceneMeshBed::initTestCase()
@@ -3243,6 +3248,314 @@ void TestSceneMeshBed::theTablesUploadOverFrames()
     QVERIFY2(tablesOf(*mesh) == sceneTables, "the tables are not the first locator's");
     QImage shown;
     QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+    QCOMPARE(differing(shown, whole, 2), 0);
+    renderer.release();
+}
+
+void TestSceneMeshBed::theCellTexturesFillWithTheTables()
+{
+    // Long frames Step 3 (2026-12-20): while a locator's tables fill (nothing of the mesh drawn),
+    // the per-cell textures (the cells' colors, the selection's flags, the edges' colors and
+    // widths, the edge slopes) fill too, within the same frame budget and from their snapshots'
+    // own memory (no copies); the locator draws first once its tables and those textures are
+    // whole. A newer style arriving part way starts its textures over and is what ends up. Once
+    // drawn, a restyle goes up whole in its frame, still with no copies, and a one-cell selection
+    // change writes one row of flags. At 10M quads ~130 MB of them went up whole, copied three
+    // times, in the frame the locator first drew (46-104 ms).
+    Scene scene;
+    scene.quads = true;
+    scene.quadsAcross = 70;
+    scene.quadsStep = 30.0;
+    scene.quadsBedRelief = 2.0;
+    scene.plane = true;
+    scene.placement = MeshPlacement::AtBed;
+    OPEN_OR_END(scene);
+    const std::size_t cells = std::size_t(scene.bare->cellCount);
+    const std::size_t edges = scene.bare->edgeSlopes.size();
+    const std::size_t row = std::size_t(MeshPass::kCellTextureWidth);
+    QVERIFY2(cells > 2 * row && edges > 2 * row, "too few cells or edges for several rows");
+    // Style A: each cell its own color, each edge its own stroke.
+    auto styleA = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    for (std::size_t c = 0; c < styleA->colors.size(); ++c)
+        styleA->colors[c] =
+            qRgba(60 + int(c * 37 % 160), 60 + int(c * 91 % 160), 60 + int(c * 53 % 160), 255);
+    styleA->edgeColors.resize(edges);
+    styleA->edgeWidths.resize(edges);
+    for (std::size_t e = 0; e < edges; ++e) {
+        styleA->edgeColors[e] = qRgba(int(e * 29 % 256), 20, int(e * 71 % 256), 255);
+        styleA->edgeWidths[e] = 1.0f + float(e % 3);
+    }
+    styleA->slopeStrokes = {};
+    styleA->revision += 1000;
+    // Style B: other cell colors, the edges by the slope rule (the edge slopes go up).
+    auto styleB = std::make_shared<MeshColorsSnapshot>(*styleA);
+    for (std::size_t c = 0; c < styleB->colors.size(); ++c)
+        styleB->colors[c] =
+            qRgba(60 + int(c * 53 % 160), 60 + int(c * 37 % 160), 60 + int(c * 91 % 160), 255);
+    styleB->edgeColors.clear();
+    styleB->edgeWidths.clear();
+    std::vector<float> slopes = scene.bare->edgeSlopes;
+    std::nth_element(slopes.begin(), slopes.begin() + std::ptrdiff_t(slopes.size() / 2),
+                     slopes.end());
+    styleB->slopeStrokes.on = true;
+    styleB->slopeStrokes.split = slopes[slopes.size() / 2]; // half the edges each way
+    styleB->slopeStrokes.thinColor = 0xff303030u;
+    styleB->slopeStrokes.wideColor = 0xff2060ffu;
+    styleB->slopeStrokes.thinWidth = 1.0f;
+    styleB->slopeStrokes.wideWidth = 3.0f;
+    styleB->revision += 2000;
+    // Every 97th cell selected: flags in every row.
+    auto selection = std::make_shared<MeshSelectionSnapshot>(*scene.selection);
+    selection->cellCount = int(cells);
+    selection->flags.assign(cells, 0);
+    selection->selectedCount = 0;
+    for (std::size_t c = 0; c < cells; c += 97) {
+        selection->flags[c] |= 1;
+        ++selection->selectedCount;
+    }
+    selection->revision += 1000;
+    scene.selection = selection;
+    // The overview: the whole mesh in the picture.
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+
+    // The references: no locator, and each style whole in one frame (the default budget).
+    QImage none, wholeA, wholeB;
+    QVERIFY(scene.draw(input, 4, &none, nullptr));
+    scene.colors = styleA;
+    QVERIFY(scene.draw(input, 3, &wholeA, nullptr));
+    scene.colors = styleB;
+    QVERIFY(scene.draw(input, 3, &wholeB, nullptr));
+    QVERIFY2(differing(wholeA, wholeB, 8) > 1000, "the styles look alike");
+    QVERIFY2(differing(wholeA, none, 8) > 1000, "the locator adds nothing to the picture");
+
+    // A budget of one row of a 16-byte table; style A first.
+    constexpr qint64 kBudget = qint64(MeshPass::kLocatorTableWidth) * 16;
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(scene.provider());
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    mesh->setUploadBudget(kBudget);
+    scene.colors = styleA;
+    scene.configure(*mesh, 3);
+    // Frames until the locator draws: each within the budget and copying nothing, the mesh
+    // undrawn while anything is pending; style B arrives once the per-cell textures are part way.
+    bool restyled = false;
+    int frames = 0;
+    MeshPass::Stats stats;
+    QImage shown;
+    do {
+        QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+        stats = mesh->stats();
+        ++frames;
+        QVERIFY2(stats.locatorBytes + stats.cellBytes <= kBudget,
+                 qPrintable(QStringLiteral("frame %1: %2 bytes of tables and %3 of per-cell "
+                                           "textures (budget %4)")
+                                .arg(frames)
+                                .arg(stats.locatorBytes)
+                                .arg(stats.cellBytes)
+                                .arg(kBudget)));
+        QVERIFY2(stats.stagedBytes == 0,
+                 qPrintable(QStringLiteral("frame %1: the pass copied %2 bytes to upload")
+                                .arg(frames)
+                                .arg(stats.stagedBytes)));
+        if (stats.uploadsPending) {
+            QVERIFY2(!stats.locator, "the locator drew before its textures were whole");
+            QCOMPARE(differing(shown, none, 2), 0);
+            if (!restyled && stats.cellBytes > 0) {
+                mesh->setColors(styleB);
+                mesh->setEdgeStyle(styleB->edgeWidth, styleB->edgeColor);
+                restyled = true;
+            }
+        }
+    } while (stats.uploadsPending && frames < 400);
+    QVERIFY2(restyled, "no frame wrote part of the per-cell textures while the tables filled");
+    QVERIFY2(!stats.uploadsPending, "the textures never became whole");
+    QVERIFY2(stats.locator, "the whole locator did not draw");
+    qInfo("%d frames under the budget", frames);
+    shown.save(QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/cells-filled-B.png"));
+    wholeB.save(QStringLiteral(SCENE_TEST_OUTPUT) + QStringLiteral("/cells-whole-B.png"));
+    QCOMPARE(differing(shown, wholeB, 2), 0);
+    const QImage filledB = shown; // compared below with B drawn the whole way
+
+    // Drawn: a restyle goes up whole in its frame (the budget is for the fill), copying nothing.
+    mesh->setColors(styleA);
+    mesh->setEdgeStyle(styleA->edgeWidth, styleA->edgeColor);
+    QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+    stats = mesh->stats();
+    QVERIFY2(stats.uploadedColors && !stats.uploadsPending,
+             "the restyle did not go up whole in its frame");
+    QVERIFY2(stats.stagedBytes == 0,
+             qPrintable(QStringLiteral("the restyle copied %1 bytes").arg(stats.stagedBytes)));
+    QCOMPARE(differing(shown, wholeA, 2), 0);
+    // And back to B the same way: B's whole upload shows what the fill showed (the references
+    // above were drawn by fresh passes, whose first frame fills too, so they share the fill's
+    // slips).
+    mesh->setColors(styleB);
+    mesh->setEdgeStyle(styleB->edgeWidth, styleB->edgeColor);
+    QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+    QVERIFY2(!mesh->stats().uploadsPending, "the restyle to B did not go up whole in its frame");
+    QCOMPARE(differing(shown, filledB, 2), 0);
+
+    // A one-cell selection change writes the one row of flags it touches.
+    auto clicked = std::make_shared<MeshSelectionSnapshot>(*selection);
+    clicked->flags[cells / 2] ^= 1;
+    clicked->selectedCount += (clicked->flags[cells / 2] & 1) ? 1 : -1;
+    clicked->revision += 1000;
+    mesh->setSelection(clicked);
+    QVERIFY(scene.target->frame(renderer, input) >= 0.0);
+    stats = mesh->stats();
+    QVERIFY(stats.uploadedSelection);
+    QCOMPARE(stats.uploadedBytes, qint64(row));
+    renderer.release();
+}
+
+void TestSceneMeshBed::thePipelinesAreMadeWhileTheTablesFill()
+{
+    // Long frames Step 3 (2026-12-20): what a locator's first drawn frame needs made (its
+    // bindings, its pipeline, the bed's, the forward paint's, the visibility buffer's) is made
+    // in the frames its tables fill, one step a frame, so the frame it first draws makes no
+    // pipeline. On a first launch after a build or a driver update, and on Windows, making a
+    // pipeline compiles its shaders.
+    Scene scene;
+    scene.quads = true;
+    scene.quadsAcross = 70;
+    scene.quadsStep = 30.0;
+    scene.quadsBedRelief = 2.0;
+    scene.plane = true;
+    scene.placement = MeshPlacement::AtBed;
+    OPEN_OR_END(scene);
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    QImage whole;
+    MeshPass::Stats one;
+    QVERIFY(scene.draw(input, 3, &whole, &one));
+    QVERIFY2(one.bed && one.locator, "the locator did not draw the bed");
+
+    constexpr qint64 kBudget = qint64(MeshPass::kLocatorTableWidth) * 16;
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(scene.provider());
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    mesh->setUploadBudget(kBudget);
+    scene.configure(*mesh, 3);
+    int made = 0; // pipelines made while the tables filled
+    int most = 0; // the most made in one of those frames
+    int frames = 0;
+    MeshPass::Stats stats;
+    do {
+        QVERIFY(scene.target->frame(renderer, input) >= 0.0);
+        stats = mesh->stats();
+        ++frames;
+        if (stats.uploadsPending) {
+            QVERIFY2(!stats.locator, "the locator drew before its textures were whole");
+            made += stats.pipelinesMade;
+            most = std::max(most, stats.pipelinesMade);
+        }
+    } while (stats.uploadsPending && frames < 400);
+    QVERIFY2(stats.locator && !stats.uploadsPending, "the locator never drew");
+    qInfo("%d frames; %d pipelines made while the tables filled, at most %d a frame", frames, made,
+          most);
+    QVERIFY2(made > 0, "no pipeline was made while the tables filled");
+    // One step a frame: the largest, the visibility buffer's, makes three.
+    QVERIFY2(most <= 3, qPrintable(QStringLiteral("%1 pipelines made in one frame").arg(most)));
+    QVERIFY2(stats.pipelinesMade == 0,
+             qPrintable(QStringLiteral("the frame the locator first drew made %1 pipelines")
+                            .arg(stats.pipelinesMade)));
+    // Nor the next; it looks as the locator does whole in one frame.
+    QImage shown;
+    QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+    QCOMPARE(mesh->stats().pipelinesMade, 0);
+    QCOMPARE(differing(shown, whole, 2), 0);
+    renderer.release();
+}
+
+void TestSceneMeshBed::theCellTexturesFillRowByRow()
+{
+    // Long frames Step 3 (2026-12-20): with the least budget the tables go up a row a frame,
+    // then the per-cell textures a row a frame, so every texture goes on part way through its
+    // data: each row holds its own cells' (edges') data, as when one frame writes them all.
+    Scene scene;
+    scene.quads = true;
+    scene.quadsAcross = 70;
+    scene.quadsStep = 30.0;
+    scene.quadsBedRelief = 2.0;
+    scene.plane = true;
+    scene.placement = MeshPlacement::AtBed;
+    OPEN_OR_END(scene);
+    const std::size_t cells = std::size_t(scene.bare->cellCount);
+    const std::size_t edges = scene.bare->edgeSlopes.size();
+    const std::size_t row = std::size_t(MeshPass::kCellTextureWidth);
+    QVERIFY2(cells > 2 * row && edges > 2 * row, "too few cells or edges for several rows");
+    // Each cell its own color, each edge its own stroke, every 97th cell selected.
+    auto colors = std::make_shared<MeshColorsSnapshot>(*scene.colors);
+    for (std::size_t c = 0; c < colors->colors.size(); ++c)
+        colors->colors[c] =
+            qRgba(60 + int(c * 37 % 160), 60 + int(c * 91 % 160), 60 + int(c * 53 % 160), 255);
+    colors->edgeColors.resize(edges);
+    colors->edgeWidths.resize(edges);
+    for (std::size_t e = 0; e < edges; ++e) {
+        colors->edgeColors[e] = qRgba(int(e * 29 % 256), 20, int(e * 71 % 256), 255);
+        colors->edgeWidths[e] = 1.0f + float(e % 3);
+    }
+    colors->slopeStrokes = {};
+    colors->revision += 1000;
+    auto selection = std::make_shared<MeshSelectionSnapshot>(*scene.selection);
+    selection->cellCount = int(cells);
+    selection->flags.assign(cells, 0);
+    selection->selectedCount = 0;
+    for (std::size_t c = 0; c < cells; c += 97) {
+        selection->flags[c] |= 1;
+        ++selection->selectedCount;
+    }
+    selection->revision += 1000;
+    scene.colors = colors;
+    scene.selection = selection;
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+
+    // The reference: one frame writes every row (the default budget).
+    QImage whole;
+    QVERIFY(scene.draw(input, 3, &whole, nullptr));
+
+    // The least budget: after the tables, one row of one per-cell texture a frame.
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(scene.provider());
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    mesh->setUploadBudget(1);
+    scene.configure(*mesh, 3);
+    int frames = 0;
+    int rowFrames = 0;
+    MeshPass::Stats stats;
+    QImage shown;
+    do {
+        QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+        stats = mesh->stats();
+        ++frames;
+        if (stats.cellBytes > 0) {
+            ++rowFrames;
+            QVERIFY2(stats.locatorBytes == 0 && stats.cellBytes <= qint64(row) * 4,
+                     qPrintable(QStringLiteral("frame %1: %2 bytes of per-cell textures, %3 of "
+                                               "tables (one row at most, after the tables)")
+                                    .arg(frames)
+                                    .arg(stats.cellBytes)
+                                    .arg(stats.locatorBytes)));
+        }
+        if (stats.uploadsPending)
+            QVERIFY2(!stats.locator, "the locator drew before its textures were whole");
+    } while (stats.uploadsPending && frames < 400);
+    QVERIFY2(!stats.uploadsPending && stats.locator, "the locator did not draw");
+    // Colors 3 rows, edge colors and widths 5 each, flags 3: each in its own frame.
+    QVERIFY2(rowFrames >= 16,
+             qPrintable(QStringLiteral("%1 frames wrote per-cell rows").arg(rowFrames)));
+    qInfo("%d frames, %d of them one row of a per-cell texture", frames, rowFrames);
     QCOMPARE(differing(shown, whole, 2), 0);
     renderer.release();
 }

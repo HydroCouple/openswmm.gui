@@ -322,6 +322,8 @@ private slots:
     void theLocatorShadesTheValuesLikeTheCorners();
     void aStepUploadsTheValuesOnly();
     void uploadsAreSlicedAndTheLatestStepWins();
+    // Long frames Step 3 (2026-12-20): not in the locator's first frame
+    void theValuesWaitForTheLocatorsFirstFrame();
     void aDepthStepLeavesTheCellColorsAlone();
     void aCornerStepRedrawsOnTheTerrain_data();
     void aCornerStepRedrawsOnTheTerrain();
@@ -1003,6 +1005,54 @@ void TestSceneMeshValues::uploadsAreSlicedAndTheLatestStepWins()
     if (QTest::currentTestFailed())
         return;
     latestWins(Source::CellDepth, "cell");
+}
+
+void TestSceneMeshValues::theValuesWaitForTheLocatorsFirstFrame()
+{
+    // Long frames Step 3 (2026-12-20): a step's values go up from the frame after the locator
+    // first draws, never in a frame that wrote the locator's tables or the per-cell textures:
+    // at 10M quads that frame carried a slice of them (~8 ms of the 46-104 ms).
+    Scene scene;
+    scene.quads = true;
+    QString error;
+    const bool opened = scene.open(&error);
+    if (!opened && error.isEmpty())
+        QSKIP("no device or fixture");
+    QVERIFY2(opened, qPrintable(error));
+    scene.colors = unfilled(*scene.colors);
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    const GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    const auto values = snapshotOf(syntheticValues(scene.topology, 0.0), scene.topology, 0);
+    const std::vector<MeshFieldLayer> layers{sourceLayer(Source::CellDepth, Kind::Colors)};
+    const auto fields = fieldsOf(layers, scene.topology, 0);
+    QImage whole;
+    QVERIFY(drawValues(scene, input, values, fields, &whole, nullptr));
+
+    // The default budget: a fixture this small fills in a frame.
+    Session session(scene);
+    session.mesh->setValues(values);
+    session.mesh->setFields(fields);
+    std::vector<MeshPass::Stats> frames;
+    QVERIFY2(session.settle(input, 60, &frames), "the step never settled");
+    bool drew = false;
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        const MeshPass::Stats &s = frames[i];
+        QVERIFY2(!s.uploadedValues || (s.locatorBytes == 0 && s.cellBytes == 0),
+                 qPrintable(QStringLiteral("frame %1 wrote values with %2 bytes of tables and %3 "
+                                           "of per-cell textures")
+                                .arg(i + 1)
+                                .arg(s.locatorBytes)
+                                .arg(s.cellBytes)));
+        if (s.locator && !drew) {
+            drew = true;
+            QVERIFY2(!s.uploadedValues, "the frame the locator first drew wrote values");
+        }
+    }
+    QVERIFY2(drew, "the locator never drew");
+    QImage shown;
+    QVERIFY(session.frame(input, &shown, nullptr));
+    QCOMPARE(differing(shown, whole, 2), 0);
 }
 
 void TestSceneMeshValues::aDepthStepLeavesTheCellColorsAlone()

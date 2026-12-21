@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <utility>
 
 namespace openswmmvis::scene
@@ -205,6 +206,7 @@ float fieldLimit(double value)
  *        quads, on the GUI thread); the memory must last until \p updates is committed.
  *        Long frames Step 2 (2026-12-20): only rows \p firstRow to \p firstRow + \p rowCount
  *        (the table goes up over frames); the texture is made with its first rows.
+ *        Step 3 (2026-12-20): with no rows (\p rowCount 0) the texture alone.
  * \return The bytes uploaded, -1 when the texture cannot be made.
  */
 qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
@@ -267,10 +269,66 @@ qint64 uploadTable(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     part(tail, tailTexels);
     part(tail2, tail2Texels); // rim walls
     part(kZeros, w * std::size_t(rows) - all);
-    QRhiTextureUploadDescription description;
-    description.setEntries(entries.cbegin(), entries.cend());
-    updates->uploadTexture(texture.get(), description);
+    if (!entries.empty()) {
+        QRhiTextureUploadDescription description;
+        description.setEntries(entries.cbegin(), entries.cend());
+        updates->uploadTexture(texture.get(), description);
+    }
     return qint64(w * std::size_t(rowCount) * texelBytes);
+}
+
+/*!
+ * \brief Long frames Step 3 (2026-12-20): rows \p firstRow to \p firstRow + \p rowCount of a
+ *        per-cell texture (MeshPass::kCellTextureWidth wide, made by ensureTextures) from
+ *        \p data's \p texels texels of \p texelBytes each, zeros after them (all zeros when
+ *        \p data is null): whole rows of \p data in one piece, the row it ends in in two, the
+ *        zeros from a static block, nothing copied here (\p data must last until \p updates is
+ *        committed).
+ * \return The bytes written.
+ */
+qint64 uploadCellRows(QRhiResourceUpdateBatch *updates, QRhiTexture *texture, const void *data,
+                      std::size_t texels, std::size_t texelBytes, int firstRow, int rowCount)
+{
+    static const char kZeroBlock[1 << 20] = {};
+    const std::size_t w = std::size_t(MeshPass::kCellTextureWidth);
+    const std::size_t rowBytes = w * texelBytes;
+    const char *bytes = static_cast<const char *>(data);
+    if (!bytes)
+        texels = 0;
+    std::vector<QRhiTextureUploadEntry> entries;
+    const auto put = [&](const char *source, std::size_t x, std::size_t y, std::size_t width,
+                         std::size_t height) {
+        QRhiTextureSubresourceUploadDescription piece(
+            QByteArray::fromRawData(source, qsizetype(width * height * texelBytes)));
+        piece.setSourceSize(QSize(int(width), int(height)));
+        piece.setDestinationTopLeft(QPoint(int(x), int(y)));
+        entries.emplace_back(0, 0, piece);
+    };
+    const std::size_t end = std::size_t(firstRow) + std::size_t(rowCount);
+    const std::size_t full = texels / w; // the rows wholly of data
+    std::size_t row = std::size_t(firstRow);
+    if (row < std::min(full, end)) {
+        put(bytes + row * rowBytes, 0, row, w, std::min(full, end) - row);
+        row = std::min(full, end);
+    }
+    if (row < end && row == full && texels % w != 0) {
+        const std::size_t x = texels % w;
+        put(bytes + row * rowBytes, 0, row, x, 1);
+        put(kZeroBlock, x, row, w - x, 1);
+        ++row;
+    }
+    const std::size_t perPiece = std::max<std::size_t>(1, sizeof(kZeroBlock) / rowBytes);
+    while (row < end) {
+        const std::size_t n = std::min(perPiece, end - row);
+        put(kZeroBlock, 0, row, w, n);
+        row += n;
+    }
+    if (!entries.empty()) {
+        QRhiTextureUploadDescription description;
+        description.setEntries(entries.cbegin(), entries.cend());
+        updates->uploadTexture(texture, description);
+    }
+    return qint64(rowCount) * qint64(rowBytes);
 }
 
 /*! \brief Quads memory: a texture's bytes by its size and format; 0 without one. */
@@ -523,6 +581,13 @@ void MeshPass::release()
     m_edgeFlagTexture.reset();
     m_uploadedFlags.clear();
     m_uploadedEdgeFlags.clear();
+    m_colorsUp = false; // Long frames Step 3
+    m_cellsPending = false;
+    m_cellFillPiece = 0;
+    m_cellFillRow = 0;
+    m_cellFillKey = {};
+    m_fillFlags.clear();
+    m_fillEdgeFlags.clear();
     m_sampler.reset();
     m_geometryRevision = 0;
     m_colorsRevision = 0;
@@ -584,32 +649,53 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     // Scalability S2: with this geometry's locator the decal is the locator's (one box per leaf,
     // the cells found per pixel), unless the environment keeps the prism.
     m_locate = (m_decal && !m_prismOnly && locatorFits) || m_bedLocate;
+    // What the frame draws with (Long frames Step 3: the fill frames' warm-up too, before the
+    // gate's verdict).
+    const auto drawState = [&] {
+        m_forward = m_bedLocate && m_forwardAllowed;  // Bed fix B-F
+        m_visible = m_forward && m_visibilityAllowed; // Lever B: on B-F's leaf lists
+        QRhiTexture *depth = m_decal ? frame.terrainDepth : nullptr;
+        if (depth != m_boundDepth) {
+            m_boundDepth = depth;
+            m_bindingsChanged = true;
+        }
+        // S4: the locator reads the ground's depth at the bed too (recordBed wrote the cells'
+        // into it); the mesh pipeline, which draws the skirt into that depth, keeps its
+        // placeholder.
+        m_locateDepth = m_locate ? frame.terrainDepth : nullptr;
+        // Phase D: fields built for this mesh's display triangles draw over it.
+        m_drawFields = m_fields && !m_fields->layers.empty() && m_mesh->triangles > 0 &&
+                       m_fields->triangles == m_mesh->triangles;
+    };
     // Long frames Step 2 (2026-12-20): a locator's tables go up over frames (ensureLocator);
-    // until they are whole the pass draws as it does with no locator.
-    if (m_locate && m_locator->revision != m_locatorRevision) {
+    // until they are whole the pass draws as it does with no locator. Step 3 (2026-12-20): with
+    // nothing else to draw (no chunks) the per-cell textures fill too, with what the tables
+    // leave of the budget, and the locator waits for them; meanwhile each frame makes the next
+    // of what its first drawn frame needs (warmUp).
+    const bool alone = m_mesh->chunks.empty();
+    if (m_locate && (m_locator->revision != m_locatorRevision || (alone && m_cellsPending))) {
         if (!ensureLocator(rhi, updates))
             return false;
-        if (m_locator->revision != m_locatorRevision) {
+        bool whole = m_locator->revision == m_locatorRevision;
+        if (alone) {
+            drawState();
+            if (texturesFit(rhi)) { // else the frame it is whole says it is left out
+                if (!ensureTextures(rhi, updates, true))
+                    return false;
+                whole = whole && !m_cellsPending;
+                if (!whole && !warmUp(rhi, updates, frame))
+                    return false;
+            }
+        }
+        if (!whole) {
             m_bedLocate = false;
             m_locate = false;
             m_decal = m_decal && m_cellVertexCount > 0;
-            if (m_mesh->chunks.empty())
+            if (alone)
                 return true; // nothing draws without the locator
         }
     }
-    m_forward = m_bedLocate && m_forwardAllowed; // Bed fix B-F
-    m_visible = m_forward && m_visibilityAllowed; // Lever B: on B-F's leaf lists
-    QRhiTexture *depth = m_decal ? frame.terrainDepth : nullptr;
-    if (depth != m_boundDepth) {
-        m_boundDepth = depth;
-        m_bindingsChanged = true;
-    }
-    // S4: the locator reads the ground's depth at the bed too (recordBed wrote the cells' into
-    // it); the mesh pipeline, which draws the skirt into that depth, keeps its placeholder.
-    m_locateDepth = m_locate ? frame.terrainDepth : nullptr;
-    // Phase D: fields built for this mesh's display triangles draw over it.
-    m_drawFields = m_fields && !m_fields->layers.empty() && m_mesh->triangles > 0 &&
-                   m_fields->triangles == m_mesh->triangles;
+    drawState();
     // Scalability S1: a mesh past the device's texture size is left out, the frame still drawn
     // (Metal aborts the process on such a texture).
     if (!texturesFit(rhi)) {
@@ -773,7 +859,7 @@ bool MeshPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     return true;
 }
 
-bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
+bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates, bool fill)
 {
     const int cells = std::max(1, m_mesh->cellCount);
     const int rows = (cells + kCellTextureWidth - 1) / kCellTextureWidth;
@@ -792,6 +878,8 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         m_textureRows = rows;
         m_textureCells = cells;
         m_colorsRevision = 0;
+        m_colorsUp = false;
+        ++m_cellTexturesMade;
         m_selectionRevision = 0;
         m_uploadedFlags.clear();
         m_bindingsChanged = true;
@@ -816,6 +904,8 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
         m_edgeTextureEdges = edges;
         m_slopesUp = false;
         m_colorsRevision = 0;
+        m_colorsUp = false;
+        ++m_cellTexturesMade;
         m_selectionRevision = 0;
         m_uploadedEdgeFlags.clear();
         m_bindingsChanged = true;
@@ -882,95 +972,175 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     const bool colorsFit = m_colors && m_colors->cellCount == m_mesh->cellCount &&
                            m_colors->colors.size() >= std::size_t(m_mesh->cellCount);
     const quint64 wantColors = colorsFit ? m_colors->revision : 0;
-    if (wantColors != m_colorsRevision || !colorsFit) {
-        std::vector<quint32> texels(texelCount, 0u);
-        if (colorsFit)
-            std::copy_n(m_colors->colors.cbegin(), std::size_t(m_mesh->cellCount), texels.begin());
-        updates->uploadTexture(
-            m_colorTexture.get(),
-            QRhiTextureUploadEntry(0, 0,
-                                   QRhiTextureSubresourceUploadDescription(
-                                       texels.data(), quint32(texels.size() * sizeof(quint32)))));
-        // C6b: the edge strokes travel with the colors; without any, the flag goes off (the
-        // textures are rewritten only to clear strokes they held). S5e E3'(b): the slope rule
-        // reads the geometry's edge slopes in the width texture instead (below), so its
-        // restyle uploads no edge data.
-        const std::size_t edgeCount = m_mesh->edgeSlopes.size();
-        const bool edgesFit = colorsFit && edgeCount > 0 &&
-                              m_colors->edgeColors.size() == edgeCount &&
-                              m_colors->edgeWidths.size() == edgeCount;
-        const bool slopeRule = colorsFit && edgeCount > 0 && m_colors->slopeStrokes.on;
-        if (edgesFit || m_perEdge) {
-            const std::size_t edgeTexels =
-                std::size_t(kCellTextureWidth) * std::size_t(m_edgeTextureRows);
-            std::vector<quint32> edgeColors(edgeTexels, 0u);
-            std::vector<float> edgeWidths(edgeTexels, 0.0f);
-            if (edgesFit) {
-                std::copy_n(m_colors->edgeColors.cbegin(), edgeCount, edgeColors.begin());
-                std::copy_n(m_colors->edgeWidths.cbegin(), edgeCount, edgeWidths.begin());
-            }
-            updates->uploadTexture(
-                m_edgeColorTexture.get(),
-                QRhiTextureUploadEntry(
-                    0, 0,
-                    QRhiTextureSubresourceUploadDescription(
-                        edgeColors.data(), quint32(edgeColors.size() * sizeof(quint32)))));
-            updates->uploadTexture(
-                m_edgeWidthTexture.get(),
-                QRhiTextureUploadEntry(
-                    0, 0,
-                    QRhiTextureSubresourceUploadDescription(
-                        edgeWidths.data(), quint32(edgeWidths.size() * sizeof(float)))));
-            m_stats.uploadedEdges = true;
-            m_stats.uploadedBytes += qint64(edgeTexels * (sizeof(quint32) + sizeof(float)));
-            m_slopesUp = false; // the width texture holds the strokes' widths
-        }
-        m_perEdge = edgesFit;
-        m_slopeRule = slopeRule ? m_colors->slopeStrokes : MeshColorsSnapshot::SlopeStrokes{};
-        m_colorsRevision = wantColors;
-        m_stats.uploadedColors = true;
-        m_stats.uploadedBytes += qint64(texels.size() * sizeof(quint32));
-    }
-    // S5e E3'(b): the geometry's edge slopes, once, while the slope rule draws.
-    if (m_slopeRule.on && !m_slopesUp) {
-        std::vector<float> slopes(std::size_t(kCellTextureWidth) * std::size_t(m_edgeTextureRows),
-                                  0.0f);
-        std::copy_n(m_mesh->edgeSlopes.cbegin(), m_mesh->edgeSlopes.size(), slopes.begin());
-        updates->uploadTexture(
-            m_edgeWidthTexture.get(),
-            QRhiTextureUploadEntry(0, 0,
-                                   QRhiTextureSubresourceUploadDescription(
-                                       slopes.data(), quint32(slopes.size() * sizeof(float)))));
-        m_slopesUp = true;
-        m_stats.uploadedEdges = true;
-        m_stats.uploadedBytes += qint64(slopes.size() * sizeof(float));
-    }
-    m_stats.styledEdges = m_perEdge || m_slopeRule.on ? int(m_mesh->edgeSlopes.size()) : 0;
+    // C6b: the edge strokes travel with the colors; without any, the flag goes off (the
+    // textures are rewritten only to clear strokes they held). S5e E3'(b): the slope rule
+    // reads the geometry's edge slopes in the width texture instead, so its restyle uploads no
+    // edge data: they go up once while the rule draws.
+    const std::size_t edgeCount = m_mesh->edgeSlopes.size();
+    const bool edgesFit = colorsFit && edgeCount > 0 && m_colors->edgeColors.size() == edgeCount &&
+                          m_colors->edgeWidths.size() == edgeCount;
+    const bool slopeRule = colorsFit && edgeCount > 0 && m_colors->slopeStrokes.on;
+    const bool colorsDue = wantColors != m_colorsRevision || !m_colorsUp;
+    const bool edgesDue = colorsDue && (edgesFit || m_perEdge);
+    const bool slopesDue =
+        colorsDue ? slopeRule && (edgesDue || !m_slopesUp) : m_slopeRule.on && !m_slopesUp;
+    // Scalability S1: of the flags, only the rows a selection changed are written (one row for a
+    // click, whatever the mesh's size); flags that do not fit are written as none, once.
     const bool flagsFit = m_selection && m_selection->cellCount == m_mesh->cellCount &&
                           m_selection->flags.size() >= std::size_t(m_mesh->cellCount);
     const quint64 wantFlags = flagsFit ? m_selection->revision : 0;
-    // Scalability S1: of the flags, only the rows a selection changed are written (one row for a
-    // click, whatever the mesh's size); flags that do not fit are written as none, once.
-    if (wantFlags != m_selectionRevision || m_uploadedFlags.size() != texelCount) {
+    const bool flagsDue = wantFlags != m_selectionRevision || m_uploadedFlags.size() != texelCount;
+    // Owner 2026-12-10: the mesh layer's selected edges travel with the flags; their texture is
+    // written while some are selected, or once more to clear the ones it held. Owner
+    // 2026-12-12: and while the boundary conditions' ring is coded in them.
+    const bool edgeFlagsFit =
+        flagsFit && edgeCount > 0 && m_selection->edgeFlags.size() == edgeCount;
+    const bool edgesSelected = edgeFlagsFit && m_selection->selectedEdges > 0;
+    const bool ringed = edgeFlagsFit && m_selection->ringEdges > 0;
+    const bool edgeFlagsDue = flagsDue && (edgesSelected || ringed || m_edgesSelected || m_ringed);
+    // Long frames Step 3 (2026-12-20): each from its snapshot's own memory, nothing copied
+    // (uploadCellRows; zeros from a static block): at 10M quads ~130 MB went up, copied three
+    // times, in the frame the locator first drew. Whole in this frame; or (fill) whole rows
+    // within what the tables left of the budget, a cursor across them, the flags too, nothing
+    // taken as up until all is (a newer snapshot part way starts over; nothing drawn shows
+    // them meanwhile, and a texture written part way counts as not holding its old content).
+    struct Piece {
+        QRhiTexture *texture;
+        const void *data; // null: zeros
+        std::size_t texels;
+        std::size_t texelBytes;
+        int rows;
+        bool *uploaded;             // the Stats flag a write sets
+        std::vector<quint8> *flags; // the flags written, for S1's compare (fill)
+    };
+    std::vector<Piece> pieces;
+    if (colorsDue) {
+        pieces.push_back({m_colorTexture.get(), colorsFit ? m_colors->colors.data() : nullptr,
+                          std::size_t(m_mesh->cellCount), 4, rows, &m_stats.uploadedColors,
+                          nullptr});
+        if (edgesDue) {
+            pieces.push_back({m_edgeColorTexture.get(),
+                              edgesFit ? m_colors->edgeColors.data() : nullptr, edgeCount, 4,
+                              m_edgeTextureRows, &m_stats.uploadedEdges, nullptr});
+            pieces.push_back({m_edgeWidthTexture.get(),
+                              edgesFit ? m_colors->edgeWidths.data() : nullptr, edgeCount, 4,
+                              m_edgeTextureRows, &m_stats.uploadedEdges, nullptr});
+        }
+    }
+    if (slopesDue)
+        pieces.push_back({m_edgeWidthTexture.get(), m_mesh->edgeSlopes.data(), edgeCount, 4,
+                          m_edgeTextureRows, &m_stats.uploadedEdges, nullptr});
+    if (fill && flagsDue) {
+        pieces.push_back({m_flagTexture.get(), flagsFit ? m_selection->flags.data() : nullptr,
+                          std::size_t(m_mesh->cellCount), 1, rows, &m_stats.uploadedSelection,
+                          &m_fillFlags});
+        if (edgeFlagsDue)
+            pieces.push_back({m_edgeFlagTexture.get(),
+                              edgesSelected || ringed ? m_selection->edgeFlags.data() : nullptr,
+                              edgeCount, 1, m_edgeTextureRows, &m_stats.uploadedSelection,
+                              &m_fillEdgeFlags});
+    }
+    const std::size_t cellWidth = std::size_t(kCellTextureWidth);
+    qint64 bytes = 0;
+    if (!fill) {
+        for (const Piece &piece : pieces) {
+            bytes += uploadCellRows(updates, piece.texture, piece.data, piece.texels,
+                                    piece.texelBytes, 0, piece.rows);
+            *piece.uploaded = true;
+        }
+        m_cellsPending = false;
+    } else {
+        const std::array<quint64, 4> key{wantColors, wantFlags, m_cellTexturesMade,
+                                         quint64(colorsDue) | quint64(edgesDue) << 1 |
+                                             quint64(slopesDue) << 2 | quint64(flagsDue) << 3 |
+                                             quint64(edgeFlagsDue) << 4};
+        if (key != m_cellFillKey) {
+            m_cellFillKey = key;
+            m_cellFillPiece = 0;
+            m_cellFillRow = 0;
+        }
+        const qint64 tables = m_stats.locatorBytes; // the tables had the budget first
+        while (m_cellFillPiece < int(pieces.size())) {
+            const Piece &piece = pieces[std::size_t(m_cellFillPiece)];
+            const qint64 rowBytes = qint64(cellWidth * piece.texelBytes);
+            const qint64 spent = tables + bytes;
+            if (spent > 0 && m_uploadBudget - spent < rowBytes)
+                break;
+            const int count = int(std::clamp<qint64>((m_uploadBudget - spent) / rowBytes, 1,
+                                                     piece.rows - m_cellFillRow));
+            if (piece.flags) {
+                if (m_cellFillRow == 0)
+                    piece.flags->assign(cellWidth * std::size_t(piece.rows), 0u);
+                const std::size_t from = std::size_t(m_cellFillRow) * cellWidth;
+                const std::size_t to =
+                    std::min(piece.data ? piece.texels : 0, from + std::size_t(count) * cellWidth);
+                const auto *source = static_cast<const quint8 *>(piece.data);
+                if (from < to)
+                    std::copy(source + from, source + to,
+                              piece.flags->begin() + std::ptrdiff_t(from));
+            }
+            // Written part way: until all is up, the texture holds neither old nor new.
+            if (piece.texture == m_colorTexture.get())
+                m_colorsUp = false;
+            else if (piece.texture == m_edgeWidthTexture.get())
+                m_slopesUp = false;
+            else if (piece.texture == m_flagTexture.get())
+                m_uploadedFlags.clear();
+            else if (piece.texture == m_edgeFlagTexture.get())
+                m_edgesSelected = true; // it may hold flagged edges: cleared if none come
+            bytes += uploadCellRows(updates, piece.texture, piece.data, piece.texels,
+                                    piece.texelBytes, m_cellFillRow, count);
+            *piece.uploaded = true;
+            m_cellFillRow += count;
+            if (m_cellFillRow == piece.rows) {
+                ++m_cellFillPiece;
+                m_cellFillRow = 0;
+            }
+        }
+        m_stats.cellBytes += bytes;
+        m_cellsPending = m_cellFillPiece < int(pieces.size());
+        if (m_cellsPending)
+            m_stats.uploadsPending = true;
+    }
+    m_stats.uploadedBytes += bytes;
+    if (!m_cellsPending) {
+        if (colorsDue) {
+            if (edgesDue)
+                m_slopesUp = false; // the width texture holds the strokes' widths
+            m_perEdge = edgesFit;
+            m_slopeRule = slopeRule ? m_colors->slopeStrokes : MeshColorsSnapshot::SlopeStrokes{};
+            m_colorsRevision = wantColors;
+            m_colorsUp = true;
+        }
+        if (slopesDue)
+            m_slopesUp = true;
+        if (fill && flagsDue) {
+            m_uploadedFlags = std::move(m_fillFlags);
+            if (edgeFlagsDue)
+                m_uploadedEdgeFlags = std::move(m_fillEdgeFlags);
+            m_edgesSelected = edgesSelected;
+            m_ringed = ringed;
+            m_selectionRevision = wantFlags;
+        }
+        m_cellFillKey = {};
+        m_cellFillPiece = 0;
+        m_cellFillRow = 0;
+    }
+    m_stats.styledEdges = m_perEdge || m_slopeRule.on ? int(m_mesh->edgeSlopes.size()) : 0;
+    if (!fill && flagsDue) {
         std::vector<quint8> texels(texelCount, 0u);
         if (flagsFit)
             std::copy_n(m_selection->flags.cbegin(), std::size_t(m_mesh->cellCount),
                         texels.begin());
+        m_stats.stagedBytes += qint64(texels.size()); // S1's compare copy goes to QRhi too
         qint64 written =
             uploadChangedRows(updates, m_flagTexture.get(), std::move(texels), m_uploadedFlags);
-        // Owner 2026-12-10: the mesh layer's selected edges travel with the flags; their texture
-        // is written while some are selected, or once more to clear the ones it held.
-        const std::size_t edgeTotal = m_mesh->edgeSlopes.size();
-        const bool edgeFlagsFit =
-            flagsFit && edgeTotal > 0 && m_selection->edgeFlags.size() == edgeTotal;
-        const bool edgesSelected = edgeFlagsFit && m_selection->selectedEdges > 0;
-        // Owner 2026-12-12: and while the boundary conditions' ring is coded in them.
-        const bool ringed = edgeFlagsFit && m_selection->ringEdges > 0;
-        if (edgesSelected || ringed || m_edgesSelected || m_ringed) {
+        if (edgeFlagsDue) {
             std::vector<quint8> edgeTexels(
                 std::size_t(kCellTextureWidth) * std::size_t(m_edgeTextureRows), 0u);
             if (edgesSelected || ringed)
-                std::copy_n(m_selection->edgeFlags.cbegin(), edgeTotal, edgeTexels.begin());
+                std::copy_n(m_selection->edgeFlags.cbegin(), edgeCount, edgeTexels.begin());
+            m_stats.stagedBytes += qint64(edgeTexels.size());
             written += uploadChangedRows(updates, m_edgeFlagTexture.get(), std::move(edgeTexels),
                                          m_uploadedEdgeFlags);
         }
@@ -1248,6 +1418,7 @@ bool MeshPass::ensurePipeline(QRhi *rhi, const FrameContext &frame)
     pipeline->setTargetBlends({premultipliedOver()});
     if (!pipeline->create())
         return false;
+    ++m_stats.pipelinesMade;
     m_pipeline = std::move(pipeline);
     return true;
 }
@@ -1275,6 +1446,7 @@ bool MeshPass::ensureFieldPipeline(QRhi *rhi, const FrameContext &frame)
     pipeline->setTargetBlends({premultipliedOver()});
     if (!pipeline->create())
         return false;
+    ++m_stats.pipelinesMade;
     m_fieldPipeline = std::move(pipeline);
     return true;
 }
@@ -1303,6 +1475,7 @@ bool MeshPass::ensureDecalPipelines(QRhi *rhi, const FrameContext &frame)
                          sampleCount, QRhiGraphicsPipeline::Always, true);
         if (!m_decalPipeline)
             return false;
+        ++m_stats.pipelinesMade;
     }
     if (m_drawFields && !m_decalFieldPipeline) {
         m_decalFieldPipeline =
@@ -1310,6 +1483,7 @@ bool MeshPass::ensureDecalPipelines(QRhi *rhi, const FrameContext &frame)
                          frame.decalDescriptor, sampleCount, QRhiGraphicsPipeline::Always, false);
         if (!m_decalFieldPipeline)
             return false;
+        ++m_stats.pipelinesMade;
     }
     return true;
 }
@@ -1323,7 +1497,10 @@ bool MeshPass::ensureGroundPipeline(QRhi *rhi, const FrameContext &frame)
     m_groundPipeline =
         makePipeline(rhi, "mesh_cells.frag", m_bindings.get(), frame.descriptor, m_sampleCount,
                      QRhiGraphicsPipeline::GreaterOrEqual, true, false);
-    return m_groundPipeline != nullptr;
+    if (!m_groundPipeline)
+        return false;
+    ++m_stats.pipelinesMade;
+    return true;
 }
 
 int MeshPass::locatorDraws() const
@@ -1390,15 +1567,15 @@ bool MeshPass::ensureValues(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     // Whole rows within the budget, one at least: the cells' rows, then the vertices'.
     const qint64 rowBytes = qint64(width) * 4;
     const int total = cellRows + vertexRows;
-    // Long frames Step 2 (2026-12-20): the locator's tables, when they went up this frame, had
-    // the budget first; the values take what is left, or wait for the next frame.
-    const qint64 budget = m_uploadBudget - m_stats.locatorBytes;
-    if (m_stats.locatorBytes > 0 && budget < rowBytes) {
+    // Long frames Step 3 (2026-12-20): never in a frame that wrote the locator's tables or the
+    // per-cell textures under the budget (Step 2 gave them what the tables left), so the frame
+    // the locator first draws carries none.
+    if (m_stats.locatorBytes > 0 || m_stats.cellBytes > 0) {
         m_stats.uploadsPending = true;
         return true;
     }
-    const int rows = int(std::clamp<qint64>(std::max<qint64>(budget, rowBytes) / rowBytes, 1,
-                                            total - m_valuesCursor));
+    const int rows = int(std::clamp<qint64>(std::max<qint64>(m_uploadBudget, rowBytes) / rowBytes,
+                                            1, total - m_valuesCursor));
     const auto upload = [&](QRhiTexture *texture, int first, int count,
                             const std::vector<float> &texels) {
         QRhiTextureSubresourceUploadDescription run(texels.data(),
@@ -1536,7 +1713,8 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     }
     // Long frames Step 2 (2026-12-20): a new locator's tables (a newer one part way starts over)
     // overwrite the old ones, whose locator is not drawn from here on, and go up over frames.
-    if (locator.revision != m_locatorFilling) {
+    const bool starting = locator.revision != m_locatorFilling;
+    if (starting) {
         m_locatorFilling = locator.revision;
         m_locatorFillTable = 0;
         m_locatorFillRow = 0;
@@ -1581,6 +1759,14 @@ bool MeshPass::ensureLocator(QRhi *rhi, QRhiResourceUpdateBatch *updates)
          16},
     };
     constexpr int kTables = int(std::size(tables));
+    // Long frames Step 3 (2026-12-20): every table's texture made at the fill's start (no rows
+    // written), so the fill frames can make the locator's bindings and pipelines (warmUp).
+    if (starting)
+        for (const Table &t : tables)
+            if (uploadTable(rhi, updates, *t.texture, t.format, t.data, t.texels, t.texelBytes,
+                            kLocatorTableWidth, t.tail, t.tailTexels, t.tail2, t.tail2Texels, 0,
+                            0) < 0)
+                return false;
     // Whole rows within the budget, one at least, the cursor across the tables.
     const std::size_t w = std::size_t(kLocatorTableWidth);
     qint64 bytes = 0;
@@ -1916,6 +2102,7 @@ bool MeshPass::ensureBedPipeline(QRhi *rhi, const FrameContext &frame)
         pipeline->setTargetBlends({blend});
         if (!pipeline->create())
             return nullptr;
+        ++m_stats.pipelinesMade;
         return pipeline;
     };
     m_bedPipeline = make(vert);
@@ -1975,7 +2162,37 @@ bool MeshPass::ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame)
     m_locatorPipeline->setTargetBlends({premultipliedOver()});
     if (m_decalStencil)
         takePixelsOnce(*m_locatorPipeline);
-    return m_locatorPipeline->create();
+    if (!m_locatorPipeline->create())
+        return false;
+    ++m_stats.pipelinesMade;
+    return true;
+}
+
+bool MeshPass::warmUp(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame)
+{
+    // Long frames Step 3 (2026-12-20): prepare()'s draw chain up to its cull, each step returning
+    // at once when made; the first step that makes pipelines ends the frame's (making one
+    // compiles its shaders on a first launch after a build or a driver update, and on Windows;
+    // from Metal's own cache ~1 ms each).
+    if (!ensureUniforms(rhi) || !ensureFields(rhi, updates) || !ensureLocatorBindings(rhi))
+        return false;
+    const int before = m_stats.pipelinesMade;
+    const std::function<bool()> steps[] = {
+        [&] { return ensureLocatorPipeline(rhi, frame); },
+        [&] { return !m_bedLocate || ensureBedPipeline(rhi, frame); },
+        [&] { return ensurePipeline(rhi, frame); },
+        [&] { return ensureFieldPipeline(rhi, frame); },
+        [&] { return ensureGroundPipeline(rhi, frame); },
+        [&] { return !m_forward || ensureForwardPipeline(rhi, frame); },
+        [&] { return !(m_visible && m_forward) || ensureVisibility(rhi, frame); },
+    };
+    for (const std::function<bool()> &step : steps) {
+        if (!step())
+            return false;
+        if (m_stats.pipelinesMade > before)
+            return true; // one step a frame
+    }
+    return true;
 }
 
 bool MeshPass::ensureForwardPipeline(QRhi *rhi, const FrameContext &frame)
@@ -2011,8 +2228,10 @@ bool MeshPass::ensureForwardPipeline(QRhi *rhi, const FrameContext &frame)
     m_forwardPipeline->setTargetBlends({premultipliedOver()});
     if (m_decalStencil)
         takePixelsOnce(*m_forwardPipeline);
-    if (m_forwardPipeline->create())
+    if (m_forwardPipeline->create()) {
+        ++m_stats.pipelinesMade;
         return true;
+    }
     m_forwardPipeline.reset();
     return false;
 }
@@ -2129,6 +2348,7 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
         pipeline->setTargetBlends({QRhiGraphicsPipeline::TargetBlend()}); // no blending
         if (!pipeline->create())
             return without("the mesh_bed_visible pipeline did not build");
+        ++m_stats.pipelinesMade;
         m_visibleIdPipeline = std::move(pipeline);
     }
     // The own depth into the frame's, tested against what stands (no color).
@@ -2158,6 +2378,7 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
         pipeline->setTargetBlends({blend});
         if (!pipeline->create())
             return without("its depth pipeline did not build");
+        ++m_stats.pipelinesMade;
         m_visibleDepthPipeline = std::move(pipeline);
         m_visibleDepthDescriptor = frame.descriptor;
         m_visibleDepthFormat = format;
@@ -2184,6 +2405,7 @@ bool MeshPass::ensureVisibility(QRhi *rhi, const FrameContext &frame)
             takePixelsOnce(*pipeline);
         if (m_visibleFailForTests || !pipeline->create())
             return without("the mesh_locate_visible pipeline did not build");
+        ++m_stats.pipelinesMade;
         m_visiblePipeline = std::move(pipeline);
     }
     return true;

@@ -49,6 +49,7 @@
 #include <QColor>
 #include <QtGlobal>
 
+#include <array>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -205,6 +206,12 @@ public:
         qint64 stagedBytes = 0;
         /// Long frames Step 2 (2026-12-20): bytes of the locator's tables written this frame.
         qint64 locatorBytes = 0;
+        /// Long frames Step 3 (2026-12-20): bytes of the per-cell textures (the cells' colors,
+        /// the selection's flags, the edges' colors, widths and slopes) written this frame
+        /// under the budget, while the locator fills.
+        qint64 cellBytes = 0;
+        /// Long frames Step 3: graphics pipelines the pass made this frame.
+        int pipelinesMade = 0;
     };
 
     /*! \brief Long frames (2026-12-19): the locator's tables (setLocator). */
@@ -356,6 +363,10 @@ private:
     /*! \brief S2: one set of bindings per locator draw (two field layers each). */
     bool ensureLocatorBindings(QRhi *rhi);
     bool ensureLocatorPipeline(QRhi *rhi, const FrameContext &frame);
+    /*! \brief Long frames Step 3 (2026-12-20): while the locator fills, the next of what its
+     *         first drawn frame makes (the bindings, then each pipeline in the draw's order), one
+     *         step a frame. */
+    bool warmUp(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame);
     /*! \brief Bed fix B-F: the near leaves' forward paint (mesh_bed_forward.vert,
      *         mesh_locate_forward.frag) with the locator pipeline's state. */
     bool ensureForwardPipeline(QRhi *rhi, const FrameContext &frame);
@@ -383,7 +394,13 @@ private:
     bool ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     /*! \brief Scalability S1: every texture the mesh needs is within the device's size limit. */
     [[nodiscard]] bool texturesFit(QRhi *rhi) const;
-    bool ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates);
+    /*!
+     * \brief The per-cell textures (the cells' colors and flags, the edges' colors, widths,
+     *        slopes and flags), each from its snapshot's own memory: whole, or (\p fill, Long
+     *        frames Step 3: while the locator fills and nothing draws) whole rows within what
+     *        the tables left of the budget, m_cellsPending until all are up.
+     */
+    bool ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates, bool fill = false);
     bool ensureUniforms(QRhi *rhi);
     bool ensureFields(QRhi *rhi, QRhiResourceUpdateBatch *updates);
     /*! \brief S3: the values textures: rows of the pending step within the budget into the back
@@ -621,6 +638,18 @@ private:
     /// change writes only the rows it changed.
     std::vector<quint8> m_uploadedFlags;
     std::vector<quint8> m_uploadedEdgeFlags;
+    /// Long frames Step 3 (2026-12-20): the colors texture holds m_colorsRevision's colors; the
+    /// per-cell textures' fill (ensureTextures): rows still to go, its cursor (the piece, then
+    /// its row), what it writes (another: it starts over), the per-cell textures made so far (a
+    /// new one starts it over), and the flags it wrote (m_uploadedFlags once all are up).
+    bool m_colorsUp = false;
+    bool m_cellsPending = false;
+    int m_cellFillPiece = 0;
+    int m_cellFillRow = 0;
+    std::array<quint64, 4> m_cellFillKey{};
+    quint64 m_cellTexturesMade = 0;
+    std::vector<quint8> m_fillFlags;
+    std::vector<quint8> m_fillEdgeFlags;
     quint32 m_uniformStride = 0;
     quint32 m_uniformSlots = 0;
     bool m_bindingsChanged = false;
