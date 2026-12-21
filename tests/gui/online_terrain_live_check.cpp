@@ -13,7 +13,9 @@
  *              reader and compares.
  *            - beyondTheTerrain: a crop of SWMMVIS_LIVE_DEM (a raster that covers Bellinge, such as
  *              output_SRTMGL1.tif) as the project's terrain, with online terrain around it: in the
- *              3D view and saved as one raster. Skipped without that variable.
+ *              3D view and saved as one raster, whose heights are compared by number with the
+ *              crop's inside it and with a raster of online terrain only around it. Skipped
+ *              without that variable.
  *            - frames: frame times of the online ground and of a DEM made of the same tile, by
  *              turns.
  *            Everything is written to tests/output/globe3d/online/live.
@@ -84,6 +86,57 @@ QString output(const QString &name)
     QDir().mkpath(dir);
     return QDir(dir).filePath(name);
 }
+
+/*! \brief A raster's first band, read whole, with its no-data cells as NaN. */
+struct Band {
+    int columns = 0;
+    int rows = 0;
+    double gt[6] = {};
+    std::string wkt;
+    std::vector<float> values;
+
+    explicit Band(const QString &path)
+    {
+        const GDALDatasetUniquePtr file(
+            GDALDataset::Open(qUtf8Printable(path), GDAL_OF_RASTER | GDAL_OF_READONLY));
+        if (!file || file->GetGeoTransform(gt) != CE_None)
+            return;
+        columns = file->GetRasterXSize();
+        rows = file->GetRasterYSize();
+        wkt = file->GetProjectionRef();
+        GDALRasterBand *band = file->GetRasterBand(1);
+        values.resize(size_t(columns) * rows);
+        if (band->RasterIO(GF_Read, 0, 0, columns, rows, values.data(), columns, rows, GDT_Float32,
+                           0, 0) != CE_None) {
+            values.clear();
+            return;
+        }
+        int hasNoData = 0;
+        const double noData = band->GetNoDataValue(&hasNoData);
+        if (hasNoData)
+            for (float &v : values)
+                if (v == float(noData))
+                    v = std::nanf("");
+    }
+    [[nodiscard]] bool ok() const { return !values.empty(); }
+    [[nodiscard]] double at(int column, int row) const
+    {
+        return values[size_t(row) * columns + column];
+    }
+    /*! \brief Between the four nearest pixel centers, as GDALWarp's bilinear; NaN outside. */
+    [[nodiscard]] double bilinear(double x, double y) const
+    {
+        const double px = (x - gt[0]) / gt[1] - 0.5;
+        const double py = (y - gt[3]) / gt[5] - 0.5;
+        const int c = int(std::floor(px));
+        const int r = int(std::floor(py));
+        if (c < 0 || r < 0 || c + 1 >= columns || r + 1 >= rows)
+            return std::nan("");
+        const double fx = px - c, fy = py - r;
+        return (at(c, r) * (1.0 - fx) + at(c + 1, r) * fx) * (1.0 - fy) +
+               (at(c, r + 1) * (1.0 - fx) + at(c + 1, r + 1) * fx) * fy;
+    }
+};
 
 bool writeJson(const QString &name, const QJsonObject &json)
 {
@@ -430,11 +483,73 @@ private slots:
         raster.start(plan, w.window->canvas()->canvasSRS()->toWkt(), 0.0, path, ground->source());
         QVERIFY(!finished.isEmpty() || finished.wait(120000));
         QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+        const qint64 saved = clock.elapsed();
+
+        // The same area of online terrain only.
+        const QString onlinePath = output(QStringLiteral("beyond_online.tif"));
+        QFile::remove(onlinePath);
+        OnlineTerrainRaster onlineOnly;
+        QSignalSpy onlineFinished(&onlineOnly, &OnlineTerrainRaster::finished);
+        onlineOnly.start(plan, w.window->canvas()->canvasSRS()->toWkt(), 0.0, onlinePath);
+        QVERIFY(!onlineFinished.isEmpty() || onlineFinished.wait(120000));
+        QVERIFY2(onlineFinished.first().at(0).toBool(),
+                 qPrintable(onlineFinished.first().at(1).toString()));
+        const Band filled(path), online(onlinePath), own(survey);
+        QVERIFY(filled.ok() && online.ok() && own.ok());
+        QCOMPARE(filled.columns, online.columns);
+        QCOMPARE(filled.rows, online.rows);
+        OGRSpatialReference degrees, ownSrs;
+        degrees.importFromEPSG(4326);
+        degrees.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+        QCOMPARE(ownSrs.importFromWkt(own.wkt.c_str()), OGRERR_NONE);
+        ownSrs.SetAxisMappingStrategy(OAMS_TRADITIONAL_GIS_ORDER);
+        const std::unique_ptr<OGRCoordinateTransformation> toOwn(
+            OGRCreateCoordinateTransformation(&degrees, &ownSrs));
+        QVERIFY(toOwn);
+        // Away from the crop's edge, in degrees of latitude: where the two are blended, and where
+        // the crop's edge was moved to the survey's pixels.
+        const double apart = 10.0 * plan.cellMeters / 111320.0;
+        int ownCells = 0, onlineCells = 0;
+        double ownMax = 0.0, ownSum = 0.0, onlineMax = 0.0;
+        for (int r = 0; r < filled.rows; ++r)
+            for (int c = 0; c < filled.columns; ++c) {
+                double cellLon = 0.0, cellLat = 0.0;
+                if (!map.canvasToGeodetic(filled.gt[0] + (c + 0.5) * filled.gt[1],
+                                          filled.gt[3] + (r + 0.5) * filled.gt[5], cellLon,
+                                          cellLat))
+                    continue;
+                const double across =
+                    std::max(std::abs(cellLon - lon) * std::cos(lat * kDegree),
+                             std::abs(cellLat - lat));
+                if (across < north - apart) {
+                    double sx = cellLon, sy = cellLat;
+                    const double expected =
+                        toOwn->Transform(1, &sx, &sy) ? own.bilinear(sx, sy) : std::nan("");
+                    if (!std::isfinite(expected))
+                        continue; // The survey has no height there.
+                    const double difference = std::abs(filled.at(c, r) - expected);
+                    ownMax = std::max(ownMax, difference);
+                    ownSum += difference;
+                    ++ownCells;
+                } else if (across > north + apart) {
+                    onlineMax = std::max(onlineMax, std::abs(filled.at(c, r) - online.at(c, r)));
+                    ++onlineCells;
+                }
+            }
         QVERIFY(writeJson(QStringLiteral("beyond.json"),
                           {{QStringLiteral("firstOnlineMs"), first},
-                           {QStringLiteral("savedMs"), clock.elapsed()},
+                           {QStringLiteral("savedMs"), saved},
                            {QStringLiteral("columns"), plan.columns},
-                           {QStringLiteral("rows"), plan.rows}}));
+                           {QStringLiteral("rows"), plan.rows},
+                           {QStringLiteral("ownCells"), ownCells},
+                           {QStringLiteral("ownMaxDifferenceM"), ownMax},
+                           {QStringLiteral("ownMeanDifferenceM"),
+                            ownCells ? ownSum / ownCells : 0.0},
+                           {QStringLiteral("onlineCells"), onlineCells},
+                           {QStringLiteral("onlineMaxDifferenceM"), onlineMax}}));
+        QVERIFY2(ownCells > 1000 && onlineCells > 1000, "too few cells to compare");
+        QVERIFY2(ownMax < 0.25, qPrintable(QString::number(ownMax)));
+        QVERIFY2(onlineMax < 0.01, qPrintable(QString::number(onlineMax)));
         w.window->setHasChanges(false);
     }
 
