@@ -1180,7 +1180,7 @@ void MapCanvas::setScaleDenominator(double denom)
     // meters → map units (inverse of the conversion inside metresPerPixel()).
     double mapUnitsPerPixel = targetMpp;
     if (m_canvasSRS) {
-        if (m_canvasSRS->isProjected()) {
+        if (m_canvasSRS->isProjected() || m_canvasSRS->isLocal()) {
             const double f = m_canvasSRS->linearUnitsToMetres();
             if (f > 0.0)
                 mapUnitsPerPixel = targetMpp / f;
@@ -4305,7 +4305,9 @@ double MapCanvas::metresPerPixel() const
     if (!m_canvasSRS)
         return mapp;
 
-    if (m_canvasSRS->isProjected())
+    // A local CRS is at its own linear unit: "Local (ft)" is in feet. The untitled one's unit is
+    // meters, so its units stay raw.
+    if (m_canvasSRS->isProjected() || m_canvasSRS->isLocal())
         return mapp * m_canvasSRS->linearUnitsToMetres();
 
     if (m_canvasSRS->isGeographic()) {
@@ -4316,7 +4318,7 @@ double MapCanvas::metresPerPixel() const
         return mapp * (M_PI / 180.0) * R * std::abs(std::cos(lat));
     }
 
-    return mapp; // local / unknown CRS — raw units
+    return mapp; // unknown CRS — raw units
 }
 
 void MapCanvas::renderScaleBar(QPainter &painter) const

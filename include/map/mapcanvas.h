@@ -259,7 +259,7 @@ public:
      *  96 DPI assumption was off by ~2×.  Falls back to 96 DPI when no
      *  screen is attached (e.g. during construction).
      * @return Positive 1:N denominator from metresPerPixel and screen logical DPI, fallback 96 DPI;
-     *   1 for invalid extent/nonpositive width/ground pixel span. Unknown/local units follow raw
+     *   1 for invalid extent/nonpositive width/ground pixel span. Unknown units follow raw
      *   metresPerPixel convention. Approximate geographic cosine-latitude scale, not
      *   geodesic/ellipsoidal measurement.
      */
@@ -269,7 +269,7 @@ public:
      *         current center point and canvas aspect ratio.  CRS-aware: the
      *         physical meters-per-pixel implied by \p denom is converted
      *         back to map units using the canvas SRS (cosine-latitude for
-     *         geographic, linearUnitsToMetres for projected).
+     *         geographic, linearUnitsToMetres for projected and local).
      *
      *  \note Triggers extentChanged() and scaleChanged() via setExtent().
      * @param[in] denom Expected finite positive 1:N denominator; nonpositive ignored, nonfinite not
@@ -1210,11 +1210,12 @@ private:
 
     // Returns ground distance (meters) represented by one horizontal screen pixel
     // at the center of the current view.  CRS-aware: uses the cosine-latitude
-    // formula for geographic CRS and linearUnitsToMetres() for projected CRS.
+    // formula for geographic CRS and linearUnitsToMetres() for projected and local CRS.
     /**
-     * @return Horizontal ground span per logical pixel at center: projected units×linear factor;
-     *   geographic degrees×radius 6378137 m cosine latitude; missing/local/unrecognized CRS raw
-     *   units despite method name. Invalid/nonpositive view returns 1. No ellipsoid,
+     * @return Horizontal ground span per logical pixel at center: projected or local units×linear
+     *   factor (the untitled local CRS is in meters, so its units stay raw); geographic
+     *   degrees×radius 6378137 m cosine latitude; missing/unrecognized CRS raw units despite
+     *   method name. Invalid/nonpositive view returns 1. No ellipsoid,
      *   latitude-domain validation or engine unit conversion.
      */
     [[nodiscard]] double metresPerPixel() const;
