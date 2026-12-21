@@ -186,6 +186,8 @@ struct MeshLocatorSnapshot {
     std::vector<quint32> leafGridBins;
     std::vector<quint32> leafGridLeaves;
     std::vector<quint32> meetingLeaves; ///< S4c: each leaf's meeting leaves, from its firstMeeting.
+    quint64 farGridTested = 0;          ///< Step B: neighbors' triangles the far grids box-tested.
+    quint64 farGridClips = 0;           ///< Step B: edges the far grids clipped, each once a leaf.
     /// Seams (owner 2026-12-12): each leaf's seam entries' places, four floats each (world about
     /// the anchor, then 0), from its firstSeam. A leaf's frame, a linearization about its
     /// center, puts its copy of a seam vertex up to millimeters from its neighbor's, and the bed

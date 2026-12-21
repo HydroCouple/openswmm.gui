@@ -303,6 +303,7 @@ private slots:
     // Rim walls (G-D2b R, 2026-12-16): the bed's edge and its skirt share their corners
     void theWallsShareTheBedsCorners();
     void aLeafsGridLiesUnderItsBed();
+    void aFarGridTakesItsNeighborsFromTheirBins();
     // Scalability S5c (2026-12-12): the far grids built across the pool
     void theTablesDoNotDependOnTheThreads_data();
     void theTablesDoNotDependOnTheThreads();
@@ -1227,6 +1228,77 @@ void TestSceneMeshLocator::aLeafsGridLiesUnderItsBed()
     QVERIFY2(widest > 0.05, "the grid follows the bed: the bumps do not test the bound");
     QVERIFY2(wider > 0, "no grid lies further under a neighbor's cell than under its own: the "
                         "whole box tests nothing the own cells do not");
+}
+
+void TestSceneMeshLocator::aFarGridTakesItsNeighborsFromTheirBins()
+{
+    // Step B (2026-12-20): a leaf's far grid is bounded by clipping to its box the edges of its
+    // own triangles and of its neighbors' triangles that meet the box. Every neighbor's triangle
+    // was box-tested, and each edge clipped once from each triangle having it: on the 10M mesh
+    // 127 M tests and 73.5 M clips, half of them repeats. A neighbor's triangles now come from
+    // its bins over the box, and each edge is clipped once a leaf: the clips equal the distinct
+    // edges of the triangles meeting each grid leaf's box (counted here from the tables), and
+    // the tests are under half of the neighbors' triangles.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    const MeshTopology topology = bumpyQuads(QPointF(500000.0, -6100000.0), 320, 2.0, 3.0, 37.0,
+                                             [](int, int) { return true; });
+    const std::shared_ptr<const MeshLocatorSnapshot> locator =
+        buildMeshLocator(topology, frame, nullptr);
+    QVERIFY(locator);
+    // The vertices as the build has them: scene minus the origin, as floats.
+    const auto at = [&](int v, int axis) {
+        const QPointF &p = topology.scene[v];
+        return double(float(axis == 0 ? p.x() - locator->originX : p.y() - locator->originY));
+    };
+    quint64 distinct = 0;
+    quint64 neighbors = 0; // the grid leaves' neighbors' triangles
+    int grids = 0;
+    for (std::size_t l = 0; l < locator->leaves.size(); ++l) {
+        const MeshLocatorLeaf &leaf = locator->leaves[l];
+        if (leaf.gridTolerance < 0.0)
+            continue; // no grid: on the mesh's rim, or a node off the mesh
+        ++grids;
+        const double x0 = leaf.centerX - leaf.halfX;
+        const double y0 = leaf.centerY - leaf.halfY;
+        std::set<std::pair<int, int>> edges;
+        for (quint32 k = 0; k < leaf.meetingCount; ++k) {
+            const quint32 m = locator->meetingLeaves[leaf.firstMeeting + k];
+            const MeshLocatorLeaf &other = locator->leaves[m];
+            if (m != quint32(l))
+                neighbors += other.triangleCount;
+            for (quint32 r = other.firstTriangle; r < other.firstTriangle + other.triangleCount;
+                 ++r) {
+                const std::array<int, 3> &t = topology.triangles[locator->topologyTriangle(r)];
+                if (m != quint32(l)) {
+                    const double minX = std::min({at(t[0], 0), at(t[1], 0), at(t[2], 0)});
+                    const double maxX = std::max({at(t[0], 0), at(t[1], 0), at(t[2], 0)});
+                    const double minY = std::min({at(t[0], 1), at(t[1], 1), at(t[2], 1)});
+                    const double maxY = std::max({at(t[0], 1), at(t[1], 1), at(t[2], 1)});
+                    if (maxX < x0 || minX > x0 + 2.0 * leaf.halfX || maxY < y0 ||
+                        minY > y0 + 2.0 * leaf.halfY)
+                        continue;
+                }
+                for (int e = 0; e < 3; ++e) {
+                    const int a = t[std::size_t(e)];
+                    const int b = t[std::size_t((e + 1) % 3)];
+                    edges.insert({std::min(a, b), std::max(a, b)});
+                }
+            }
+        }
+        distinct += edges.size();
+    }
+    QVERIFY2(grids >= 50, qPrintable(QStringLiteral("%1 far grids: too few").arg(grids)));
+    QVERIFY2(locator->farGridClips == distinct,
+             qPrintable(QStringLiteral("the far grids clipped %1 edges; the triangles meeting "
+                                       "their boxes have %2 distinct ones")
+                            .arg(locator->farGridClips)
+                            .arg(distinct)));
+    QVERIFY2(locator->farGridTested * 2 < neighbors,
+             qPrintable(QStringLiteral("the far grids box-tested %1 of their neighbors' %2 "
+                                       "triangles")
+                            .arg(locator->farGridTested)
+                            .arg(neighbors)));
 }
 
 void TestSceneMeshLocator::theTablesDoNotDependOnTheThreads_data()
