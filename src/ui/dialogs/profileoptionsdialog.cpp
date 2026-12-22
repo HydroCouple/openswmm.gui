@@ -14,6 +14,7 @@
 #include "animation/animationcontroller.h"
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
+#include "plot/groundwatersectionstyle.h"
 #include "plot/profileattributetrackoptions.h"
 #include "plot/profileplotoptions.h"
 #include "swmmvisprojectwindow.h"
@@ -185,6 +186,34 @@ void ProfileOptionsDialog::setTrackOptions(ProfileAttributeTrackOptions *trackOp
 #endif
 
     m_tabs->addTab(OpenSWMM::Ui::wrapInScrollArea(page, m_tabs), tr("Attribute &Tracks"));
+}
+
+void ProfileOptionsDialog::setGroundwaterStyle(GroundwaterSectionStyle *style)
+{
+    if (!style || !m_tabs)
+        return;
+    auto *page = new QWidget(this);
+    auto *vbox = new QVBoxLayout(page);
+    vbox->setContentsMargins(6, 6, 6, 6);
+    auto *tree = new QTreeView(page);
+    tree->setObjectName(QStringLiteral("groundwaterStyleTree"));
+    tree->setAlternatingRowColors(true);
+    tree->setEditTriggers(QAbstractItemView::AllEditTriggers);
+    vbox->addWidget(tree, /*stretch=*/1);
+#ifdef HAVE_QPROPERTYMODEL
+    auto *pm = new QPropertyModel(this);
+    auto *delegate = new QPropertyItemDelegate(this);
+    tree->setModel(pm);
+    tree->setItemDelegate(delegate);
+    tree->header()->setDefaultSectionSize(220);
+    pm->setData(QVariant::fromValue<QObject *>(style));
+    tree->expandAll();
+    connect(style, &GroundwaterSectionStyle::changed, pm, [pm] { pm->refreshValues(); });
+#else
+    vbox->addWidget(
+        new QLabel(tr("Property editor unavailable (QPropertyModel not built in)."), page));
+#endif
+    m_tabs->addTab(OpenSWMM::Ui::wrapInScrollArea(page, m_tabs), tr("&Groundwater"));
 }
 
 void ProfileOptionsDialog::buildSourcesTab()

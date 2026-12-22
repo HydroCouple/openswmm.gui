@@ -5108,7 +5108,8 @@ void SWMM2DMeshLayer::refreshGroundwaterZones()
 double SWMM2DMeshLayer::groundwaterCellValue(int cell, const QByteArray &key) const
 {
     static const QHash<QByteArray, QString> properties{
-        {"gw.Ks", "KS"}, {"gw.zs", "ZS"}, {"gw.thetaS", "THETA_S"}, {"gw.hg0", "HG0"}};
+        {"gw.Ks", "KS"},           {"gw.zs", "ZS"}, {"gw.thetaS", "THETA_S"},
+        {"gw.thetaR", "THETA_R"}, {"gw.hg0", "HG0"}};
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const int row = m_gwRowOfCell.value(cell, -1);
     const auto property = properties.constFind(key);

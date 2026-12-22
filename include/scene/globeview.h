@@ -386,6 +386,17 @@ public:
      */
     [[nodiscard]] std::optional<QPointF> visiblePixel(double mapX, double mapY) const;
     /*!
+     * \brief Where a scene point (x = mapX, y = -mapY) shows on the mesh as drawn, in logical
+     *        pixels: the ground under it while the mesh lies on the ground, else its bed through
+     *        the relief (as placedMeshLabels). Nothing behind the eye; not culled to the view.
+     */
+    [[nodiscard]] std::optional<QPointF> groundPixel(const QPointF &scene) const;
+    /*!
+     * \brief Where a scene point at \p meters of elevation shows through the relief, in logical
+     *        pixels (the groundwater table under a profile marker). Nothing behind the eye.
+     */
+    [[nodiscard]] std::optional<QPointF> elevationPixel(const QPointF &scene, double meters) const;
+    /*!
      * \brief Phase D, D4: meshLabels() placed as the view shows them now (placeMeshLabels), each
      *        point on the mesh as drawn (the ground under it while the mesh lies on the ground,
      *        else its bed): in the view, before the horizon, not behind the terrain.
@@ -540,6 +551,13 @@ private:
      *        the levels only, a style edit the look.
      */
     void publishWater(SWMM2DResultsLayer *results);
+    /*! \brief Whether \p results' "Groundwater table (3D)" row draws: shown, not transparent,
+     *         and the results carry a water table. */
+    [[nodiscard]] bool groundwaterTableShown(const SWMM2DResultsLayer *results) const;
+    /*! \brief Whether the water's triangles are needed: the water's row or the table's draws. */
+    [[nodiscard]] bool waterGeometryWanted(const SWMM2DResultsLayer *results) const;
+    /*! \brief The table's levels at the step shown and its look, or none when \p on is false. */
+    void publishGroundwaterTable(SWMM2DResultsLayer *results, bool on);
     /*!
      * \brief S5e (2026-12-14): holds \p results' frames to the whole mesh while the view shows
      *        them (SWMM2DResultsLayer::setRegionalSurfaceAllowed); the layer held before (null:
@@ -827,6 +845,16 @@ private:
     // P5.7d: the water over the 2D results, published by publishWater().
     std::shared_ptr<const WaterSnapshot> m_waterSnapshot;
     std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;
+    // The groundwater table on the water's triangles: its levels and the step they were tried
+    // for (a step without a table is not read again), and whether the results carry one.
+    std::shared_ptr<const WaterLevelsSnapshot> m_groundwaterTable;
+    const void *m_gwTableTriedOf = nullptr;
+    int m_gwTableTriedTime = -2;
+    quint64 m_gwTableTriedFrame = 0;
+    quint64 m_gwTableTriedGeom = 0;
+    mutable const void *m_gwHasOf = nullptr;
+    mutable int m_gwHasGeneration = -1;
+    mutable bool m_gwHas = false;
     quint64 m_waterMeshRevision = 0; ///< The mesh snapshot's revision m_waterSnapshot follows.
     bool m_waterFromJob = false;     ///< S5e: waterFromJob().
     bool m_waterPending = false;     ///< S5e: waterPending().

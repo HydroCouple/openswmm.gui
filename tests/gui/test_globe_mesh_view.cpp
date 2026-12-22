@@ -79,6 +79,7 @@
 #include "render/sublayers/resultvectorsublayer.h"
 #include "render/sublayers/scalarfillsublayer.h"
 #include "render/sublayers/watersurfacesublayer.h"
+#include "render/sublayers/groundwatertablesublayer.h"
 #include "render/sublayerstyle.h"
 #include "scene/basemaptilesource.h"
 #include "scene/geoframe.h"
@@ -100,6 +101,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <hdf5.h>
 #include <cpl_conv.h>
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
@@ -149,6 +151,61 @@ QString fixture(const QString &name)
 {
     return QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
         .filePath(QStringLiteral("globe3d_mesh/") + name);
+}
+
+/*! \brief The fixture with an aquifer's water table added: half a metre under each cell's bed,
+ *         rising 0.1 m a report. Written to tests/output/globe3d/p5/groundwater_table. */
+QString fixtureWithWaterTable()
+{
+    const QString dir = QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT "/groundwater_table");
+    QDir().mkpath(dir);
+    const QString path = dir + QStringLiteral("/mesh2d_water_table.2d.h5");
+    QFile::remove(path);
+    if (!QFile::copy(fixture(QStringLiteral("mesh2d.2d.h5")), path))
+        return {};
+    QFile(path).setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup |
+                               QFile::ReadOther);
+    const hid_t file = H5Fopen(path.toUtf8().constData(), H5F_ACC_RDWR, H5P_DEFAULT);
+    if (file < 0)
+        return {};
+    const auto cleanup = qScopeGuard([&] { H5Fclose(file); });
+    std::vector<double> bed(kCells, 0.0);
+    {
+        const hid_t z = H5Dopen2(file, "Mesh2_face_z", H5P_DEFAULT);
+        if (z < 0 || H5Dread(z, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, bed.data()) < 0)
+            return {};
+        H5Dclose(z);
+    }
+    hsize_t reports = 0;
+    {
+        const hid_t time = H5Dopen2(file, "time", H5P_DEFAULT);
+        const hid_t space = H5Dget_space(time);
+        H5Sget_simple_extent_dims(space, &reports, nullptr);
+        H5Sclose(space);
+        H5Dclose(time);
+    }
+    if (reports == 0)
+        return {};
+    std::vector<double> table(std::size_t(reports) * kCells);
+    for (hsize_t t = 0; t < reports; ++t)
+        for (int c = 0; c < kCells; ++c)
+            table[std::size_t(t) * kCells + c] = bed[c] - 0.5 + 0.1 * double(t);
+    const hsize_t dims[2] = {reports, hsize_t(kCells)};
+    const hid_t space = H5Screate_simple(2, dims, nullptr);
+    const hid_t data = H5Dcreate2(file, "Mesh2_face_gw_table_elev", H5T_NATIVE_DOUBLE, space,
+                                  H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    H5Dwrite(data, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, table.data());
+    const hid_t text = H5Tcopy(H5T_C_S1);
+    H5Tset_size(text, 2);
+    const hid_t scalar = H5Screate(H5S_SCALAR);
+    const hid_t units = H5Acreate2(data, "units", text, scalar, H5P_DEFAULT, H5P_DEFAULT);
+    H5Awrite(units, text, "m");
+    H5Aclose(units);
+    H5Sclose(scalar);
+    H5Tclose(text);
+    H5Dclose(data);
+    H5Sclose(space);
+    return path;
 }
 
 /*! \brief Owner 2026-12-10: the imagery never holds a terrain mask for the mesh: at its bed the
@@ -962,6 +1019,10 @@ QString allowedMeshReason(const QString &layerKind, const QString &rowId, const 
             "the results layer's vertex row has no mesh attributes (2D draws it uniform)");
     if (style == QLatin1String("IsolineStyle"))
         return QStringLiteral("P5.6 isolines (Phase D, pending)");
+    if (style == QLatin1String("GroundwaterTableStyle"))
+        return QStringLiteral("the matrix's results carry no water table, so the row draws "
+                              "nothing (theGroundwaterTableRowDrawsTheTableIn3D checks its style "
+                              "with one)");
     if (style == QLatin1String("WaterSurfaceStyle") && name == QLatin1String("animate"))
         return QStringLiteral("the water clock (animateRunsTheWaterClock)");
     if (style == QLatin1String("ResultVectorStyle") && name == QLatin1String("streaks"))
@@ -1356,6 +1417,9 @@ private slots:
     // Phase E (2026-12-09), mesh side: the style matrix of the 2D rows
     void everyMeshRowPropertyReachesThe3DView_data();
     void everyMeshRowPropertyReachesThe3DView();
+    // The aquifer's water table as a surface in the 3D view (2026-12-21 profile/groundwater mock)
+    void theGroundwaterTableRowIsListedOnlyWithATable();
+    void theGroundwaterTableRowDrawsTheTableIn3D();
 };
 
 void TestGlobeMeshView::initTestCase()
@@ -5888,4 +5952,117 @@ void TestGlobeMeshView::terrainBandsLandingAtTheBedAreDropped()
     QVERIFY(h.globe->sceneItem()->meshLocatorBands() == bands);
 }
 
+void TestGlobeMeshView::theGroundwaterTableRowIsListedOnlyWithATable()
+{
+    // The row is in the layer's list either way (saved, restored); the tree and the style panel
+    // show it only for results that carry a water table.
+    Harness plain;
+    QVERIFY(plain.open());
+    QVERIFY(plain.addResults());
+    auto *row = plain.results->groundwaterTableSublayer();
+    QVERIFY(row);
+    QVERIFY(plain.results->sublayers().contains(row));
+    QVERIFY(!plain.results->sublayerListed(row));
+    QVERIFY(!resultsHaveGroundwaterTable(*plain.results));
+
+    const QString path = fixtureWithWaterTable();
+    QVERIFY2(!path.isEmpty(), "could not write the water-table fixture");
+    Harness with;
+    QVERIFY(with.open());
+    QVERIFY(with.addResultsFile(path, kCells));
+    QVERIFY(with.results->sublayerListed(with.results->groundwaterTableSublayer()));
+    QVERIFY(resultsHaveGroundwaterTable(*with.results));
+}
+
+void TestGlobeMeshView::theGroundwaterTableRowDrawsTheTableIn3D()
+{
+    const QString path = fixtureWithWaterTable();
+    QVERIFY2(!path.isEmpty(), "could not write the water-table fixture");
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResultsFile(path, kCells));
+    QVERIFY(h.addMeshLayer());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    QVERIFY(h.showTime(kWetTime));
+    auto *row = h.results->groundwaterTableSublayer();
+    auto *water = h.results->waterSurfaceSublayer();
+    QVERIFY(row && water && row->tableStyle());
+    GlobeSceneItem *item = h.globe->sceneItem();
+    QVERIFY(item);
+
+    // Shown by default: one level a vertex, on the water's own triangles, the table less the bed
+    // (half a metre under the bed, 0.1 m higher a report).
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto table = item->groundwaterTable();
+                     return table && item->water() &&
+                            table->vertexCount == item->water()->vertexCount;
+                 },
+                 5000),
+             "the view never published the water table");
+    {
+        const auto table = item->groundwaterTable();
+        int flagged = 0;
+        double low = 1e9, high = -1e9;
+        for (int v = 0; v < table->vertexCount; ++v) {
+            const float *texel = &table->texels[std::size_t(v) * 4];
+            if (texel[3] != 1.0f)
+                continue;
+            ++flagged;
+            low = std::min(low, double(texel[0]));
+            high = std::max(high, double(texel[0]));
+        }
+        QCOMPARE(flagged, table->vertexCount);
+        // Cell values averaged onto the vertices, less each vertex's own bed: within the few
+        // millimetres between a cell's bed and its corners' (well under a report's 0.1 m).
+        const double expected = -0.5 + 0.1 * kWetTime;
+        QVERIFY2(std::abs(low - expected) < 0.05 && std::abs(high - expected) < 0.05,
+                 qPrintable(QStringLiteral("table less bed %1..%2, expected %3")
+                                .arg(low).arg(high).arg(expected)));
+    }
+    QVERIFY(item->groundwaterTableLook().opacity > 0.0);
+    QCOMPARE(item->groundwaterTableLook().color, row->tableStyle()->color());
+
+    // Its style reaches the view.
+    row->tableStyle()->setColor(QColor(0xC0, 0x30, 0x30));
+    QVERIFY(QTest::qWaitFor(
+        [&] { return item->groundwaterTableLook().color == QColor(0xC0, 0x30, 0x30); }, 3000));
+    const bool shaded = row->tableStyle()->shaded();
+    row->tableStyle()->setShaded(!shaded);
+    QVERIFY(QTest::qWaitFor([&] { return item->groundwaterTableLook().shaded == !shaded; }, 3000));
+    row->setOpacity(0.4);
+    QVERIFY(QTest::qWaitFor(
+        [&] { return std::abs(item->groundwaterTableLook().opacity - 0.4) < 1e-6; }, 3000));
+
+    // A later report: the table rises with it.
+    QVERIFY(h.showTime(kWetTime - 1));
+    QVERIFY(QTest::qWaitFor(
+        [&] {
+            const auto table = item->groundwaterTable();
+            return table && std::abs(table->texels[0] - float(-0.5 + 0.1 * (kWetTime - 1))) < 0.05;
+        },
+        3000));
+
+    // The table alone: the water's triangles stay for it; the water draws nothing.
+    water->setVisible(false);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     return item->water() && item->groundwaterTable() &&
+                            item->waterLook().opacity == 0.0;
+                 },
+                 3000),
+             "hiding the water dropped the table's triangles");
+
+    // Hidden too: neither is drawn and the triangles go.
+    row->setVisible(false);
+    QVERIFY(QTest::qWaitFor(
+        [&] {
+            return !item->groundwaterTable() && item->groundwaterTableLook().opacity == 0.0 &&
+                   !item->water();
+        },
+        3000));
+}
+
 #include "test_globe_mesh_view.moc"
+

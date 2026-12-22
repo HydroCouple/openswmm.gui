@@ -448,6 +448,32 @@ buildWaterLevels(const SWMM2DResultsLayer &layer, const WaterStep &step);
 [[nodiscard]] WaterLook buildWaterLook(const SWMM2DResultsLayer &layer);
 
 /*!
+ * \struct GroundwaterTableLook
+ * \brief How the water pass draws the aquifer's water table: the "Groundwater table (3D)" row's
+ *        style and opacity as plain values (the render thread never reads the row).
+ */
+struct GroundwaterTableLook {
+    QColor color{0x0E, 0x7C, 0x66};
+    bool shaded = true;   ///< The sun lights it, else flat.
+    double opacity = 0.0; ///< The row's times the layer's; 0 draws nothing.
+    bool operator==(const GroundwaterTableLook &) const = default;
+};
+
+/*! \brief The "Groundwater table (3D)" row's look; opacity 0 when it is hidden. GUI thread. */
+[[nodiscard]] GroundwaterTableLook buildGroundwaterTableLook(const SWMM2DResultsLayer &layer);
+
+/*! \brief Whether \p layer's results carry a water table (Mesh2_face_gw_table_elev). */
+[[nodiscard]] bool resultsHaveGroundwaterTable(const SWMM2DResultsLayer &layer);
+
+/*!
+ * \brief The water table at the step \p layer shows, in the water's texel layout: each mesh
+ *        vertex's table less its bed (meters) from the mean of its cells' tables, 1 where it has
+ *        one; no velocity. Null without a table. The GUI thread (reads the cached frame).
+ */
+[[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot>
+buildGroundwaterTableLevels(const SWMM2DResultsLayer &layer);
+
+/*!
  * \brief The colors \p layer's visible fill rows give the cells at the layer's current time, in
  *        the rows' paint order (SWMM2DResultsLayer::sublayers), each row over the ones under it.
  *        GUI thread.

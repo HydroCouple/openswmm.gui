@@ -348,6 +348,7 @@ set(
         include/render/sublayers/couplednodesublayer.h
         include/render/sublayers/coupledcellsublayer.h
         include/render/sublayers/watersurfacesublayer.h
+        include/render/sublayers/groundwatertablesublayer.h
         include/render/sublayers/surchargesublayer.h
         include/render/sublayers/pipefullnesssublayer.h
         include/render/sublayers/groundwatermarkersublayer.h
@@ -466,6 +467,10 @@ set(
         include/plot/mesh2drunlayer.h
         include/plot/gwnetworkexchangesource.h
         include/results/gwledgermodel.h
+        include/results/sigmacolumnmodel.h
+        include/plot/groundwatersectionstyle.h
+        include/plot/groundwatersectionpainter.h
+        include/plot/meshattributesource.h
         include/results/runspeciescatalog.h
         include/results/meshregionaggregate.h
         include/results/resulttable.h
@@ -1003,6 +1008,8 @@ set(
         include/ui/dialogs/onlineterrainrasterdialog.h
         include/scene/onlineterrainraster.h
         include/ui/widgets/planlockchip.h
+        include/ui/widgets/groundwaterdisplaypopup.h
+        include/ui/widgets/scalarpickerpopup.h
         include/ui/widgets/terrainpopover.h
         include/ui/widgets/sunpopover.h
         include/ui/widgets/viewreadout.h
@@ -1378,6 +1385,7 @@ set(
         src/render/sublayers/couplednodesublayer.cpp
         src/render/sublayers/coupledcellsublayer.cpp
         src/render/sublayers/watersurfacesublayer.cpp
+        src/render/sublayers/groundwatertablesublayer.cpp
         src/render/sublayers/surchargesublayer.cpp
         src/render/sublayers/pipefullnesssublayer.cpp
         src/render/sublayers/groundwatermarkersublayer.cpp
@@ -1437,6 +1445,10 @@ set(
         src/plot/mesh2drunlayer.cpp
         src/plot/gwnetworkexchangesource.cpp
         src/results/gwledgermodel.cpp
+        src/results/sigmacolumnmodel.cpp
+        src/plot/groundwatersectionstyle.cpp
+        src/plot/groundwatersectionpainter.cpp
+        src/plot/meshattributesource.cpp
         src/results/runspeciescatalog.cpp
         src/results/meshregionaggregate.cpp
         src/results/resulttable.cpp
@@ -2167,6 +2179,8 @@ set(
         src/ui/widgets/onlineterrainprompt.cpp
         src/ui/dialogs/onlineterrainrasterdialog.cpp
         src/ui/widgets/planlockchip.cpp
+        src/ui/widgets/groundwaterdisplaypopup.cpp
+        src/ui/widgets/scalarpickerpopup.cpp
         src/ui/widgets/terrainpopover.cpp
         src/ui/widgets/sunpopover.cpp
         src/ui/widgets/viewreadout.cpp
@@ -2274,6 +2288,8 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             src/scene/shaders/depth_copy.frag
             src/scene/shaders/mesh_water.vert
             src/scene/shaders/mesh_water.frag
+            src/scene/shaders/mesh_gwtable.vert
+            src/scene/shaders/mesh_gwtable.frag
             src/scene/shaders/mesh_vertex.vert
             src/scene/shaders/mesh_arrow.vert
             src/scene/shaders/mesh_arrow.frag

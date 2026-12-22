@@ -170,6 +170,18 @@ public:
     void setWaterLook(const WaterLook &look);
     /*! \brief P5.7d: seconds on the ripples' clock. */
     void setWaterTime(double seconds);
+    /*! \brief The aquifer's water table on the water's triangles; null draws none. */
+    void setGroundwaterTable(std::shared_ptr<const WaterLevelsSnapshot> table);
+    /*! \brief How the water table looks (its row's style and opacity). */
+    void setGroundwaterTableLook(const GroundwaterTableLook &look);
+    [[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot> groundwaterTable() const
+    {
+        return m_groundwaterTable;
+    }
+    [[nodiscard]] const GroundwaterTableLook &groundwaterTableLook() const
+    {
+        return m_groundwaterTableLook;
+    }
     /*! \brief P5.8a: the mesh vertex markers (the overlay pass's), or null for none. */
     void setMeshVertices(std::shared_ptr<const MeshVerticesSnapshot> vertices);
     [[nodiscard]] std::shared_ptr<const MeshVerticesSnapshot> meshVertices() const
@@ -279,6 +291,8 @@ private:
     std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;
     WaterLook m_waterLook;
     double m_waterTime = 0.0;
+    std::shared_ptr<const WaterLevelsSnapshot> m_groundwaterTable;
+    GroundwaterTableLook m_groundwaterTableLook;
     std::shared_ptr<const MeshVerticesSnapshot> m_meshVertices; ///< P5.8a.
     std::shared_ptr<const MeshArrowsSnapshot> m_meshArrows;     ///< P5.8b.
     std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.

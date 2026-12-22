@@ -30,6 +30,7 @@
 
 #include "plot/meshprofileplotoptions.h"
 #include "plot/meshprofilesampler.h"
+#include "plot/groundwatersectionpainter.h"
 
 #include <QDateTime>
 #include <QPointer>
@@ -38,6 +39,7 @@
 #include <QWidget>
 
 class QRubberBand;
+class GroundwaterSectionStyle;
 
 class MeshProfilePlotWidget : public QWidget
 {
@@ -90,6 +92,20 @@ public:
      * @note Copies both strings and schedules repaint.
      */
     void setAxisLabels(const QString &xLabel, const QString &yLabel);
+
+    // ── Groundwater (water table, saturation shading, color bar) ────────
+    /*! \brief The soil columns under the section, in the plot's distance and elevation units;
+     *         empty draws no groundwater. Refits the view when it follows the data. */
+    void setGroundwater(const QVector<GroundwaterSection::Station> &stations);
+    /*! \brief How the groundwater is drawn (borrowed; changes repaint). */
+    void setGroundwaterStyle(GroundwaterSectionStyle *style);
+    [[nodiscard]] bool hasGroundwater() const;
+    /*! \brief The stations as drawn (interpolated between cell centres or held per cell, as
+     *         the groundwater style says): the readout and the markers use these. */
+    [[nodiscard]] const QVector<GroundwaterSection::Station> &drawnGroundwater() const
+    {
+        return m_gwDrawn;
+    }
 
     // ── Position cursor (chart ↔ map sync) ──────────────────────────────
     /*! \brief Show/move the vertical position cursor at \p chainage (scene
@@ -154,6 +170,8 @@ public:
      * so they never run under the title. The tracks pane below follows it (leftMarginChanged()).
      */
     [[nodiscard]] int leftMargin() const;
+    /*! \brief The right gutter: 16 px, wider while the color bar stands beside the plot. */
+    [[nodiscard]] int rightMargin() const;
     /**
      * @brief The y ticks: round elevations inside the visible range (plot::roundTicks()).
      * @return Ascending values; empty for an empty range.
@@ -195,6 +213,10 @@ signals:
      * @param[in] px New leftMargin() in logical pixels; deduplicated against the last painted one.
      */
     void leftMarginChanged(int px);
+    /*! \brief The right gutter changed (it widens for a color bar beside the plot). */
+    void rightMarginChanged(int px);
+    /*! \brief The color bar was clicked: open the groundwater settings. */
+    void groundwaterSettingsRequested();
 
 protected:
     /**
@@ -335,6 +357,11 @@ private:
     QDateTime m_currentDateTime;
     QRectF m_lastEmittedViewRange;
     int m_lastEmittedLeftMargin = -1;
+    int m_lastEmittedRightMargin = -1;
+    QVector<GroundwaterSection::Station> m_groundwater;
+    QVector<GroundwaterSection::Station> m_gwDrawn; ///< m_groundwater as the style draws it
+    QPointer<GroundwaterSectionStyle> m_gwStyle;
+    mutable QRectF m_colorBarRect; ///< last painted, clickable
     QString m_xLabel = QStringLiteral("Distance");
     QString m_yLabel = QStringLiteral("Elevation");
 

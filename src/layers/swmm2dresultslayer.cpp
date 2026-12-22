@@ -15,6 +15,7 @@
 #include "layers/swmm2dresultslayer.h"
 #include "render/sublayers/resultscalarsublayer.h"
 #include "render/sublayers/watersurfacesublayer.h"
+#include "render/sublayers/groundwatertablesublayer.h"
 #include "render/classificationcolorsampler.h"
 #include "render/qsg2drenderstats.h"
 #include <QScopeGuard>
@@ -2467,6 +2468,11 @@ SWMM2DResultsLayer::SWMM2DResultsLayer(const QString &name, OpenSWMMVisWorkspace
         new OpenSWMM::Render::WaterSurfaceSublayer(QStringLiteral("results2d.waterSurface"), this);
     connect(m_waterSurfaceSublayer, &OpenSWMM::Render::ISublayer::invalidated, this,
             &SWMM2DResultsLayer::repaintRequested);
+    // The aquifer's water table at its elevations in the 3D view (3D only, like the water).
+    m_groundwaterTableSublayer = new OpenSWMM::Render::GroundwaterTableSublayer(
+        QStringLiteral("results2d.groundwaterTable"), this);
+    connect(m_groundwaterTableSublayer, &OpenSWMM::Render::ISublayer::invalidated, this,
+            &SWMM2DResultsLayer::repaintRequested);
 
     // 2026-07-31 — default the depth fill to CONTOUR BANDS rather than the
     // per-vertex Gouraud smooth fill (user decision; reverses 2026-07-24,
@@ -2589,6 +2595,7 @@ QList<OpenSWMM::Render::ISublayer *> SWMM2DResultsLayer::sublayers() const
             m_cellDepthFillSublayer,   // flat per-cell depth fill (base)
             m_smoothDepthFillSublayer, // Gouraud smooth depth fill (base)
             m_waterSurfaceSublayer,    // 3D only (P5.7): nothing in 2D
+            m_groundwaterTableSublayer, // 3D only: the aquifer's water table
             m_contourBandSublayer,     m_meshEdgeSublayer,       m_isolineSublayer,
             m_meshNodeSublayer,        m_velocityVectorSublayer, m_flowStreakSublayer,
         };

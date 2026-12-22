@@ -430,13 +430,14 @@ private slots:
         LayerTreeModel *m = panel.model();
         const QModelIndex layerIdx = m->indexForLayer(&layer);
         QVERIFY(layerIdx.isValid());
-        // Listed builtins: edges, vertices and the water surface the 3D view draws (the terrain
-        // draws nothing under results and is not listed). The depth and velocity passes are
-        // displays of their rows.
+        // Listed builtins: edges, vertices, the water surface the 3D view draws and, as these
+        // results carry a water table, the groundwater table it draws (the terrain draws nothing
+        // under results and is not listed). The depth and velocity passes are displays of their
+        // rows.
         int builtins = 0;
         for (auto *s : layer.sublayers())
             builtins += !qobject_cast<ResultScalarSublayer *>(s) && layer.sublayerListed(s);
-        QCOMPARE(builtins, 3);
+        QCOMPARE(builtins, 4);
         QCOMPARE(m->rowCount(layerIdx), builtins + 2);
         for (int r = 0; r < builtins; ++r) {
             auto *s = m->sublayerForIndex(m->index(r, 0, layerIdx));

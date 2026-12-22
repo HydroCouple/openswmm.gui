@@ -23,6 +23,7 @@
 #include "render/flowparticles.h"
 #include "render/sublayers/resultvectorsublayer.h"
 #include "render/sublayers/watersurfacesublayer.h"
+#include "render/sublayers/groundwatertablesublayer.h"
 #include "map/mapcanvas.h"
 #include "map/mapsurfacenotifier.h"
 #include "map/tools/maptool.h"
@@ -1288,9 +1289,7 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
     }
     // S5e (2026-12-13): the results' water too, its row shown: it needs only the topology and
     // the relief (built in the view's pass, it was most of that pass at 10M cells).
-    const OpenSWMM::Render::WaterSurfaceSublayer *waterRow =
-        results ? results->waterSurfaceSublayer() : nullptr;
-    const bool withWater = waterRow && waterRow->isVisible() && waterRow->opacity() > 0.0;
+    const bool withWater = waterGeometryWanted(results);
     if (withWater)
         ++m_waterJobBuilds;
     const quint64 geomRevision = job.geomRevision;
@@ -1365,9 +1364,8 @@ void GlobeView::onWaterReady()
     m_waterPending = false;
     std::shared_ptr<const WaterSnapshot> built = m_waterWatcher->result();
     SWMM2DResultsLayer *results = mesh2DLayer();
-    const OpenSWMM::Render::WaterSurfaceSublayer *row =
-        results && m_meshSource == results ? results->waterSurfaceSublayer() : nullptr;
-    if (built && row && row->isVisible() && row->opacity() > 0.0 && m_meshSnapshot) {
+    if (built && results && m_meshSource == results && waterGeometryWanted(results) &&
+        m_meshSnapshot) {
         m_waterSnapshot = std::move(built);
         m_waterFromJob = true;
         m_waterMeshRevision = m_meshSnapshot->revision;
@@ -1602,12 +1600,64 @@ void GlobeView::holdWholeSurface(SWMM2DResultsLayer *results)
         results->setRegionalSurfaceAllowed(false);
 }
 
+bool GlobeView::groundwaterTableShown(const SWMM2DResultsLayer *results) const
+{
+    const OpenSWMM::Render::GroundwaterTableSublayer *row =
+        results ? results->groundwaterTableSublayer() : nullptr;
+    if (!row || !row->isVisible() || row->opacity() <= 0.0 || !results->source())
+        return false;
+    // Whether the results carry a table, asked again only for another source or history.
+    const IMesh2DSource *source = results->source();
+    if (source != m_gwHasOf || source->historyGeneration() != m_gwHasGeneration) {
+        m_gwHasOf = source;
+        m_gwHasGeneration = source->historyGeneration();
+        m_gwHas = resultsHaveGroundwaterTable(*results);
+    }
+    return m_gwHas;
+}
+
+bool GlobeView::waterGeometryWanted(const SWMM2DResultsLayer *results) const
+{
+    const OpenSWMM::Render::WaterSurfaceSublayer *water =
+        results ? results->waterSurfaceSublayer() : nullptr;
+    return (water && water->isVisible() && water->opacity() > 0.0) ||
+           groundwaterTableShown(results);
+}
+
+void GlobeView::publishGroundwaterTable(SWMM2DResultsLayer *results, bool on)
+{
+    if (!on || !results || !m_waterSnapshot) {
+        if (m_groundwaterTable) {
+            m_groundwaterTable.reset();
+            m_item->setGroundwaterTable(nullptr);
+        }
+        m_gwTableTriedOf = nullptr;
+        m_item->setGroundwaterTableLook(GroundwaterTableLook{});
+        return;
+    }
+    // A step's table, read once (the results cache its frame).
+    if (m_gwTableTriedOf != results || m_gwTableTriedTime != results->currentTimeIndex() ||
+        m_gwTableTriedFrame != results->frameRevision() ||
+        m_gwTableTriedGeom != results->geomRevision()) {
+        m_gwTableTriedOf = results;
+        m_gwTableTriedTime = results->currentTimeIndex();
+        m_gwTableTriedFrame = results->frameRevision();
+        m_gwTableTriedGeom = results->geomRevision();
+        m_groundwaterTable = buildGroundwaterTableLevels(*results);
+        m_item->setGroundwaterTable(m_groundwaterTable);
+    }
+    m_item->setGroundwaterTableLook(buildGroundwaterTableLook(*results));
+}
+
 void GlobeView::publishWater(SWMM2DResultsLayer *results)
 {
+    const bool ours = results && m_meshSnapshot && m_meshSource == results;
     const OpenSWMM::Render::WaterSurfaceSublayer *row =
-        results && m_meshSnapshot && m_meshSource == results ? results->waterSurfaceSublayer()
-                                                             : nullptr;
-    if (row && row->isVisible() && row->opacity() > 0.0 && !m_waterPending &&
+        ours ? results->waterSurfaceSublayer() : nullptr;
+    const bool waterOn = row && row->isVisible() && row->opacity() > 0.0;
+    // The groundwater table rides the water's triangles: they are built for either row.
+    const bool tableOn = ours && groundwaterTableShown(results);
+    if ((waterOn || tableOn) && !m_waterPending &&
         (!m_waterSnapshot || m_waterMeshRevision != m_meshSnapshot->revision)) {
         m_waterSnapshot = buildWaterSnapshot(*results, *m_frame, &m_heightField);
         ++m_waterGuiBuilds;
@@ -1616,13 +1666,25 @@ void GlobeView::publishWater(SWMM2DResultsLayer *results)
         keepWaterLevelsFor(*m_waterSnapshot);
         m_item->setWater(m_waterSnapshot);
     }
-    if (!row || !row->isVisible() || row->opacity() <= 0.0 || !m_waterSnapshot) {
+    if (!(waterOn || tableOn) || !m_waterSnapshot) {
         if (m_waterSnapshot || m_waterLevels) {
             m_waterSnapshot.reset();
             m_waterLevels.reset();
             m_item->setWater(nullptr);
             m_item->setWaterLevels(nullptr);
         }
+        publishGroundwaterTable(results, false);
+        m_waterAnimate = false;
+        updateWaterClock();
+        setWaterOverTerrain(false);
+        return;
+    }
+    publishGroundwaterTable(results, tableOn);
+    if (!waterOn) {
+        // The table alone: the water draws nothing, its levels are not built.
+        WaterLook hidden = buildWaterLook(*results);
+        hidden.opacity = 0.0;
+        m_item->setWaterLook(hidden);
         m_waterAnimate = false;
         updateWaterClock();
         setWaterOverTerrain(false);
@@ -2617,6 +2679,35 @@ std::optional<QPointF> GlobeView::visiblePixel(double mapX, double mapY) const
     return pixel;
 }
 
+std::optional<QPointF> GlobeView::groundPixel(const QPointF &scene) const
+{
+    if (!m_frame)
+        return std::nullopt;
+    double lon = 0.0;
+    double lat = 0.0;
+    double height = 0.0;
+    if (m_frame->isGlobe() && m_frame->canvasToGeodetic(scene.x(), -scene.y(), lon, lat)) {
+        const std::optional<double> bed =
+            m_heightField.meshOnGround() ? std::nullopt : m_meshBed.bedAt(lon, lat);
+        height = bed ? m_heightField.relief(*bed) : m_heightField.heightAt(lon, lat);
+    }
+    Vec3d world;
+    if (!m_frame->canvasToWorld(scene.x(), -scene.y(), height, world))
+        return std::nullopt;
+    return m_camera->view().pixelAt(world);
+}
+
+std::optional<QPointF> GlobeView::elevationPixel(const QPointF &scene, double meters) const
+{
+    if (!m_frame || !std::isfinite(meters))
+        return std::nullopt;
+    const double height = m_frame->isGlobe() ? m_heightField.relief(meters) : 0.0;
+    Vec3d world;
+    if (!m_frame->canvasToWorld(scene.x(), -scene.y(), height, world))
+        return std::nullopt;
+    return m_camera->view().pixelAt(world);
+}
+
 std::vector<PlacedMeshLabel> GlobeView::placedMeshLabels() const
 {
     if (!m_meshLabels || !m_frame)
@@ -2869,6 +2960,7 @@ MeshProfileOverlay *GlobeView::meshProfileOverlay() const
 void GlobeView::setMeshProfileOverlay(MeshProfileOverlay *overlay)
 {
     m_canvas->setMeshProfileOverlay(overlay);
+    m_overlay->update();
 }
 
 void GlobeView::selectOverlayStyle(QObject *style, const QString &title)

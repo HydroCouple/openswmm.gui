@@ -253,6 +253,7 @@
         <file alias="VelocityMagnitude">images/velocity_magnitude.svg</file>
         <file alias="Infiltration">images/infiltration.svg</file>
         <file alias="GroundwaterTable">images/groundwater_table.svg</file>
+        <file alias="AddScalar">images/add_scalar.svg</file>
         <file alias="GroundwaterFlow">images/groundwater_flow.svg</file>
         <file alias="SoilMoisture">images/soil_moisture.svg</file>
         <file alias="Concentration">images/concentration.svg</file>

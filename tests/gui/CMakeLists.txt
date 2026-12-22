@@ -496,6 +496,11 @@ add_swmmvis_gui_test(test_meshprofile_shoreline_render
     test_meshprofile_shoreline_render.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotwidget.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
     ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileinterp.h
@@ -544,6 +549,11 @@ add_swmmvis_gui_test(test_profileplot_axis_edges
     test_profileplot_axis_edges.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotwidget.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
     ${CMAKE_SOURCE_DIR}/src/plot/profilebuilder.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profilebuilder.h
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
@@ -570,6 +580,11 @@ add_swmmvis_gui_test(test_profileplot_keyboard
     accessible_checks.h
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotwidget.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
     ${CMAKE_SOURCE_DIR}/src/plot/profilebuilder.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profilebuilder.h
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
@@ -592,6 +607,11 @@ add_swmmvis_gui_test(test_profileplot_crown_visibility
     test_profileplot_crown_visibility.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotwidget.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
     ${CMAKE_SOURCE_DIR}/src/plot/profilebuilder.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profilebuilder.h
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
@@ -977,6 +997,8 @@ add_swmmvis_gui_test(test_2d_sublayers
     # 3D globe viewer P5.7: the water surface row.
     ${CMAKE_SOURCE_DIR}/src/render/sublayers/watersurfacesublayer.cpp
     ${CMAKE_SOURCE_DIR}/include/render/sublayers/watersurfacesublayer.h
+    ${CMAKE_SOURCE_DIR}/src/render/sublayers/groundwatertablesublayer.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/sublayers/groundwatertablesublayer.h
 )
 # D1-a — the property grid surfaces a ClassificationScheme Q_PROPERTY as an
 # editable leaf row through QPropertyModel; the test reflects on the model.
@@ -6317,6 +6339,11 @@ add_swmmvis_gui_test(test_meshprofile_combined
     test_meshprofile_combined.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotwidget.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
     ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileinterp.h
@@ -6336,6 +6363,46 @@ add_swmmvis_gui_test(test_meshprofile_combined
     ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
     ${CMAKE_SOURCE_DIR}/src/io/profilesectionio.cpp
 )
+
+# 2026-12-21 profile mock: the profiles' water table, saturation shading and color bar, the 1D
+# surcharge band and chevrons, the scalar tracks' Remove; renders in
+# tests/output/profile_groundwater_2026-12-21.
+add_swmmvis_gui_test(test_profile_groundwater_render
+    test_profile_groundwater_render.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotwidget.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profilebuilder.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profilebuilder.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotwidget.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileinterp.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofilesampler.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofiletrackswidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofiletrackswidget.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/scalarpickerpopup.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/scalarpickerpopup.h
+)
+target_compile_definitions(test_profile_groundwater_render PRIVATE
+    SWMMVIS_PROFILE_GW_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/profile_groundwater_2026-12-21")
+target_link_libraries(test_profile_groundwater_render PRIVATE GDAL::GDAL)
 
 add_swmmvis_gui_test(test_groundwaterrecipestore
     test_groundwaterrecipestore.cpp

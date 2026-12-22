@@ -162,6 +162,8 @@ public:
         m_water->setLevels(item->m_waterLevels);
         m_water->setLook(item->m_waterLook);
         m_water->setTime(item->m_waterTime);
+        m_water->setTable(item->m_groundwaterTable);
+        m_water->setTableLook(item->m_groundwaterTableLook);
         m_overlay->setVertices(item->m_meshVertices);
         m_overlay->setArrows(item->m_meshArrows);
         m_overlay->setStreaks(item->m_meshStreaks);
@@ -549,6 +551,22 @@ void GlobeSceneItem::setWaterLook(const WaterLook &look)
     if (look == m_waterLook)
         return;
     m_waterLook = look;
+    update();
+}
+
+void GlobeSceneItem::setGroundwaterTable(std::shared_ptr<const WaterLevelsSnapshot> table)
+{
+    if (table == m_groundwaterTable)
+        return;
+    m_groundwaterTable = std::move(table);
+    update();
+}
+
+void GlobeSceneItem::setGroundwaterTableLook(const GroundwaterTableLook &look)
+{
+    if (look == m_groundwaterTableLook)
+        return;
+    m_groundwaterTableLook = look;
     update();
 }
 

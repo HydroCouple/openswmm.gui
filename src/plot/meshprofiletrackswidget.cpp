@@ -11,14 +11,17 @@
 #include "plot/profilesectionpresentation.h"
 #include <QAccessible>
 #include <QKeyEvent>
+#include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace ProfileSection;
 using openswmmvis::io::Mesh2DValueStatus;
+using openswmmvis::io::Mesh2DResultVariable;
 namespace
 {
 /**
@@ -57,6 +60,68 @@ QString units(const SampledSeries &s)
 bool valid(const SeriesPoint &p)
 {
     return p.status == Mesh2DValueStatus::Valid && std::isfinite(p.value);
+}
+// The mock's track: 4 px apart, a 16 px header, then a 52 px box.
+constexpr int kTrackTop = 4;
+constexpr int kTrackHeight = 72;
+constexpr int kHeaderHeight = 16;
+constexpr int kBoxHeight = 52;
+constexpr int kEmptyHeight = 36;
+constexpr double kRemoveWidth = 68, kRemoveHeight = 26;
+QColor mix(const QColor &a, const QColor &b, double t)
+{
+    return QColor::fromRgbF(float(a.redF() + (b.redF() - a.redF()) * t),
+                            float(a.greenF() + (b.greenF() - a.greenF()) * t),
+                            float(a.blueF() + (b.blueF() - a.blueF()) * t));
+}
+/*! \brief What the series' value is: now, a maximum or an attribute. */
+QString timingText(const SampledSeries &s)
+{
+    using T = Mesh2DResultVariable::Temporal;
+    switch (s.descriptor.temporal) {
+    case T::Envelope:
+        return QObject::tr("maximum");
+    case T::Static:
+        return QObject::tr("attribute");
+    default:
+        return QObject::tr("at the current time");
+    }
+}
+bool isStatic(const SampledSeries &s)
+{
+    return s.descriptor.temporal == Mesh2DResultVariable::Temporal::Static;
+}
+/*! \brief The series' value at \p chainage: between its neighbours, or its cell's for an
+ *         attribute; NaN off the drawn values. */
+double valueAt(const SampledSeries &s, double chainage)
+{
+    const auto &pts = s.points;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    if (pts.isEmpty() || !std::isfinite(chainage))
+        return nan;
+    int after = 0;
+    while (after < pts.size() && pts[after].chainage < chainage)
+        ++after;
+    if (isStatic(s)) {
+        // The step whose cell holds the chainage: the nearer station's.
+        int best = -1;
+        double gap = std::numeric_limits<double>::infinity();
+        for (int i : {after - 1, after})
+            if (i >= 0 && i < pts.size() && std::abs(pts[i].chainage - chainage) < gap) {
+                gap = std::abs(pts[i].chainage - chainage);
+                best = i;
+            }
+        return best >= 0 && valid(pts[best]) ? pts[best].value : nan;
+    }
+    if (after < pts.size() && pts[after].chainage == chainage)
+        return valid(pts[after]) ? pts[after].value : nan;
+    if (after <= 0 || after >= pts.size())
+        return nan;
+    const SeriesPoint &a = pts[after - 1], &b = pts[after];
+    if (!valid(a) || !valid(b) || b.breakBefore || !(b.chainage > a.chainage))
+        return nan;
+    const double t = (chainage - a.chainage) / (b.chainage - a.chainage);
+    return a.value + t * (b.value - a.value);
 }
 }
 void MeshProfileSamplesModel::setSection(const Section &section, const Definition &definition)
@@ -157,7 +222,8 @@ MeshProfileTracksWidget::MeshProfileTracksWidget(QWidget *parent) : QWidget(pare
     setToolTip(
         tr("Each quantity retains its own units. Left and Right move the shared station cursor."));
     refreshAccessibleDescription();
-    setMinimumHeight(150);
+    setMouseTracking(true);
+    setMinimumHeight(kTrackTop + kEmptyHeight);
 }
 int MeshProfileTracksWidget::trackCount() const
 {
@@ -177,7 +243,9 @@ void MeshProfileTracksWidget::setSection(const Section &section)
     if (!(m_xMax > m_xMin))
         m_xMax = m_xMin + 1;
     refreshAccessibleDescription();
-    setMinimumHeight(std::max(1, trackCount()) * 150);
+    const int count = trackCount();
+    setMinimumHeight(count ? kTrackTop + count * kTrackHeight + 6 : kTrackTop + kEmptyHeight);
+    m_hoverRemove = -1;
     update();
 }
 void MeshProfileTracksWidget::refreshAccessibleDescription()
@@ -217,91 +285,272 @@ void MeshProfileTracksWidget::setLeftMargin(int px)
     m_marginLeft = px;
     update();
 }
+void MeshProfileTracksWidget::setRightMargin(int px)
+{
+    if (px <= 0 || px == m_marginRight)
+        return;
+    m_marginRight = px;
+    update();
+}
+QVector<const SampledSeries *> MeshProfileTracksWidget::tracks() const
+{
+    QVector<const SampledSeries *> out;
+    for (const auto &s : m_section.series)
+        if (s.definition.visible && s.definition.role == SeriesRole::Scalar)
+            out.append(&s);
+    return out;
+}
+QRectF MeshProfileTracksWidget::trackBox(int i) const
+{
+    const double top = kTrackTop + i * kTrackHeight + kHeaderHeight;
+    return QRectF(m_marginLeft, top, std::max(1, width() - m_marginLeft - m_marginRight),
+                  kBoxHeight);
+}
+QRectF MeshProfileTracksWidget::removeButton(int i) const
+{
+    const QRectF box = trackBox(i);
+    // The mock's place: the right gutter, beside the box; a narrow gutter puts it in the header.
+    if (m_marginRight >= kRemoveWidth + 18)
+        return QRectF(box.right() + 12, box.top() + 12, kRemoveWidth, kRemoveHeight);
+    return QRectF(box.right() - kRemoveWidth + 10, box.top() - kHeaderHeight - 2, kRemoveWidth - 10,
+                  kHeaderHeight + 1);
+}
+int MeshProfileTracksWidget::removeAt(const QPointF &pos) const
+{
+    const int count = int(tracks().size());
+    for (int i = 0; i < count; ++i)
+        if (removeButton(i).contains(pos))
+            return i;
+    return -1;
+}
 void MeshProfileTracksWidget::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.fillRect(rect(), palette().base());
-    int track = 0;
-    for (const auto &s : m_section.series) {
-        if (!s.definition.visible || s.definition.role != SeriesRole::Scalar)
-            continue;
-        const int top = track++ * 150;
-        const QRectF plot(m_marginLeft, top + 36, std::max(1, width() - m_marginLeft - 16), 94);
-        painter.setPen(palette().text().color());
-        const QString timing = effectiveTimeLabel(s);
-        const QString title =
-            QStringLiteral("%1 [%2] — %3").arg(s.definition.label, units(s), timing);
-        painter.drawText(QRectF(8, top + 3, width() - 16, 28), Qt::AlignLeft | Qt::AlignVCenter,
-                         painter.fontMetrics().elidedText(title, Qt::ElideRight, width() - 16));
-        painter.drawRect(plot);
+    const QPalette pal = palette();
+    const QColor base = pal.color(QPalette::Base), text = pal.color(QPalette::Text);
+    const QColor muted = mix(text, base, 0.30);   // #57606a on white
+    const QColor outline = mix(text, base, 0.75); // #c9c9c5
+    const QColor control = mix(text, base, 0.70); // #b9b9b4
+    painter.fillRect(rect(), pal.window());
+    QFont small = font();
+    small.setPixelSize(11);
+    QFont tiny = font();
+    tiny.setPixelSize(10);
+    QFont bold = small;
+    bold.setWeight(QFont::DemiBold);
+    const auto list = tracks();
+    if (list.isEmpty()) {
+        painter.setFont(font());
+        painter.setPen(muted);
+        painter.drawText(QRectF(m_marginLeft, kTrackTop + 10, width() - m_marginLeft - 8, 20),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         tr("No scalar tracks yet. Use Add scalar to plot any result or attribute "
+                            "along this section."));
+        return;
+    }
+    const bool cursorShown = m_cursor >= m_xMin && m_cursor <= m_xMax;
+    for (int i = 0; i < list.size(); ++i) {
+        const SampledSeries &s = *list[i];
+        const QRectF box = trackBox(i);
+        const double head = box.top() - kHeaderHeight;
+        const QColor color = s.definition.pen.color();
+        const QString unitText = units(s);
+        const bool ratio = unitText == QStringLiteral("\u2013") || unitText == QStringLiteral("-");
+
+        // The data's range, padded as the mock pads it (a nonnegative quantity keeps 0).
         double low = std::numeric_limits<double>::infinity(), high = -low;
         for (const auto &point : s.points)
             if (valid(point)) {
                 low = std::min(low, point.value);
                 high = std::max(high, point.value);
             }
-        if (s.definition.customRange) {
-            low = s.definition.minimum;
-            high = s.definition.maximum;
-        }
-        if (!s.error.isEmpty() || !std::isfinite(low) || !std::isfinite(high) || high < low) {
-            painter.drawText(plot.adjusted(5, 5, -5, -5), Qt::AlignCenter | Qt::TextWordWrap,
-                             s.error.isEmpty() ? tr("No valid values") : s.error);
-            continue;
-        }
-        if (high == low) {
-            const double pad = std::max(1., std::abs(low) * 0.05);
-            low -= pad;
-            high += pad;
-        }
-        painter.drawText(QRectF(0, plot.top() - 7, plot.left() - 5, 20), Qt::AlignRight,
-                         QString::number(high, 'g', 5));
-        painter.drawText(QRectF(0, plot.bottom() - 12, plot.left() - 5, 20), Qt::AlignRight,
-                         QString::number(low, 'g', 5));
-        const auto pixel = [&](const SeriesPoint &point) {
-            return QPointF(plot.left() +
-                               (point.chainage - m_xMin) / (m_xMax - m_xMin) * plot.width(),
-                           plot.bottom() - (point.value - low) / (high - low) * plot.height());
-        };
-        painter.save();
-        painter.setClipRect(plot);
-        painter.setOpacity(s.definition.opacity);
-        painter.setPen(s.definition.pen);
-        QPainterPath path;
-        bool active = false;
-        for (const auto &point : s.points) {
-            if (!valid(point)) {
-                active = false;
-                continue;
+        const bool any = std::isfinite(low) && std::isfinite(high);
+        const int decimals = any ? (std::abs(high) < 1 ? 3 : std::abs(high) < 100 ? 2 : 0) : 2;
+        if (any) {
+            if (s.definition.customRange) {
+                low = s.definition.minimum;
+                high = s.definition.maximum;
+            } else {
+                double pad = (high - low) * 0.12;
+                if (!(pad > 0))
+                    pad = std::abs(high) * 0.1;
+                if (!(pad > 0))
+                    pad = 1;
+                low = low >= 0 ? std::max(0.0, low - pad) : low - pad;
+                high += pad;
             }
-            if (!active || point.breakBefore)
-                path.moveTo(pixel(point));
-            else
-                path.lineTo(pixel(point));
-            active = true;
+            if (!(high > low))
+                high = low + 1;
         }
-        painter.drawPath(path);
-        painter.setOpacity(1);
-        if (m_cursor >= m_xMin && m_cursor <= m_xMax) {
-            painter.setPen(QPen(palette().text().color(), 1, Qt::DashLine));
-            const double x = plot.left() + (m_cursor - m_xMin) / (m_xMax - m_xMin) * plot.width();
-            painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()));
+
+        // Header: a dot, "Label (units)", the timing; the value at the marker on the right.
+        const QRectF remove = removeButton(i);
+        const bool removeInHeader = remove.top() < box.top();
+        const double rightEdge = removeInHeader ? remove.left() - 10 : box.right();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawEllipse(QPointF(m_marginLeft + 4.5, head + kHeaderHeight / 2.0), 4.5, 4.5);
+        double x = m_marginLeft + 15;
+        painter.setFont(bold);
+        painter.setPen(text);
+        const QString title = QStringLiteral("%1 (%2)").arg(s.definition.label, unitText);
+        const double titleWidth = painter.fontMetrics().horizontalAdvance(title);
+        painter.drawText(QRectF(x, head, titleWidth + 2, kHeaderHeight),
+                         Qt::AlignLeft | Qt::AlignVCenter, title);
+        x += titleWidth + 6;
+        painter.setFont(small);
+        painter.setPen(muted);
+        const QString timing = timingText(s);
+        painter.drawText(QRectF(x, head, painter.fontMetrics().horizontalAdvance(timing) + 2,
+                                kHeaderHeight),
+                         Qt::AlignLeft | Qt::AlignVCenter, timing);
+        if (cursorShown && s.error.isEmpty()) {
+            const double v = valueAt(s, m_cursor);
+            const QString value =
+                std::isfinite(v)
+                    ? QLocale().toString(v, 'f', decimals) + (ratio ? QString() : QStringLiteral(" ") + unitText)
+                    : QStringLiteral("\u2014");
+            painter.setFont(bold);
+            painter.setPen(text);
+            const double valueWidth = painter.fontMetrics().horizontalAdvance(value);
+            painter.drawText(QRectF(rightEdge - valueWidth - 1, head, valueWidth + 2, kHeaderHeight),
+                             Qt::AlignRight | Qt::AlignVCenter, value);
+            painter.setFont(small);
+            const QString lead = tr("At the marker: ");
+            const double leadWidth = painter.fontMetrics().horizontalAdvance(lead);
+            painter.drawText(QRectF(rightEdge - valueWidth - leadWidth - 1, head, leadWidth,
+                                    kHeaderHeight),
+                             Qt::AlignRight | Qt::AlignVCenter, lead);
         }
-        painter.restore();
+
+        // The box, and its range in the left gutter.
+        painter.setPen(QPen(outline, 1));
+        painter.setBrush(base);
+        painter.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5));
+        if (!s.error.isEmpty() || !any) {
+            painter.setFont(small);
+            painter.setPen(muted);
+            painter.drawText(box.adjusted(6, 2, -6, -2), Qt::AlignCenter | Qt::TextWordWrap,
+                             s.error.isEmpty() ? tr("No valid values") : s.error);
+        } else {
+            painter.setFont(tiny);
+            painter.setPen(muted);
+            painter.drawText(QRectF(0, box.top(), m_marginLeft - 7, 14),
+                             Qt::AlignRight | Qt::AlignTop, QLocale().toString(high, 'f', decimals));
+            painter.drawText(QRectF(0, box.bottom() - 14, m_marginLeft - 7, 14),
+                             Qt::AlignRight | Qt::AlignBottom, QLocale().toString(low, 'f', decimals));
+            const auto px = [&](double chainage) {
+                return box.left() + (chainage - m_xMin) / (m_xMax - m_xMin) * box.width();
+            };
+            const auto py = [&](double value) {
+                return box.bottom() - (value - low) / (high - low) * box.height();
+            };
+            QPainterPath path;
+            const auto &pts = s.points;
+            if (isStatic(s)) {
+                // One step per cell: each station's value held to the midpoints either side.
+                bool active = false;
+                for (int k = 0; k < pts.size(); ++k) {
+                    if (!valid(pts[k])) {
+                        active = false;
+                        continue;
+                    }
+                    const bool joined = active && !pts[k].breakBefore;
+                    const double from = k > 0 && joined
+                                            ? 0.5 * (pts[k - 1].chainage + pts[k].chainage)
+                                            : pts[k].chainage;
+                    const bool nextJoined = k + 1 < pts.size() && valid(pts[k + 1]) &&
+                                            !pts[k + 1].breakBefore;
+                    const double to = nextJoined ? 0.5 * (pts[k].chainage + pts[k + 1].chainage)
+                                                 : pts[k].chainage;
+                    if (joined)
+                        path.lineTo(px(from), py(pts[k].value));
+                    else
+                        path.moveTo(px(from), py(pts[k].value));
+                    path.lineTo(px(to), py(pts[k].value));
+                    active = true;
+                }
+            } else {
+                bool active = false;
+                for (const auto &point : pts) {
+                    if (!valid(point)) {
+                        active = false;
+                        continue;
+                    }
+                    const QPointF at(px(point.chainage), py(point.value));
+                    if (!active || point.breakBefore)
+                        path.moveTo(at);
+                    else
+                        path.lineTo(at);
+                    active = true;
+                }
+            }
+            painter.save();
+            painter.setClipRect(box);
+            painter.setOpacity(s.definition.opacity);
+            QPen pen(color, std::max(1.8, s.definition.pen.widthF()));
+            pen.setJoinStyle(Qt::RoundJoin);
+            pen.setCapStyle(Qt::RoundCap);
+            pen.setStyle(s.definition.pen.style());
+            painter.setPen(pen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPath(path);
+            painter.restore();
+        }
+        if (cursorShown) {
+            const double cx = box.left() + (m_cursor - m_xMin) / (m_xMax - m_xMin) * box.width();
+            painter.setPen(QPen(QColor(0xD9, 0x58, 0x0D), 1.5));
+            painter.drawLine(QPointF(cx, box.top() + 1), QPointF(cx, box.bottom() - 1));
+        }
+
+        // Remove.
+        painter.setFont(removeInHeader ? small : font());
+        painter.setPen(QPen(m_hoverRemove == i ? text : control, 1));
+        painter.setBrush(m_hoverRemove == i ? mix(text, base, 0.94) : base);
+        painter.drawRoundedRect(remove.adjusted(0.5, 0.5, -0.5, -0.5), 5, 5);
+        painter.setPen(text);
+        painter.drawText(remove, Qt::AlignCenter, tr("Remove"));
     }
 }
 void MeshProfileTracksWidget::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton) {
+        const int remove = removeAt(event->position());
+        if (remove >= 0) {
+            const auto list = tracks();
+            if (remove < list.size())
+                emit removeRequested(list[remove]->definition.id);
+            event->accept();
+            return;
+        }
         const double fraction = std::clamp((event->position().x() - m_marginLeft) /
-                                               std::max(1, width() - m_marginLeft - 16),
+                                               std::max(1, width() - m_marginLeft - m_marginRight),
                                            0., 1.);
         setCursorChainage(m_xMin + fraction * (m_xMax - m_xMin));
         emit cursorChainageChanged(m_cursor);
         event->accept();
     } else
         QWidget::mousePressEvent(event);
+}
+void MeshProfileTracksWidget::mouseMoveEvent(QMouseEvent *event)
+{
+    const int hover = removeAt(event->position());
+    if (hover != m_hoverRemove) {
+        m_hoverRemove = hover;
+        setCursor(hover >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        update();
+    }
+    QWidget::mouseMoveEvent(event);
+}
+void MeshProfileTracksWidget::leaveEvent(QEvent *event)
+{
+    if (m_hoverRemove >= 0) {
+        m_hoverRemove = -1;
+        unsetCursor();
+        update();
+    }
+    QWidget::leaveEvent(event);
 }
 void MeshProfileTracksWidget::keyPressEvent(QKeyEvent *event)
 {

@@ -72,6 +72,8 @@ public:
         /// (another frame is needed); bytes of both written this frame.
         bool uploadsPending = false;
         qint64 uploadedBytes = 0;
+        bool tableDrawn = false; ///< The groundwater table drew this frame.
+        bool tableGhost = false; ///< Its part under the ground drew too (ground not opaque).
     };
 
     WaterPass();
@@ -86,6 +88,12 @@ public:
     /*! \brief How the water looks; an opacity of 0 draws nothing. */
     void setLook(const WaterLook &look) { m_look = look; }
     [[nodiscard]] const WaterLook &look() const { return m_look; }
+    /*! \brief The aquifer's water table in the levels' layout (table less bed per vertex, flag
+     *         1 where it has one), drawn on the water's own triangles; null draws none. */
+    void setTable(std::shared_ptr<const WaterLevelsSnapshot> table);
+    /*! \brief How the water table looks; an opacity of 0 draws none. */
+    void setTableLook(const GroundwaterTableLook &look) { m_tableLook = look; }
+    [[nodiscard]] const GroundwaterTableLook &tableLook() const { return m_tableLook; }
     /*! \brief Seconds on the ripples' clock (GlobeView advances it while the row animates). */
     void setTime(double seconds) { m_time = seconds; }
     [[nodiscard]] double time() const { return m_time; }
@@ -121,6 +129,9 @@ private:
     bool ensureUniforms(QRhi *rhi);
     bool ensurePipeline(QRhi *rhi, const FrameContext &frame);
     void writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame);
+    /*! \brief The table's texture, uniforms, bindings and pipelines for this frame. */
+    bool ensureTable(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame);
+    void writeTableUniforms(QRhiResourceUpdateBatch *updates, const FrameContext &frame);
 
     std::shared_ptr<const WaterSnapshot> m_water;
     std::shared_ptr<const WaterLevelsSnapshot> m_levels;
@@ -157,6 +168,23 @@ private:
     quint32 m_uniformStride = 0;
     quint32 m_uniformSlots = 0;
     bool m_bindingsChanged = false;
+
+    // The groundwater table: its levels, look and own GPU state (the vertices are the water's).
+    std::shared_ptr<const WaterLevelsSnapshot> m_table;
+    GroundwaterTableLook m_tableLook;
+    quint64 m_tableRevision = 0; ///< Table levels on the GPU (0: none).
+    std::unique_ptr<QRhiTexture> m_tableTexture;
+    std::unique_ptr<QRhiBuffer> m_tableUniforms;
+    std::unique_ptr<QRhiShaderResourceBindings> m_tableBindings;
+    std::unique_ptr<QRhiGraphicsPipeline> m_tableVisible; ///< In front of the ground.
+    std::unique_ptr<QRhiGraphicsPipeline> m_tableHidden;  ///< Behind it, seen through it.
+    QRhiRenderPassDescriptor *m_tableDescriptor = nullptr;
+    std::vector<quint32> m_tableDescriptorFormat;
+    int m_tableSampleCount = 0;
+    quint32 m_tableUniformStride = 0;
+    quint32 m_tableUniformSlots = 0;
+    float m_tableGhostAlpha = 0.0f;
+    bool m_drawTable = false;
 
     std::vector<Range> m_ranges;
     quint32 m_vertexCount = 0;

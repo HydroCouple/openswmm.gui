@@ -24,6 +24,13 @@
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
 #include "map/mapcanvas.h"
+#include "map/meshprofileoverlay.h"
+#include "plot/groundwatersectionstyle.h"
+#include "results/sigmacolumnmodel.h"
+#include "render/sublayers/groundwatertablesublayer.h"
+#include "ui/widgets/groundwaterdisplaypopup.h"
+#include "map/tools/maptoolprofilemarker.h"
+#include "scene/globeview.h"
 #include "map/mapextent.h"
 #include "map/spatialreferencesystem.h"
 #include "plot/profileattributesampler.h"
@@ -35,6 +42,9 @@
 #include "plot/profilesourcefetcher.h"
 #include "swmmvisprojectwindow.h"
 #include "core/unitsystem.h"
+
+#include <QCursor>
+#include <QLocale>
 #include "plot/plotattribute.h"
 #include "ui/dialogs/profileoptionsdialog.h"
 #include "ui/dialogs/profileresultsources.h"
@@ -194,6 +204,8 @@ SWMMVisProjectWindow *ProfilePlotDialog::projectWindow() const
 
 void ProfilePlotDialog::plotActivationChanged(bool active)
 {
+    if (!active && m_actMapMarker)
+        m_actMapMarker->setChecked(false); // the marker leaves the map with the plot
     if (active && m_anim)
         onAnimationTimeChanged(m_anim->currentDateTime());
 }
@@ -208,6 +220,7 @@ ProfilePlotDialog::~ProfilePlotDialog()
     // a signal already in the queue can still be delivered to a moved-
     // from receiver.  Disconnect every external sender up-front so any
     // late delivery is a no-op against this object.
+    setMapMarkerShown(false); // unbind the overlay and give the map its tool back
     if (m_anim)
         disconnect(m_anim.data(), nullptr, this, nullptr);
     if (m_model)
@@ -390,6 +403,29 @@ void ProfilePlotDialog::buildLayout()
     connect(m_actShowMax2D, &QAction::toggled, m_options,
             &ProfilePlotOptions::setShowMax2DInundation);
     toolbar->addSeparator();
+    // The station cursor and its marker on the map and in the 3D view, draggable in either.
+    m_actMapMarker =
+        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileMarker")),
+                           tr("Marker on map and 3D"));
+    m_actMapMarker->setObjectName(QStringLiteral("showMapMarker"));
+    m_actMapMarker->setProperty("noLayoutPersistence", true); // it takes the map tool
+    m_actMapMarker->setCheckable(true);
+    m_actMapMarker->setToolTip(tr("Show a marker on the map and in the 3D view that follows the "
+                                  "profile's station cursor; drag either to move the other."));
+    connect(m_actMapMarker, &QAction::toggled, this, &ProfilePlotDialog::setMapMarkerShown);
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_actMapMarker)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    // The water table, the saturation shading and its color bar, styled in a popup.
+    m_gwButton = new QToolButton(toolbar);
+    m_gwButton->setObjectName(QStringLiteral("groundwaterDisplay"));
+    m_gwButton->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("GroundwaterTable")));
+    m_gwButton->setText(tr("Groundwater \u25BE"));
+    m_gwButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_gwButton->setAutoRaise(true);
+    m_gwButton->setEnabled(false); // until 2D results with an aquifer are under the path
+    m_gwButton->setToolTip(tr("No 2D groundwater results under this path"));
+    toolbar->addWidget(m_gwButton);
+    toolbar->addSeparator();
     auto *actSaveProfile = toolbar->addAction(
         openswmmvis::ui::IconFactory::icon(QStringLiteral("Save")), tr("Save Profile…"));
     actSaveProfile->setObjectName(QStringLiteral("saveProfile"));
@@ -414,6 +450,28 @@ void ProfilePlotDialog::buildLayout()
     root->addLayout(centre, /*stretch=*/1);
 
     m_plot = new ProfilePlotWidget(this);
+    m_plot->setGroundwaterStyle(GroundwaterSectionStyle::shared());
+    {
+        // One popup, from the toolbar button or from a click on the color bar.
+        const auto popup = [this] {
+            if (!m_gwPopup)
+                m_gwPopup = new GroundwaterDisplayPopup(GroundwaterSectionStyle::shared(),
+                                                        /*alongPipes=*/true, this);
+            return m_gwPopup.data();
+        };
+        connect(m_gwButton, &QToolButton::clicked, this,
+                [this, popup] { popup()->popUpBelow(m_gwButton); });
+        connect(m_plot, &ProfilePlotWidget::groundwaterSettingsRequested, this,
+                [popup] { popup()->popUpAt(QCursor::pos()); });
+        connect(GroundwaterSectionStyle::shared(), &GroundwaterSectionStyle::changed, this,
+                [this] {
+                    if (m_markerOverlay)
+                        placeMapMarker(m_plot->stationCursor());
+                });
+    }
+    // Station cursor -> the marker on the map and in the 3D view (display-only there: no echo).
+    connect(m_plot, &ProfilePlotWidget::stationCursorChanged, this,
+            &ProfilePlotDialog::placeMapMarker);
     m_plot->setPath(m_pathStatic);
     m_plot->setOptions(m_options);
 
@@ -649,6 +707,7 @@ void ProfilePlotDialog::buildLayout()
         auto *dlg =
             new ProfileOptionsDialog(m_options, m_anim.data(), m_projectWindow.data(), this);
         dlg->setTrackOptions(m_trackOptions); // adds the Attribute Tracks tab
+        dlg->setGroundwaterStyle(GroundwaterSectionStyle::shared()); // and the Groundwater tab
         dlg->setAttribute(Qt::WA_DeleteOnClose);
         dlg->setWindowFlags(dlg->windowFlags() | openswmmvis::ui::floatingPanelFlags());
         connect(dlg, &ProfileOptionsDialog::sourcesChanged, this, [this]() {
@@ -1979,13 +2038,249 @@ void ProfilePlotDialog::forEachPathStation(
 // 2D inundation overlay
 // ---------------------------------------------------------------------------
 
+void ProfilePlotDialog::setMapMarkerShown(bool on)
+{
+    if (m_plot)
+        m_plot->setStationCursorEnabled(on);
+    if (!on) {
+        if (m_canvas) {
+            if (m_markerTool && m_canvas->activeTool() == m_markerTool)
+                m_canvas->setActiveTool(m_markerPrevTool ? m_markerPrevTool.data() : nullptr);
+            if (m_markerOverlay)
+                m_canvas->removeOverlay(m_markerOverlay.get());
+        }
+        if (m_markerTool)
+            m_markerTool->setOverlay(nullptr);
+        m_markerOverlay.reset();
+        repaintMapOverlay(QStringLiteral("profile-marker-off"));
+        return;
+    }
+    if (!m_canvas || m_markerOverlay)
+        return;
+    m_markerOverlay = std::make_unique<MeshProfileOverlay>();
+    m_markerOverlay->setDrawLine(false); // the path is the network's; only the marker is ours
+    refreshMapMarkerPath();
+    m_canvas->addOverlay(m_markerOverlay.get());
+    if (!m_markerTool) {
+        m_markerTool = new MapToolProfileMarker(m_canvas, this);
+        // Map or 3D drag -> station cursor (display-only: no echo).
+        connect(m_markerTool, &MapToolProfileMarker::markerChainageChanged, this,
+                [this](double chainage) {
+                    const double real = realForMarkerChainage(chainage);
+                    m_plot->setStationCursor(real);
+                    placeMapMarker(real);
+                });
+    }
+    m_markerTool->setOverlay(m_markerOverlay.get());
+    if (m_canvas->activeTool() != m_markerTool) {
+        m_markerPrevTool = m_canvas->activeTool();
+        m_canvas->setActiveTool(m_markerTool);
+    }
+    placeMapMarker(m_plot->stationCursor());
+}
+
+void ProfilePlotDialog::refreshMapMarkerPath()
+{
+    m_markerStations.clear();
+    if (!m_markerOverlay)
+        return;
+    QVector<QPointF> scene;
+    double along = 0.0;
+    forEachPathStationScene([&](double chain, const QPointF &pt) {
+        if (!scene.isEmpty())
+            along += std::hypot(pt.x() - scene.back().x(), pt.y() - scene.back().y());
+        if (!m_markerStations.isEmpty() && chain < m_markerStations.back().x())
+            chain = m_markerStations.back().x(); // keep the table increasing
+        scene.append(pt);
+        m_markerStations.append(QPointF(chain, along));
+    });
+    m_markerOverlay->setPolyline(scene);
+    if (m_plot)
+        placeMapMarker(m_plot->stationCursor());
+}
+
+double ProfilePlotDialog::markerChainageForReal(double real) const
+{
+    if (m_markerStations.isEmpty())
+        return -1.0;
+    if (real <= m_markerStations.first().x())
+        return m_markerStations.first().y();
+    for (int i = 1; i < m_markerStations.size(); ++i) {
+        const QPointF a = m_markerStations[i - 1], b = m_markerStations[i];
+        if (real > b.x())
+            continue;
+        const double span = b.x() - a.x();
+        return span > 0.0 ? a.y() + (real - a.x()) / span * (b.y() - a.y()) : a.y();
+    }
+    return m_markerStations.last().y();
+}
+
+double ProfilePlotDialog::realForMarkerChainage(double chainage) const
+{
+    if (m_markerStations.isEmpty())
+        return 0.0;
+    if (chainage <= m_markerStations.first().y())
+        return m_markerStations.first().x();
+    for (int i = 1; i < m_markerStations.size(); ++i) {
+        const QPointF a = m_markerStations[i - 1], b = m_markerStations[i];
+        if (chainage > b.y())
+            continue;
+        const double span = b.y() - a.y();
+        return span > 0.0 ? a.x() + (chainage - a.y()) / span * (b.x() - a.x()) : a.x();
+    }
+    return m_markerStations.last().x();
+}
+
+void ProfilePlotDialog::placeMapMarker(double real)
+{
+    if (!m_markerOverlay || real < 0.0)
+        return;
+    m_markerOverlay->setArrowChainage(markerChainageForReal(real));
+    // The distance as the plot's axis gives it, in the project's length unit.
+    const double length = m_pathStatic.chainage.size() >= 2
+                              ? m_pathStatic.chainage.last() - m_pathStatic.chainage.first()
+                              : 0.0;
+    auto *us = m_projectWindow ? m_projectWindow->unitSystem() : UnitSystem::instance();
+    const QString unit = us ? us->lengthLabel() : QString();
+    const QString number = QLocale().toString(real, 'f', length < 100.0 ? 1 : 0);
+    m_markerOverlay->setMarkerLabel(unit.isEmpty() ? number : number + QLatin1Char(' ') + unit);
+    m_markerOverlay->setMarkerWaterTable(markerWaterTableMetres(real));
+    repaintMapOverlay(QStringLiteral("profile-marker"));
+}
+
+void ProfilePlotDialog::repaintMapOverlay(const QString &reason)
+{
+    // Through the 3D view when the project has one: it repaints its overlay and the map.
+    IMapSurface *surface = m_projectWindow ? m_projectWindow->globeView() : nullptr;
+    if (!surface)
+        surface = m_canvas.data();
+    if (surface)
+        surface->invalidate(IMapSurface::Overlay, reason);
+}
+
+void ProfilePlotDialog::rebuildGroundwaterStations()
+{
+    disconnect(m_gwTimeConnection);
+    disconnect(m_gwRowConnection);
+    m_gwLayer = nullptr;
+    m_gwChainage.clear();
+    m_gwCells.clear();
+    m_gwBreaks.clear();
+    SWMM2DResultsLayer *results =
+        m_projectWindow && m_model && m_canvas ? m_projectWindow->active2DResultsLayer() : nullptr;
+    if (results && results->source() &&
+        openswmmvis::results::SigmaColumnModel(results->source()).hasGroundwater()) {
+        // The path in the results' scene, its geometric chainage mapped back to link lengths.
+        QVector<QPointF> scenePath;
+        QVector<double> sceneChain, realChain;
+        forEachPathStationScene([&](double chain, const QPointF &sp) {
+            const double length = scenePath.isEmpty() ? 0.0 : QLineF(scenePath.last(), sp).length();
+            if (!scenePath.isEmpty() && length == 0.0)
+                return;
+            sceneChain.push_back(sceneChain.isEmpty() ? 0.0 : sceneChain.last() + length);
+            realChain.push_back(chain);
+            scenePath.push_back(sp);
+        });
+        const auto section =
+            MeshProfileSampler::buildMeshProfile(nullptr, results, scenePath, 0.0, false);
+        int interval = 1;
+        for (const auto &sample : section.samples) {
+            while (interval + 1 < sceneChain.size() && sample.chainage > sceneChain[interval])
+                ++interval;
+            if (interval >= sceneChain.size())
+                break;
+            const double span = sceneChain[interval] - sceneChain[interval - 1];
+            const double fraction = span > 0.0 ? (sample.chainage - sceneChain[interval - 1]) / span : 0.0;
+            m_gwChainage.push_back(realChain[interval - 1] +
+                                   fraction * (realChain[interval] - realChain[interval - 1]));
+            m_gwCells.push_back(sample.triIdx);
+            m_gwBreaks.push_back(sample.breakBefore);
+        }
+        m_gwLayer = results;
+        m_gwTimeConnection = connect(results, &SWMM2DResultsLayer::currentTimeChanged, this,
+                                     [this](int) { refreshGroundwater(); });
+        // The marker's drop follows the 3D table row.
+        m_gwRowConnection = connect(results->groundwaterTableSublayer(),
+                                    &OpenSWMM::Render::ISublayer::invalidated, this, [this] {
+                                        if (m_markerOverlay)
+                                            placeMapMarker(m_plot->stationCursor());
+                                    });
+    }
+    if (m_gwButton) {
+        m_gwButton->setEnabled(m_gwLayer != nullptr);
+        m_gwButton->setToolTip(m_gwLayer
+                                   ? tr("Water table, degree-of-saturation shading and color bar")
+                                   : tr("No 2D groundwater results under this path"));
+    }
+    refreshGroundwater();
+}
+
+void ProfilePlotDialog::refreshGroundwater()
+{
+    m_gwStations.clear();
+    if (m_gwLayer && m_gwLayer->source() && !m_gwCells.isEmpty()) {
+        openswmmvis::results::SigmaColumnModel model(m_gwLayer->source());
+        // The profile's elevations are in the model's units.
+        int units = 0;
+        if (m_model && m_model->engine())
+            swmm_get_flow_units(m_model->engine(), &units);
+        model.setElevationUnits(units >= 3 ? QStringLiteral("m") : QStringLiteral("ft"));
+        // The aquifer's water contents come from the mesh layer the results belong to.
+        QPointer<SWMM2DMeshLayer> mesh;
+        if (m_canvas)
+            for (OpenSWMMVisLayer *layer : m_canvas->layers())
+                if (auto *m = qobject_cast<SWMM2DMeshLayer *>(layer)) {
+                    mesh = m;
+                    break;
+                }
+        model.setParameters([mesh](int cell, double &thetaS, double &thetaR) {
+            if (!mesh)
+                return false;
+            thetaS = mesh->groundwaterCellValue(cell, QByteArrayLiteral("gw.thetaS"));
+            thetaR = mesh->groundwaterCellValue(cell, QByteArrayLiteral("gw.thetaR"));
+            return std::isfinite(thetaS) && std::isfinite(thetaR);
+        });
+        QVector<openswmmvis::results::SigmaColumn> columns;
+        auto *source = m_gwLayer->source();
+        if (model.read(m_gwCells, source->simTimeAt(m_gwLayer->currentTimeIndex()), columns)) {
+            m_gwStations.reserve(columns.size());
+            for (int i = 0; i < columns.size(); ++i) {
+                GroundwaterSection::Station station;
+                station.chainage = m_gwChainage[i];
+                station.breakBefore = m_gwBreaks[i];
+                station.column = columns[i];
+                station.cell = m_gwCells[i];
+                m_gwStations.append(station);
+            }
+        }
+    }
+    m_plot->setGroundwater(m_gwStations);
+    if (m_markerOverlay)
+        placeMapMarker(m_plot->stationCursor());
+}
+
+double ProfilePlotDialog::markerWaterTableMetres(double real) const
+{
+    // The marker drops to the table while the 3D view shows it (and the profiles do).
+    const auto *row = m_gwLayer ? m_gwLayer->groundwaterTableSublayer() : nullptr;
+    if (!GroundwaterSectionStyle::shared()->showTable() || !row || !row->isVisible())
+        return std::numeric_limits<double>::quiet_NaN();
+    const double table = GroundwaterSection::tableAt(m_plot->drawnGroundwater(), real);
+    int units = 0;
+    if (m_model && m_model->engine())
+        swmm_get_flow_units(m_model->engine(), &units);
+    return units >= 3 ? table : table * 0.3048;
+}
+
 void ProfilePlotDialog::rebuildSurface2DStations()
 {
+    refreshMapMarkerPath(); // the path moved: so does the marker's
     m_surface2D.clear();
     m_surface2DMaxApplied = false;
     if (m_surface2DLayer)
         disconnect(m_surface2DLayer.data(), nullptr, this, nullptr);
     m_surface2DLayer = nullptr;
+    rebuildGroundwaterStations(); // after the disconnect above, which may have cut ours
 
     /**
      * @brief Clear displayed 2D surface samples. Takes no arguments and returns no value; cached
@@ -2273,7 +2568,10 @@ void ProfilePlotDialog::buildAttributeTracksUi(QToolBar *toolbar)
 
     // The plot's left gutter widens with its y tick labels; the tracks follow it.
     connect(m_plot, &ProfilePlotWidget::leftMarginChanged, this, [this](int px) {
-        m_tracks->setHorizontalMargins(px, ProfilePlotWidget::chartRightMarginPx());
+        m_tracks->setHorizontalMargins(px, m_plot->rightMargin());
+    });
+    connect(m_plot, &ProfilePlotWidget::rightMarginChanged, this, [this](int px) {
+        m_tracks->setHorizontalMargins(m_plot->leftMargin(), px);
     });
 
     // ── X-axis sync, both directions, one re-entrancy guard ────────────
@@ -2476,7 +2774,7 @@ void ProfilePlotDialog::syncTracksAxes()
         return;
     syncTracksGutter();
     m_tracks->setVirtualChainage(m_plot->virtualChainageTable());
-    m_tracks->setHorizontalMargins(m_plot->leftMargin(), ProfilePlotWidget::chartRightMarginPx());
+    m_tracks->setHorizontalMargins(m_plot->leftMargin(), m_plot->rightMargin());
     m_tracks->setRealChainageMapper([plot = QPointer<ProfilePlotWidget>(m_plot)](double vx) {
         return plot ? plot->virtualToRealChainage(vx) : vx;
     });

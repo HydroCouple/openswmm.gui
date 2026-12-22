@@ -15,6 +15,8 @@
 #include "plot/meshprofileinterp.h"
 #include "layers/cellwatergeometry.h"
 #include "plot/meshprofileplotoptions.h"
+#include "plot/groundwatersectionstyle.h"
+#include "plot/profilestationcursor.h"
 
 #include <QFontMetricsF>
 #include <QtMath>
@@ -153,6 +155,41 @@ void MeshProfilePlotWidget::setProfile(const MeshProfileSampler::MeshProfile &pr
     update();
 }
 
+void MeshProfilePlotWidget::setGroundwater(const QVector<GroundwaterSection::Station> &stations)
+{
+    m_groundwater = stations;
+    m_gwDrawn = m_gwStyle ? GroundwaterSection::drawnStations(m_groundwater, *m_gwStyle)
+                          : m_groundwater;
+    recomputeBounds();
+    update();
+}
+
+void MeshProfilePlotWidget::setGroundwaterStyle(GroundwaterSectionStyle *style)
+{
+    if (m_gwStyle == style)
+        return;
+    if (m_gwStyle)
+        disconnect(m_gwStyle, nullptr, this, nullptr);
+    m_gwStyle = style;
+    const auto redraw = [this] {
+        m_gwDrawn = m_gwStyle ? GroundwaterSection::drawnStations(m_groundwater, *m_gwStyle)
+                              : m_groundwater;
+    };
+    redraw();
+    if (m_gwStyle)
+        connect(m_gwStyle, &GroundwaterSectionStyle::changed, this, [this, redraw] {
+            redraw();
+            recomputeBounds(); // the table may come in or out of the fitted range
+            update();
+        });
+    update();
+}
+
+bool MeshProfilePlotWidget::hasGroundwater() const
+{
+    return GroundwaterSection::anyTable(m_groundwater);
+}
+
 void MeshProfilePlotWidget::setCurrentDepths(const QVector<double> &depthNow,
                                              const QVector<bool> &cellHasSurface,
                                              const QVector<double> &signedDepths)
@@ -278,6 +315,10 @@ void MeshProfilePlotWidget::recomputeBounds()
             yMax = std::max(yMax, point.value);
         }
     }
+    if (m_gwStyle && m_gwStyle->showTable())
+        for (const auto &station : m_gwDrawn)
+            if (station.column.hasTable())
+                yMin = std::min(yMin, std::min(station.column.table, station.column.ground));
     if (!std::isfinite(yMin) || !std::isfinite(yMax) || yMax <= yMin) {
         yMin = 0.0;
         yMax = 1.0;
@@ -476,10 +517,17 @@ QList<double> MeshProfilePlotWidget::xTicks() const
     return openswmmvis::plot::roundTicks(m_dataXMin, m_dataXMax);
 }
 
+int MeshProfilePlotWidget::rightMargin() const
+{
+    const bool beside = m_gwStyle && hasGroundwater() && m_gwStyle->shadeUnsaturated() &&
+                        m_gwStyle->showColorBar() && !m_gwStyle->colorBarInside();
+    return beside ? GroundwaterSection::kBesideWidth : kMarginRight;
+}
+
 QRectF MeshProfilePlotWidget::plotRect() const
 {
     const int left = leftMargin();
-    return QRectF(left, kMarginTop, std::max(1, width() - left - kMarginRight),
+    return QRectF(left, kMarginTop, std::max(1, width() - left - rightMargin()),
                   std::max(1, height() - kMarginTop - kMarginBottom));
 }
 
@@ -561,6 +609,10 @@ void MeshProfilePlotWidget::paintEvent(QPaintEvent *)
         m_lastEmittedLeftMargin = left;
         emit leftMarginChanged(left);
     }
+    if (const int right = rightMargin(); right != m_lastEmittedRightMargin) {
+        m_lastEmittedRightMargin = right;
+        emit rightMarginChanged(right);
+    }
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
@@ -569,21 +621,36 @@ void MeshProfilePlotWidget::paintEvent(QPaintEvent *)
         return;
 
     paintSoilFill(p);
+    const auto toPixel = [this](double c, double e) { return dataToPixel(c, e); };
+    if (m_gwStyle && hasGroundwater())
+        GroundwaterSection::paintShading(p, m_gwDrawn, *m_gwStyle, toPixel, plotRect());
     if (m_profile.hasResults) {
         paintMaxEnvelope(p);
         paintDepthFill(p);
         paintWseLine(p);
     }
     paintGroundLine(p);
+    if (m_gwStyle && hasGroundwater())
+        GroundwaterSection::paintTable(p, m_gwDrawn, *m_gwStyle, toPixel, plotRect());
     paintAdditionalElevations(p);
     paintCellBoundaryDots(p);
-    paintCursor(p);
     paintLegend(p);
     paintTimeLabel(p);
+    m_colorBarRect = m_gwStyle && hasGroundwater()
+                         ? GroundwaterSection::paintColorBar(p, *m_gwStyle, plotRect())
+                         : QRectF();
+    // The marker and its readout over everything, the legend included (the mock's order).
+    paintCursor(p);
 }
 
 void MeshProfilePlotWidget::mousePressEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::LeftButton && !m_colorBarRect.isNull() &&
+        m_colorBarRect.contains(event->position())) {
+        emit groundwaterSettingsRequested();
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton && m_options) {
         const QPointF pos = event->position();
         if (!m_timeLabelRect.isNull() && m_timeLabelRect.contains(pos)) {
@@ -693,7 +760,10 @@ void MeshProfilePlotWidget::mouseMoveEvent(QMouseEvent *event)
         const QPointF pos = event->position();
         const bool overOverlay = (!m_timeLabelRect.isNull() && m_timeLabelRect.contains(pos)) ||
                                  (!m_legendRect.isNull() && m_legendRect.contains(pos));
-        setCursor(overOverlay ? Qt::OpenHandCursor : Qt::ArrowCursor);
+        const bool overBar = !m_colorBarRect.isNull() && m_colorBarRect.contains(pos);
+        setCursor(overBar       ? Qt::PointingHandCursor
+                  : overOverlay ? Qt::OpenHandCursor
+                                : Qt::ArrowCursor);
     }
     QWidget::mouseMoveEvent(event);
 }
@@ -1171,10 +1241,8 @@ void MeshProfilePlotWidget::paintGroundLine(QPainter &p) const
 {
     const auto &s = m_profile.samples;
     const QPen pen =
-        m_options ? m_options->groundLinePen() : QPen(QColor(0x6B, 0x52, 0x2E), 1.6, Qt::SolidLine);
-    p.save();
-    p.setPen(pen);
-    p.setBrush(Qt::NoBrush);
+        m_options ? m_options->groundLinePen() : QPen(QColor(0x4A, 0x3B, 0x2A), 1.8, Qt::SolidLine);
+    QVector<QPolygonF> runs;
     int i = 0;
     while (i < s.size()) {
         if (!finiteGround(s[i])) {
@@ -1188,9 +1256,22 @@ void MeshProfilePlotWidget::paintGroundLine(QPainter &p) const
             ++j;
         }
         if (run.size() >= 2)
-            p.drawPolyline(run);
+            runs << run;
         i = j;
     }
+    p.save();
+    p.setBrush(Qt::NoBrush);
+    // A white edge under the line, so the ground reads over the groundwater shading and water.
+    QPen edge = m_options ? m_options->groundEdgePen() : QPen(QColor(255, 255, 255, 200), 4.2);
+    if (edge.style() != Qt::NoPen && pen.style() != Qt::NoPen) {
+        edge.setJoinStyle(Qt::RoundJoin);
+        p.setPen(edge);
+        for (const QPolygonF &run : runs)
+            p.drawPolyline(run);
+    }
+    p.setPen(pen);
+    for (const QPolygonF &run : runs)
+        p.drawPolyline(run);
     p.restore();
 }
 
@@ -1220,57 +1301,34 @@ void MeshProfilePlotWidget::paintCursor(QPainter &p) const
 {
     if (!m_hasCursor || m_profile.samples.isEmpty())
         return;
-    const QRectF r = plotRect();
-    const double x = dataToPixel(m_cursorChainage, 0.0).x();
-    if (x < r.left() - 1.0 || x > r.right() + 1.0)
-        return; // off the view
-
-    p.save();
-    // Vertical guide line.
-    QPen line(QColor(0x20, 0x20, 0x20, 170), 1.0, Qt::DashLine);
-    p.setPen(line);
-    p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()));
-
-    // Top handle (a small downward triangle).
-    const QColor handle(0x20, 0x20, 0x20);
-    p.setPen(Qt::NoPen);
-    p.setBrush(handle);
-    QPolygonF tri;
-    tri << QPointF(x - 5, r.top()) << QPointF(x + 5, r.top()) << QPointF(x, r.top() + 8);
-    p.drawPolygon(tri);
-
-    // Readout: chainage + ground + water depth at the cursor (depth, not the
-    // water-surface elevation — WSE = ground + depth, so depth = wse - ground).
+    // One line: distance · ground · water surface (or dry) · water table and its depth.
+    const QString unit = ProfileStationCursor::unitOf(m_yLabel);
+    const QString suffix = unit.isEmpty() ? QString() : QLatin1Char(' ') + unit;
+    const auto elev = [&](double v) { return QLocale().toString(v, 'f', 2) + suffix; };
+    const double length = m_profile.samples.last().chainage;
+    QStringList parts;
+    parts << QLocale().toString(m_cursorChainage, 'f', length < 100.0 ? 1 : 0) + suffix;
     double ground = 0.0, wse = 0.0;
-    using openswmmvis::plot::NumberFormat;
-    using openswmmvis::plot::NumberFormatMode;
-    const NumberFormat xFmt =
-        m_options ? m_options->xFormat() : NumberFormat{NumberFormatMode::Decimals, 1};
-    const NumberFormat yFmt =
-        m_options ? m_options->yFormat() : NumberFormat{NumberFormatMode::Decimals, 2};
-    QString text = QStringLiteral("x = %1").arg(xFmt.format(m_cursorChainage));
+    double handleY = std::numeric_limits<double>::quiet_NaN();
     if (sampleAtChainage(m_cursorChainage, ground, wse)) {
-        text += QStringLiteral("\nGround %1").arg(yFmt.format(ground));
-        if (m_profile.hasResults && wse > ground + kDry)
-            text += QStringLiteral("\nDepth %1").arg(yFmt.format(wse - ground));
+        handleY = dataToPixel(0.0, ground).y();
+        parts << tr("Ground %1").arg(elev(ground));
+        if (m_profile.hasResults)
+            parts << (wse > ground + kDry ? tr("Water surface %1").arg(elev(wse)) : tr("Dry"));
     }
-    const QFontMetricsF fm(p.font());
-    const QStringList lines = text.split(QLatin1Char('\n'));
-    qreal tw = 0;
-    for (const QString &ln : lines)
-        tw = std::max(tw, fm.horizontalAdvance(ln));
-    const qreal th = lines.size() * fm.height();
-    constexpr qreal pad = 4.0;
-    qreal bx = x + 8;
-    if (bx + tw + 2 * pad > r.right())
-        bx = x - 8 - tw - 2 * pad; // flip left near edge
-    const QRectF box(bx, r.top() + 10, tw + 2 * pad, th + 2 * pad);
-    p.setPen(QPen(QColor(0x80, 0x80, 0x80, 130), 0.8));
-    p.setBrush(QColor(0xFF, 0xFF, 0xFF, 210));
-    p.drawRoundedRect(box, 3, 3);
-    p.setPen(QColor(0x20, 0x20, 0x20));
-    p.drawText(box.adjusted(pad, pad, -pad, -pad), Qt::AlignLeft | Qt::AlignTop, text);
-    p.restore();
+    if (m_gwStyle && m_gwStyle->showTable()) {
+        const double table = GroundwaterSection::tableAt(m_gwDrawn, m_cursorChainage);
+        if (std::isfinite(table)) {
+            const double down = std::isfinite(handleY) ? std::max(ground - table, 0.0)
+                                                       : std::numeric_limits<double>::quiet_NaN();
+            parts << (std::isfinite(down)
+                          ? tr("Water table %1, %2 down").arg(elev(table), elev(down))
+                          : tr("Water table %1").arg(elev(table)));
+        }
+    }
+    ProfileStationCursor::paint(p, plotRect(), dataToPixel(m_cursorChainage, 0.0).x(), handleY,
+                                parts.join(QStringLiteral("  \u00B7  ")), 8.0,
+                                ProfileStationCursor::styleOf(m_options.data()), m_legendRect);
 }
 
 void MeshProfilePlotWidget::paintLegend(QPainter &p) const
@@ -1322,6 +1380,9 @@ void MeshProfilePlotWidget::paintLegend(QPainter &p) const
             QStringLiteral("%1 [%2] — %3").arg(series.definition.label, units, timing);
         rows.push_back({label, false, true, QBrush(Qt::NoBrush), pen});
     }
+    if (m_gwStyle && m_gwStyle->showTable() && hasGroundwater())
+        rows.push_back({tr("Water table"), false, true, QBrush(Qt::NoBrush),
+                        GroundwaterSection::tablePen(*m_gwStyle)});
     if (rows.isEmpty())
         return;
 

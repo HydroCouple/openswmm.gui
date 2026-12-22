@@ -17,16 +17,19 @@
 #ifndef MESH_PROFILE_PLOT_DIALOG_H
 #define MESH_PROFILE_PLOT_DIALOG_H
 
+#include "plot/groundwatersectionpainter.h"
 #include "plot/meshprofilesampler.h"
 #include "plot/profilesectionseries.h"
 
 #include <QDateTime>
+#include <memory>
 #include <QHash>
 #include "ui/panels/plotpanelview.h"
 #include <QPointer>
 #include <QPointF>
 #include <QVector>
 
+class QToolButton;
 class QVBoxLayout;
 class QAction;
 class QComboBox;
@@ -240,6 +243,24 @@ private:
      * the cursor at mid-chainage. Called once after plot construction.
      */
     void setupMapOverlay();
+    /*! \brief The marker's label (the distance) and its water table, for \p chainage. */
+    void updateMarkerDetails(double chainage);
+    /*! \brief Read the soil columns under the section at the shown time and hand them to the
+     *         plot (and the water table under the marker to the views). */
+    void refreshGroundwater();
+    /*! \brief The water table at \p chainage, in metres for the 3D view; NaN where none. */
+    [[nodiscard]] double markerWaterTableMetres(double chainage) const;
+    /*! \brief The mesh's aquifer inputs as a section source, kept on the results' cells. */
+    void refreshAttributeSource();
+    /*! \brief Hand the Add scalar popup the scalars on offer and the ones drawn. */
+    void refreshScalarPicker();
+    /*! \brief Tick (\p on) or untick a scalar from the popup: add or drop its track (three at
+     *         most: a fourth drops the oldest, as the mock does). */
+    void toggleScalar(const QString &entryId, bool on);
+    /*! \brief Drop the series \p seriesId (a track's Remove button). */
+    void removeSeries(const QString &seriesId);
+    /*! \brief Repaint the map's overlay, through the 3D view when there is one. */
+    void repaintMapOverlay(const QString &reason);
     /**
      * @brief Restore this active marker tool, detach only this canvas overlay and delete it safely.
      * Clears the tool overlay pointer before manual deletion; does not remove another profile
@@ -283,6 +304,12 @@ private:
     double m_mapUnitsPerMetre = 1.0;
 
     QAction *m_markerAction = nullptr;
+    QToolButton *m_gwButton = nullptr; ///< "Groundwater ▾"
+    QPointer<class GroundwaterDisplayPopup> m_gwPopup;
+    QVector<GroundwaterSection::Station> m_gwStations; ///< what the plot draws, axis units
+    QToolButton *m_scalarButton = nullptr; ///< "Add scalar ▾"
+    QPointer<class ScalarPickerPopup> m_scalarPopup;
+    std::unique_ptr<class MeshAttributeSource> m_attributeSource; ///< the aquifer's inputs
     MeshProfileOverlay *m_overlay = nullptr;      // manually owned; canvas borrows
     MapToolProfileMarker *m_markerTool = nullptr; // parented to dialog
     QPointer<OpenSWMMVisMapTool> m_prevTool;      // restore on toggle-off/close

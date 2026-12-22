@@ -70,6 +70,7 @@ namespace OpenSWMM::Render
 class ResultScalarSublayer;
 class ResultVectorSublayer;
 class WaterSurfaceSublayer;
+class GroundwaterTableSublayer;
 class IFeatureRenderer;
 class RuleList; // Slice B.5b — see ruleList() override below.
 struct RuleStyleBinding;
@@ -3265,6 +3266,8 @@ private:
     OpenSWMM::Render::CellDepthFillSublayer *m_cellDepthFillSublayer = nullptr;
     OpenSWMM::Render::SmoothDepthFillSublayer *m_smoothDepthFillSublayer = nullptr;
     OpenSWMM::Render::WaterSurfaceSublayer *m_waterSurfaceSublayer = nullptr; ///< 3D P5.7
+    /// The aquifer's water table in 3D (3D only; draws nothing without a table).
+    OpenSWMM::Render::GroundwaterTableSublayer *m_groundwaterTableSublayer = nullptr;
     OpenSWMM::Render::IsolineSublayer *m_isolineSublayer = nullptr;
     OpenSWMM::Render::VelocityVectorSublayer *m_velocityVectorSublayer = nullptr;
     bool m_flowOnlyRepaint = false;
@@ -3519,6 +3522,11 @@ public:
     [[nodiscard]] OpenSWMM::Render::WaterSurfaceSublayer *waterSurfaceSublayer() const
     {
         return m_waterSurfaceSublayer;
+    }
+    /*! \brief The "Groundwater table (3D)" row (never null once constructed). */
+    [[nodiscard]] OpenSWMM::Render::GroundwaterTableSublayer *groundwaterTableSublayer() const
+    {
+        return m_groundwaterTableSublayer;
     }
     // ----- Flow streaks of every vector row -----------------------------------------------
     // The surface velocity row animates on the native engine (flowStreakSublayer(), RT0 edge

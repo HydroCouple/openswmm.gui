@@ -113,6 +113,8 @@ private:
      * @return New parent-owned page; edits are live on the row's style.
      */
     [[nodiscard]] QWidget *buildWaterSurfacePage(QWidget *parent);
+    /*! \brief The "Groundwater table (3D)" row: shown, color, lit by the sun. */
+    [[nodiscard]] QWidget *buildGroundwaterTablePage(QWidget *parent);
 
     /**
      * @brief Bring the field list and the page up to date with the layer.

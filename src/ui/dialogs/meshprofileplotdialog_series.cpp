@@ -19,6 +19,8 @@
 #include "map/spatialreferencesystem.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/util/tableclipboard.h"
+#include "ui/widgets/scalarpickerpopup.h"
+#include "plot/meshattributesource.h"
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -32,6 +34,8 @@
 #include <QTableView>
 #include <QSortFilterProxyModel>
 #include <QTabWidget>
+#include <QUuid>
+#include <QSet>
 #include <QVBoxLayout>
 
 using namespace ProfileSection;
@@ -49,6 +53,77 @@ QString normalizedPath(const QString &path)
         return {};
     const QFileInfo file(path);
     return file.canonicalFilePath().isEmpty() ? file.absoluteFilePath() : file.canonicalFilePath();
+}
+
+using V = openswmmvis::io::Mesh2DResultVariable;
+// The mock's track colors by group: surface results, groundwater, attributes.
+const QColor kSurfaceColor(0x1F, 0x6F, 0xB2);
+const QColor kGroundwaterColor(0x0E, 0x7C, 0x66);
+const QColor kAttributeColor(0x7A, 0x5A, 0x1E);
+
+/*! \brief A source whose scalars the Add scalar popup offers. */
+struct Offerer {
+    QString id, label; ///< label: empty with a single results source
+    IMesh2DSource *source = nullptr;
+};
+/*! \brief One offered scalar and its descriptor. */
+struct Offer {
+    ScalarPickerPopup::Entry entry;
+    QString sourceId;
+    V variable;
+};
+QString entryId(const QString &sourceId, const QString &key)
+{
+    return sourceId + QLatin1Char('\n') + key;
+}
+ScalarPickerPopup::Group groupOf(const V &v)
+{
+    if (v.temporal == V::Temporal::Static)
+        return ScalarPickerPopup::Attributes;
+    return v.domain == V::Domain::Groundwater ? ScalarPickerPopup::Groundwater
+                                              : ScalarPickerPopup::SurfaceResults;
+}
+QColor colorOf(ScalarPickerPopup::Group group)
+{
+    return group == ScalarPickerPopup::Attributes    ? kAttributeColor
+           : group == ScalarPickerPopup::Groundwater ? kGroundwaterColor
+                                                     : kSurfaceColor;
+}
+QString listedLabel(const V &v)
+{
+    QString label = v.label.isEmpty() ? v.dataset : v.label;
+    if (!v.species.isEmpty() && !label.contains(v.species))
+        label += QStringLiteral(" \u2014 ") + v.species;
+    if (v.layer >= 0)
+        label += QObject::tr(", layer %1").arg(v.layer + 1);
+    return label;
+}
+QVector<Offer> offersOf(const QVector<Offerer> &offerers)
+{
+    QVector<Offer> out;
+    for (const Offerer &o : offerers) {
+        if (!o.source)
+            continue;
+        for (const V &v : o.source->faceVariables()) {
+            const QString key = v.key();
+            if (key.isEmpty() || v.derived)
+                continue;
+            Offer offer;
+            offer.sourceId = o.id;
+            offer.variable = v;
+            offer.entry.id = entryId(o.id, key);
+            offer.entry.label = listedLabel(v);
+            if (!o.label.isEmpty())
+                offer.entry.label += QStringLiteral(" (%1)").arg(o.label);
+            offer.entry.units = v.unitsKnown ? v.units : QString();
+            offer.entry.group = groupOf(v);
+            offer.entry.tag = v.temporal == V::Temporal::Envelope ? QObject::tr("max")
+                              : v.temporal == V::Temporal::Static ? QObject::tr("static")
+                                                                  : QString();
+            out.append(offer);
+        }
+    }
+    return out;
 }
 }
 QString MeshProfilePlotDialog::sourceId(SWMM2DResultsLayer *layer) const
@@ -180,8 +255,128 @@ void MeshProfilePlotDialog::refreshSourceChoices()
             choice.variables = layer->resultVariables();
             choices.append(choice);
         }
+    if (m_attributeSource) {
+        MeshProfileSeriesEditor::SourceChoice choice;
+        choice.id = MeshAttributeSource::sourceId();
+        choice.label = tr("Aquifer inputs");
+        choice.variables = m_attributeSource->faceVariables();
+        choices.append(choice);
+    }
     m_seriesEditor->setSources(choices);
     m_seriesEditor->setDefinition(m_definition);
+}
+void MeshProfilePlotDialog::refreshAttributeSource()
+{
+    IMesh2DSource *results = m_results ? m_results->source() : nullptr;
+    const int cells = results ? results->triangleCount() : 0;
+    if (!m_mesh || cells <= 0) {
+        m_attributeSource.reset();
+        return;
+    }
+    auto fresh = std::make_unique<MeshAttributeSource>(m_mesh.data(), cells,
+                                                       m_definition.elevationUnits);
+    m_attributeSource = fresh->hasAquifer() ? std::move(fresh) : nullptr;
+}
+void MeshProfilePlotDialog::refreshScalarPicker()
+{
+    if (!m_scalarPopup)
+        return;
+    QVector<Offerer> offerers;
+    int results = 0;
+    for (const auto &layer : m_sectionSources)
+        if (layer && layer->source())
+            ++results;
+    for (const auto &layer : m_sectionSources)
+        if (layer && layer->source())
+            offerers.append({sourceId(layer), results > 1 ? layer->name() : QString(),
+                             layer->source()});
+    if (m_attributeSource)
+        offerers.append({MeshAttributeSource::sourceId(), QString(), m_attributeSource.get()});
+    QVector<ScalarPickerPopup::Entry> entries;
+    for (const Offer &offer : offersOf(offerers))
+        entries.append(offer.entry);
+    QSet<QString> drawn;
+    for (const auto &s : m_definition.series)
+        if (s.role == SeriesRole::Scalar && s.visible)
+            drawn.insert(entryId(s.sourceId, s.variableKey));
+    m_scalarPopup->setEntries(entries, drawn);
+}
+void MeshProfilePlotDialog::toggleScalar(const QString &id, bool on)
+{
+    const int cut = id.indexOf(QLatin1Char('\n'));
+    if (cut <= 0)
+        return;
+    const QString source = id.left(cut), key = id.mid(cut + 1);
+    auto &series = m_definition.series;
+    const auto same = [&](const SeriesDefinition &s) {
+        return s.role == SeriesRole::Scalar && s.sourceId == source && s.variableKey == key;
+    };
+    if (!on) {
+        series.erase(std::remove_if(series.begin(), series.end(), same), series.end());
+    } else {
+        QString added;
+        auto existing = std::find_if(series.begin(), series.end(), same);
+        if (existing != series.end()) {
+            existing->visible = true;
+            added = existing->id;
+        } else {
+            QVector<Offerer> offerers;
+            for (const auto &layer : m_sectionSources)
+                if (layer && layer->source() && sourceId(layer) == source)
+                    offerers.append({source, QString(), layer->source()});
+            if (m_attributeSource && source == MeshAttributeSource::sourceId())
+                offerers.append({source, QString(), m_attributeSource.get()});
+            const QVector<Offer> offers = offersOf(offerers);
+            const auto offer = std::find_if(offers.cbegin(), offers.cend(),
+                                            [&](const Offer &o) { return o.entry.id == id; });
+            if (offer == offers.cend())
+                return;
+            SeriesDefinition definition;
+            definition.id = QStringLiteral("scalar-") +
+                            QUuid::createUuid().toString(QUuid::WithoutBraces);
+            definition.sourceId = source;
+            definition.variableKey = key;
+            definition.label = listedLabel(offer->variable);
+            definition.role = SeriesRole::Scalar;
+            definition.timePolicy = TimePolicy::Hold;
+            definition.pen = QPen(colorOf(offer->entry.group), 1.8);
+            series.append(definition);
+            added = definition.id;
+            if (source == MeshAttributeSource::sourceId() &&
+                std::none_of(m_definition.sources.cbegin(), m_definition.sources.cend(),
+                             [&](const SourceReference &r) { return r.id == source; }))
+                m_definition.sources.append({source, source, {}});
+        }
+        // Three tracks at most: a fourth drops the oldest, as the mock does.
+        for (;;) {
+            int shown = 0;
+            for (const auto &s : series)
+                if (s.role == SeriesRole::Scalar && s.visible)
+                    ++shown;
+            if (shown <= 3)
+                break;
+            const auto oldest = std::find_if(series.begin(), series.end(), [&](const auto &s) {
+                return s.role == SeriesRole::Scalar && s.visible && s.id != added;
+            });
+            if (oldest == series.end())
+                break;
+            series.erase(oldest);
+        }
+    }
+    m_seriesEditor->setDefinition(m_definition);
+    refreshSectionSeries();
+}
+void MeshProfilePlotDialog::removeSeries(const QString &seriesId)
+{
+    auto &series = m_definition.series;
+    const auto before = series.size();
+    series.erase(std::remove_if(series.begin(), series.end(),
+                                [&](const SeriesDefinition &s) { return s.id == seriesId; }),
+                 series.end());
+    if (series.size() == before)
+        return;
+    m_seriesEditor->setDefinition(m_definition);
+    refreshSectionSeries();
 }
 void MeshProfilePlotDialog::refreshSectionSeries()
 {
@@ -230,6 +425,19 @@ void MeshProfilePlotDialog::refreshSectionSeries()
             };
             bindings.append(binding);
         }
+    if (m_attributeSource && m_results) {
+        const QString primary = sourceId(m_results);
+        for (const auto &b : std::as_const(bindings))
+            if (b.sourceId == primary) {
+                SourceBinding attributes;
+                attributes.sourceId = MeshAttributeSource::sourceId();
+                attributes.source = m_attributeSource.get();
+                attributes.sceneCRS = b.sceneCRS;
+                attributes.stations = b.stations; // the inputs sit on the results' cells
+                bindings.append(attributes);
+                break;
+            }
+    }
     bool surfaceCovered = false;
     if (m_results && m_results->source() && m_results->source()->timeCount() > 0) {
         const auto *source = m_results->source();
@@ -254,7 +462,8 @@ void MeshProfilePlotDialog::refreshSectionSeries()
                           tr("Elevation [%1]").arg(m_definition.elevationUnits));
     m_tracks->setSection(m_profile);
     m_tracks->setViewRange(m_plot->visibleDataRange());
-    m_tracks->setVisible(m_tracks->trackCount() > 0);
+    m_tracks->setVisible(true); // its empty state points to Add scalar
+    refreshScalarPicker();
     m_samplesModel->setSection(m_profile, m_definition);
 }
 void MeshProfilePlotDialog::buildSectionControls(QVBoxLayout *layout)

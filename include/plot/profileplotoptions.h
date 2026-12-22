@@ -213,6 +213,32 @@ public:
     Q_PROPERTY(QString timeLabelFormat READ timeLabelFormat WRITE setTimeLabelFormat NOTIFY changed)
     Q_PROPERTY(QPointF timeLabelOffset READ timeLabelOffset WRITE setTimeLabelOffset NOTIFY changed)
 
+    // ── Profile drawing styles (2026-12-21) ──
+    Q_PROPERTY(QPen groundLinePen READ groundLinePen WRITE setGroundLinePen NOTIFY changed)
+    Q_PROPERTY(QPen groundEdgePen READ groundEdgePen WRITE setGroundEdgePen NOTIFY changed)
+    Q_PROPERTY(QPen hglEdgePen READ hglEdgePen WRITE setHglEdgePen NOTIFY changed)
+    Q_PROPERTY(bool showSurchargeBand READ showSurchargeBand WRITE setShowSurchargeBand NOTIFY changed)
+    Q_PROPERTY(QBrush surchargeFillBrush READ surchargeFillBrush WRITE setSurchargeFillBrush NOTIFY changed)
+    Q_PROPERTY(QPen surchargeEdgePen READ surchargeEdgePen WRITE setSurchargeEdgePen NOTIFY changed)
+    Q_PROPERTY(bool showFlowChevrons READ showFlowChevrons WRITE setShowFlowChevrons NOTIFY changed)
+    Q_PROPERTY(QPen flowChevronPen READ flowChevronPen WRITE setFlowChevronPen NOTIFY changed)
+    Q_PROPERTY(bool showNodePills READ showNodePills WRITE setShowNodePills NOTIFY changed)
+    Q_PROPERTY(QPen nodePillBorderPen READ nodePillBorderPen WRITE setNodePillBorderPen NOTIFY changed)
+    Q_PROPERTY(QBrush nodePillFillBrush READ nodePillFillBrush WRITE setNodePillFillBrush NOTIFY changed)
+    Q_PROPERTY(QColor nodePillTextColor READ nodePillTextColor WRITE setNodePillTextColor NOTIFY changed)
+    Q_PROPERTY(QFont nodePillFont READ nodePillFont WRITE setNodePillFont NOTIFY changed)
+    Q_PROPERTY(QPen nodeLeaderPen READ nodeLeaderPen WRITE setNodeLeaderPen NOTIFY changed)
+    Q_PROPERTY(bool showLinkStrip READ showLinkStrip WRITE setShowLinkStrip NOTIFY changed)
+    Q_PROPERTY(QPen linkStripBorderPen READ linkStripBorderPen WRITE setLinkStripBorderPen NOTIFY changed)
+    Q_PROPERTY(QBrush linkStripFillBrush READ linkStripFillBrush WRITE setLinkStripFillBrush NOTIFY changed)
+    Q_PROPERTY(QColor linkStripTextColor READ linkStripTextColor WRITE setLinkStripTextColor NOTIFY changed)
+    Q_PROPERTY(QFont linkStripFont READ linkStripFont WRITE setLinkStripFont NOTIFY changed)
+    Q_PROPERTY(QPen cursorLinePen READ cursorLinePen WRITE setCursorLinePen NOTIFY changed)
+    Q_PROPERTY(QColor cursorHandleColor READ cursorHandleColor WRITE setCursorHandleColor NOTIFY changed)
+    Q_PROPERTY(QBrush readoutFillBrush READ readoutFillBrush WRITE setReadoutFillBrush NOTIFY changed)
+    Q_PROPERTY(QColor readoutTextColor READ readoutTextColor WRITE setReadoutTextColor NOTIFY changed)
+    Q_PROPERTY(QFont readoutFont READ readoutFont WRITE setReadoutFont NOTIFY changed)
+
 public:
     /**
      * @brief Create per-plot display state seeded from application axis-format preferences.
@@ -623,6 +649,56 @@ public:
      * @return Logical-pixel XY timestamp displacement from its anchor, positive right/down. Returns a value copy; no data-unit conversion occurs.
      */
     QPointF timeLabelOffset() const { return m_timeLabelOffset; }
+
+    // ── Profile drawing styles (2026-12-21) ──
+    /** @return The ground line along the soil's top. */
+    QPen groundLinePen() const { return m_groundLinePen; }
+    /** @return The halo under the ground line; Qt::NoPen draws none. */
+    QPen groundEdgePen() const { return m_groundEdgePen; }
+    /** @return The halo under the HGL; Qt::NoPen draws none. */
+    QPen hglEdgePen() const { return m_hglEdgePen; }
+    /** @return The band between a conduit's crown and its HGL. */
+    bool showSurchargeBand() const { return m_showSurchargeBand; }
+    /** @return The band's fill (translucent). */
+    QBrush surchargeFillBrush() const { return m_surchargeFillBrush; }
+    /** @return The band's outline. */
+    QPen surchargeEdgePen() const { return m_surchargeEdgePen; }
+    /** @return The chevrons in conduits, down the HGL. */
+    bool showFlowChevrons() const { return m_showFlowChevrons; }
+    /** @return The chevrons' stroke. */
+    QPen flowChevronPen() const { return m_flowChevronPen; }
+    /** @return The node names at the plot's top. */
+    bool showNodePills() const { return m_showNodePills; }
+    /** @return The pills' outline. */
+    QPen nodePillBorderPen() const { return m_nodePillBorderPen; }
+    /** @return The pills' fill. */
+    QBrush nodePillFillBrush() const { return m_nodePillFillBrush; }
+    /** @return The pills' text. */
+    QColor nodePillTextColor() const { return m_nodePillTextColor; }
+    /** @return The pills' font (11 px, demibold, by default). */
+    QFont nodePillFont() const { return m_nodePillFont; }
+    /** @return The line from a pill down to its node. */
+    QPen nodeLeaderPen() const { return m_nodeLeaderPen; }
+    /** @return The labels along the plot's bottom. */
+    bool showLinkStrip() const { return m_showLinkStrip; }
+    /** @return The labels' outline. */
+    QPen linkStripBorderPen() const { return m_linkStripBorderPen; }
+    /** @return The labels' fill. */
+    QBrush linkStripFillBrush() const { return m_linkStripFillBrush; }
+    /** @return The labels' text. */
+    QColor linkStripTextColor() const { return m_linkStripTextColor; }
+    /** @return The labels' font (10 px by default). */
+    QFont linkStripFont() const { return m_linkStripFont; }
+    /** @return The marker line across the plot. */
+    QPen cursorLinePen() const { return m_cursorLinePen; }
+    /** @return The handle on the ground. */
+    QColor cursorHandleColor() const { return m_cursorHandleColor; }
+    /** @return The readout box. */
+    QBrush readoutFillBrush() const { return m_readoutFillBrush; }
+    /** @return The readout text. */
+    QColor readoutTextColor() const { return m_readoutTextColor; }
+    /** @return The readout font (11 px by default). */
+    QFont readoutFont() const { return m_readoutFont; }
 
 public slots:
     /**
@@ -1070,6 +1146,55 @@ public slots:
      */
     void setTimeLabelOffset(const QPointF &p);
 
+    /** @brief Set the ground line along the soil's top; emits changed() when it differs. */
+    void setGroundLinePen(const QPen &v);
+    /** @brief Set the halo under the ground line; Qt::NoPen draws none; emits changed() when it differs. */
+    void setGroundEdgePen(const QPen &v);
+    /** @brief Set the halo under the HGL; Qt::NoPen draws none; emits changed() when it differs. */
+    void setHglEdgePen(const QPen &v);
+    /** @brief Set the band between a conduit's crown and its HGL; emits changed() when it differs. */
+    void setShowSurchargeBand(bool v);
+    /** @brief Set the band's fill (translucent); emits changed() when it differs. */
+    void setSurchargeFillBrush(const QBrush &v);
+    /** @brief Set the band's outline; emits changed() when it differs. */
+    void setSurchargeEdgePen(const QPen &v);
+    /** @brief Set the chevrons in conduits, down the HGL; emits changed() when it differs. */
+    void setShowFlowChevrons(bool v);
+    /** @brief Set the chevrons' stroke; emits changed() when it differs. */
+    void setFlowChevronPen(const QPen &v);
+    /** @brief Set the node names at the plot's top; emits changed() when it differs. */
+    void setShowNodePills(bool v);
+    /** @brief Set the pills' outline; emits changed() when it differs. */
+    void setNodePillBorderPen(const QPen &v);
+    /** @brief Set the pills' fill; emits changed() when it differs. */
+    void setNodePillFillBrush(const QBrush &v);
+    /** @brief Set the pills' text; emits changed() when it differs. */
+    void setNodePillTextColor(const QColor &v);
+    /** @brief Set the pills' font (11 px, demibold, by default); emits changed() when it differs. */
+    void setNodePillFont(const QFont &v);
+    /** @brief Set the line from a pill down to its node; emits changed() when it differs. */
+    void setNodeLeaderPen(const QPen &v);
+    /** @brief Set the labels along the plot's bottom; emits changed() when it differs. */
+    void setShowLinkStrip(bool v);
+    /** @brief Set the labels' outline; emits changed() when it differs. */
+    void setLinkStripBorderPen(const QPen &v);
+    /** @brief Set the labels' fill; emits changed() when it differs. */
+    void setLinkStripFillBrush(const QBrush &v);
+    /** @brief Set the labels' text; emits changed() when it differs. */
+    void setLinkStripTextColor(const QColor &v);
+    /** @brief Set the labels' font (10 px by default); emits changed() when it differs. */
+    void setLinkStripFont(const QFont &v);
+    /** @brief Set the marker line across the plot; emits changed() when it differs. */
+    void setCursorLinePen(const QPen &v);
+    /** @brief Set the handle on the ground; emits changed() when it differs. */
+    void setCursorHandleColor(const QColor &v);
+    /** @brief Set the readout box; emits changed() when it differs. */
+    void setReadoutFillBrush(const QBrush &v);
+    /** @brief Set the readout text; emits changed() when it differs. */
+    void setReadoutTextColor(const QColor &v);
+    /** @brief Set the readout font (11 px by default); emits changed() when it differs. */
+    void setReadoutFont(const QFont &v);
+
 signals:
     /**
      * @brief Notify connected views that this plot's option cache changed.
@@ -1180,6 +1305,32 @@ private:
     QFont m_timeLabelFont; // initialized from QApplication font
     QString m_timeLabelFormat = QStringLiteral("dd-MMM-yyyy HH:mm:ss");
     QPointF m_timeLabelOffset{0.0, 0.0};
+
+    // Profile drawing styles (2026-12-21).
+    QPen m_groundLinePen = QPen(QColor(0x4A, 0x3B, 0x2A), 1.8);
+    QPen m_groundEdgePen = QPen(QColor(255, 255, 255, 200), 4.2);
+    QPen m_hglEdgePen = QPen(QColor(255, 255, 255, 191), 4.5);
+    bool m_showSurchargeBand = true;
+    QBrush m_surchargeFillBrush = QBrush(QColor(0xF4, 0xB6, 0xB9, 90));
+    QPen m_surchargeEdgePen = QPen(QColor(0xD1, 0x24, 0x2F), 1.0);
+    bool m_showFlowChevrons = true;
+    QPen m_flowChevronPen = QPen(QColor(0x0A, 0x30, 0x69), 1.4);
+    bool m_showNodePills = true;
+    QPen m_nodePillBorderPen = QPen(QColor(0x1F, 0x23, 0x28), 1.2);
+    QBrush m_nodePillFillBrush = QBrush(Qt::white);
+    QColor m_nodePillTextColor = QColor(0x1F, 0x23, 0x28);
+    QFont m_nodePillFont;
+    QPen m_nodeLeaderPen = QPen(QColor(0x6E, 0x77, 0x81), 1.0, Qt::DotLine);
+    bool m_showLinkStrip = true;
+    QPen m_linkStripBorderPen = QPen(QColor(0x9A, 0xA0, 0xA6), 1.0);
+    QBrush m_linkStripFillBrush = QBrush(QColor(255, 255, 255, 235));
+    QColor m_linkStripTextColor = QColor(0x1F, 0x23, 0x28);
+    QFont m_linkStripFont;
+    QPen m_cursorLinePen = QPen(QColor(0xD9, 0x58, 0x0D), 2.0);
+    QColor m_cursorHandleColor = QColor(0xD9, 0x58, 0x0D);
+    QBrush m_readoutFillBrush = QBrush(QColor(0x1F, 0x23, 0x28, 240));
+    QColor m_readoutTextColor = QColor(Qt::white);
+    QFont m_readoutFont;
 };
 
 #endif // PROFILE_PLOT_OPTIONS_H

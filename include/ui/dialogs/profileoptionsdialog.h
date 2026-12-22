@@ -17,6 +17,7 @@
 #include <QPointer>
 
 class AnimationController;
+class GroundwaterSectionStyle;
 class ProfileAttributeTrackOptions;
 class ProfilePlotOptions;
 class ProfileSourceStyleAdapter;
@@ -64,6 +65,10 @@ public:
      *   apply.
  */
     void setTrackOptions(ProfileAttributeTrackOptions *trackOptions);
+
+    /*! \brief Adds a "Groundwater" tab editing \p style (the water table, the saturation
+     *         shading, the color bar and how the aquifer runs between cells). */
+    void setGroundwaterStyle(GroundwaterSectionStyle *style);
 
 public slots:
     /*! Refresh the Sources tab to mirror the AnimationController's current

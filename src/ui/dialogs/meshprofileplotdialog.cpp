@@ -21,11 +21,18 @@
 #include "map/meshprofileoverlay.h"
 #include "map/tools/maptoolprofilemarker.h"
 #include "plot/meshprofileplotoptions.h"
+#include "plot/groundwatersectionstyle.h"
+#include "results/sigmacolumnmodel.h"
+#include "plot/meshattributesource.h"
+#include "ui/widgets/scalarpickerpopup.h"
+#include "render/sublayers/groundwatertablesublayer.h"
+#include "ui/widgets/groundwaterdisplaypopup.h"
 #include "plot/meshprofileplotwidget.h"
 #include "plot/meshprofilesampler.h"
 #include "plot/meshprofiletrackswidget.h"
 #include "plot/meshprofileserieseditor.h"
 #include "map/spatialreferencesystem.h"
+#include "scene/globeview.h"
 #include <QEvent>
 #include <QUuid>
 #include <QScrollArea>
@@ -36,18 +43,22 @@
 #ifdef HAVE_QPROPERTYMODEL
 #include "ui/delegates/numberformatpropertydelegate.h"
 
+#include <qpropertyitemdelegate.h>
 #include <qpropertymodel.h>
 #endif
 
 #include <QActionGroup>
+#include <QCursor>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QHeaderView>
 #include <QKeySequence>
+#include <QLocale>
 #include <QLabel>
 #include <QPushButton>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTabWidget>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -237,14 +248,37 @@ void MeshProfilePlotDialog::buildLayout()
     actCells->setObjectName(QStringLiteral("showCells"));
     actCells->setChecked(m_options->showCellBoundaries());
     actCells->setToolTip(tr("Show mesh-cell edge crossings as dots on the ground line"));
+    toolbar->addSeparator();
     auto *actMapMarker =
         toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileMarker")),
-                           tr("Move marker on map"));
+                           tr("Marker on map and 3D"));
     m_markerAction = actMapMarker;
     actMapMarker->setProperty("noLayoutPersistence", true);
     actMapMarker->setCheckable(true);
     actMapMarker->setObjectName(QStringLiteral("showMapMarker"));
-    actMapMarker->setToolTip(tr("Drag the position arrow along the profile on the map"));
+    actMapMarker->setToolTip(
+        tr("Drag the marker along the section on the map or in the 3D view"));
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(actMapMarker)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    // The water table, the saturation shading and its color bar, styled in a popup.
+    m_gwButton = new QToolButton(toolbar);
+    m_gwButton->setObjectName(QStringLiteral("groundwaterDisplay"));
+    m_gwButton->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("GroundwaterTable")));
+    m_gwButton->setText(tr("Groundwater \u25BE"));
+    m_gwButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_gwButton->setAutoRaise(true);
+    m_gwButton->setToolTip(tr("Water table, degree-of-saturation shading and color bar"));
+    toolbar->addWidget(m_gwButton);
+    // Any result, groundwater quantity or attribute as a track under the section.
+    m_scalarButton = new QToolButton(toolbar);
+    m_scalarButton->setObjectName(QStringLiteral("addScalar"));
+    m_scalarButton->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("AddScalar")));
+    m_scalarButton->setText(tr("Add scalar \u25BE"));
+    m_scalarButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_scalarButton->setAutoRaise(true);
+    m_scalarButton->setToolTip(
+        tr("Plot any surface result, groundwater quantity or attribute along the section"));
+    toolbar->addWidget(m_scalarButton);
     toolbar->addSeparator();
     auto *actOptions =
         toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ChartProperties")),
@@ -264,6 +298,7 @@ void MeshProfilePlotDialog::buildLayout()
     figureLayout->setContentsMargins(0, 0, 0, 0);
     m_plot = new MeshProfilePlotWidget(m_figure);
     m_plot->setOptions(m_options);
+    m_plot->setGroundwaterStyle(GroundwaterSectionStyle::shared());
     figureLayout->addWidget(m_plot, 1);
     m_tracks = new MeshProfileTracksWidget(m_figure);
     figureLayout->addWidget(m_tracks);
@@ -284,6 +319,52 @@ void MeshProfilePlotDialog::buildLayout()
             &MeshProfileTracksWidget::setViewRange);
     connect(m_plot, &MeshProfilePlotWidget::leftMarginChanged, m_tracks,
             &MeshProfileTracksWidget::setLeftMargin);
+    connect(m_plot, &MeshProfilePlotWidget::rightMarginChanged, m_tracks,
+            &MeshProfileTracksWidget::setRightMargin);
+    // One popup, from the toolbar button or from a click on the color bar.
+    const auto popup = [this] {
+        if (!m_gwPopup)
+            m_gwPopup = new GroundwaterDisplayPopup(GroundwaterSectionStyle::shared(),
+                                                    /*alongPipes=*/false, this);
+        return m_gwPopup.data();
+    };
+    connect(m_gwButton, &QToolButton::clicked, this, [this, popup] {
+        popup()->popUpBelow(m_gwButton);
+    });
+    connect(m_plot, &MeshProfilePlotWidget::groundwaterSettingsRequested, this,
+            [popup] { popup()->popUpAt(QCursor::pos()); });
+    connect(m_scalarButton, &QToolButton::clicked, this, [this] {
+        if (!m_scalarPopup) {
+            m_scalarPopup = new ScalarPickerPopup(this);
+            connect(m_scalarPopup, &ScalarPickerPopup::toggled, this,
+                    &MeshProfilePlotDialog::toggleScalar);
+        }
+        // The aquifer's inputs as they are now (they can be edited between opens).
+        const bool had = bool(m_attributeSource);
+        refreshAttributeSource();
+        if (had != bool(m_attributeSource)) {
+            refreshSourceChoices();
+            refreshSectionSeries();
+        }
+        refreshScalarPicker();
+        m_scalarPopup->popUpBelow(m_scalarButton);
+    });
+    connect(m_tracks, &MeshProfileTracksWidget::removeRequested, this,
+            &MeshProfilePlotDialog::removeSeries);
+    // The marker's drop to the water table follows the 3D table row.
+    if (m_results && m_results->groundwaterTableSublayer())
+        connect(m_results->groundwaterTableSublayer(), &OpenSWMM::Render::ISublayer::invalidated,
+                this, [this] {
+                    if (m_overlay && m_plot->hasCursor())
+                        updateMarkerDetails(m_plot->cursorChainage());
+                    repaintMapOverlay(QStringLiteral("groundwater-table-row"));
+                });
+    // The marker's drop to the water table follows the table's display.
+    connect(GroundwaterSectionStyle::shared(), &GroundwaterSectionStyle::changed, this, [this] {
+        if (m_overlay && m_plot->hasCursor())
+            updateMarkerDetails(m_plot->cursorChainage());
+        repaintMapOverlay(QStringLiteral("groundwater-style"));
+    });
     connect(m_plot, &MeshProfilePlotWidget::cursorChainageChanged, m_tracks,
             &MeshProfileTracksWidget::setCursorChainage);
     connect(m_tracks, &MeshProfileTracksWidget::cursorChainageChanged, this,
@@ -338,6 +419,12 @@ void MeshProfilePlotDialog::rebuildProfile()
     m_rebuildingProfile = true;
     requestEnvelope(); // applied right here when it is already complete
     m_rebuildingProfile = false;
+    refreshGroundwater();
+    // Saved attribute tracks need the aquifer's inputs before the series are sampled.
+    const bool had = bool(m_attributeSource);
+    refreshAttributeSource();
+    if (had != bool(m_attributeSource))
+        refreshSourceChoices();
     refreshSectionSeries();
 }
 
@@ -370,12 +457,16 @@ void MeshProfilePlotDialog::plotActivationChanged(bool active)
         if (m_markerAction)
             m_markerAction->setChecked(false);
         setMarkerToolActive(false);
-        if (canvas && canvas->meshProfileOverlay() == m_overlay)
+        if (canvas && canvas->meshProfileOverlay() == m_overlay) {
             canvas->setMeshProfileOverlay(nullptr);
+            repaintMapOverlay(QStringLiteral("mesh-profile-overlay-unbind"));
+        }
         return;
     }
-    if (canvas && m_overlay)
+    if (canvas && m_overlay) {
         canvas->setMeshProfileOverlay(m_overlay);
+        repaintMapOverlay(QStringLiteral("mesh-profile-overlay-bind"));
+    }
     if (m_anim)
         m_requestedTime = m_anim->currentDateTime();
     if (m_results && m_requestedTime.isValid()) {
@@ -412,6 +503,7 @@ void MeshProfilePlotDialog::refreshCurrentDepths()
         hasSurface.push_back(s.cellHasSurface);
     }
     m_plot->setCurrentDepths(depths, hasSurface, signedDepths);
+    refreshGroundwater();
     refreshSectionSeries();
 }
 
@@ -436,22 +528,110 @@ void MeshProfilePlotDialog::setupMapOverlay()
         if (!m_overlay)
             return;
         m_overlay->setArrowChainage(chainage);
-        if (m_projectWindow && m_projectWindow->canvas())
-            m_projectWindow->canvas()->invalidate(IMapSurface::Overlay,
-                                                  QStringLiteral("mesh-profile-marker"));
+        updateMarkerDetails(chainage);
+        repaintMapOverlay(QStringLiteral("mesh-profile-marker"));
     });
 
     // Map-drag tool → chart cursor (display-only; no echo).
     m_markerTool = new MapToolProfileMarker(canvas, this);
     m_markerTool->setOverlay(m_overlay);
     connect(m_markerTool, &MapToolProfileMarker::markerChainageChanged, this,
-            [this](double chainage) { m_plot->setCursorChainage(chainage); });
+            [this](double chainage) {
+                m_plot->setCursorChainage(chainage);
+                m_tracks->setCursorChainage(chainage);
+                updateMarkerDetails(chainage);
+            });
 
     // Start the cursor mid-profile so the marker is immediately discoverable.
     const double mid = m_overlay->totalLength() * 0.5;
     m_plot->setCursorChainage(mid);
     m_overlay->setArrowChainage(mid);
-    canvas->invalidate(IMapSurface::Overlay, QStringLiteral("mesh-profile-overlay"));
+    updateMarkerDetails(mid);
+    repaintMapOverlay(QStringLiteral("mesh-profile-overlay"));
+}
+
+void MeshProfilePlotDialog::updateMarkerDetails(double chainage)
+{
+    if (!m_overlay)
+        return;
+    // The distance as the chart's axis gives it, in the project's length unit.
+    auto *us = m_projectWindow ? m_projectWindow->unitSystem() : UnitSystem::instance();
+    const QString unit = us ? us->lengthLabel() : QString();
+    const QString number = QLocale().toString(chainage, 'f', m_overlay->totalLength() < 100.0 ? 1 : 0);
+    m_overlay->setMarkerLabel(unit.isEmpty() ? number : number + QLatin1Char(' ') + unit);
+    m_overlay->setMarkerWaterTable(markerWaterTableMetres(chainage));
+}
+
+void MeshProfilePlotDialog::refreshGroundwater()
+{
+    m_gwStations.clear();
+    IMesh2DSource *source = m_results ? m_results->source() : nullptr;
+    openswmmvis::results::SigmaColumnModel model(source);
+    const bool has = source && model.hasGroundwater();
+    if (m_gwButton) {
+        m_gwButton->setEnabled(has);
+        m_gwButton->setToolTip(has ? tr("Water table, degree-of-saturation shading and color bar")
+                                   : tr("These results have no groundwater"));
+    }
+    if (has && !m_profile.samples.isEmpty()) {
+        model.setElevationUnits(m_definition.elevationUnits);
+        // The aquifer's saturated and residual water contents come from the model's cells.
+        QPointer<SWMM2DMeshLayer> mesh = m_mesh;
+        model.setParameters([mesh](int cell, double &thetaS, double &thetaR) {
+            if (!mesh)
+                return false;
+            thetaS = mesh->groundwaterCellValue(cell, QByteArrayLiteral("gw.thetaS"));
+            thetaR = mesh->groundwaterCellValue(cell, QByteArrayLiteral("gw.thetaR"));
+            return std::isfinite(thetaS) && std::isfinite(thetaR);
+        });
+        QVector<int> cells;
+        cells.reserve(m_profile.samples.size());
+        for (const auto &s : m_profile.samples)
+            cells.append(s.triIdx);
+        const int frame = m_results->currentTimeIndex();
+        QVector<openswmmvis::results::SigmaColumn> columns;
+        if (model.read(cells, source->simTimeAt(frame), columns)) {
+            m_gwStations.reserve(columns.size());
+            for (int i = 0; i < columns.size(); ++i) {
+                const auto &s = m_profile.samples[i];
+                GroundwaterSection::Station station;
+                station.chainage = s.chainage;
+                station.breakBefore = s.breakBefore;
+                station.column = columns[i];
+                station.cell = s.triIdx;
+                // The layers start on the ground the plot draws, not the cell's centre.
+                station.column.ground = std::isfinite(s.ground) ? s.ground : openswmmvis::results::SigmaColumn::nan;
+                m_gwStations.append(station);
+            }
+        }
+    }
+    m_plot->setGroundwater(m_gwStations);
+    if (m_overlay && m_plot->hasCursor()) {
+        m_overlay->setMarkerWaterTable(markerWaterTableMetres(m_plot->cursorChainage()));
+        repaintMapOverlay(QStringLiteral("mesh-profile-groundwater"));
+    }
+}
+
+double MeshProfilePlotDialog::markerWaterTableMetres(double chainage) const
+{
+    // The marker drops to the table while the 3D view shows it (and the profiles do).
+    const auto *row = m_results ? m_results->groundwaterTableSublayer() : nullptr;
+    if (!GroundwaterSectionStyle::shared()->showTable() || !row || !row->isVisible())
+        return std::numeric_limits<double>::quiet_NaN();
+    const double table = GroundwaterSection::tableAt(m_plot->drawnGroundwater(), chainage);
+    return m_definition.elevationUnits == QLatin1String("ft") ? table * swmmunits::kFtToM : table;
+}
+
+void MeshProfilePlotDialog::repaintMapOverlay(const QString &reason)
+{
+    // Through the 3D view when the project has one: it repaints its overlay and the map.
+    if (!m_projectWindow)
+        return;
+    IMapSurface *surface = m_projectWindow->globeView();
+    if (!surface)
+        surface = m_projectWindow->canvas();
+    if (surface)
+        surface->invalidate(IMapSurface::Overlay, reason);
 }
 
 void MeshProfilePlotDialog::setMarkerToolActive(bool on)
@@ -484,8 +664,10 @@ void MeshProfilePlotDialog::removeOverlay()
         // but only when the binding is still ours. The canvas holds one overlay
         // slot, so a later trace (another profile dialog) may already have
         // displaced us; clearing then would erase ITS line off the map.
-        if (canvas->meshProfileOverlay() == m_overlay)
+        if (canvas->meshProfileOverlay() == m_overlay) {
             canvas->setMeshProfileOverlay(nullptr);
+            repaintMapOverlay(QStringLiteral("mesh-profile-overlay-remove"));
+        }
     }
     if (m_markerTool)
         m_markerTool->setOverlay(nullptr);
@@ -500,10 +682,19 @@ void MeshProfilePlotDialog::openDisplayOptions()
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->setWindowFlags(dlg->windowFlags() | openswmmvis::ui::stayAboveAppFlags());
     auto *lay = new QVBoxLayout(dlg);
-    auto *tree = new QTreeView(dlg);
+    // Two tabs: this section's display options, and the groundwater style both profiles share.
+    auto *tabs = new QTabWidget(dlg);
+    tabs->setObjectName(QStringLiteral("displayOptionsTabs"));
+    lay->addWidget(tabs, /*stretch=*/1);
+    auto *tree = new QTreeView(tabs);
     tree->setAlternatingRowColors(true);
     tree->setEditTriggers(QAbstractItemView::AllEditTriggers);
-    lay->addWidget(tree, /*stretch=*/1);
+    tabs->addTab(tree, tr("&Display"));
+    auto *gwTree = new QTreeView(tabs);
+    gwTree->setObjectName(QStringLiteral("groundwaterStyleTree"));
+    gwTree->setAlternatingRowColors(true);
+    gwTree->setEditTriggers(QAbstractItemView::AllEditTriggers);
+    tabs->addTab(gwTree, tr("&Groundwater"));
 
 #ifdef HAVE_QPROPERTYMODEL
     auto *pm = new QPropertyModel(dlg);
@@ -514,6 +705,15 @@ void MeshProfilePlotDialog::openDisplayOptions()
     pm->setData(QVariant::fromValue<QObject *>(m_options));
     tree->expandAll();
     connect(m_options, &MeshProfilePlotOptions::changed, pm, [pm] { pm->refreshValues(); });
+    GroundwaterSectionStyle *style = GroundwaterSectionStyle::shared();
+    auto *gwModel = new QPropertyModel(dlg);
+    gwTree->setModel(gwModel);
+    gwTree->setItemDelegate(new QPropertyItemDelegate(dlg));
+    gwTree->header()->setDefaultSectionSize(220);
+    gwModel->setData(QVariant::fromValue<QObject *>(style));
+    gwTree->expandAll();
+    connect(style, &GroundwaterSectionStyle::changed, gwModel,
+            [gwModel] { gwModel->refreshValues(); });
 #else
     lay->addWidget(
         new QLabel(tr("Property editor unavailable (QPropertyModel not built in)."), dlg));
@@ -523,6 +723,6 @@ void MeshProfilePlotDialog::openDisplayOptions()
     connect(bb, &QDialogButtonBox::rejected, dlg, &QDialog::close);
     connect(bb, &QDialogButtonBox::accepted, dlg, &QDialog::close);
     lay->addWidget(bb);
-    dlg->resize(360, 480);
+    dlg->resize(440, 560);
     dlg->show();
 }

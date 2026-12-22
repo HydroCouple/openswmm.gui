@@ -1184,7 +1184,7 @@ public:
     {
         return m_gwRows;
     }
-    /*! \brief The aquifer value of \p cell for "gw.Ks", "gw.zs", "gw.thetaS" or "gw.hg0" in
+    /*! \brief The aquifer value of \p cell for "gw.Ks", "gw.zs", "gw.thetaS", "gw.thetaR" or "gw.hg0" in
      *  project units; NaN without a row or for another key. A blank water table reads 0, which
      *  is where the engine starts it. */
     [[nodiscard]] double groundwaterCellValue(int cell, const QByteArray &key) const;

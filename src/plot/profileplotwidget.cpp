@@ -9,6 +9,8 @@
  */
 
 #include "plot/profileplotwidget.h"
+#include "plot/profilestationcursor.h"
+#include "plot/groundwatersectionstyle.h"
 #include "plot/numberformat.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
@@ -525,6 +527,7 @@ void ProfilePlotWidget::setPath(const ProfileBuilder::PathStatic &path)
     if (m_cursorNode >= m_path.nodes.size())
         m_cursorNode = int(m_path.nodes.size()) - 1;
     m_surface2DMaxWse = std::numeric_limits<double>::quiet_NaN();
+    regroundGroundwater(); // the ground may have been re-sampled
     recomputeBounds();
     update();
 }
@@ -920,6 +923,10 @@ void ProfilePlotWidget::recomputeBounds()
     if (isFinite(m_surface2DMaxWse) &&
         (!m_options || m_options->show2DInundation() || m_options->showMax2DInundation()))
         yMax = std::max(yMax, m_surface2DMaxWse);
+    if (m_gwStyle && m_gwStyle->showTable())
+        for (const auto &station : m_gwDrawn)
+            if (station.column.hasTable())
+                yMin = std::min(yMin, std::min(station.column.table, station.column.ground));
     if (!isFinite(yMin) || !isFinite(yMax)) {
         yMin = 0.0;
         yMax = 1.0;
@@ -966,7 +973,7 @@ void ProfilePlotWidget::recomputeBounds()
                                      [](const auto &node) { return !node.lidLayers.isEmpty(); });
     const double edgeMargin = std::max(glyphMargin, haveLid ? kLidNodeHalfWidthPx + 3.0 : 8.0);
     // The plot width for the fitted y range: its tick labels set the left gutter.
-    const double plotWidth = std::max(1, width() - leftMarginFor(yMin, yMax) - kMarginRight);
+    const double plotWidth = std::max(1, width() - leftMarginFor(yMin, yMax) - rightMargin());
     const double padX =
         std::max(kPadFracX, edgeMargin / std::max(1.0, plotWidth - 2.0 * edgeMargin));
     xMin -= rangeX * padX;
@@ -1262,6 +1269,68 @@ int ProfilePlotWidget::chartRightMarginPx()
     return kMarginRight;
 }
 
+int ProfilePlotWidget::rightMargin() const
+{
+    const bool beside = m_gwStyle && hasGroundwater() && m_gwStyle->shadeUnsaturated() &&
+                        m_gwStyle->showColorBar() && !m_gwStyle->colorBarInside();
+    return beside ? GroundwaterSection::kBesideWidth : kMarginRight;
+}
+
+void ProfilePlotWidget::setGroundwater(const QVector<GroundwaterSection::Station> &stations)
+{
+    m_groundwater = stations;
+    regroundGroundwater();
+    if (m_fitMode)
+        recomputeBounds();
+    update();
+}
+
+void ProfilePlotWidget::setGroundwaterStyle(GroundwaterSectionStyle *style)
+{
+    if (m_gwStyle == style)
+        return;
+    if (m_gwStyle)
+        disconnect(m_gwStyle, nullptr, this, nullptr);
+    m_gwStyle = style;
+    regroundGroundwater();
+    if (m_gwStyle)
+        connect(m_gwStyle, &GroundwaterSectionStyle::changed, this, [this] {
+            regroundGroundwater(); // between cells may have changed
+            if (m_fitMode)
+                recomputeBounds();
+            update();
+        });
+    update();
+}
+
+void ProfilePlotWidget::regroundGroundwater()
+{
+    // The layers hang from the ground this plot draws.
+    const auto reground = [this](QVector<GroundwaterSection::Station> &stations) {
+        for (auto &station : stations) {
+            const double ground = groundElevAtReal(station.chainage);
+            if (isFinite(ground))
+                station.column.ground = ground;
+        }
+    };
+    reground(m_groundwater);
+    m_gwDrawn = m_gwStyle ? GroundwaterSection::drawnStations(m_groundwater, *m_gwStyle)
+                          : m_groundwater;
+    reground(m_gwDrawn);
+}
+
+bool ProfilePlotWidget::hasGroundwater() const
+{
+    return GroundwaterSection::anyTable(m_groundwater);
+}
+
+GroundwaterSection::ToPixel ProfilePlotWidget::groundwaterToPixel() const
+{
+    return [this](double real, double elevation) {
+        return dataToPixel(realChainageToVirtualX(real), elevation);
+    };
+}
+
 void ProfilePlotWidget::setMode(Mode m)
 {
     if (m_mode == m)
@@ -1458,7 +1527,7 @@ int ProfilePlotWidget::topMargin() const
 QRectF ProfilePlotWidget::plotRect() const
 {
     const int left = leftMargin();
-    return QRectF(left, topMargin(), std::max(1, width() - left - kMarginRight),
+    return QRectF(left, topMargin(), std::max(1, width() - left - rightMargin()),
                   std::max(1, height() - topMargin() - bottomMargin()));
 }
 
@@ -1624,17 +1693,31 @@ void ProfilePlotWidget::paintEvent(QPaintEvent *)
         m_lastEmittedLeftMargin = left;
         emit leftMarginChanged(left);
     }
+    if (const int right = rightMargin(); right != m_lastEmittedRightMargin) {
+        m_lastEmittedRightMargin = right;
+        emit rightMarginChanged(right);
+    }
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
+    m_surchargeDrawn = false;
+    m_groundTopPx.clear();
 
     paintBackgroundAndAxes(p);
     if (m_path.nodes.isEmpty())
         return;
 
     paintSoilFill(p);
+    // The aquifer under the path: shading first, under every 1D element.
+    const bool groundwater = m_gwStyle && hasGroundwater();
+    if (groundwater)
+        GroundwaterSection::paintShading(p, m_gwDrawn, *m_gwStyle, groundwaterToPixel(),
+                                         plotRect());
     // 2D inundation overlay sits on the ground, under every 1D element so
     // the network's structures and HGL remain fully legible above it.
     paintSurface2D(p);
+    // The ground line over the shading and the 2D water (as in the 2D section), under the
+    // structures.
+    paintGroundLine(p);
     // Stubs before the conduits and the node tubes: they butt against the
     // tube, so the tube must paint over their inner end.
     paintBranchStubs(p);
@@ -1667,11 +1750,21 @@ void ProfilePlotWidget::paintEvent(QPaintEvent *)
             paintNodeFill(p, s);
         }
     }
+    // Over the water: where the HGL rises above a crown, and which way it flows.
+    for (int s = 0; s < m_series.size(); ++s) {
+        const auto &b = m_series[s];
+        if (b.visible && b.derived && b.kind == K::HGL)
+            paintSurchargeAndFlow(p, s);
+    }
 
     paintNodeLidLayers(p);
     paintLidConnections(p);
     paintNodes(p);
     paintLabelAxis(p);
+    // The water table over the structures, under the result lines (the mock's order).
+    if (groundwater)
+        GroundwaterSection::paintTable(p, m_gwDrawn, *m_gwStyle, groundwaterToPixel(),
+                                       plotRect());
 
     // ── Pass 2: envelope bands + lines, drawn behind current-time lines.
     for (int s = 0; s < m_series.size(); ++s) {
@@ -1725,9 +1818,18 @@ void ProfilePlotWidget::paintEvent(QPaintEvent *)
     paintNodeRoses(p);
 
     paintSelectionHighlights(p);
-    paintNodeCursor(p);
     paintLegend(p);
     paintTimeLabel(p);
+    m_colorBarRect = groundwater ? GroundwaterSection::paintColorBar(p, *m_gwStyle, plotRect())
+                                 : QRectF();
+    // The node pills, their leaders and the link strip after the legend, the time label and the
+    // color bar, whose boxes they keep clear of (this frame's, so an exported image is right too).
+    paintNodeLeaders(p);
+    paintLinkStrip(p);
+    paintNodePills(p);
+    // The cursors and the readout over everything (the mock's order).
+    paintNodeCursor(p);
+    paintStationCursor(p);
 }
 
 // ---------------------------------------------------------------------------
@@ -1917,6 +2019,140 @@ void ProfilePlotWidget::paintNodeCursor(QPainter &p) const
     p.restore();
 }
 
+// ---------------------------------------------------------------------------
+// Station cursor (the marker shared with the map and the 3D view)
+// ---------------------------------------------------------------------------
+
+void ProfilePlotWidget::setStationCursorEnabled(bool on)
+{
+    if (m_stationOn == on)
+        return;
+    m_stationOn = on;
+    m_stationDragging = false;
+    if (on && m_stationReal < 0.0 && m_path.chainage.size() >= 2)
+        m_stationReal = 0.5 * (m_path.chainage.first() + m_path.chainage.last());
+    update();
+}
+
+void ProfilePlotWidget::setStationCursor(double realChainage)
+{
+    if (m_path.chainage.size() >= 2)
+        realChainage = std::clamp(realChainage, m_path.chainage.first(), m_path.chainage.last());
+    if (std::abs(realChainage - m_stationReal) < 1e-9)
+        return;
+    m_stationReal = realChainage;
+    if (m_stationOn)
+        update();
+}
+
+double ProfilePlotWidget::realChainageAtPixel(double px) const
+{
+    const QRectF r = plotRect();
+    const double t = r.width() > 0.0 ? std::clamp((px - r.left()) / r.width(), 0.0, 1.0) : 0.0;
+    const double real = virtualToRealChainage(m_dataXMin + t * (m_dataXMax - m_dataXMin));
+    if (m_path.chainage.size() < 2)
+        return real;
+    return std::clamp(real, m_path.chainage.first(), m_path.chainage.last());
+}
+
+double ProfilePlotWidget::currentHglAtVirtual(double vx) const
+{
+    for (const auto &s : m_series) {
+        if (!s.visible || !s.derived || s.kind != ProfileBuilder::OutputKind::HGL)
+            continue;
+        const auto &series = currentTimeArray(*s.derived, s.kind);
+        if (m_currentPeriod < 0 || m_currentPeriod >= series.size())
+            return std::nan("");
+        const auto &row = series[m_currentPeriod];
+        if (row.size() != m_path.nodes.size())
+            return std::nan("");
+        for (int i = 0; i < m_path.links.size(); ++i) {
+            const double xU = virtualX(i);
+            const double xD = virtualX(i + 1);
+            if (vx < std::min(xU, xD) || vx > std::max(xU, xD))
+                continue;
+            const double vU = row[i];
+            const double vD = row[i + 1];
+            if (!isFinite(vU) || !isFinite(vD))
+                return std::nan("");
+            QVector<QPointF> pts{QPointF(xU, vU), QPointF(xD, vD)};
+            double inletInv = 0.0, outletInv = 0.0;
+            if (m_path.links[i].kind == ProfileBuilder::LinkKind::Conduit &&
+                hglInletOutletInv(m_path.links[i], m_path.nodes[i], m_path.nodes[i + 1], inletInv,
+                                  outletInv))
+                pts = hglPolylineForLink(xU, xD, vU, vD, inletInv, outletInv);
+            for (int k = 1; k < pts.size(); ++k) {
+                const QPointF a = pts[k - 1], b = pts[k];
+                if (vx < std::min(a.x(), b.x()) || vx > std::max(a.x(), b.x()))
+                    continue;
+                const double span = b.x() - a.x();
+                return std::abs(span) > 1e-12 ? a.y() + (vx - a.x()) / span * (b.y() - a.y())
+                                              : std::max(a.y(), b.y());
+            }
+            return std::nan("");
+        }
+        return std::nan("");
+    }
+    return std::nan("");
+}
+
+double ProfilePlotWidget::surface2DAtReal(double realX) const
+{
+    for (int i = 1; i < m_surface2D.size(); ++i) {
+        const Surface2DSample &a = m_surface2D[i - 1];
+        const Surface2DSample &b = m_surface2D[i];
+        if (b.breakBefore || realX < a.chainage || realX > b.chainage)
+            continue;
+        const double span = b.chainage - a.chainage;
+        const double t = span > 0.0 ? (realX - a.chainage) / span : 0.0;
+        const double wse = a.wse + t * (b.wse - a.wse);
+        const double bed = a.bed + t * (b.bed - a.bed);
+        return isFinite(wse) && isFinite(bed) && wse > bed ? wse : std::nan("");
+    }
+    return std::nan("");
+}
+
+QString ProfilePlotWidget::stationReadout() const
+{
+    if (!m_stationOn || m_stationReal < 0.0 || m_path.chainage.size() < 2)
+        return {};
+    const QString unit = ProfileStationCursor::unitOf(m_yLabel);
+    const QString suffix = unit.isEmpty() ? QString() : QLatin1Char(' ') + unit;
+    const auto elev = [&](double v) { return QLocale().toString(v, 'f', 2) + suffix; };
+    const double length = m_path.chainage.last() - m_path.chainage.first();
+    QStringList parts;
+    parts << QLocale().toString(m_stationReal, 'f', length < 100.0 ? 1 : 0) + suffix;
+    const double ground = groundElevAtReal(m_stationReal);
+    if (isFinite(ground))
+        parts << tr("Ground %1").arg(elev(ground));
+    if (const double hgl = currentHglAtVirtual(realChainageToVirtualX(m_stationReal)); isFinite(hgl))
+        parts << tr("HGL %1").arg(elev(hgl));
+    if (const double wse = surface2DAtReal(m_stationReal); isFinite(wse))
+        parts << tr("Water surface %1").arg(elev(wse));
+    if (m_gwStyle && m_gwStyle->showTable()) {
+        const double table = GroundwaterSection::tableAt(m_gwDrawn, m_stationReal);
+        if (isFinite(table))
+            parts << (isFinite(ground)
+                          ? tr("Water table %1, %2 down").arg(elev(table), elev(std::max(ground - table, 0.0)))
+                          : tr("Water table %1").arg(elev(table)));
+    }
+    return parts.join(QStringLiteral("  ·  "));
+}
+
+void ProfilePlotWidget::paintStationCursor(QPainter &p) const
+{
+    if (!m_stationOn || m_stationReal < 0.0 || m_path.nodes.isEmpty())
+        return;
+    // The handle sits on the ground, where the marker stands on the map.
+    const double ground = groundElevAtReal(m_stationReal);
+    ProfileStationCursor::paint(p, plotRect(),
+                                dataToPixel(realChainageToVirtualX(m_stationReal), 0.0).x(),
+                                isFinite(ground) ? dataToPixel(0.0, ground).y()
+                                                 : std::numeric_limits<double>::quiet_NaN(),
+                                stationReadout(), 32.0,
+                                ProfileStationCursor::styleOf(m_options.data()), m_legendRect);
+}
+
 void ProfilePlotWidget::resizeEvent(QResizeEvent *)
 {
     if (m_fitMode)
@@ -1926,6 +2162,12 @@ void ProfilePlotWidget::resizeEvent(QResizeEvent *)
 
 void ProfilePlotWidget::mousePressEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::LeftButton && !m_colorBarRect.isNull() &&
+        m_colorBarRect.contains(event->position())) {
+        emit groundwaterSettingsRequested();
+        event->accept();
+        return;
+    }
     // Overlay drag — claim the click first so legend/timestamp can be moved
     // regardless of the current interaction mode (Identify/Pan/Zoom).
     if (event->button() == Qt::LeftButton) {
@@ -1992,6 +2234,16 @@ void ProfilePlotWidget::mousePressEvent(QMouseEvent *event)
             m_rubberBand->show();
             return;
         }
+        // The station cursor's line takes the press first: it is dragged along the path.
+        if (m_stationOn && m_stationReal >= 0.0 && plotRect().contains(event->position())) {
+            const double cx = dataToPixel(realChainageToVirtualX(m_stationReal), 0.0).x();
+            if (std::abs(event->position().x() - cx) <= 7.0) {
+                m_stationDragging = true;
+                setCursor(Qt::SizeHorCursor);
+                event->accept();
+                return;
+            }
+        }
         // Identify mode — click selects, blank-area click deselects.
         const int nodeIdx = nodeIndexAt(event->pos());
         if (nodeIdx >= 0) {
@@ -2004,6 +2256,12 @@ void ProfilePlotWidget::mousePressEvent(QMouseEvent *event)
             emit linkClicked(linkIdx);
             return;
         }
+        // With the station cursor shown, a background click also moves it there.
+        if (m_stationOn && plotRect().contains(event->position())) {
+            m_stationReal = realChainageAtPixel(event->position().x());
+            update();
+            emit stationCursorChanged(m_stationReal);
+        }
         emit backgroundClicked();
         return;
     }
@@ -2013,6 +2271,16 @@ void ProfilePlotWidget::mousePressEvent(QMouseEvent *event)
 void ProfilePlotWidget::mouseMoveEvent(QMouseEvent *event)
 {
     if (m_pressedAxisEdge != AxisEdge::None) {
+        event->accept();
+        return;
+    }
+    if (m_stationDragging) {
+        const double chain = realChainageAtPixel(event->position().x());
+        if (chain != m_stationReal) {
+            m_stationReal = chain;
+            update();
+            emit stationCursorChanged(chain);
+        }
         event->accept();
         return;
     }
@@ -2053,7 +2321,14 @@ void ProfilePlotWidget::mouseMoveEvent(QMouseEvent *event)
         const QPointF pos = event->position();
         const bool overOverlay = (!m_timeLabelRect.isNull() && m_timeLabelRect.contains(pos)) ||
                                  (!m_legendRect.isNull() && m_legendRect.contains(pos));
-        setCursor(overOverlay ? Qt::OpenHandCursor : Qt::ArrowCursor);
+        const bool overStation =
+            m_stationOn && m_stationReal >= 0.0 && plotRect().contains(pos) &&
+            std::abs(pos.x() - dataToPixel(realChainageToVirtualX(m_stationReal), 0.0).x()) <= 7.0;
+        const bool overBar = !m_colorBarRect.isNull() && m_colorBarRect.contains(pos);
+        setCursor(overBar       ? Qt::PointingHandCursor
+                  : overOverlay ? Qt::OpenHandCursor
+                  : overStation ? Qt::SizeHorCursor
+                                : Qt::ArrowCursor);
     }
     const int hovered = nodeIndexAt(event->pos());
     QString tip;
@@ -2123,6 +2398,12 @@ void ProfilePlotWidget::mouseMoveEvent(QMouseEvent *event)
 
 void ProfilePlotWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (m_stationDragging && event->button() == Qt::LeftButton) {
+        m_stationDragging = false;
+        setCursor(Qt::ArrowCursor);
+        event->accept();
+        return;
+    }
     if (m_overlayDrag != OverlayDrag::None && event->button() == Qt::LeftButton) {
         m_overlayDrag = OverlayDrag::None;
         setCursor(m_mode == Mode::Pan       ? Qt::OpenHandCursor
@@ -2716,6 +2997,8 @@ void ProfilePlotWidget::paintSoilFill(QPainter &p) const
             }
         }
     }
+
+    m_groundTopPx = rimPx; // the ground line follows the soil's top
 
     // ---- Bottom edge: crown line (sawtooth at each node) ----------------
     // At every node we emit (crown_in, crown_out).  When either adjacent
@@ -4027,6 +4310,9 @@ void ProfilePlotWidget::paintLegend(QPainter &p) const
         QPen linePen;
     };
     QVector<Row> rows;
+    if (m_options && m_options->groundLinePen().style() != Qt::NoPen && !m_groundTopPx.isEmpty())
+        rows.push_back({tr("Ground"), true, true, QBrush(m_options->soilFill()),
+                        m_options->groundLinePen()});
     for (const auto &s : m_series) {
         if (!s.visible || !s.derived)
             continue;
@@ -4119,6 +4405,11 @@ void ProfilePlotWidget::paintLegend(QPainter &p) const
             rows.push_back(
                 {tr("LID states unavailable — hover for details"), false, false, {}, {}});
     }
+    if (m_surchargeDrawn)
+        rows.push_back({tr("Pressure above the crown"), true, true, QBrush(QColor(0xF4, 0xB6, 0xB9)),
+                        QPen(QColor(0xD1, 0x24, 0x2F), 1.0)});
+    if (m_gwStyle && m_gwStyle->showTable() && hasGroundwater())
+        rows.push_back({tr("Water table"), false, true, {}, GroundwaterSection::tablePen(*m_gwStyle)});
     if (rows.isEmpty())
         return;
 
@@ -4356,6 +4647,14 @@ void ProfilePlotWidget::paintNodeHglLine(QPainter &p, int seriesIdx) const
         const QPointF c = dataToPixel(xn, v);
         const QPointF left(c.x() - nodeHalfWidthPx(i), c.y());
         const QPointF right(c.x() + nodeHalfWidthPx(i), c.y());
+        if (s.kind == OK::HGL) {
+            // The same white edge as the links' HGL.
+            if (const QPen casing = hglEdgePen(pen); casing.style() != Qt::NoPen) {
+                p.setPen(casing);
+                p.drawLine(left, right);
+            }
+            p.setPen(pen);
+        }
         p.drawLine(left, right);
     }
     p.restore();
@@ -4592,8 +4891,19 @@ void ProfilePlotWidget::paintSeriesCurrentLine(QPainter &p, int seriesIdx) const
                 px.setX(dp.x() == xU ? pxU : pxD);
                 return px;
             };
+            QPainterPath line;
+            line.moveTo(toPx(pts.front()));
             for (int k = 1; k < pts.size(); ++k)
-                p.drawLine(toPx(pts[k - 1]), toPx(pts[k]));
+                line.lineTo(toPx(pts[k]));
+            // The mock's white edge keeps the HGL legible over water, soil and structures.
+            if (const QPen casing = hglEdgePen(pen); casing.style() != Qt::NoPen) {
+                p.setPen(casing);
+                p.drawPath(line);
+            }
+            QPen joined = pen;
+            joined.setJoinStyle(Qt::RoundJoin);
+            p.setPen(joined);
+            p.drawPath(line);
             continue;
         }
 
@@ -4644,6 +4954,304 @@ void ProfilePlotWidget::paintSeriesCurrentLine(QPainter &p, int seriesIdx) const
             // node connection so the user can still read the head jump.
             p.drawLine(dataToPixel(xU, vU), dataToPixel(xD, vD));
         }
+    }
+    p.restore();
+}
+
+void ProfilePlotWidget::paintSurchargeAndFlow(QPainter &p, int seriesIdx) const
+{
+    if (seriesIdx < 0 || seriesIdx >= m_series.size() || !m_series[seriesIdx].derived)
+        return;
+    const auto &rows = m_series[seriesIdx].derived->hglByPeriod;
+    if (m_currentPeriod < 0 || m_currentPeriod >= rows.size())
+        return;
+    const auto &head = rows[m_currentPeriod];
+    if (head.size() != m_path.nodes.size())
+        return;
+    const auto y = [&](double elev) { return dataToPixel(0.0, elev).y(); };
+    p.save();
+    p.setClipRect(plotRect());
+    for (int i = 0; i < m_path.links.size(); ++i) {
+        const auto &l = m_path.links[i];
+        if (l.kind != ProfileBuilder::LinkKind::Conduit || lidLinkDrawing(i))
+            continue;
+        const double hU = head[i], hD = head[i + 1];
+        double invU = 0, invD = 0;
+        if (!isFinite(hU) || !isFinite(hD) ||
+            !hglInletOutletInv(l, m_path.nodes[i], m_path.nodes[i + 1], invU, invD))
+            continue;
+        qreal pxU = 0, pxD = 0;
+        hglEdgePixels(i, pxU, pxD);
+        if (!(pxD - pxU > 4))
+            continue;
+
+        // Surcharge: the HGL above the crown, from where it crosses the crown.
+        if (!l.openTop && l.maxDepth > 0) {
+            const double cU = invU + l.maxDepth, cD = invD + l.maxDepth;
+            const double dU = hU - cU, dD = hD - cD;
+            if ((dU > 0 || dD > 0) && (!m_options || m_options->showSurchargeBand())) {
+                QPainterPath band;
+                if (dU > 0 && dD > 0) {
+                    band.moveTo(pxU, y(cU));
+                    band.lineTo(pxD, y(cD));
+                    band.lineTo(pxD, y(hD));
+                    band.lineTo(pxU, y(hU));
+                } else {
+                    const double t = dU / (dU - dD);
+                    const QPointF cross(pxU + t * (pxD - pxU), y(cU + t * (cD - cU)));
+                    if (dU > 0) {
+                        band.moveTo(pxU, y(cU));
+                        band.lineTo(cross);
+                        band.lineTo(pxU, y(hU));
+                    } else {
+                        band.moveTo(cross);
+                        band.lineTo(pxD, y(cD));
+                        band.lineTo(pxD, y(hD));
+                    }
+                }
+                band.closeSubpath();
+                p.setPen(m_options ? m_options->surchargeEdgePen()
+                                   : QPen(QColor(0xD1, 0x24, 0x2F), 1.0));
+                p.setBrush(m_options ? m_options->surchargeFillBrush()
+                                     : QBrush(QColor(0xF4, 0xB6, 0xB9, 90)));
+                p.drawPath(band);
+                m_surchargeDrawn = true;
+            }
+        }
+
+        // Flow: two chevrons mid-pipe, down the HGL, where the water is deep enough to hold them.
+        const double fall = hU - hD;
+        if (std::abs(fall) < 1e-4 || pxD - pxU < 36 || (m_options && !m_options->showFlowChevrons()))
+            continue;
+        const double invMid = 0.5 * (invU + invD);
+        double level = 0.5 * (hU + hD);
+        if (!l.openTop && l.maxDepth > 0)
+            level = std::min(level, invMid + l.maxDepth);
+        if (y(invMid) - y(level) < 10)
+            continue;
+        const double ax = 0.5 * (pxU + pxD), ay = 0.5 * (y(invMid) + y(level));
+        const double dir = fall > 0 ? 1.0 : -1.0;
+        QPainterPath chevrons;
+        for (const double off : {-5.0, 2.0}) {
+            const double x0 = ax + dir * off;
+            chevrons.moveTo(x0, ay - 4);
+            chevrons.lineTo(x0 + dir * 6, ay);
+            chevrons.lineTo(x0, ay + 4);
+        }
+        QPen pen = m_options ? m_options->flowChevronPen() : QPen(QColor(0x0A, 0x30, 0x69), 1.4);
+        pen.setCapStyle(Qt::RoundCap);
+        pen.setJoinStyle(Qt::RoundJoin);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(chevrons);
+    }
+    p.restore();
+}
+
+QVector<QPair<int, QRectF>> ProfilePlotWidget::nodePills() const
+{
+    QVector<QPair<int, QRectF>> out;
+    // The label axis, when on, names the nodes instead.
+    if (m_toggles.showNodeLabels || m_path.nodes.isEmpty() ||
+        (m_options && !m_options->showNodePills()))
+        return out;
+    const QFont f = pillFont();
+    const QFontMetricsF fm(f);
+    const QRectF r = plotRect();
+    for (int i = 0; i < m_path.nodes.size(); ++i) {
+        if (isVirtualNode(i))
+            continue;
+        const double x = dataToPixel(virtualX(i), 0.0).x();
+        if (x < r.left() - 1 || x > r.right() + 1)
+            continue;
+        const double w = fm.horizontalAdvance(m_path.nodes[i].name) + 16;
+        const double cx = std::clamp(x, r.left() + w / 2 + 2, std::max(r.left() + w / 2 + 2, r.right() - w / 2 - 2));
+        QRectF pill(cx - w / 2, r.top() + 4, w, std::max(17.0, fm.height() + 4.0));
+        // The legend and the time label keep their corners: a pill under one drops below it.
+        for (const QRectF &box : {m_legendRect, m_timeLabelRect, m_colorBarRect})
+            if (!box.isNull() && box.intersects(pill))
+                pill.moveTop(box.bottom() + 4);
+        for (const QRectF &box : {m_legendRect, m_timeLabelRect, m_colorBarRect})
+            if (!box.isNull() && box.intersects(pill))
+                pill.moveTop(box.bottom() + 4);
+        if (pill.bottom() > r.bottom() - 24)
+            continue;
+        // Dense nodes: a pill that would overlap one already placed is left out.
+        const bool overlaps = std::any_of(out.cbegin(), out.cend(), [&](const auto &placed) {
+            return placed.second.adjusted(-2, 0, 2, 0).intersects(pill);
+        });
+        if (overlaps)
+            continue;
+        out.append({i, pill});
+    }
+    return out;
+}
+
+void ProfilePlotWidget::paintNodeLeaders(QPainter &p) const
+{
+    const auto pills = nodePills();
+    if (pills.isEmpty())
+        return;
+    QPen pen = m_options ? m_options->nodeLeaderPen()
+                         : QPen(QColor(0x6E, 0x77, 0x81), 1.0, Qt::DotLine);
+    if (pen.style() == Qt::NoPen)
+        return;
+    p.save();
+    p.setClipRect(plotRect());
+    p.setPen(pen);
+    for (const auto &[node, pill] : pills) {
+        const auto &n = m_path.nodes[node];
+        const QPointF at = dataToPixel(virtualX(node), n.invertElev + n.maxDepth);
+        if (at.y() > pill.bottom() + 2)
+            p.drawLine(QPointF(at.x(), pill.bottom() + 2), QPointF(at.x(), at.y()));
+    }
+    p.restore();
+}
+
+void ProfilePlotWidget::paintNodePills(QPainter &p) const
+{
+    const auto pills = nodePills();
+    if (pills.isEmpty())
+        return;
+    const QPen border =
+        m_options ? m_options->nodePillBorderPen() : QPen(QColor(0x1F, 0x23, 0x28), 1.2);
+    const QBrush fill = m_options ? m_options->nodePillFillBrush() : QBrush(Qt::white);
+    const QColor text = m_options ? m_options->nodePillTextColor() : QColor(0x1F, 0x23, 0x28);
+    p.save();
+    p.setFont(pillFont());
+    for (const auto &[node, pill] : pills) {
+        p.setPen(border);
+        p.setBrush(fill);
+        const double radius = pill.height() / 2.0;
+        p.drawRoundedRect(pill.adjusted(0.6, 0.6, -0.6, -0.6), radius, radius);
+        p.setPen(text);
+        p.drawText(pill, Qt::AlignCenter, m_path.nodes[node].name);
+    }
+    p.restore();
+}
+
+QFont ProfilePlotWidget::pillFont() const
+{
+    if (m_options)
+        return m_options->nodePillFont();
+    QFont f = font();
+    f.setPixelSize(11);
+    f.setWeight(QFont::DemiBold);
+    return f;
+}
+
+QPen ProfilePlotWidget::hglEdgePen(const QPen &line) const
+{
+    QPen edge = m_options ? m_options->hglEdgePen() : QPen(QColor(255, 255, 255, 191), 4.5);
+    if (edge.style() == Qt::NoPen)
+        return edge;
+    edge.setWidthF(std::max(edge.widthF(), line.widthF() + 1.0)); // always wider than the line
+    edge.setJoinStyle(Qt::RoundJoin);
+    edge.setCapStyle(Qt::FlatCap);
+    return edge;
+}
+
+void ProfilePlotWidget::paintGroundLine(QPainter &p) const
+{
+    if (m_groundTopPx.size() < 2)
+        return;
+    const QPen line =
+        m_options ? m_options->groundLinePen() : QPen(QColor(0x4A, 0x3B, 0x2A), 1.8);
+    if (line.style() == Qt::NoPen)
+        return;
+    QPainterPath path;
+    path.moveTo(m_groundTopPx.first());
+    for (int i = 1; i < m_groundTopPx.size(); ++i)
+        path.lineTo(m_groundTopPx[i]);
+    p.save();
+    p.setClipRect(plotRect());
+    p.setBrush(Qt::NoBrush);
+    QPen edge = m_options ? m_options->groundEdgePen() : QPen(QColor(255, 255, 255, 200), 4.2);
+    if (edge.style() != Qt::NoPen) {
+        edge.setJoinStyle(Qt::RoundJoin);
+        p.setPen(edge);
+        p.drawPath(path);
+    }
+    QPen stroke = line;
+    stroke.setJoinStyle(Qt::RoundJoin);
+    p.setPen(stroke);
+    p.drawPath(path);
+    p.restore();
+}
+
+void ProfilePlotWidget::paintLinkStrip(QPainter &p) const
+{
+    if (m_path.links.isEmpty() || (m_options && !m_options->showLinkStrip()))
+        return;
+    const QString unit = ProfileStationCursor::unitOf(m_yLabel);
+    const bool feet = unit == QLatin1String("ft");
+    const QString length = feet ? QStringLiteral("ft") : QStringLiteral("m");
+    QFont f = font();
+    if (m_options)
+        f = m_options->linkStripFont();
+    else
+        f.setPixelSize(10);
+    const QFontMetricsF fm(f);
+    const double boxH = std::max(16.0, fm.height() + 3.0);
+    const QRectF r = plotRect();
+    const QColor text = m_options ? m_options->linkStripTextColor() : QColor(0x1F, 0x23, 0x28);
+    const QPen edge =
+        m_options ? m_options->linkStripBorderPen() : QPen(QColor(0x9A, 0xA0, 0xA6), 1.0);
+    const QBrush base =
+        m_options ? m_options->linkStripFillBrush() : QBrush(QColor(255, 255, 255, 235));
+    p.save();
+    p.setClipRect(r);
+    p.setFont(f);
+    const QLocale locale;
+    for (int i = 0; i < m_path.links.size(); ++i) {
+        const auto &l = m_path.links[i];
+        if (l.kind != ProfileBuilder::LinkKind::Conduit || lidLinkDrawing(i))
+            continue;
+        // A conduit split at virtual junctions reads as one: its pieces share a name.
+        int last = i;
+        double run = l.length;
+        while (last + 1 < m_path.links.size() && isVirtualNode(last + 1) &&
+               m_path.links[last + 1].name == l.name) {
+            ++last;
+            run += m_path.links[last].length;
+        }
+        double invU = 0, invD = 0, unusedU = 0, unusedD = 0;
+        if (!hglInletOutletInv(l, m_path.nodes[i], m_path.nodes[i + 1], invU, unusedD) ||
+            !hglInletOutletInv(m_path.links[last], m_path.nodes[last], m_path.nodes[last + 1],
+                               unusedU, invD)) {
+            i = last;
+            continue;
+        }
+        const double xU = dataToPixel(virtualX(i), 0.0).x();
+        const double xD = dataToPixel(virtualX(last + 1), 0.0).x();
+        QStringList parts;
+        if (l.maxDepth > 0)
+            parts << (l.circular ? (feet ? QStringLiteral("\u00D8%1 in").arg(qRound(l.maxDepth * 12.0))
+                                         : QStringLiteral("\u00D8%1").arg(qRound(l.maxDepth * 1000.0)))
+                                 : tr("%1 %2 high").arg(locale.toString(l.maxDepth, 'f', 2), length));
+        if (run > 0) {
+            parts << QStringLiteral("%1 %2").arg(locale.toString(run, 'f', 0), length);
+            parts << QStringLiteral("%1%").arg(locale.toString((invU - invD) / run * 100.0, 'f', 2));
+        }
+        i = last;
+        if (parts.isEmpty())
+            continue;
+        const QString label = parts.join(QStringLiteral(" \u00B7 "));
+        const double w = fm.horizontalAdvance(label) + 12;
+        // Only where the conduit is long enough on screen to carry it.
+        if (w > std::abs(xD - xU) - 6)
+            continue;
+        const QRectF box(0.5 * (xU + xD) - w / 2, r.bottom() - 5 - boxH, w, boxH);
+        if (box.right() < r.left() || box.left() > r.right() ||
+            (!m_colorBarRect.isNull() && m_colorBarRect.intersects(box)) ||
+            (!m_legendRect.isNull() && m_legendRect.intersects(box)) ||
+            (!m_timeLabelRect.isNull() && m_timeLabelRect.intersects(box)))
+            continue;
+        p.setPen(edge);
+        p.setBrush(base);
+        p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
+        p.setPen(text);
+        p.drawText(box, Qt::AlignCenter, label);
     }
     p.restore();
 }

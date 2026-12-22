@@ -38,6 +38,7 @@
 #include "render/sublayers/scalarfillsublayer.h"
 #include "render/sublayers/velocityvectorsublayer.h"
 #include "render/sublayers/watersurfacesublayer.h"
+#include "render/sublayers/groundwatertablesublayer.h"
 #include "scene/geoframe.h"
 #include "scene/heightfield.h"
 
@@ -2938,6 +2939,94 @@ WaterLook buildWaterLook(const SWMM2DResultsLayer &layer)
     // Owner 2026-12-12: the row's opacity times the layer's own.
     look.opacity = std::clamp<double>(row->opacity(), 0.0, 1.0) * layerFactor(layer);
     return look;
+}
+
+GroundwaterTableLook buildGroundwaterTableLook(const SWMM2DResultsLayer &layer)
+{
+    GroundwaterTableLook look;
+    const OpenSWMM::Render::GroundwaterTableSublayer *row = layer.groundwaterTableSublayer();
+    if (!row || !row->isVisible())
+        return look;
+    look.color = row->tableStyle()->color();
+    look.shaded = row->tableStyle()->shaded();
+    look.opacity = std::clamp<double>(row->opacity(), 0.0, 1.0) * layerFactor(layer);
+    return look;
+}
+
+namespace
+{
+const QString kGroundwaterTable = QStringLiteral("Mesh2_face_gw_table_elev");
+
+/*! \brief The water table's descriptor key in \p layer's results; empty without one. */
+QString groundwaterTableKey(const SWMM2DResultsLayer &layer)
+{
+    const IMesh2DSource *source = layer.source();
+    if (!source)
+        return {};
+    for (const auto &v : source->faceVariables())
+        if (v.dataset == kGroundwaterTable && v.species.isEmpty() && !v.derived)
+            return v.key();
+    return {};
+}
+} // namespace
+
+bool resultsHaveGroundwaterTable(const SWMM2DResultsLayer &layer)
+{
+    return !groundwaterTableKey(layer).isEmpty();
+}
+
+std::shared_ptr<const WaterLevelsSnapshot>
+buildGroundwaterTableLevels(const SWMM2DResultsLayer &layer)
+{
+    const QString key = groundwaterTableKey(layer);
+    if (key.isEmpty())
+        return nullptr;
+    const std::vector<std::array<int, 4>> &cells = layer.cellVertexIndices();
+    const std::vector<double> &bed = layer.vertexBedElevations();
+    const int vertexCount = int(bed.size());
+    const int cellCount = layer.cellCount();
+    if (cellCount <= 0 || vertexCount == 0 || cells.size() != std::size_t(cellCount))
+        return nullptr;
+    const int time = std::max(0, layer.currentTimeIndex());
+    const std::shared_ptr<const openswmmvis::io::Mesh2DScalarFrame> frame =
+        layer.resultFrame(key, time);
+    if (!frame || !frame->error.isEmpty() || frame->values.size() != std::size_t(cellCount) ||
+        frame->status.size() != frame->values.size())
+        return nullptr;
+
+    // Each cell's table at its corners, averaged.
+    std::vector<double> sum(std::size_t(vertexCount), 0.0);
+    std::vector<int> around(std::size_t(vertexCount), 0);
+    for (int c = 0; c < cellCount; ++c) {
+        const float table = frame->values[std::size_t(c)];
+        if (frame->status[std::size_t(c)] != openswmmvis::io::Mesh2DValueStatus::Valid ||
+            !std::isfinite(table))
+            continue;
+        for (int v : cells[std::size_t(c)])
+            if (v >= 0 && v < vertexCount && std::isfinite(bed[std::size_t(v)])) {
+                sum[std::size_t(v)] += table;
+                ++around[std::size_t(v)];
+            }
+    }
+    auto out = std::make_shared<WaterLevelsSnapshot>();
+    const std::size_t rows =
+        (std::size_t(vertexCount) + kWaterLevelsWidth - 1) / std::size_t(kWaterLevelsWidth);
+    out->texels.assign(rows * std::size_t(kWaterLevelsWidth) * 4, 0.0f);
+    for (std::size_t v = 0; v < std::size_t(vertexCount); ++v) {
+        float *texel = &out->texels[v * 4];
+        if (around[v] > 0) {
+            texel[0] = float(sum[v] / around[v] - bed[v]); // below the ground: negative
+            texel[3] = 1.0f;
+        } else {
+            texel[0] = std::numeric_limits<float>::quiet_NaN();
+        }
+    }
+    out->vertexCount = vertexCount;
+    out->time = time;
+    out->frameRevision = layer.frameRevision();
+    out->revision = ++g_revision;
+    out->geomRevision = layer.geomRevision();
+    return out;
 }
 
 namespace

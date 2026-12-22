@@ -29,6 +29,7 @@ namespace
 
 constexpr quint32 kVertexBytes = sizeof(WaterVertex);
 constexpr quint32 kUniformBytes = 2 * 64 + 24 * 16; ///< mesh_water.vert's Water block.
+constexpr quint32 kTableUniformBytes = 2 * 64 + 4 * 16; ///< mesh_gwtable.vert's Table block.
 constexpr double kGravity = 9.81;
 
 /*! \brief One directional ripple: a deep-water wave of the given length, heading and steepness. */
@@ -127,6 +128,11 @@ void WaterPass::setLevels(std::shared_ptr<const WaterLevelsSnapshot> levels)
     m_levels = std::move(levels);
 }
 
+void WaterPass::setTable(std::shared_ptr<const WaterLevelsSnapshot> table)
+{
+    m_table = std::move(table);
+}
+
 void WaterPass::release()
 {
     m_pipeline.reset();
@@ -152,6 +158,18 @@ void WaterPass::release()
     m_uniformStride = 0;
     m_uniformSlots = 0;
     m_bindingsChanged = false;
+    m_tableVisible.reset();
+    m_tableHidden.reset();
+    m_tableBindings.reset();
+    m_tableUniforms.reset();
+    m_tableTexture.reset();
+    m_tableRevision = 0;
+    m_tableDescriptor = nullptr;
+    m_tableDescriptorFormat.clear();
+    m_tableSampleCount = 0;
+    m_tableUniformStride = 0;
+    m_tableUniformSlots = 0;
+    m_drawTable = false;
     m_ranges.clear();
     m_vertexCount = 0;
     m_draw = false;
@@ -162,13 +180,21 @@ bool WaterPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Frame
 {
     m_stats = Stats();
     m_draw = false;
+    m_drawTable = false;
     if (rhi != m_rhi) {
         release();
         m_rhi = rhi;
     }
-    if (!m_water || m_water->chunks.empty() || !m_levels ||
-        m_levels->vertexCount != m_water->vertexCount ||
-        m_levels->texels.size() < std::size_t(m_levels->vertexCount) * 4 || !(m_look.opacity > 0.0))
+    if (!m_water || m_water->chunks.empty())
+        return true;
+    const bool wantWater = m_levels && m_levels->vertexCount == m_water->vertexCount &&
+                           m_levels->texels.size() >= std::size_t(m_levels->vertexCount) * 4 &&
+                           m_look.opacity > 0.0;
+    // The groundwater table rides the same triangles (its own levels and pipelines).
+    const bool wantTable = m_table && m_table->vertexCount == m_water->vertexCount &&
+                           m_table->texels.size() >= std::size_t(m_table->vertexCount) * 4 &&
+                           m_tableLook.opacity > 0.0;
+    if (!wantWater && !wantTable)
         return true;
     if (!rhi || !updates || !frame.descriptor)
         return false;
@@ -181,18 +207,175 @@ bool WaterPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Frame
     if (!ensureGeometry(rhi, updates))
         return false;
     const bool vertices = m_geometryRevision == m_water->revision;
-    if (vertices && !ensureLevels(rhi, updates))
-        return false;
-    m_stats.uploadsPending = !vertices || m_levelsRevision != m_levels->revision;
-    if (!vertices || m_levelsRevision == 0)
+    if (!vertices) {
+        m_stats.uploadsPending = true;
         return true;
-    if (!ensureUniforms(rhi) || !ensurePipeline(rhi, frame))
-        return false;
-    writeUniforms(rhi, updates, frame);
-    m_stats.chunks = int(m_ranges.size());
-    m_stats.triangles = int(m_vertexCount / 3);
-    m_draw = m_vertexCount > 0;
+    }
+    if (wantWater) {
+        if (!ensureLevels(rhi, updates))
+            return false;
+        m_stats.uploadsPending = m_levelsRevision != m_levels->revision;
+        if (m_levelsRevision != 0) {
+            if (!ensureUniforms(rhi) || !ensurePipeline(rhi, frame))
+                return false;
+            writeUniforms(rhi, updates, frame);
+            m_stats.chunks = int(m_ranges.size());
+            m_stats.triangles = int(m_vertexCount / 3);
+            m_draw = m_vertexCount > 0;
+        }
+    }
+    if (wantTable) {
+        if (!ensureTable(rhi, updates, frame))
+            return false;
+        writeTableUniforms(updates, frame);
+        m_drawTable = m_vertexCount > 0;
+        m_stats.tableDrawn = m_drawTable;
+        m_stats.tableGhost = m_drawTable && m_tableGhostAlpha > 0.0f;
+    }
     return true;
+}
+
+bool WaterPass::ensureTable(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameContext &frame)
+{
+    if (!m_sampler) {
+        m_sampler.reset(rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest,
+                                        QRhiSampler::None, QRhiSampler::ClampToEdge,
+                                        QRhiSampler::ClampToEdge));
+        if (!m_sampler->create())
+            return false;
+    }
+    bool rebind = false;
+    // A step's table goes up whole (one float4 a vertex, a step's worth).
+    const int rows = std::max(1, int(m_table->texels.size() / (std::size_t(kWaterLevelsWidth) * 4)));
+    if (!m_tableTexture || m_tableTexture->pixelSize() != QSize(kWaterLevelsWidth, rows)) {
+        m_tableTexture.reset(rhi->newTexture(QRhiTexture::RGBA32F, QSize(kWaterLevelsWidth, rows)));
+        if (!m_tableTexture->create())
+            return false;
+        m_tableRevision = 0;
+        rebind = true;
+    }
+    if (m_tableRevision != m_table->revision) {
+        const qint64 bytes = qint64(rows) * kWaterLevelsWidth * 4 * qint64(sizeof(float));
+        QRhiTextureSubresourceUploadDescription whole(QByteArray::fromRawData(
+            reinterpret_cast<const char *>(m_table->texels.data()), qsizetype(bytes)));
+        whole.setSourceSize(QSize(kWaterLevelsWidth, rows));
+        updates->uploadTexture(m_tableTexture.get(), QRhiTextureUploadEntry(0, 0, whole));
+        m_tableRevision = m_table->revision;
+        m_stats.uploadedBytes += bytes;
+    }
+    // Two slots a chunk: the part in front of the ground, then the part behind it.
+    const quint32 needed = quint32(m_ranges.size()) * 2u;
+    if (!m_tableUniforms || m_tableUniformSlots < needed) {
+        m_tableUniformStride = quint32(rhi->ubufAligned(kTableUniformBytes));
+        m_tableUniformSlots = std::max<quint32>(needed, 8u);
+        m_tableUniforms.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
+                                             m_tableUniformSlots * m_tableUniformStride));
+        if (!m_tableUniforms->create())
+            return false;
+        rebind = true;
+    }
+    if (!m_tableBindings || rebind) {
+        m_tableBindings.reset(rhi->newShaderResourceBindings());
+        m_tableBindings->setBindings(
+            {QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
+                 0,
+                 QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage,
+                 m_tableUniforms.get(), kTableUniformBytes),
+             QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::VertexStage,
+                                                       m_tableTexture.get(), m_sampler.get())});
+        if (!m_tableBindings->create())
+            return false;
+        m_tableVisible.reset(); // built against the bindings' layout
+        m_tableHidden.reset();
+    }
+
+    const std::vector<quint32> format = [&] {
+        const QVector<quint32> f = frame.descriptor->serializedFormat();
+        return std::vector<quint32>(f.cbegin(), f.cend());
+    }();
+    const int sampleCount = std::max(1, frame.sampleCount);
+    if (m_tableVisible && m_tableHidden && frame.descriptor == m_tableDescriptor &&
+        format == m_tableDescriptorFormat && sampleCount == m_tableSampleCount)
+        return true;
+    m_tableDescriptor = frame.descriptor;
+    m_tableDescriptorFormat = format;
+    m_tableSampleCount = sampleCount;
+    const QShader vert = loadShader("mesh_gwtable.vert");
+    const QShader frag = loadShader("mesh_gwtable.frag");
+    if (!vert.isValid() || !frag.isValid())
+        return false;
+    const auto build = [&](QRhiGraphicsPipeline::CompareOp op) {
+        std::unique_ptr<QRhiGraphicsPipeline> pipeline(rhi->newGraphicsPipeline());
+        pipeline->setShaderStages(
+            {{QRhiShaderStage::Vertex, vert}, {QRhiShaderStage::Fragment, frag}});
+        QRhiVertexInputLayout layout;
+        layout.setBindings({{kVertexBytes}});
+        layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float3, 0},
+                              {0, 1, QRhiVertexInputAttribute::UInt, 12}});
+        pipeline->setVertexInputLayout(layout);
+        pipeline->setShaderResourceBindings(m_tableBindings.get());
+        pipeline->setRenderPassDescriptor(frame.descriptor);
+        pipeline->setSampleCount(sampleCount);
+        // As the network's pieces (reversed depth: nearer is greater): the visible pipeline draws
+        // where the table is in front of the ground, the hidden one exactly the rest, through it.
+        pipeline->setDepthTest(true);
+        pipeline->setDepthOp(op);
+        pipeline->setDepthWrite(false);
+        pipeline->setCullMode(QRhiGraphicsPipeline::None);
+        pipeline->setTargetBlends({premultipliedOver()});
+        return pipeline->create() ? std::move(pipeline) : nullptr;
+    };
+    m_tableVisible = build(QRhiGraphicsPipeline::GreaterOrEqual);
+    m_tableHidden = build(QRhiGraphicsPipeline::Less);
+    return m_tableVisible && m_tableHidden;
+}
+
+void WaterPass::writeTableUniforms(QRhiResourceUpdateBatch *updates, const FrameContext &frame)
+{
+    const GlobeRenderer::FrameInput &input = frame.input;
+    const CameraView &view = input.view;
+    const bool zeroToOne = m_rhi->isClipDepthZeroToOne();
+    const bool yUp = m_rhi->isYUpInNDC();
+    float block[kTableUniformBytes / sizeof(float)] = {};
+    const QMatrix4x4 projection =
+        view.projectionMatrix(DepthConvention::Reversed, zeroToOne, !yUp).toFloat();
+    std::memcpy(block + 16, projection.constData(), 64);
+    block[35] = float(m_water->heightScale);
+    const QColor rgb = m_tableLook.color.toRgb();
+    block[36] = float(rgb.redF());
+    block[37] = float(rgb.greenF());
+    block[38] = float(rgb.blueF());
+    {
+        // The sun in eye space, as the water takes it.
+        const Vec3d up = input.zenith;
+        Vec3d north = input.globe ? Vec3d(0.0, 0.0, 1.0) - up * up.z : Vec3d(0.0, 1.0, 0.0);
+        if (north.length() < 1e-9)
+            north = Vec3d(0.0, 1.0, 0.0);
+        north = north.normalized();
+        const Vec3d east = north.cross(up);
+        const Vec3d local = GlobeRenderer::sunDirection(input);
+        putEye(block + 40, view, east * local.x + north * local.y + up * local.z);
+        block[43] = m_tableLook.shaded ? 0.85f : 0.0f;
+    }
+    // 44-47: no depth bias, so the ground in front of the table hides it (the hidden draw).
+    const float opacity = float(std::clamp(m_tableLook.opacity, 0.0, 1.0));
+    // The ground's opacity hides the part under it (owner 2026-12-12, as buried pipes).
+    m_tableGhostAlpha = opacity * float(1.0 - std::clamp(input.opacity, 0.0, 1.0));
+    const Mat4d viewMatrix = view.viewMatrix();
+    for (std::size_t c = 0; c < m_ranges.size(); ++c) {
+        const Range &range = m_ranges[c];
+        const QMatrix4x4 viewFromAnchor = (viewMatrix * Mat4d::translation(range.anchor)).toFloat();
+        std::memcpy(block, viewFromAnchor.constData(), 64);
+        block[32] = float(range.up.x);
+        block[33] = float(range.up.y);
+        block[34] = float(range.up.z);
+        for (const bool hidden : {false, true}) {
+            block[39] = hidden ? m_tableGhostAlpha : opacity;
+            updates->updateDynamicBuffer(m_tableUniforms.get(),
+                                         (quint32(c) * 2u + (hidden ? 1u : 0u)) * m_tableUniformStride,
+                                         kTableUniformBytes, block);
+        }
+    }
 }
 
 bool WaterPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
@@ -205,6 +388,7 @@ bool WaterPass::ensureGeometry(QRhi *rhi, QRhiResourceUpdateBatch *updates)
     m_geometryRevision = 0;
     m_geometryFilling = 0;
     m_levelsRevision = 0;
+    m_tableRevision = 0;
     m_levelsFilling = 0;
     m_vertices.reset();
     m_ranges.clear();
@@ -531,7 +715,30 @@ void WaterPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
 
 void WaterPass::record(QRhiCommandBuffer *commands, const FrameContext &frame)
 {
-    if (!m_draw || !commands)
+    if (!commands)
+        return;
+    const QRhiCommandBuffer::VertexInput vertices(m_vertices.get(), 0);
+    if (m_drawTable) {
+        // The table first (it lies under the water): the part behind the ground, seen through it,
+        // then the part in front.
+        for (const bool hidden : {true, false}) {
+            if (hidden && m_tableGhostAlpha <= 0.0f)
+                continue;
+            commands->setGraphicsPipeline(hidden ? m_tableHidden.get() : m_tableVisible.get());
+            commands->setViewport(QRhiViewport(0.0f, 0.0f, float(frame.pixelSize.width()),
+                                               float(frame.pixelSize.height())));
+            for (std::size_t c = 0; c < m_ranges.size(); ++c) {
+                if (m_ranges[c].vertices == 0)
+                    continue;
+                const QRhiCommandBuffer::DynamicOffset offset(
+                    0, (quint32(c) * 2u + (hidden ? 1u : 0u)) * m_tableUniformStride);
+                commands->setShaderResources(m_tableBindings.get(), 1, &offset);
+                commands->setVertexInput(0, 1, &vertices);
+                commands->draw(m_ranges[c].vertices, 1, m_ranges[c].firstVertex);
+            }
+        }
+    }
+    if (!m_draw)
         return;
     commands->setGraphicsPipeline(m_pipeline.get());
     commands->setViewport(

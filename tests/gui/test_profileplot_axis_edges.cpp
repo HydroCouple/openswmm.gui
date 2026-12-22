@@ -286,6 +286,7 @@ QImage renderInundation(const QVector<ProfilePlotWidget::Surface2DSample> &sampl
     opts.setLegendVisible(false);
     opts.setInundation2DLinePen(QPen(Qt::NoPen));
     opts.setInundation2DFillBrush(QBrush(QColor(255, 0, 0, 128)));
+    opts.setGroundLinePen(QPen(Qt::NoPen)); // the water's own edge is measured, not the line's
     if (configure)
         configure(opts);
     ProfileBuilder::PathStatic path;
@@ -518,6 +519,9 @@ void TestProfilePlotAxisEdges::inundationAtJunctionCrown()
     const QColor fill("#a8dcd5"), line("#087f7b");
     options.setInundation2DFillBrush(fill);
     options.setInundation2DLinePen(QPen(line, 3));
+    // The water's pixels are compared: no ground line, and no pill leader dropping through it.
+    options.setGroundLinePen(QPen(Qt::NoPen));
+    options.setShowNodePills(false);
     ProfilePlotWidget plot;
     plot.resize(800, 480);
     plot.setOptions(&options);

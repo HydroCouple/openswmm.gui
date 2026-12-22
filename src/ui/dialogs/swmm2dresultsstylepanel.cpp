@@ -20,6 +20,7 @@
 #include "render/sublayers/resultscalarsublayer.h"
 #include "render/sublayers/resultvectorsublayer.h"
 #include "render/sublayers/watersurfacesublayer.h"
+#include "render/sublayers/groundwatertablesublayer.h"
 #include "io/mesh2dvariableexport.h"
 #include "ui/dialogs/resultvariableexportdialog.h"
 #include "map/spatialreferencesystem.h"
@@ -556,7 +557,8 @@ void Swmm2DResultsStylePanel::rebuildTree()
     for (int i = int(subs.size()) - 1; i >= 0; --i)
         if ((subs[i] == m_layer->meshEdgeSublayer() || subs[i] == m_layer->meshNodeSublayer() ||
              subs[i] == m_layer->flowStreakSublayer() ||
-             subs[i] == m_layer->waterSurfaceSublayer()) &&
+             subs[i] == m_layer->waterSurfaceSublayer() ||
+             subs[i] == m_layer->groundwaterTableSublayer()) &&
             subs[i] && m_layer->sublayerListed(subs[i]))
             addItem(layerGroup, subs[i], ItemKind::Pass);
     m_resultTree->expandAll();
@@ -690,6 +692,9 @@ void Swmm2DResultsStylePanel::rebuildDetails()
             page = buildFlowStreakTab(m_resultDetailHost, nullptr);
         else if (m_layer->waterSurfaceSublayer() && id == m_layer->waterSurfaceSublayer()->id())
             page = buildWaterSurfacePage(m_resultDetailHost);
+        else if (m_layer->groundwaterTableSublayer() &&
+                 id == m_layer->groundwaterTableSublayer()->id())
+            page = buildGroundwaterTablePage(m_resultDetailHost);
         if (page)
             host->addWidget(wrapScroll(page, m_resultDetailHost));
         return;
@@ -1914,6 +1919,37 @@ QWidget *Swmm2DResultsStylePanel::buildMeshEdgeTab(QWidget *parent)
 }
 
 // ─── Mesh vertices (Issue 6) ─────────────────────────────────────────────────
+
+QWidget *Swmm2DResultsStylePanel::buildGroundwaterTablePage(QWidget *parent)
+{
+    using OpenSWMM::Render::GroundwaterTableStyle;
+    auto *page = new QWidget(parent);
+    auto *lay = new QVBoxLayout(page);
+    auto *sub = m_layer->groundwaterTableSublayer();
+    lay->addWidget(passHeader(page, sub, tr("Show the groundwater table in the 3D view")));
+    if (GroundwaterTableStyle *st = sub ? sub->tableStyle() : nullptr) {
+        auto *box = new QGroupBox(tr("Water table"), page);
+        auto *form = new QFormLayout(box);
+        auto *color = bindColor(new ColorButton(box), st, &GroundwaterTableStyle::color,
+                                &GroundwaterTableStyle::setColor);
+        color->setObjectName(QStringLiteral("groundwaterTableColor"));
+        form->addRow(tr("&Color:"), color);
+        auto *shaded = bindCheck(new QCheckBox(tr("Light by the sun"), box), st,
+                                 &GroundwaterTableStyle::shaded, &GroundwaterTableStyle::setShaded);
+        shaded->setObjectName(QStringLiteral("groundwaterTableShaded"));
+        shaded->setToolTip(tr("Shade the table's slopes so its shape reads; off draws it flat."));
+        form->addRow(QString(), shaded);
+        lay->addWidget(box);
+    }
+    auto *note = new QLabel(tr("Drawn at the water table's elevations. Under the ground it shows "
+                               "through as much as the ground's opacity lets buried pipes show."),
+                            page);
+    note->setWordWrap(true);
+    note->setForegroundRole(QPalette::PlaceholderText);
+    lay->addWidget(note);
+    lay->addStretch();
+    return page;
+}
 
 QWidget *Swmm2DResultsStylePanel::buildWaterSurfacePage(QWidget *parent)
 {

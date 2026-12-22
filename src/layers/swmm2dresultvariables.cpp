@@ -11,6 +11,7 @@
 #include "io/mesh2dderivedvariables.h"
 #include "render/sublayers/resultscalarsublayer.h"
 #include "render/sublayers/resultvectorsublayer.h"
+#include "render/sublayers/groundwatertablesublayer.h"
 #include <QJsonArray>
 #include <QScopedValueRollback>
 #include <QUuid>
@@ -577,6 +578,15 @@ bool SWMM2DResultsLayer::sublayerListed(const OpenSWMM::Render::ISublayer *subla
     // Neither renderer draws the terrain under results; the mesh layer's Terrain Fill does.
     if (sublayer && sublayer == m_meshFillSublayer)
         return false;
+    // The 3D groundwater table is listed for results that carry a water table.
+    if (sublayer && sublayer == m_groundwaterTableSublayer) {
+        if (!source_)
+            return false;
+        const auto variables = source_->faceVariables();
+        return std::any_of(variables.cbegin(), variables.cend(), [](const auto &v) {
+            return v.dataset == QLatin1String("Mesh2_face_gw_table_elev") && v.species.isEmpty();
+        });
+    }
     if (!sublayer || !isEngineId(sublayer->id()))
         return true;
     // Without a velocity row (edge fluxes reported without cell velocities)

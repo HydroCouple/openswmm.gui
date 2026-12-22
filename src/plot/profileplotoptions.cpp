@@ -56,6 +56,13 @@ ProfilePlotOptions::ProfilePlotOptions(QObject *parent)
     m_yLabelPrecision = prefs->plotYAxisPrecision();
     m_xLabelFormatStr = prefs->plotXAxisCustomFormat();
     m_yLabelFormatStr = prefs->plotYAxisCustomFormat();
+    // The drawing styles' fonts.
+    m_nodePillFont.setPixelSize(11);
+    m_nodePillFont.setWeight(QFont::DemiBold);
+    m_linkStripFont.setPixelSize(10);
+    m_linkStripFont.setWeight(QFont::Normal);
+    m_readoutFont.setPixelSize(11);
+    m_readoutFont.setWeight(QFont::Normal);
 }
 
 QString ProfilePlotOptions::displayLabelFor(const QString &propertyName) const
@@ -147,6 +154,30 @@ QString ProfilePlotOptions::displayLabelFor(const QString &propertyName) const
         {QStringLiteral("timeLabelFont"), QObject::tr("Timestamp font")},
         {QStringLiteral("timeLabelFormat"), QObject::tr("Timestamp format")},
         {QStringLiteral("timeLabelOffset"), QObject::tr("Timestamp offset (px)")},
+        {QStringLiteral("groundLinePen"), QObject::tr("Ground line pen")},
+        {QStringLiteral("groundEdgePen"), QObject::tr("Ground line white edge")},
+        {QStringLiteral("hglEdgePen"), QObject::tr("HGL white edge")},
+        {QStringLiteral("showSurchargeBand"), QObject::tr("Show pressure above the crown")},
+        {QStringLiteral("surchargeFillBrush"), QObject::tr("Pressure above the crown fill")},
+        {QStringLiteral("surchargeEdgePen"), QObject::tr("Pressure above the crown edge")},
+        {QStringLiteral("showFlowChevrons"), QObject::tr("Show flow direction chevrons")},
+        {QStringLiteral("flowChevronPen"), QObject::tr("Flow chevron pen")},
+        {QStringLiteral("showNodePills"), QObject::tr("Show node name pills (when node names are off)")},
+        {QStringLiteral("nodePillBorderPen"), QObject::tr("Node pill border")},
+        {QStringLiteral("nodePillFillBrush"), QObject::tr("Node pill fill")},
+        {QStringLiteral("nodePillTextColor"), QObject::tr("Node pill text color")},
+        {QStringLiteral("nodePillFont"), QObject::tr("Node pill font")},
+        {QStringLiteral("nodeLeaderPen"), QObject::tr("Node pill leader line")},
+        {QStringLiteral("showLinkStrip"), QObject::tr("Show pipe labels (size \u00B7 length \u00B7 slope)")},
+        {QStringLiteral("linkStripBorderPen"), QObject::tr("Pipe label border")},
+        {QStringLiteral("linkStripFillBrush"), QObject::tr("Pipe label fill")},
+        {QStringLiteral("linkStripTextColor"), QObject::tr("Pipe label text color")},
+        {QStringLiteral("linkStripFont"), QObject::tr("Pipe label font")},
+        {QStringLiteral("cursorLinePen"), QObject::tr("Marker line pen")},
+        {QStringLiteral("cursorHandleColor"), QObject::tr("Marker handle color")},
+        {QStringLiteral("readoutFillBrush"), QObject::tr("Marker readout fill")},
+        {QStringLiteral("readoutTextColor"), QObject::tr("Marker readout text color")},
+        {QStringLiteral("readoutFont"), QObject::tr("Marker readout font")},
     };
     return kLabels.value(propertyName, propertyName);
 }
@@ -461,4 +492,102 @@ void ProfilePlotOptions::setTimeLabelFormat(const QString &fmt)
 void ProfilePlotOptions::setTimeLabelOffset(const QPointF &p)
 {
     SET_OBJ(m_timeLabelOffset, p);
+}
+
+// ── Profile drawing styles (2026-12-21) ──
+void ProfilePlotOptions::setGroundLinePen(const QPen &v)
+{
+    SET_OBJ(m_groundLinePen, v);
+}
+void ProfilePlotOptions::setGroundEdgePen(const QPen &v)
+{
+    SET_OBJ(m_groundEdgePen, v);
+}
+void ProfilePlotOptions::setHglEdgePen(const QPen &v)
+{
+    SET_OBJ(m_hglEdgePen, v);
+}
+void ProfilePlotOptions::setShowSurchargeBand(bool v)
+{
+    SET_PRIM(m_showSurchargeBand, v);
+}
+void ProfilePlotOptions::setSurchargeFillBrush(const QBrush &v)
+{
+    SET_OBJ(m_surchargeFillBrush, v);
+}
+void ProfilePlotOptions::setSurchargeEdgePen(const QPen &v)
+{
+    SET_OBJ(m_surchargeEdgePen, v);
+}
+void ProfilePlotOptions::setShowFlowChevrons(bool v)
+{
+    SET_PRIM(m_showFlowChevrons, v);
+}
+void ProfilePlotOptions::setFlowChevronPen(const QPen &v)
+{
+    SET_OBJ(m_flowChevronPen, v);
+}
+void ProfilePlotOptions::setShowNodePills(bool v)
+{
+    SET_PRIM(m_showNodePills, v);
+}
+void ProfilePlotOptions::setNodePillBorderPen(const QPen &v)
+{
+    SET_OBJ(m_nodePillBorderPen, v);
+}
+void ProfilePlotOptions::setNodePillFillBrush(const QBrush &v)
+{
+    SET_OBJ(m_nodePillFillBrush, v);
+}
+void ProfilePlotOptions::setNodePillTextColor(const QColor &v)
+{
+    SET_OBJ(m_nodePillTextColor, v);
+}
+void ProfilePlotOptions::setNodePillFont(const QFont &v)
+{
+    SET_OBJ(m_nodePillFont, v);
+}
+void ProfilePlotOptions::setNodeLeaderPen(const QPen &v)
+{
+    SET_OBJ(m_nodeLeaderPen, v);
+}
+void ProfilePlotOptions::setShowLinkStrip(bool v)
+{
+    SET_PRIM(m_showLinkStrip, v);
+}
+void ProfilePlotOptions::setLinkStripBorderPen(const QPen &v)
+{
+    SET_OBJ(m_linkStripBorderPen, v);
+}
+void ProfilePlotOptions::setLinkStripFillBrush(const QBrush &v)
+{
+    SET_OBJ(m_linkStripFillBrush, v);
+}
+void ProfilePlotOptions::setLinkStripTextColor(const QColor &v)
+{
+    SET_OBJ(m_linkStripTextColor, v);
+}
+void ProfilePlotOptions::setLinkStripFont(const QFont &v)
+{
+    SET_OBJ(m_linkStripFont, v);
+}
+void ProfilePlotOptions::setCursorLinePen(const QPen &v)
+{
+    SET_OBJ(m_cursorLinePen, v);
+}
+void ProfilePlotOptions::setCursorHandleColor(const QColor &v)
+{
+    SET_OBJ(m_cursorHandleColor, v);
+}
+void ProfilePlotOptions::setReadoutFillBrush(const QBrush &v)
+{
+    SET_OBJ(m_readoutFillBrush, v);
+}
+void ProfilePlotOptions::setReadoutTextColor(const QColor &v)
+{
+    SET_OBJ(m_readoutTextColor, v);
+}
+void ProfilePlotOptions::setReadoutFont(const QFont &v)
+{
+    SET_OBJ(m_readoutFont, v);
 }

@@ -18,6 +18,7 @@
 #ifndef PROFILE_PLOT_DIALOG_H
 #define PROFILE_PLOT_DIALOG_H
 
+#include "plot/groundwatersectionpainter.h"
 #include "plot/plotattribute.h"
 #include "plot/resultdescriptor.h"
 #include "plot/profileattributesampler.h"
@@ -46,6 +47,9 @@
 class AnimationController;
 class GISRasterLayer;
 class MapCanvas;
+class MapToolProfileMarker;
+class MeshProfileOverlay;
+class OpenSWMMVisMapTool;
 class ProfileAttributeTrackOptions;
 class ProfileAttributeTracksWidget;
 class ProfileLayerPanel;
@@ -448,6 +452,42 @@ private:
     QAction *m_actShowMax2D = nullptr; ///< mirrors ProfilePlotOptions::showMax2DInundation
     QAction *m_actLidWater = nullptr;
     QAction *m_actLidHead = nullptr;
+
+    // ── Marker on the map and in the 3D view (optional) ─────────────────
+    /*! \brief Show the station cursor and its marker in the views, draggable there (the drag
+     *         tool holds the canvas while on), or remove both. */
+    void setMapMarkerShown(bool on);
+    /*! \brief Rebuild the marker's path and its chainage table from the current path. */
+    void refreshMapMarkerPath();
+    /*! \brief Move the marker to real chainage \p real and label it. */
+    void placeMapMarker(double real);
+    /*! \brief Real path chainage <-> the marker path's scene chainage (piecewise linear). */
+    [[nodiscard]] double markerChainageForReal(double real) const;
+    [[nodiscard]] double realForMarkerChainage(double chainage) const;
+    /*! \brief Repaint the map's overlays, through the 3D view when there is one. */
+    void repaintMapOverlay(const QString &reason);
+    QAction *m_actMapMarker = nullptr;
+
+    // ── Groundwater under the path (from the active 2D results' aquifer) ─
+    /*! \brief Find the aquifer cells under the path, then refreshGroundwater(). */
+    void rebuildGroundwaterStations();
+    /*! \brief Read the cells' soil columns at the shown time and hand them to the plot. */
+    void refreshGroundwater();
+    /*! \brief The water table under the marker, in metres for the 3D view; NaN where none. */
+    [[nodiscard]] double markerWaterTableMetres(double real) const;
+    QToolButton *m_gwButton = nullptr; ///< "Groundwater ▾"
+    QPointer<class GroundwaterDisplayPopup> m_gwPopup;
+    QPointer<class SWMM2DResultsLayer> m_gwLayer;
+    QMetaObject::Connection m_gwTimeConnection;
+    QMetaObject::Connection m_gwRowConnection;
+    QVector<double> m_gwChainage; ///< real path chainage of each aquifer station
+    QVector<int> m_gwCells;       ///< its 2D cell, -1 off the mesh
+    QVector<bool> m_gwBreaks;     ///< no groundwater from the previous station
+    QVector<GroundwaterSection::Station> m_gwStations; ///< profile units
+    std::unique_ptr<MeshProfileOverlay> m_markerOverlay; ///< bound with MapCanvas::addOverlay while on
+    QPointer<MapToolProfileMarker> m_markerTool;
+    QPointer<OpenSWMMVisMapTool> m_markerPrevTool;
+    QVector<QPointF> m_markerStations; ///< (real chainage, marker scene chainage), increasing
 
     QPointer<SWMMModelLayer> m_model;
     QPointer<MapCanvas> m_canvas;

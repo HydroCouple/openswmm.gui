@@ -28,6 +28,7 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLayout>
 #include <QPushButton>
 #include <QTableView>
 #include <QtTest>
@@ -434,6 +435,10 @@ private slots:
         auto *figure = plot->parentWidget();
         QVERIFY(figure);
         QVERIFY(figure == tracks->parentWidget());
+        // The dialog's window is never shown here, so its scroll area leaves the figure at its
+        // first minimum size: lay the figure out at the size a shown 1100 x 850 dialog gives it.
+        figure->resize(1060, 600);
+        figure->layout()->activate();
         QImage image(figure->size(), QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::white);
         figure->render(&image);

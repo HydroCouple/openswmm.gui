@@ -44,6 +44,9 @@ MeshProfilePlotOptions::MeshProfilePlotOptions(QObject *parent)
     m_yLabelPrecision = prefs->plotYAxisPrecision();
     m_xLabelFormatStr = prefs->plotXAxisCustomFormat();
     m_yLabelFormatStr = prefs->plotYAxisCustomFormat();
+    // The drawing styles' fonts.
+    m_readoutFont.setPixelSize(11);
+    m_readoutFont.setWeight(QFont::Normal);
 }
 
 QString MeshProfilePlotOptions::displayLabelFor(const QString &propertyName) const
@@ -78,6 +81,12 @@ QString MeshProfilePlotOptions::displayLabelFor(const QString &propertyName) con
         {QStringLiteral("timeLabelFont"), QObject::tr("Timestamp font")},
         {QStringLiteral("timeLabelFormat"), QObject::tr("Timestamp format")},
         {QStringLiteral("timeLabelOffset"), QObject::tr("Timestamp offset (px)")},
+        {QStringLiteral("groundEdgePen"), QObject::tr("Ground line white edge")},
+        {QStringLiteral("cursorLinePen"), QObject::tr("Marker line pen")},
+        {QStringLiteral("cursorHandleColor"), QObject::tr("Marker handle color")},
+        {QStringLiteral("readoutFillBrush"), QObject::tr("Marker readout fill")},
+        {QStringLiteral("readoutTextColor"), QObject::tr("Marker readout text color")},
+        {QStringLiteral("readoutFont"), QObject::tr("Marker readout font")},
     };
     return kLabels.value(propertyName, propertyName);
 }
@@ -204,6 +213,32 @@ void MeshProfilePlotOptions::setTimeLabelFormat(const QString &fmt)
 void MeshProfilePlotOptions::setTimeLabelOffset(const QPointF &p)
 {
     SET_OBJ(m_timeLabelOffset, p);
+}
+
+// ── Profile drawing styles (2026-12-21) ──
+void MeshProfilePlotOptions::setGroundEdgePen(const QPen &v)
+{
+    SET_OBJ(m_groundEdgePen, v);
+}
+void MeshProfilePlotOptions::setCursorLinePen(const QPen &v)
+{
+    SET_OBJ(m_cursorLinePen, v);
+}
+void MeshProfilePlotOptions::setCursorHandleColor(const QColor &v)
+{
+    SET_OBJ(m_cursorHandleColor, v);
+}
+void MeshProfilePlotOptions::setReadoutFillBrush(const QBrush &v)
+{
+    SET_OBJ(m_readoutFillBrush, v);
+}
+void MeshProfilePlotOptions::setReadoutTextColor(const QColor &v)
+{
+    SET_OBJ(m_readoutTextColor, v);
+}
+void MeshProfilePlotOptions::setReadoutFont(const QFont &v)
+{
+    SET_OBJ(m_readoutFont, v);
 }
 
 // The saved section owns these options; application preferences remain defaults.

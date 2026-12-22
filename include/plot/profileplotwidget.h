@@ -39,6 +39,7 @@
 #define PROFILE_PLOT_WIDGET_H
 
 #include "plot/profilebuilder.h"
+#include "plot/groundwatersectionpainter.h"
 #include "plot/profileplotoptions.h"
 
 #include <QBrush>
@@ -58,6 +59,7 @@
 #include <memory>
 #include <optional>
 
+class GroundwaterSectionStyle;
 class ProfilePlotWidget : public QWidget
 {
     Q_OBJECT
@@ -388,6 +390,24 @@ public:
      * @return Shared fixed right gutter, 16 logical pixels.
      */
     [[nodiscard]] static int chartRightMarginPx();
+    /*! \brief The right gutter: chartRightMarginPx(), wider while the groundwater color bar
+     *         stands beside the plot. */
+    [[nodiscard]] int rightMargin() const;
+
+    // ── Groundwater (water table, saturation shading, color bar) ────────
+    /*! \brief The soil columns along the path: chainage is real path chainage, elevations in the
+     *         profile's units. Each column's ground is replaced by the plot's own ground there, so
+     *         the layers hang from the line drawn. Empty draws no groundwater. */
+    void setGroundwater(const QVector<GroundwaterSection::Station> &stations);
+    /*! \brief How the groundwater is drawn (borrowed; changes repaint). */
+    void setGroundwaterStyle(GroundwaterSectionStyle *style);
+    [[nodiscard]] bool hasGroundwater() const;
+    /*! \brief The stations as drawn (interpolated between cell centres or held per cell, as
+     *         the groundwater style says), on this plot's ground line. */
+    [[nodiscard]] const QVector<GroundwaterSection::Station> &drawnGroundwater() const
+    {
+        return m_gwDrawn;
+    }
 
     /*! Zoom the view rect by \p factor around its center.  `< 1` zooms in.
      * @param[in] factor Finite positive multiplier of both spans; below one zooms in. Nonpositive is ignored; NaN is not explicitly rejected.
@@ -448,7 +468,33 @@ public:
      */
     void setNodeDetailsProvider(std::function<QString(int pathNodeIdx)> provider);
 
+    // ── Station cursor: the marker the map and the 3D view share ─────────
+    //
+    // An orange line across the plot with a handle on the ground and a readout of the distance,
+    // the ground, the HGL, the 2D water surface and the water table there. Dragging it (or a
+    // click on the background) emits stationCursorChanged; setStationCursor() never does, so the
+    // map can drive it without an echo.
+
+    /** @brief Show or hide the station cursor; hiding ends a drag. */
+    void setStationCursorEnabled(bool on);
+    /** @return Whether the station cursor is shown. */
+    [[nodiscard]] bool stationCursorEnabled() const { return m_stationOn; }
+    /**
+     * @brief Place the station cursor without emitting stationCursorChanged.
+     * @param[in] realChainage Real path chainage, clamped to the path.
+     */
+    void setStationCursor(double realChainage);
+    /** @return The station cursor's real chainage, negative before it is placed. */
+    [[nodiscard]] double stationCursor() const { return m_stationReal; }
+    /** @return The readout at the station cursor ("679 m · Ground 28.69 m · …"); empty without one. */
+    [[nodiscard]] QString stationReadout() const;
+
 signals:
+    /*!
+     * \brief Emitted while the user drags the station cursor or clicks the background with it
+     *        shown. \p realChainage is the real path chainage.
+     */
+    void stationCursorChanged(double realChainage);
     /*!
      * \brief Emitted whenever the visible x-range (virtual chainage)
      *        changes — fit, zoom, pan, wheel, axis-edge edit, or a new
@@ -465,6 +511,10 @@ signals:
      * @param[in] px New leftMargin() in logical pixels; deduplicated against the last painted one.
      */
     void leftMarginChanged(int px);
+    /*! \brief The right gutter changed (it widens for a color bar beside the plot). */
+    void rightMarginChanged(int px);
+    /*! \brief The color bar was clicked: open the groundwater settings. */
+    void groundwaterSettingsRequested();
 
     /*!
      * \brief Emitted on right-click over a node glyph; consumed by Stage 6
@@ -876,6 +926,24 @@ private:
      * @param[in] seriesIdx Binding index; invalid/null-derived or incompatible/short rows produce no drawing. Caller gates binding.visible where needed; all values must already use path units.
      */
     void paintNodeHglLine(QPainter &p, int seriesIdx) const;
+    /*! \brief The mock's surcharge band (crown to HGL, light red with a red edge) and flow
+     *         chevrons (pointing down the HGL) in each conduit, for HGL series \p seriesIdx. */
+    void paintSurchargeAndFlow(QPainter &p, int seriesIdx) const;
+    /*! \brief The ground line along the soil's top, over a white edge, as the options say. */
+    void paintGroundLine(QPainter &p) const;
+    /*! \brief The node pills' font (options, else 11 px demibold). */
+    [[nodiscard]] QFont pillFont() const;
+    /*! \brief The white edge under an HGL drawn with \p line; Qt::NoPen when off. */
+    [[nodiscard]] QPen hglEdgePen(const QPen &line) const;
+    /*! \brief Node name pills along the plot's top (when the label axis is off): where each
+     *         goes, left to right, dropping one that would overlap its neighbour. */
+    [[nodiscard]] QVector<QPair<int, QRectF>> nodePills() const;
+    /*! \brief The pills' dotted leaders down to each node's rim (under the structures). */
+    void paintNodeLeaders(QPainter &p) const;
+    /*! \brief The pills themselves (over everything but the cursor). */
+    void paintNodePills(QPainter &p) const;
+    /*! \brief The per-conduit strip along the plot's bottom: "Ø800 · 181 m · 0.12%". */
+    void paintLinkStrip(QPainter &p) const;
     // WaterSurface-series only — in-pipe fill from invert to free-surface
     // depth (caps at rim under pressurization, unlike HGL).
     /**
@@ -918,6 +986,14 @@ private:
      * @return Piecewise-linear virtual position clamped to endpoints, or input unchanged when fewer than two mapping entries exist/no interval is found. Parallel ordered real/virtual tables are caller-established invariants.
      */
     [[nodiscard]] double realChainageToVirtualX(double realX) const;
+    /** @brief The station cursor: line, handle on the ground and readout box. */
+    void paintStationCursor(QPainter &p) const;
+    /** @return The real chainage under pixel column \p px. */
+    [[nodiscard]] double realChainageAtPixel(double px) const;
+    /** @return The first visible current HGL at virtual x \p vx, NaN where there is none. */
+    [[nodiscard]] double currentHglAtVirtual(double vx) const;
+    /** @return The 2D water surface at real chainage \p realX, NaN where dry or off the mesh. */
+    [[nodiscard]] double surface2DAtReal(double realX) const;
 
     /**
      * @brief Build visible-series, enabled 2D-overlay and LID-state swatches/status rows, then cache the last-painted drag rectangle. Clears hit rectangle when hidden/empty; styling is a display snapshot and does not fetch data.
@@ -1004,6 +1080,17 @@ private:
     double m_lastEmittedXMin = std::numeric_limits<double>::quiet_NaN();
     double m_lastEmittedXMax = std::numeric_limits<double>::quiet_NaN();
     int m_lastEmittedLeftMargin = -1; // last leftMarginChanged value
+    int m_lastEmittedRightMargin = -1;
+    QVector<GroundwaterSection::Station> m_groundwater; ///< grounds on the plot's ground line
+    QVector<GroundwaterSection::Station> m_gwDrawn;     ///< m_groundwater as the style draws it
+    QPointer<GroundwaterSectionStyle> m_gwStyle;
+    mutable QRectF m_colorBarRect; ///< last painted, clickable
+    mutable bool m_surchargeDrawn = false; ///< this frame drew a surcharge band (legend row)
+    mutable QVector<QPointF> m_groundTopPx; ///< the soil's top as last painted (the ground line)
+    /*! \brief The groundwater's (distance, elevation) -> pixel on the virtual x axis. */
+    [[nodiscard]] GroundwaterSection::ToPixel groundwaterToPixel() const;
+    /*! \brief Put each groundwater column's ground on the plot's ground line. */
+    void regroundGroundwater();
     Mode m_mode = Mode::Identify;
     bool m_panActive = false;  // pan-drag in progress
     bool m_zoomActive = false; // zoom-rubberband in progress
@@ -1013,6 +1100,9 @@ private:
     class QRubberBand *m_rubberBand = nullptr;
 
     int m_cursorNode = -1; ///< keyboard node cursor (review A-01)
+    bool m_stationOn = false;      ///< station cursor shown
+    double m_stationReal = -1.0;   ///< station cursor, real chainage (<0 not placed)
+    bool m_stationDragging = false;
     std::function<QString(int)> m_nodeDetails;
 };
 
