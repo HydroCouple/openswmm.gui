@@ -381,7 +381,9 @@ QString UpdatePlanModel::fieldOf(int row, int change) const
     const UpdateChange &c = mReport.scenarios[row].changes[change];
     QString label;
     if (c.table.isEmpty())
-        label = tr("Whole object");
+        label = !c.hasScenario ? tr("Deleted here, changed in %1").arg(source())
+                : !c.hasSource ? tr("Changed here, deleted in %1").arg(source())
+                               : tr("Whole object");
     else if (c.column == QLatin1String("geom"))
         label = c.objectKind == QLatin1String("node") ? tr("Position (x, y)") : tr("Geometry");
     else
