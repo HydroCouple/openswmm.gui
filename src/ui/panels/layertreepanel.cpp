@@ -647,8 +647,13 @@ void LayerTreeModel::rebuildCategories()
     m_layerToCategory.clear();
     m_seriesRows.clear();
     m_seriesRowPtrs.clear();
-    if (!m_canvas)
+    if (!m_canvas) {
+        // No canvas, no rows: the kind and sublayer rows go too, or a lookup such as
+        // indexForSublayer (the panel restoring its current row) still finds the old canvas's.
+        rebuildKindRows();
+        rebuildSublayerRows();
         return;
+    }
 
     // Bucket layers by category id, preserving canvas-stack-top-first order,
     // and remember the order in which categories first appear walking the

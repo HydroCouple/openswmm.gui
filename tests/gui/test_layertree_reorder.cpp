@@ -26,7 +26,9 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QMimeData>
+#include <QAbstractProxyModel>
 #include <QSignalSpy>
+#include <QTreeView>
 
 #include <algorithm>
 #include <memory>
@@ -457,6 +459,41 @@ private slots:
         QVERIFY(!m->canDropMimeData(mime, Qt::MoveAction, 0, 0, otherIdx));
         QVERIFY(!m->canDropMimeData(mime, Qt::MoveAction, -1, 0, m->index(0, 0, otherIdx)));
         delete mime;
+    }
+
+    /**
+     * @brief The tree losing its canvas while a sublayer row is current (closing the last project
+     *        window, the 2026-12-21 quit crash): the old rows go with the canvas, so the current
+     *        row is not looked up in them and the proxy is never handed an index into them.
+     */
+    void canvasLossWithASublayerRowCurrent()
+    {
+        SWMM2DResultsLayer res(QStringLiteral("res"));
+        res.setSource(std::make_unique<FluxOnlySource>());
+        MapCanvas canvas;
+        canvas.addLayer(&res, false);
+        LayerTreePanel panel;
+        panel.setCanvas(&canvas);
+        LayerTreeModel *m = panel.model();
+        auto *view = panel.findChild<QTreeView *>();
+        QVERIFY(view);
+        auto *proxy = qobject_cast<QAbstractProxyModel *>(view->model());
+        QVERIFY(proxy);
+        const QModelIndex subIdx = m->index(0, 0, m->indexForLayer(&res));
+        OpenSWMM::Render::ISublayer *sub = m->sublayerForIndex(subIdx);
+        QVERIFY(sub);
+        view->setCurrentIndex(proxy->mapFromSource(subIdx));
+        QVERIFY(view->currentIndex().isValid());
+
+        panel.setCanvas(nullptr); // the layer lives on: its window is still closing
+        QCOMPARE(m->rowCount(), 0);
+        QVERIFY(!m->indexForLayer(&res).isValid());
+        QVERIFY(!m->indexForSublayer(&res, sub).isValid()); // no row left over from the canvas
+        QVERIFY(!view->currentIndex().isValid());
+
+        // Back on the canvas, its rows return.
+        panel.setCanvas(&canvas);
+        QVERIFY(m->indexForSublayer(&res, sub).isValid());
     }
 
     /** @brief Verify canvas sublayer movement emits once per move/undo and rejects no-op, out-of-range and absent-host cases. */
