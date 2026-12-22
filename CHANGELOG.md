@@ -19,7 +19,7 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 ## [Unreleased]
 
 - **The Windows and Linux packages carry the engine's CUDA plugin (2026-12-21).** The build
-  workflow installs the CUDA Toolkit's compiler on the Windows and Linux legs (CUDA 13.3; no GPU is
+  workflow installs the CUDA Toolkit's compiler on the Windows and Linux legs (CUDA 13.5; no GPU is
   needed to compile), builds the engine's `openswmm_gpu_cuda` plugin beside its OpenMP one, and the
   existing bundling rules put it and its CUDA runtime library in the installer, the archive and
   the AppImage. The plugin is compiled only and no workflow runs it; it loads on a machine with

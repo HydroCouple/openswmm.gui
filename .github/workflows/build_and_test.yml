@@ -57,7 +57,7 @@ env:
   OPENSWMM_ENGINE_VCPKG_FEATURES: "2d;gpu"
   # CUDA Toolkit the Windows and Linux legs compile the engine's CUDA plugin with (compiled only:
   # the runners have no NVIDIA GPU). Keep it at the engine's deployment.yml value.
-  CUDA_VERSION: "13.3.1"
+  CUDA_VERSION: "13.5.1"
   OMP_NUM_THREADS: 1
 
   # Compiler-cache bypass. "0" = normal (ccache/sccache read + write, the fast
@@ -741,7 +741,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           & "$root\bin\nvcc.exe" -c "$env:RUNNER_TEMP\cuda_smoke.cu" -o "$env:RUNNER_TEMP\cuda_smoke.obj"
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "::error::nvcc could not compile a kernel: the CUDA component list is incomplete"
+            # Show each tool nvcc ran and the host compiler it ran them against.
+            & "$root\bin\nvcc.exe" -v -c "$env:RUNNER_TEMP\cuda_smoke.cu" -o "$env:RUNNER_TEMP\cuda_smoke.obj"
+            Write-Host "MSVC toolset: $env:VCToolsVersion"
+            Write-Host "::error::nvcc $($env:CUDA_VERSION) could not compile a kernel with this runner's MSVC"
             exit 1
           }
 
