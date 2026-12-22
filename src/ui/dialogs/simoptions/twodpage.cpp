@@ -56,7 +56,9 @@
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
 #include "swmmvisprojectwindow.h"
+#include "ui/dialogs/simoptions/rainfall2dtags.h"
 #include "ui/dialogs/simulationoptionsdialog.h"
+#include "ui/util/usernotice.h"
 #include "ui/widgets/fractionaltimespan.h"
 
 namespace openswmmvis::ui
@@ -723,7 +725,31 @@ void TwoDPage::buildUi()
            "outside the gage hull); Nearest neighbor uses the closest located gage; "
            "System applies one uniform value — the mean "
            "of all gages; None applies no direct rainfall to the mesh."));
-    rainfallForm->addRow(tr("Rainfall mode:"), m_rainfall2DModeCombo);
+    // [2D_RAINFALL]: beside the mode, since the tab must not scroll at 1280x800.
+    m_rainfall2DTags = new Rainfall2DTagModel(this);
+    m_rainfall2DTags->setObjectName(QStringLiteral("rainfall2DTags"));
+    m_rainfall2DTagsBtn = new QPushButton(rainfallGroup);
+    m_rainfall2DTagsBtn->setObjectName(QStringLiteral("rainfall2DTagsBtn"));
+    m_rainfall2DTagsBtn->setAutoDefault(false);
+    m_rainfall2DTagsBtn->setToolTip(
+        tr("[2D_RAINFALL] — give the cells of a region tag their own rain gage and factor. "
+           "Cells of other regions follow the rainfall mode."));
+    const auto nameCount = [this] {
+        const int n = m_rainfall2DTags->rowCount();
+        m_rainfall2DTagsBtn->setText(n > 0 ? tr("By region (%1)…").arg(n) : tr("By region…"));
+    };
+    connect(m_rainfall2DTags, &QAbstractItemModel::modelReset, this, nameCount);
+    connect(m_rainfall2DTags, &QAbstractItemModel::rowsInserted, this, nameCount);
+    connect(m_rainfall2DTags, &QAbstractItemModel::rowsRemoved, this, nameCount);
+    nameCount();
+    connect(m_rainfall2DTagsBtn, &QPushButton::clicked, this,
+            [this] { Rainfall2DTagDialog(m_rainfall2DTags, this).exec(); });
+    auto *rainRow = new QWidget(rainfallGroup);
+    auto *rainLay = new QHBoxLayout(rainRow);
+    rainLay->setContentsMargins(0, 0, 0, 0);
+    rainLay->addWidget(m_rainfall2DModeCombo, 1);
+    rainLay->addWidget(m_rainfall2DTagsBtn);
+    rainfallForm->addRow(tr("Rainfall mode:"), rainRow);
 
     // ── Infiltration ────────────────────────────────────────────────────
     m_infil2DModeCombo = new QComboBox(rainfallGroup);
@@ -1323,6 +1349,7 @@ void TwoDPage::tagWidgets()
     tagOption(m_couplingBlowoutEdit, "COUPLING_BLOWOUT_DURATION");
     tagOption(m_couplingBlowoutEdit->findChild<QTimeEdit *>(), "COUPLING_BLOWOUT_DURATION");
     tagOption(m_rainfall2DModeCombo, "RAINFALL_MODE");
+    tagOption(m_rainfall2DTagsBtn, "2D_RAINFALL");
     tagOption(m_report2DBox, "REPORT_2D");
     tagOption(m_thetaSpin, "THETA");
     tagOption(m_thetaReferenceStepSpin, "THETA_REFERENCE_STEP");
@@ -1397,6 +1424,14 @@ bool TwoDPage::validate(QString *warn)
                              .arg(conflict));
     }
     auto fail = [&](const QString &text) { if (warn) *warn = text; return false; };
+    const QString rainfallProblem = m_rainfall2DTags->validateCommit();
+    if (!rainfallProblem.isEmpty())
+        return fail(rainfallProblem);
+    // A warning only: mesh edits reach the engine at the next save.
+    if (const QStringList unused = m_rainfall2DTags->unusedTags(); warn && !unused.isEmpty())
+        warn->append(tr("2D Surface Routing › Processes: no mesh cell has the rainfall region "
+                        "tag(s) %1; the run will stop at start.\n")
+                         .arg(unused.join(QStringLiteral(", "))));
     if (m_dispersionCoefficient->property("engineSupported").toBool()) {
         const QString text = m_dispersionCoefficient->text().trimmed();
         bool number = true;
@@ -1899,6 +1934,7 @@ void TwoDPage::read()
     selectComboByData(m_cellClosureCombo, getExt("CELL_CLOSURE", t.cellClosure));
     selectComboByData(m_faceReconCombo, getExt("FACE_RECONSTRUCTION", t.faceReconstruction));
     selectComboByData(m_rainfall2DModeCombo, getExt("RAINFALL_MODE", t.rainfallMode));
+    m_rainfall2DTags->load(ctx_.engine());
     m_report2DBox->setChecked(
         SOD::parseEngineBool(getExt("REPORT_2D", t.report2D ? "YES" : "NO")) == Qt::Checked);
 
@@ -2197,6 +2233,17 @@ int TwoDPage::write()
     writeIfChanged("COUPLING_CD", QString::number(m_couplingCdSpin->value(), 'g', 17));
     writeIfChanged("COUPLING_SYNC", QString::number(m_couplingSyncSpin->value(), 'g', 17));
     writeIfChanged("RAINFALL_MODE", m_rainfall2DModeCombo->currentData().toString());
+    if (e && m_rainfall2DTags->isDirty()) {
+        const QString refused = m_rainfall2DTags->commit(e);
+        if (refused.isEmpty()) {
+            m_rainfall2DTags->acceptChanges();
+            ctx_.recordWrittenKey("2D_RAINFALL");
+            ++n;
+        } else {
+            notifyUser(this, NoticeSeverity::Error,
+                       tr("Rainfall by region: the engine refused %1.").arg(refused));
+        }
+    }
     writeIfChanged("REPORT_2D", SOD::engineBoolString(m_report2DBox->isChecked()), m_outputPage);
 
     // Explicit-marcher configuration (the only 2D integrator).

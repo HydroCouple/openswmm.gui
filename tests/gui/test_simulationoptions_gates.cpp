@@ -29,12 +29,14 @@
 #include "ui/dialogs/simoptions/filespage.h"
 #include "ui/dialogs/hotstartsavesmodel.h"
 #include "ui/widgets/relativepathpicker.h"
+#include <openswmm/engine/openswmm_2d.h>
 #include <openswmm/engine/openswmm_hotstart.h>
 #include <openswmm/engine/openswmm_restart.h>
 #include <QSpinBox>
 #include "ui/dialogs/simoptions/modelspage.h"
 #include "ui/dialogs/simoptions/qualitypage.h"
 #include "ui/dialogs/simoptions/ardtransportmodels.h"
+#include "ui/dialogs/simoptions/rainfall2dtags.h"
 #include "ui/dialogs/processcomponentsmodel.h"
 #include <openswmm/engine/openswmm_process_components.h>
 #include <openswmm/engine/openswmm_links.h>
@@ -278,6 +280,8 @@ private slots:
      *  Files page edits its component table in the same pass, undoes and redoes as one step,
      *  and saves the file a reopened model reads back. */
     void ardTransportPageAppliesUndoesAndSaves();
+    /*! [2D_RAINFALL] rows (engine #411): checked, applied as one undo step and saved. */
+    void rainfallByRegionAppliesUndoesAndSaves();
 };
 
 namespace
@@ -2419,6 +2423,130 @@ void TestSimulationOptionsGates::ardTransportRowsAreCheckedBeforeApply()
     QCOMPARE(swmm_transport_get_conduit_disp(e, 0, &link, &value), SWMM_OK);
     QCOMPARE(QString::fromUtf8(swmm_link_id(e, link)), QStringLiteral("C2"));
     QCOMPARE(value, 0.123456789012345); // every digit kept
+}
+
+void TestSimulationOptionsGates::rainfallByRegionAppliesUndoesAndSaves()
+{
+    using openswmmvis::ui::Rainfall2DTagDialog;
+    using openswmmvis::ui::Rainfall2DTagModel;
+    using Row = Rainfall2DTagModel::Row;
+    // The deck, the saved model and the screenshots stay here for review.
+    const QDir out(fixture(QStringLiteral("rainfall_by_region_artifacts")));
+    QVERIFY(QDir().mkpath(out.path()));
+    QFile base(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY(base.open(QIODevice::ReadOnly));
+    QString text = QString::fromUtf8(base.readAll());
+    text.replace(QStringLiteral("0     1   2   0.03\n"), QStringLiteral("0     1   2   0.03  0  URBAN\n"));
+    text.replace(QStringLiteral("0     2   3   0.045\n"), QStringLiteral("0     2   3   0.045  0  PARK\n"));
+    text += QStringLiteral("\n[RAINGAGES]\nG1 INTENSITY 1:00 1.0 TIMESERIES TS\n"
+                           "G2 INTENSITY 1:00 1.0 TIMESERIES TS\n[TIMESERIES]\nTS 0:00 10\n");
+    const QString model = out.filePath(QStringLiteral("rainfall_by_region.inp"));
+    QFile deck(model);
+    QVERIFY(deck.open(QIODevice::WriteOnly));
+    deck.write(text.toUtf8());
+    deck.close();
+
+    auto layer = openLayer(model);
+    QVERIFY2(layer, "rainfall_by_region.inp failed to load");
+    SWMM_Engine e = layer->engine();
+    QUndoStack stack;
+    SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+    dlg.setUndoStack(&stack);
+    auto *rows = dlg.findChild<Rainfall2DTagModel *>(QStringLiteral("rainfall2DTags"));
+    auto *button = dlg.findChild<QPushButton *>(QStringLiteral("rainfall2DTagsBtn"));
+    auto *page = dlg.findChild<openswmmvis::ui::TwoDPage *>();
+    QVERIFY(rows && button && page);
+    QCOMPARE(rows->meshTags(), (QStringList{QStringLiteral("PARK"), QStringLiteral("URBAN")}));
+
+    // Apply without an edit writes nothing.
+    QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+    QVERIFY(!dlg.lastWriteKeys().contains(QStringLiteral("2D_RAINFALL")));
+    const int steps = stack.count();
+
+    { // The editor: Add fills in the next tag; Cancel puts the rows back.
+        Rainfall2DTagDialog editor(rows);
+        auto *add = editor.findChild<QPushButton *>(QStringLiteral("rainfall2DTagsAdd"));
+        QVERIFY(add);
+        QTest::mouseClick(add, Qt::LeftButton);
+        QTest::mouseClick(add, Qt::LeftButton);
+        QCOMPARE(rows->rows(), (QList<Row>{{QStringLiteral("PARK"), QStringLiteral("G1"), 1.0},
+                                           {QStringLiteral("URBAN"), QStringLiteral("G1"), 1.0}}));
+        editor.reject();
+        QCOMPARE(rows->rowCount(), 0);
+    }
+    Rainfall2DTagDialog editor(rows);
+    rows->addRow();
+    rows->addRow();
+    const auto set = [&](int row, int column, const char *value) {
+        return rows->setData(rows->index(row, column), QString::fromLatin1(value), Qt::EditRole);
+    };
+    QVERIFY(set(1, Rainfall2DTagModel::GageColumn, "G2"));
+    QVERIFY(set(1, Rainfall2DTagModel::FactorColumn, "0.8"));
+    editor.show();
+    QVERIFY(editor.grab().save(out.filePath(QStringLiteral("editor.png"))));
+    editor.accept();
+
+    // A bad row stops Apply; a tag on no cell only warns.
+    QString warn;
+    QVERIFY(set(0, Rainfall2DTagModel::FactorColumn, "-1"));
+    QVERIFY(!page->validate(&warn));
+    QVERIFY2(warn.contains(QStringLiteral("row 1")), qPrintable(warn));
+    QVERIFY(set(0, Rainfall2DTagModel::FactorColumn, "1"));
+    QVERIFY(set(0, Rainfall2DTagModel::TagColumn, "PARX"));
+    warn.clear();
+    QVERIFY(page->validate(&warn));
+    QVERIFY2(warn.contains(QStringLiteral("PARX")), qPrintable(warn));
+    QVERIFY(set(0, Rainfall2DTagModel::TagColumn, "PARK"));
+    warn.clear();
+    QVERIFY(page->validate(&warn));
+    QVERIFY2(warn.isEmpty(), qPrintable(warn));
+
+    const auto engineRows = [&] {
+        QStringList list;
+        int n = 0;
+        swmm_2d_rainfall_tags_count(e, &n);
+        for (int r = 0; r < n; ++r) {
+            char tag[64]{};
+            int gage = -1;
+            double factor = 0.0;
+            swmm_2d_rainfall_tags_get_tag(e, r, tag, sizeof tag);
+            swmm_2d_rainfall_tags_get(e, r, &gage, &factor);
+            list << QStringLiteral("%1 %2 %3").arg(QString::fromUtf8(tag)).arg(gage).arg(factor);
+        }
+        return list;
+    };
+    const QStringList applied{QStringLiteral("PARK 0 1"), QStringLiteral("URBAN 1 0.8")};
+    QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+    QCOMPARE(engineRows(), applied);
+    QVERIFY(dlg.lastWriteKeys().contains(QStringLiteral("2D_RAINFALL")));
+    QVERIFY2(button->text().contains(QStringLiteral("(2)")), qPrintable(button->text()));
+    QCOMPARE(stack.count(), steps + 1);
+    stack.undo();
+    QCOMPARE(engineRows(), QStringList());
+    stack.redo();
+    QCOMPARE(engineRows(), applied);
+
+    dlg.resize(1280, 800);
+    if (auto *categories = dlg.findChild<QListWidget *>(QStringLiteral("categories")))
+        for (int r = 0; r < categories->count(); ++r)
+            if (categories->item(r)->text().startsWith(QStringLiteral("2D")))
+                categories->setCurrentRow(r);
+    for (QTabWidget *tabs : page->findChildren<QTabWidget *>())
+        for (int t = 0; t < tabs->count(); ++t)
+            if (tabs->widget(t)->isAncestorOf(button))
+                tabs->setCurrentIndex(t);
+    dlg.show();
+    QTest::qWait(50);
+    QVERIFY(button->isVisible());
+    QVERIFY(dlg.grab().save(out.filePath(QStringLiteral("processes_tab.png"))));
+
+    const QString saved = out.filePath(QStringLiteral("saved.inp"));
+    QCOMPARE(swmm_model_write(e, saved.toUtf8().constData()), SWMM_OK);
+    auto reopened = openLayer(saved);
+    QVERIFY2(reopened, "saved.inp failed to load");
+    Rainfall2DTagModel again;
+    again.load(reopened->engine());
+    QCOMPARE(again.rows(), rows->rows());
 }
 
 void TestSimulationOptionsGates::ardTransportPageAppliesUndoesAndSaves()

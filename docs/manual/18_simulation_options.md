@@ -730,6 +730,7 @@ The 2D process switches — what the surface does with water besides move it.
 | Control | Options | Writes |
 | --- | --- | --- |
 | **Rainfall mode** | Natural neighbor (all gages) / Nearest neighbor (closest gage) / System (uniform gage mean) / None (no direct rainfall) | `RAINFALL_MODE` |
+| **By region…** | Opens a table that gives the cells of a region tag their own rain gage and factor; all other cells follow the rainfall mode. The button shows the number of rows. A tag on no cell stops the run at start | `[2D_RAINFALL]` |
 | **Infiltration** | Automatic (on when per-cell rows exist) / On / Off | `INFILTRATION` |
 | **Infiltration step** | *Same as wet-weather step*, or an explicit cadence | `INFIL_STEP` |
 | **Default method** | None / Horton / Modified Horton / Green-Ampt / Modified Green-Ampt / Curve Number / Constant rate | `INFIL_DEFAULT_METHOD` |

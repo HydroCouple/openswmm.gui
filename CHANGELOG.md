@@ -18,6 +18,10 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **Rainfall by region of the 2D mesh (HydroCouple/openswmm.engine#411).** Simulation Options, 2D
+  Surface Routing, Processes: **By region…** beside **Rainfall mode** gives the cells of a region
+  tag their own rain gage and factor (`[2D_RAINFALL]`). Other cells follow the rainfall mode. The
+  edit is one Undo step. Needs an engine with `swmm_2d_rainfall_tags_set`.
 - **The Windows and Linux packages carry the engine's CUDA plugin (2026-12-21).** The build
   workflow installs the CUDA Toolkit's compiler on the Windows and Linux legs (CUDA 13.5; no GPU is
   needed to compile), builds the engine's `openswmm_gpu_cuda` plugin beside its OpenMP one, and the

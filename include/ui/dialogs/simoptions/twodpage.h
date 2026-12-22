@@ -54,6 +54,8 @@ class QCustomTimespanEdit;
 namespace openswmmvis::ui
 {
 
+class Rainfall2DTagModel;
+
 class TwoDPage : public SimOptionsPage
 {
     Q_OBJECT
@@ -378,6 +380,8 @@ private:
     QComboBox *m_couplingEqualizeCombo = nullptr;
     QCustomTimespanEdit *m_couplingBlowoutEdit = nullptr; ///< 0 = blown lids are never re-capped
     QComboBox *m_rainfall2DModeCombo = nullptr;
+    Rainfall2DTagModel *m_rainfall2DTags = nullptr; ///< staged [2D_RAINFALL] rows
+    QPushButton *m_rainfall2DTagsBtn = nullptr;     ///< opens their editor; names the row count
     QCheckBox *m_report2DBox = nullptr;
     QLineEdit *m_output2DFileEdit = nullptr;
 
