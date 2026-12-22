@@ -26,6 +26,7 @@
 #include "plot/profilerouter.h"
 #include "plot/profileplotwidget.h"
 #include "plot/profileplotoptions.h"
+#include "plot/profilesectionseries.h"
 #include "selection/selectionmanager.h" // SWMMObjectRef (AT.3)
 
 #include <QDateTime>
@@ -61,6 +62,11 @@ class QSplitter;
 class QToolButton;
 class SpatialReferenceSystem;
 class SWMMModelLayer;
+class GroundwaterSectionStyle;
+namespace openswmmvis::project
+{
+class SavedProfileBinding;
+}
 class SWMMResultsLayer;
 class SWMMVisProjectWindow;
 
@@ -104,11 +110,32 @@ public:
                       QWidget *parent = nullptr);
 
     /**
-     * @brief Save this profile's links in the model's [PROFILES] as @p name, replacing a saved
-     *   profile of that name (review G-01). "Save Profile…" asks for the name, then calls this.
-     * @return False with @p error set when the model refuses or the profile has no links.
+     * @brief Save this profile as a new entry named @p name in the project's saved profiles, tie
+     *   the tab to it, and write its links to the model's [PROFILES] under that name (replacing a
+     *   model profile of that name; review G-01) so other SWMM tools list it. Save on an unsaved
+     *   tab asks for the name, then calls this; so does Save as new.
+     * @return False with @p error set when the project or the model refuses or the profile has
+     *   no links.
      */
     bool saveProfileAs(const QString &name, QString *error = nullptr);
+    /** @brief The tie to this profile's entry in the project's saved profiles. */
+    [[nodiscard]] openswmmvis::project::SavedProfileBinding *savedBinding() const
+    {
+        return m_binding;
+    }
+    /**
+     * @brief Show the saved network profile @p id (display options, tracks and view) and tie the
+     *   tab to it; the project is not marked changed.
+     * @return False (tab unchanged) for an unknown entry or one that follows other pipes.
+     */
+    bool openSaved(const QString &id, QString *error = nullptr);
+    /** @brief How the profile is viewed: marker shown and station, zoom, groundwater display. */
+    [[nodiscard]] ProfileSection::ViewState viewState() const;
+    /**
+     * @brief This tab's groundwater display. It starts as the shared default, and its edits
+     *   become the default for the next profile.
+     */
+    [[nodiscard]] GroundwaterSectionStyle *groundwaterStyle() const { return m_gwStyle; }
 
     /*!
      * \brief  Sever every external signal/slot connection while children
@@ -185,10 +212,15 @@ signals:
      */
     void plotAttributeRequested(const SWMMObjectRef &ref,
                                 const openswmmvis::plot::ResultDescriptor &descriptor);
+    /** @brief Saved profiles (n) was pressed: show the project's saved profiles. */
+    void savedProfilesRequested();
 
 private slots:
-    /** @brief Ask for a name (and to replace a saved profile of that name), then save. */
-    void promptSaveProfile();
+    /**
+     * @brief Save: a saved tab moves its revert point; otherwise (and for Save as new) ask for a
+     *   name (and to replace a model profile of that name), then save.
+     */
+    void promptSave(bool asNew);
     /*!
      * \brief Re-fetches series for the currently-enabled sources and
      *        pushes them to the plot widget.
@@ -479,6 +511,23 @@ private:
     /*! \brief The water table under the marker, in metres for the 3D view; NaN where none. */
     [[nodiscard]] double markerWaterTableMetres(double real) const;
     QToolButton *m_gwButton = nullptr; ///< "Groundwater ▾"
+    GroundwaterSectionStyle *m_gwStyle = nullptr; ///< this tab's groundwater display
+
+    // ── Saved profile (the project's saved profiles and the model's [PROFILES]) ─
+    /*! \brief The binding, its live updates from every edit, and the Save controls. */
+    void setupSavedProfile();
+    /*! \brief The Save controls, title and Saved profiles count after a save or change. */
+    void refreshSavedControls();
+    /*! \brief What the tab shows, as a saved network profile. */
+    [[nodiscard]] ProfileSection::Definition savedDefinition() const;
+    /*! \brief Show a saved view: marker, station, zoom and groundwater display. */
+    void applyViewState(const ProfileSection::ViewState &view);
+    openswmmvis::project::SavedProfileBinding *m_binding = nullptr;
+    QAction *m_saveAction = nullptr;          ///< "Save ▾": Save as new…, Revert to saved
+    QAction *m_saveAsNewAction = nullptr;
+    QAction *m_revertAction = nullptr;
+    QToolButton *m_savedListButton = nullptr; ///< "Saved profiles (n)"
+    bool m_applyingView = false;              ///< showing a saved view: not the user's choice
     QPointer<class GroundwaterDisplayPopup> m_gwPopup;
     QPointer<class SWMM2DResultsLayer> m_gwLayer;
     QMetaObject::Connection m_gwTimeConnection;

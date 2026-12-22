@@ -52,6 +52,8 @@ public:
      * @param[out] error Optional failure diagnostic.
      * @return True for insertion, replacement or identical JSON; false preserves definitions for validation/load errors or the 1,000-entry limit.
      * @note Changed data emits definitionsChanged() then edited(); identical content emits neither.
+     *       The stored entry's savedAt is the time of its last content change (UTC), whatever the
+     *       caller passed.
      */
     bool saveDefinition(const ProfileSection::Definition &definition, QString *error = nullptr);
     /**

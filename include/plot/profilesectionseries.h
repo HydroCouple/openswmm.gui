@@ -67,6 +67,7 @@ struct Definition {
     QStringList networkLinks;      // network: link IDs in path order
     QStringList networkNodes;      // network: node IDs, one more than networkLinks
     QJsonObject trackOptions;      // network: attribute-track options (toJson shape)
+    QDateTime savedAt; // UTC; stamped by ProfileSectionStore when the content changes; invalid = never
 };
 struct SeriesStation {
     double chainage = 0.0;

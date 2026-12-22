@@ -12,6 +12,10 @@
 #include "ui/dialogs/profileplotdialog.h"
 
 #include "project/modelannotations.h"
+#include "project/savedprofiles.h"
+#include "project/savedprofilebinding.h"
+#include "project/profilesectionstore.h"
+#include "plot/profilezoom.h"
 #include "ui/util/usernotice.h"
 #include "ui/theme/iconfactory.h"
 #include "ui/dialogs/dialoglayoutpersistence.h"
@@ -58,6 +62,7 @@
 #include <openswmm/engine/openswmm_nodes.h>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 #include <QAction>
@@ -160,9 +165,13 @@ ProfilePlotDialog::ProfilePlotDialog(SWMMModelLayer *model, AnimationController 
     // active right now — not whichever one was active at construction.
     m_pathStatic = ProfileNetworkAdapter::buildPathStaticFromModel(model, path);
 
+    // This tab's groundwater display starts as the shared default (see groundwaterStyle()).
+    m_gwStyle = new GroundwaterSectionStyle(this);
+    m_gwStyle->fromJson(GroundwaterSectionStyle::shared()->toJson());
     buildLayout();
     populateSourcesPanel();
     rebindSources();
+    setupSavedProfile();
 
     refreshLidWaterStates();
 
@@ -426,12 +435,28 @@ void ProfilePlotDialog::buildLayout()
     m_gwButton->setToolTip(tr("No 2D groundwater results under this path"));
     toolbar->addWidget(m_gwButton);
     toolbar->addSeparator();
-    auto *actSaveProfile = toolbar->addAction(
-        openswmmvis::ui::IconFactory::icon(QStringLiteral("Save")), tr("Save Profile…"));
-    actSaveProfile->setObjectName(QStringLiteral("saveProfile"));
-    actSaveProfile->setToolTip(tr("Save this profile's links in the model, to plot it again "
-                                  "from Analysis ▸ Saved Profiles."));
-    connect(actSaveProfile, &QAction::triggered, this, &ProfilePlotDialog::promptSaveProfile);
+    // Save keeps the profile in the project (and its links in the model's [PROFILES]); once saved
+    // it follows its edits, and Revert returns to the last Save.
+    m_saveAction =
+        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Save")), tr("Save"));
+    m_saveAction->setObjectName(QStringLiteral("saveProfile"));
+    auto *saveMenu = new QMenu(this);
+    m_saveAsNewAction = saveMenu->addAction(tr("Save as new…"));
+    m_saveAsNewAction->setObjectName(QStringLiteral("saveProfileAsNew"));
+    m_revertAction = saveMenu->addAction(tr("Revert to saved"));
+    m_revertAction->setObjectName(QStringLiteral("revertProfile"));
+    m_saveAction->setMenu(saveMenu);
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_saveAction))) {
+        button->setPopupMode(QToolButton::MenuButtonPopup);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    }
+    m_savedListButton = new QToolButton(toolbar);
+    m_savedListButton->setObjectName(QStringLiteral("savedProfilesButton"));
+    m_savedListButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_savedListButton->setAutoRaise(true);
+    m_savedListButton->setToolTip(
+        tr("Open, rename, duplicate or delete the profiles saved in the project and the model"));
+    toolbar->addWidget(m_savedListButton);
     root->addWidget(toolbar);
 
     // Header banner with the path summary.
@@ -450,20 +475,19 @@ void ProfilePlotDialog::buildLayout()
     root->addLayout(centre, /*stretch=*/1);
 
     m_plot = new ProfilePlotWidget(this);
-    m_plot->setGroundwaterStyle(GroundwaterSectionStyle::shared());
+    m_plot->setGroundwaterStyle(m_gwStyle);
     {
         // One popup, from the toolbar button or from a click on the color bar.
         const auto popup = [this] {
             if (!m_gwPopup)
-                m_gwPopup = new GroundwaterDisplayPopup(GroundwaterSectionStyle::shared(),
-                                                        /*alongPipes=*/true, this);
+                m_gwPopup = new GroundwaterDisplayPopup(m_gwStyle, /*alongPipes=*/true, this);
             return m_gwPopup.data();
         };
         connect(m_gwButton, &QToolButton::clicked, this,
                 [this, popup] { popup()->popUpBelow(m_gwButton); });
         connect(m_plot, &ProfilePlotWidget::groundwaterSettingsRequested, this,
                 [popup] { popup()->popUpAt(QCursor::pos()); });
-        connect(GroundwaterSectionStyle::shared(), &GroundwaterSectionStyle::changed, this,
+        connect(m_gwStyle, &GroundwaterSectionStyle::changed, this,
                 [this] {
                     if (m_markerOverlay)
                         placeMapMarker(m_plot->stationCursor());
@@ -707,7 +731,7 @@ void ProfilePlotDialog::buildLayout()
         auto *dlg =
             new ProfileOptionsDialog(m_options, m_anim.data(), m_projectWindow.data(), this);
         dlg->setTrackOptions(m_trackOptions); // adds the Attribute Tracks tab
-        dlg->setGroundwaterStyle(GroundwaterSectionStyle::shared()); // and the Groundwater tab
+        dlg->setGroundwaterStyle(m_gwStyle); // and the Groundwater tab
         dlg->setAttribute(Qt::WA_DeleteOnClose);
         dlg->setWindowFlags(dlg->windowFlags() | openswmmvis::ui::floatingPanelFlags());
         connect(dlg, &ProfileOptionsDialog::sourcesChanged, this, [this]() {
@@ -2076,6 +2100,8 @@ void ProfilePlotDialog::bindMapMarker(bool on)
                     const double real = realForMarkerChainage(chainage);
                     m_plot->setStationCursor(real);
                     placeMapMarker(real);
+                    if (m_binding)
+                        m_binding->captureChanged(); // a saved profile keeps the station
                 });
     }
     m_markerTool->setOverlay(m_markerOverlay.get());
@@ -2270,7 +2296,7 @@ double ProfilePlotDialog::markerWaterTableMetres(double real) const
 {
     // The marker drops to the table while the 3D view shows it (and the profiles do).
     const auto *row = m_gwLayer ? m_gwLayer->groundwaterTableSublayer() : nullptr;
-    if (!GroundwaterSectionStyle::shared()->showTable() || !row || !row->isVisible())
+    if (!m_gwStyle->showTable() || !row || !row->isVisible())
         return std::numeric_limits<double>::quiet_NaN();
     const double table = GroundwaterSection::tableAt(m_plot->drawnGroundwater(), real);
     int units = 0;
@@ -3003,25 +3029,38 @@ bool ProfilePlotDialog::saveProfileAs(const QString &name, QString *error)
     openswmmvis::project::ModelProfile profile{name.trimmed(), {}};
     for (int link : std::as_const(m_routerPath.linkIds))
         profile.links.append(QString::fromUtf8(swmm_link_id(m_model->engine(), link)));
+    if (!m_binding->saveAs(name, error))
+        return false;
+    // Network profiles are also kept in the model, by name and pipes, for other SWMM tools.
     if (!openswmmvis::project::saveProfile(m_model->engine(), profile, error))
         return false;
     m_model->markEdited();
     return true;
 }
 
-void ProfilePlotDialog::promptSaveProfile()
+void ProfilePlotDialog::promptSave(bool asNew)
 {
+    if (m_binding->isSaved() && !asNew) {
+        QString error;
+        if (!m_binding->save(&error))
+            openswmmvis::ui::notifyUser(this, openswmmvis::ui::NoticeSeverity::Error,
+                                        tr("The profile was not saved: %1").arg(error));
+        return;
+    }
     if (!m_model || !m_model->engine() || m_routerPath.nodes.size() < 2)
         return;
     const SWMM_Engine engine = m_model->engine();
     const QString suggested =
-        tr("%1 to %2")
-            .arg(QString::fromUtf8(swmm_node_id(engine, m_routerPath.nodes.first())),
-                 QString::fromUtf8(swmm_node_id(engine, m_routerPath.nodes.last())));
+        m_binding->isSaved()
+            ? tr("%1 (copy)").arg(m_binding->savedName())
+            : tr("%1 to %2")
+                  .arg(QString::fromUtf8(swmm_node_id(engine, m_routerPath.nodes.first())),
+                       QString::fromUtf8(swmm_node_id(engine, m_routerPath.nodes.last())));
     bool accepted = false;
-    const QString name = QInputDialog::getText(this, tr("Save Profile"), tr("Profile name:"),
-                                               QLineEdit::Normal, suggested, &accepted)
-                             .trimmed();
+    const QString name =
+        QInputDialog::getText(this, asNew ? tr("Save as new profile") : tr("Save Profile"),
+                              tr("Profile name:"), QLineEdit::Normal, suggested, &accepted)
+            .trimmed();
     if (!accepted || name.isEmpty())
         return;
     const auto saved = openswmmvis::project::readProfiles(engine);
@@ -3035,4 +3074,133 @@ void ProfilePlotDialog::promptSaveProfile()
     if (!saveProfileAs(name, &error))
         openswmmvis::ui::notifyUser(this, openswmmvis::ui::NoticeSeverity::Error,
                                     tr("The profile was not saved: %1").arg(error));
+}
+
+void ProfilePlotDialog::setupSavedProfile()
+{
+    using openswmmvis::project::SavedProfileBinding;
+    auto *store = m_projectWindow ? ProfileSectionStore::forOwner(m_projectWindow) : nullptr;
+    m_binding = new SavedProfileBinding(
+        store, [this] { return savedDefinition(); },
+        [this](const ProfileSection::Definition &saved, QString *error) {
+            const auto shown = savedDefinition();
+            if (saved.kind != ProfileSection::ProfileKind::Network ||
+                saved.networkLinks != shown.networkLinks) {
+                if (error)
+                    *error = tr("The saved profile follows other pipes than this one.");
+                return false;
+            }
+            if (!m_options->fromJson(saved.displayOptions, error) ||
+                !m_trackOptions->fromJson(saved.trackOptions, error))
+                return false;
+            if (saved.view)
+                applyViewState(*saved.view);
+            return true;
+        },
+        this);
+    // Every edit a saved profile keeps reaches its entry.
+    const auto edited = [this] { m_binding->captureChanged(); };
+    connect(m_options, &ProfilePlotOptions::changed, m_binding, edited);
+    connect(m_trackOptions, &ProfileAttributeTrackOptions::changed, m_binding, edited);
+    connect(m_actMapMarker, &QAction::toggled, m_binding, edited);
+    connect(m_plot, &ProfilePlotWidget::stationCursorChanged, m_binding, edited);
+    connect(m_plot, &ProfilePlotWidget::visibleXRangeChanged, m_binding, edited);
+    connect(m_gwStyle, &GroundwaterSectionStyle::changed, this, [this] {
+        // The user's choice becomes the next profile's default; a saved view shown is not one.
+        if (!m_applyingView)
+            GroundwaterSectionStyle::shared()->fromJson(m_gwStyle->toJson());
+        m_binding->captureChanged();
+    });
+    connect(m_binding, &SavedProfileBinding::bindingChanged, this,
+            &ProfilePlotDialog::refreshSavedControls);
+    connect(m_binding, &SavedProfileBinding::renamed, this,
+            [this](const QString &name) { setWindowTitle(name); });
+    connect(m_binding, &SavedProfileBinding::saveFailed, this, [this](const QString &error) {
+        openswmmvis::ui::notifyUser(this, openswmmvis::ui::NoticeSeverity::Error,
+                                    tr("The saved profile was not updated: %1").arg(error));
+    });
+    connect(m_saveAction, &QAction::triggered, this, [this] { promptSave(false); });
+    connect(m_saveAsNewAction, &QAction::triggered, this, [this] { promptSave(true); });
+    connect(m_revertAction, &QAction::triggered, this, [this] {
+        QString error;
+        if (!m_binding->revert(&error))
+            openswmmvis::ui::notifyUser(this, openswmmvis::ui::NoticeSeverity::Error,
+                                        tr("The profile was not reverted: %1").arg(error));
+    });
+    connect(m_savedListButton, &QToolButton::clicked, this,
+            &ProfilePlotDialog::savedProfilesRequested);
+    if (store)
+        connect(store, &ProfileSectionStore::definitionsChanged, this,
+                &ProfilePlotDialog::refreshSavedControls);
+    refreshSavedControls();
+}
+
+void ProfilePlotDialog::refreshSavedControls()
+{
+    const bool saved = m_binding->isSaved();
+    m_saveAction->setEnabled(m_binding->hasStore());
+    m_revertAction->setEnabled(m_binding->canRevert());
+    m_saveAction->setToolTip(
+        saved ? tr("Saved as %1. It updates as you change it; Save sets the point Revert returns "
+                   "to.")
+                    .arg(m_binding->savedName())
+              : tr("Save this profile in the project, and its pipes in the model"));
+    if (saved && windowTitle() != m_binding->savedName())
+        setWindowTitle(m_binding->savedName());
+    QList<openswmmvis::project::ModelProfile> modelProfiles;
+    if (m_model && m_model->engine())
+        modelProfiles = openswmmvis::project::readProfiles(m_model->engine());
+    auto *store = m_projectWindow ? ProfileSectionStore::forOwner(m_projectWindow, false) : nullptr;
+    const auto entries = openswmmvis::project::savedProfileEntries(
+        store ? store->definitions() : QVector<ProfileSection::Definition>{}, modelProfiles);
+    m_savedListButton->setText(tr("Saved profiles (%1)").arg(entries.size()));
+}
+
+ProfileSection::Definition ProfilePlotDialog::savedDefinition() const
+{
+    ProfileSection::Definition shown;
+    shown.kind = ProfileSection::ProfileKind::Network;
+    shown.title = windowTitle();
+    if (const SWMM_Engine engine = m_model ? m_model->engine() : nullptr) {
+        for (int link : std::as_const(m_routerPath.linkIds))
+            shown.networkLinks.append(QString::fromUtf8(swmm_link_id(engine, link)));
+        for (int node : std::as_const(m_routerPath.nodes))
+            shown.networkNodes.append(QString::fromUtf8(swmm_node_id(engine, node)));
+    }
+    shown.displayOptions = m_options->toJson();
+    shown.trackOptions = m_trackOptions->toJson();
+    shown.view = viewState();
+    return shown;
+}
+
+ProfileSection::ViewState ProfilePlotDialog::viewState() const
+{
+    ProfileSection::ViewState view;
+    view.markerShown = m_actMapMarker && m_actMapMarker->isChecked();
+    const double station = m_plot->stationCursor();
+    if (std::isfinite(station) && station >= 0.0)
+        view.markerStation = station;
+    view.zoom = ProfileSection::zoomOf(*m_plot);
+    view.groundwater = m_gwStyle->toJson();
+    return view;
+}
+
+void ProfilePlotDialog::applyViewState(const ProfileSection::ViewState &view)
+{
+    m_applyingView = true;
+    if (std::isfinite(view.markerStation)) {
+        m_plot->setStationCursor(view.markerStation);
+        if (m_markerOverlay)
+            placeMapMarker(m_plot->stationCursor());
+    }
+    m_actMapMarker->setChecked(view.markerShown);
+    ProfileSection::applyZoom(*m_plot, view.zoom);
+    if (!view.groundwater.isEmpty())
+        m_gwStyle->fromJson(view.groundwater);
+    m_applyingView = false;
+}
+
+bool ProfilePlotDialog::openSaved(const QString &id, QString *error)
+{
+    return m_binding->open(id, error);
 }

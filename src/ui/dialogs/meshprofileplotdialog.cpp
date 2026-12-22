@@ -21,6 +21,12 @@
 #include "map/meshprofileoverlay.h"
 #include "map/tools/maptoolprofilemarker.h"
 #include "plot/meshprofileplotoptions.h"
+#include "layers/swmmmodellayer.h"
+#include "project/savedprofiles.h"
+#include "project/savedprofilebinding.h"
+#include "project/profilesectionstore.h"
+#include "project/modelannotations.h"
+#include "plot/profilezoom.h"
 #include "plot/groundwatersectionstyle.h"
 #include "results/sigmacolumnmodel.h"
 #include "plot/meshattributesource.h"
@@ -55,6 +61,11 @@
 #include <QKeySequence>
 #include <QLocale>
 #include <QLabel>
+#include <cmath>
+#include <QMessageBox>
+#include <QMenu>
+#include <QLineEdit>
+#include <QInputDialog>
 #include <QPushButton>
 #include <QToolBar>
 #include <QToolButton>
@@ -106,11 +117,15 @@ MeshProfilePlotDialog::MeshProfilePlotDialog(SWMM2DMeshLayer *mesh, SWMM2DResult
         m_definition.primarySourceId = QStringLiteral("mesh:") + m_mesh->layerId();
         m_definition.sources.append({m_definition.primarySourceId, m_mesh->sourcePath(), {}});
     }
+    // This tab's groundwater display starts as the shared default (see groundwaterStyle()).
+    m_gwStyle = new GroundwaterSectionStyle(this);
+    m_gwStyle->fromJson(GroundwaterSectionStyle::shared()->toJson());
     buildLayout();
     setResultSources(m_results ? QList<SWMM2DResultsLayer *>{m_results.data()}
                                : QList<SWMM2DResultsLayer *>{});
     rebuildProfile();
     setupMapOverlay();
+    setupSavedProfile();
 
     // Animate the depth column off the 2D results layer's frame changes —
     // the global AnimationController advances the layer (for visible layers),
@@ -287,6 +302,29 @@ void MeshProfilePlotDialog::buildLayout()
         tr("Plot any surface result, groundwater quantity or attribute along the section"));
     toolbar->addWidget(m_scalarButton);
     toolbar->addSeparator();
+    // Save keeps the section in the project; once saved it follows its edits, and Revert returns
+    // to the last Save.
+    m_saveAction =
+        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Save")), tr("Save"));
+    m_saveAction->setObjectName(QStringLiteral("saveProfile"));
+    auto *saveMenu = new QMenu(this);
+    m_saveAsNewAction = saveMenu->addAction(tr("Save as new…"));
+    m_saveAsNewAction->setObjectName(QStringLiteral("saveProfileAsNew"));
+    m_revertAction = saveMenu->addAction(tr("Revert to saved"));
+    m_revertAction->setObjectName(QStringLiteral("revertProfile"));
+    m_saveAction->setMenu(saveMenu);
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_saveAction))) {
+        button->setPopupMode(QToolButton::MenuButtonPopup);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    }
+    m_savedListButton = new QToolButton(toolbar);
+    m_savedListButton->setObjectName(QStringLiteral("savedProfilesButton"));
+    m_savedListButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_savedListButton->setAutoRaise(true);
+    m_savedListButton->setToolTip(
+        tr("Open, rename, duplicate or delete the profiles saved in the project and the model"));
+    toolbar->addWidget(m_savedListButton);
+    toolbar->addSeparator();
     auto *actOptions =
         toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ChartProperties")),
                            tr("Display Options…"));
@@ -311,7 +349,7 @@ void MeshProfilePlotDialog::buildLayout()
     m_figureSplit->setObjectName(QStringLiteral("sectionFigureSplitter"));
     m_plot = new MeshProfilePlotWidget(m_figureSplit);
     m_plot->setOptions(m_options);
-    m_plot->setGroundwaterStyle(GroundwaterSectionStyle::shared());
+    m_plot->setGroundwaterStyle(m_gwStyle);
     m_figureSplit->addWidget(m_plot);
     m_tracksPane = new QScrollArea(m_figureSplit);
     m_tracksPane->setWidgetResizable(true);
@@ -347,8 +385,7 @@ void MeshProfilePlotDialog::buildLayout()
     // One popup, from the toolbar button or from a click on the color bar.
     const auto popup = [this] {
         if (!m_gwPopup)
-            m_gwPopup = new GroundwaterDisplayPopup(GroundwaterSectionStyle::shared(),
-                                                    /*alongPipes=*/false, this);
+            m_gwPopup = new GroundwaterDisplayPopup(m_gwStyle, /*alongPipes=*/false, this);
         return m_gwPopup.data();
     };
     connect(m_gwButton, &QToolButton::clicked, this, [this, popup] {
@@ -383,7 +420,7 @@ void MeshProfilePlotDialog::buildLayout()
                     repaintMapOverlay(QStringLiteral("groundwater-table-row"));
                 });
     // The marker's drop to the water table follows the table's display.
-    connect(GroundwaterSectionStyle::shared(), &GroundwaterSectionStyle::changed, this, [this] {
+    connect(m_gwStyle, &GroundwaterSectionStyle::changed, this, [this] {
         if (m_overlay && m_plot->hasCursor())
             updateMarkerDetails(m_plot->cursorChainage());
         repaintMapOverlay(QStringLiteral("groundwater-style"));
@@ -595,6 +632,146 @@ void MeshProfilePlotDialog::updateMarkerDetails(double chainage)
     m_overlay->setMarkerWaterTable(markerWaterTableMetres(chainage));
 }
 
+void MeshProfilePlotDialog::setupSavedProfile()
+{
+    using openswmmvis::project::SavedProfileBinding;
+    auto *store = m_projectWindow ? ProfileSectionStore::forOwner(m_projectWindow) : nullptr;
+    m_binding = new SavedProfileBinding(
+        store,
+        [this] {
+            auto captured = definition();
+            captured.view = viewState();
+            return captured;
+        },
+        [this](const ProfileSection::Definition &saved, QString *error) {
+            if (!setDefinition(saved, error))
+                return false;
+            if (saved.view)
+                applyViewState(*saved.view);
+            return true;
+        },
+        this);
+    // Every edit a saved profile keeps reaches its entry.
+    const auto edited = [this] { m_binding->captureChanged(); };
+    connect(this, &MeshProfilePlotDialog::definitionChanged, m_binding, edited);
+    connect(m_markerAction, &QAction::toggled, m_binding, edited);
+    connect(m_plot, &MeshProfilePlotWidget::cursorChainageChanged, m_binding, edited);
+    connect(m_plot, &MeshProfilePlotWidget::viewRangeChanged, m_binding, edited);
+    if (m_markerTool)
+        connect(m_markerTool, &MapToolProfileMarker::markerChainageChanged, m_binding, edited);
+    connect(m_gwStyle, &GroundwaterSectionStyle::changed, this, [this] {
+        // The user's choice becomes the next profile's default; a saved view shown is not one.
+        if (!m_applyingView)
+            GroundwaterSectionStyle::shared()->fromJson(m_gwStyle->toJson());
+        m_binding->captureChanged();
+    });
+    connect(m_binding, &SavedProfileBinding::bindingChanged, this,
+            &MeshProfilePlotDialog::refreshSavedControls);
+    connect(m_binding, &SavedProfileBinding::renamed, this, &MeshProfilePlotDialog::showTitle);
+    connect(m_binding, &SavedProfileBinding::saveFailed, this,
+            [this](const QString &error) { m_sectionStatus->setText(error); });
+    connect(m_saveAction, &QAction::triggered, this, [this] { promptSave(false); });
+    connect(m_saveAsNewAction, &QAction::triggered, this, [this] { promptSave(true); });
+    connect(m_revertAction, &QAction::triggered, this, [this] {
+        QString error;
+        if (!m_binding->revert(&error))
+            m_sectionStatus->setText(error);
+    });
+    connect(m_savedListButton, &QToolButton::clicked, this,
+            &MeshProfilePlotDialog::savedProfilesRequested);
+    if (store)
+        connect(store, &ProfileSectionStore::definitionsChanged, this,
+                &MeshProfilePlotDialog::refreshSavedControls);
+    refreshSavedControls();
+}
+
+void MeshProfilePlotDialog::refreshSavedControls()
+{
+    const bool saved = m_binding->isSaved();
+    m_saveAction->setEnabled(m_binding->hasStore());
+    m_revertAction->setEnabled(m_binding->canRevert());
+    m_saveAction->setToolTip(
+        saved ? tr("Saved as %1. It updates as you change it; Save sets the point Revert returns "
+                   "to.")
+                    .arg(m_binding->savedName())
+              : tr("Save this section in the project"));
+    if (saved && windowTitle() != m_binding->savedName())
+        showTitle(m_binding->savedName());
+    QList<openswmmvis::project::ModelProfile> modelProfiles;
+    if (m_projectWindow && m_projectWindow->modelLayer() &&
+        m_projectWindow->modelLayer()->engine())
+        modelProfiles = openswmmvis::project::readProfiles(m_projectWindow->modelLayer()->engine());
+    auto *store = m_projectWindow ? ProfileSectionStore::forOwner(m_projectWindow, false) : nullptr;
+    const auto entries = openswmmvis::project::savedProfileEntries(
+        store ? store->definitions() : QVector<ProfileSection::Definition>{}, modelProfiles);
+    m_savedListButton->setText(tr("Saved profiles (%1)").arg(entries.size()));
+}
+
+void MeshProfilePlotDialog::promptSave(bool asNew)
+{
+    if (m_binding->isSaved() && !asNew) {
+        QString error;
+        if (!m_binding->save(&error))
+            m_sectionStatus->setText(error);
+        return;
+    }
+    const QString suggested =
+        m_binding->isSaved() ? tr("%1 (copy)").arg(m_binding->savedName()) : m_definition.title;
+    bool accepted = false;
+    const QString name =
+        QInputDialog::getText(this, asNew ? tr("Save as new profile") : tr("Save profile"),
+                              tr("Name:"), QLineEdit::Normal, suggested, &accepted);
+    if (!accepted)
+        return;
+    QString error;
+    if (!saveProfileAs(name, &error))
+        QMessageBox::warning(this, tr("Save profile"), error);
+}
+
+bool MeshProfilePlotDialog::saveProfileAs(const QString &name, QString *error)
+{
+    return m_binding->saveAs(name, error);
+}
+
+bool MeshProfilePlotDialog::openSaved(const QString &id, QString *error)
+{
+    return m_binding->open(id, error);
+}
+
+ProfileSection::ViewState MeshProfilePlotDialog::viewState() const
+{
+    ProfileSection::ViewState view;
+    view.markerShown = !m_markerAction || m_markerAction->isChecked();
+    if (m_plot->hasCursor() && std::isfinite(m_plot->cursorChainage()) &&
+        m_plot->cursorChainage() >= 0.0)
+        view.markerStation = m_plot->cursorChainage();
+    view.zoom = ProfileSection::zoomOf(*m_plot);
+    view.groundwater = m_gwStyle->toJson();
+    return view;
+}
+
+void MeshProfilePlotDialog::applyViewState(const ProfileSection::ViewState &view)
+{
+    m_applyingView = true;
+    m_markerAction->setChecked(view.markerShown);
+    if (std::isfinite(view.markerStation)) {
+        m_plot->setCursorChainage(view.markerStation);
+        emit m_plot->cursorChainageChanged(m_plot->cursorChainage());
+    }
+    ProfileSection::applyZoom(*m_plot, view.zoom);
+    if (!view.groundwater.isEmpty())
+        m_gwStyle->fromJson(view.groundwater);
+    m_applyingView = false;
+}
+
+void MeshProfilePlotDialog::showTitle(const QString &title)
+{
+    m_definition.title = title;
+    if (auto *field = findChild<QLineEdit *>(QStringLiteral("sectionTitle")))
+        field->setText(title);
+    setWindowTitle(title.isEmpty() ? tr("2D Mesh Profile") : title);
+}
+
 void MeshProfilePlotDialog::refreshGroundwater()
 {
     m_gwStations.clear();
@@ -649,7 +826,7 @@ double MeshProfilePlotDialog::markerWaterTableMetres(double chainage) const
 {
     // The marker drops to the table while the 3D view shows it (and the profiles do).
     const auto *row = m_results ? m_results->groundwaterTableSublayer() : nullptr;
-    if (!GroundwaterSectionStyle::shared()->showTable() || !row || !row->isVisible())
+    if (!m_gwStyle->showTable() || !row || !row->isVisible())
         return std::numeric_limits<double>::quiet_NaN();
     const double table = GroundwaterSection::tableAt(m_plot->drawnGroundwater(), chainage);
     return m_definition.elevationUnits == QLatin1String("ft") ? table * swmmunits::kFtToM : table;
@@ -738,7 +915,7 @@ void MeshProfilePlotDialog::openDisplayOptions()
     pm->setData(QVariant::fromValue<QObject *>(m_options));
     tree->expandAll();
     connect(m_options, &MeshProfilePlotOptions::changed, pm, [pm] { pm->refreshValues(); });
-    GroundwaterSectionStyle *style = GroundwaterSectionStyle::shared();
+    GroundwaterSectionStyle *style = m_gwStyle;
     auto *gwModel = new QPropertyModel(dlg);
     gwTree->setModel(gwModel);
     gwTree->setItemDelegate(new QPropertyItemDelegate(dlg));

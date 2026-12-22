@@ -546,6 +546,13 @@ QJsonObject ProjectSerializer::serializeSession(SWMMVisProjectWindow *pw, const 
         obj["tracePanel"] = pw->property("tracePanelState").toJsonObject();
     obj["traceKeepPreviousRaw"] = !pw->property("traceKeepPreviousRaw").isValid() ||
                                   pw->property("traceKeepPreviousRaw").toBool();
+    // The saved profiles open in the profile docks, reopened with the project unless turned off.
+    // Neither key is written while unused, so other projects save as before.
+    const QStringList openProfiles = pw->property("openProfiles").toStringList();
+    if (!openProfiles.isEmpty())
+        obj["openProfiles"] = QJsonArray::fromStringList(openProfiles);
+    if (pw->property("reopenProfiles").isValid() && !pw->property("reopenProfiles").toBool())
+        obj["reopenProfiles"] = false;
     QJsonArray traces;
     if (pw->canvas())
         for (auto *mapLayer : pw->canvas()->layers()) {
@@ -1091,6 +1098,8 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
                                      QFileInfo(oswpFile).absolutePath());
     pw->setProperty("tracePanelState", sessionObj.value("tracePanel").toObject());
     pw->setProperty("traceKeepPreviousRaw", sessionObj.value("traceKeepPreviousRaw").toBool(true));
+    pw->setProperty("openProfiles", sessionObj.value("openProfiles").toVariant().toStringList());
+    pw->setProperty("reopenProfiles", sessionObj.value("reopenProfiles").toBool(true));
     pw->setMeshGenerationOptions(
         sessionObj.value(QStringLiteral("meshGenerationOptions")).toObject());
 

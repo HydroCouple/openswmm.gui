@@ -46,9 +46,21 @@ inline QJsonObject toJson(const QObject &object)
         QJsonValue json;
         if (value.metaType() == QMetaType::fromType<QPen>()) {
             const QPen pen = value.value<QPen>();
-            json = QJsonObject{{"color", pen.color().name(QColor::HexArgb)},
-                               {"width", pen.widthF()},
-                               {"style", int(pen.style())}};
+            QJsonObject o{{"color", pen.color().name(QColor::HexArgb)},
+                          {"width", pen.widthF()},
+                          {"style", int(pen.style())}};
+            // A dashed pen keeps its pattern; cap and join only when not QPen's defaults.
+            if (pen.style() == Qt::CustomDashLine) {
+                QJsonArray dashes;
+                for (const qreal dash : pen.dashPattern())
+                    dashes.append(dash);
+                o["dashes"] = dashes;
+            }
+            if (pen.capStyle() != Qt::SquareCap)
+                o["cap"] = int(pen.capStyle());
+            if (pen.joinStyle() != Qt::BevelJoin)
+                o["join"] = int(pen.joinStyle());
+            json = o;
         } else if (value.metaType() == QMetaType::fromType<QBrush>()) {
             const QBrush brush = value.value<QBrush>();
             json = QJsonObject{{"color", brush.color().name(QColor::HexArgb)},
@@ -77,8 +89,9 @@ inline QJsonObject toJson(const QObject &object)
  * @param[out] error Optional diagnostic naming the first malformed property; cleared on entry.
  * @return False before any write for a malformed recognized value or another version. True
  *         writes the staged values with signals blocked, then emits changed() once.
- * @note Limits pen width to [0, 100], pen style to [0, 5] and brush style to [0, 14]; enums must
- *       name a key. Other values convert through QVariant and the class's setter clamps.
+ * @note Limits pen width to [0, 100], pen style to [0, 6] (6, a custom dash, needs an even list
+ *       of dashes in (0, 1000]), pen cap and join to Qt's values, and brush style to [0, 14]; enums
+ *       must name a key. Other values convert through QVariant and the class's setter clamps.
  */
 inline bool fromJson(QObject &object, const QJsonObject &json, QString *error = nullptr)
 {
@@ -115,10 +128,38 @@ inline bool fromJson(QObject &object, const QJsonObject &json, QString *error = 
             const int style = o.value("style").toInt(-1);
             if (type == QMetaType::fromType<QPen>()) {
                 if (!o.value("width").isDouble() || o.value("width").toDouble() < 0 ||
-                    o.value("width").toDouble() > 100 || style < 0 || style > 5)
+                    o.value("width").toDouble() > 100 || style < 0 ||
+                    style > int(Qt::CustomDashLine))
                     return fail(name);
-                result = QVariant::fromValue(
-                    QPen(color, o.value("width").toDouble(), Qt::PenStyle(style)));
+                QPen pen(color, o.value("width").toDouble(), Qt::PenStyle(style));
+                if (style == int(Qt::CustomDashLine)) {
+                    const QJsonArray dashes = o.value("dashes").toArray();
+                    if (dashes.isEmpty() || dashes.size() % 2 != 0)
+                        return fail(name);
+                    QList<qreal> pattern;
+                    for (const QJsonValue &dash : dashes) {
+                        if (!dash.isDouble() || dash.toDouble() <= 0 || dash.toDouble() > 1000)
+                            return fail(name);
+                        pattern.append(dash.toDouble());
+                    }
+                    pen.setDashPattern(pattern);
+                }
+                if (o.contains("cap")) {
+                    const int cap = o.value("cap").toInt(-1);
+                    if (!o.value("cap").isDouble() ||
+                        (cap != Qt::FlatCap && cap != Qt::SquareCap && cap != Qt::RoundCap))
+                        return fail(name);
+                    pen.setCapStyle(Qt::PenCapStyle(cap));
+                }
+                if (o.contains("join")) {
+                    const int join = o.value("join").toInt(-1);
+                    if (!o.value("join").isDouble() ||
+                        (join != Qt::MiterJoin && join != Qt::BevelJoin && join != Qt::RoundJoin &&
+                         join != Qt::SvgMiterJoin))
+                        return fail(name);
+                    pen.setJoinStyle(Qt::PenJoinStyle(join));
+                }
+                result = QVariant::fromValue(pen);
             } else {
                 if (style < 0 || style > 14)
                     return fail(name);

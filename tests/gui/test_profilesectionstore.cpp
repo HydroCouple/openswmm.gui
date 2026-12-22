@@ -8,6 +8,7 @@
  */
 
 #include "project/profilesectionstore.h"
+#include <QTimeZone>
 #include <QtTest>
 class TestProfileSectionStore : public QObject
 {
@@ -139,6 +140,40 @@ private slots:
         QVERIFY(s.definitions().isEmpty());
     }
     /**
+     * @brief The store stamps an entry's saved time (UTC) when its content changes, and only
+     * then: re-saving the same content, whatever time it carries, keeps the stamp and signals
+     * nothing; a restored entry keeps the time it was saved with.
+     */
+    void saveStampsTheTimeWhenContentChanges()
+    {
+        ProfileSectionStore store;
+        QSignalSpy edits(&store, &ProfileSectionStore::edited);
+        const QDateTime before = QDateTime::currentDateTimeUtc();
+        auto d = definition();
+        QVERIFY(store.saveDefinition(d));
+        const QDateTime first = store.definitions()[0].savedAt;
+        QVERIFY(first.isValid());
+        QCOMPARE(first.timeSpec(), Qt::UTC);
+        QVERIFY(first >= before.addMSecs(-1) && first <= QDateTime::currentDateTimeUtc());
+
+        d.savedAt = QDateTime(QDate(2001, 1, 1), QTime(0, 0), QTimeZone::UTC);
+        QVERIFY(store.saveDefinition(d));
+        QCOMPARE(store.definitions()[0].savedAt, first);
+        QCOMPARE(edits.count(), 1);
+
+        QTest::qWait(5);
+        d.title = "Revised";
+        QVERIFY(store.saveDefinition(d));
+        QVERIFY(store.definitions()[0].savedAt > first);
+        QCOMPARE(edits.count(), 2);
+
+        QJsonArray payload;
+        QVERIFY(store.serialize({}, payload));
+        ProfileSectionStore restored;
+        QVERIFY(restored.restore(payload, {}));
+        QCOMPARE(restored.definitions()[0].savedAt, store.definitions()[0].savedAt);
+    }
+    /**
      * @brief Sections and network profiles share one store and its order; definitions(kind)
      * lists one kind, and a mixed list writes version 1 and 2 entries that restore unchanged.
      */
@@ -169,7 +204,7 @@ private slots:
         QString error;
         QVERIFY2(store.serialize({}, payload, &error), qPrintable(error));
         QCOMPARE(payload.size(), 3);
-        QCOMPARE(payload[0].toObject().value("version").toInt(), 1);
+        QCOMPARE(payload[0].toObject().value("version").toInt(), 2); // saved time
         QCOMPARE(payload[1].toObject().value("version").toInt(), 2);
         QCOMPARE(payload[1].toObject().value("kind").toString(), QStringLiteral("network"));
         ProfileSectionStore restored;

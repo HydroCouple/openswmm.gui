@@ -120,6 +120,8 @@ public:
      * @return Whether the position guide is enabled; not a guarantee that its coordinate lies in the current visible range.
      */
     [[nodiscard]] bool hasCursor() const { return m_hasCursor; }
+    /** @brief True while the view follows the profile's extent (not zoomed or panned). */
+    [[nodiscard]] bool fitMode() const { return m_fitMode; }
     /**
      * @return Last stored profile-unit coordinate, retained while hidden; inspect hasCursor() before treating it as active.
      */

@@ -327,6 +327,8 @@ public:
      * @return Normalized virtual-X/elevation rectangle, not real-chainage or pixel coordinates.
      */
     [[nodiscard]] QRectF visibleDataRange() const;
+    /** @brief True while the view follows the profile's extent (not zoomed or panned). */
+    [[nodiscard]] bool fitMode() const { return m_fitMode; }
 
     // ── Shared-x API (attribute tracks pane) ────────────────────────────
     //

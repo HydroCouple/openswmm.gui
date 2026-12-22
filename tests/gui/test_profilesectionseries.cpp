@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QTimeZone>
 #include <cmath>
 #include <limits>
 #include "plot/profilesection.h"
@@ -603,6 +604,48 @@ private slots:
         QVERIFY(decoded.scenePolyline.isEmpty());
         QVERIFY(decoded.sources.isEmpty());
         QCOMPARE(definitionToJson(decoded, {}), j);
+    }
+    /**
+     * @brief A saved time makes a section version two (without view state) and round-trips to the
+     * millisecond in both kinds; version one refuses it and version two refuses a broken one.
+     */
+    void savedTimeWritesVersionTwo()
+    {
+        Source src;
+        src.path = outputPath("source/run.h5");
+        const QString base = QFileInfo(outputPath("section.json")).absolutePath();
+        auto d = definition(src);
+        const auto v1 = definitionToJson(d, base);
+        QCOMPARE(v1.value("version").toInt(), 1);
+        QVERIFY(!v1.contains("savedAt"));
+        d.savedAt = QDateTime(QDate(2026, 12, 22), QTime(19, 4, 5, 250), QTimeZone::UTC);
+        const auto j = definitionToJson(d, base);
+        QCOMPARE(j.value("version").toInt(), 2);
+        QCOMPARE(j.value("kind").toString(), QStringLiteral("section"));
+        QVERIFY(!j.contains("view"));
+        QCOMPARE(j.value("savedAt").toString(), QStringLiteral("2026-12-22T19:04:05.250Z"));
+        Definition decoded;
+        QString e;
+        QVERIFY2(definitionFromJson(j, base, decoded, &e), qPrintable(e));
+        QCOMPARE(decoded.savedAt, d.savedAt);
+        QCOMPARE(definitionToJson(decoded, base), j);
+
+        auto net = networkDefinition();
+        net.savedAt = d.savedAt;
+        const auto n = definitionToJson(net, {});
+        QCOMPARE(n.value("savedAt").toString(), QStringLiteral("2026-12-22T19:04:05.250Z"));
+        Definition decodedNet;
+        QVERIFY2(definitionFromJson(n, {}, decodedNet, &e), qPrintable(e));
+        QCOMPARE(decodedNet.savedAt, d.savedAt);
+
+        auto with = [](QJsonObject o, const QString &key, const QJsonValue &value) {
+            o[key] = value;
+            return o;
+        };
+        QVERIFY(!definitionFromJson(with(v1, "savedAt", j.value("savedAt")), base, decoded, &e));
+        QVERIFY(!definitionFromJson(with(j, "savedAt", "yesterday"), base, decoded, &e));
+        QVERIFY(!definitionFromJson(with(j, "savedAt", 5), base, decoded, &e));
+        QVERIFY(!definitionFromJson(with(n, "savedAt", ""), {}, decoded, &e));
     }
     /**
      * @brief Each version keeps strict keys: version one refuses a kind, version two refuses

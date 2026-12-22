@@ -203,6 +203,26 @@ bool stringList(const QJsonObject &o, const char *k, QStringList &out)
     out = list;
     return true;
 }
+/*
+ * @brief Read an optional version-two saved time: an ISO-8601 UTC text with milliseconds.
+ * @return True when absent (time left invalid) or a valid time; false for any other value.
+ */
+bool savedAtField(const QJsonObject &o, QDateTime &out)
+{
+    if (!o.contains("savedAt"))
+        return true;
+    if (!o.value("savedAt").isString())
+        return false;
+    out = QDateTime::fromString(o.value("savedAt").toString(), Qt::ISODateWithMs);
+    if (!out.isValid())
+        return false;
+    out = out.toUTC();
+    return true;
+}
+QString savedAtText(const QDateTime &time)
+{
+    return time.toUTC().toString(Qt::ISODateWithMs);
+}
 } // namespace
 /*
  * @brief Serialize a saved section using version-one scene-coordinate metadata.
@@ -223,6 +243,8 @@ QJsonObject definitionToJson(const Definition &d, const QString &base)
                       {"trackOptions", d.trackOptions}};
         if (d.view)
             o["view"] = viewToJson(*d.view);
+        if (d.savedAt.isValid())
+            o["savedAt"] = savedAtText(d.savedAt);
         return o;
     }
     QJsonObject o{{"version", 1},
@@ -274,11 +296,15 @@ QJsonObject definitionToJson(const Definition &d, const QString &base)
                         {"maximum", s.maximum}});
     }
     o["series"] = series;
-    if (d.view) { // version 1 stays byte-identical for sections saved before view state
+    // Version 1 stays byte-identical for sections saved before view state and saved times.
+    if (d.view || d.savedAt.isValid()) {
         o["version"] = 2;
         o["kind"] = "section";
-        o["view"] = viewToJson(*d.view);
     }
+    if (d.view)
+        o["view"] = viewToJson(*d.view);
+    if (d.savedAt.isValid())
+        o["savedAt"] = savedAtText(d.savedAt);
     return o;
 }
 /*
@@ -312,12 +338,16 @@ bool definitionFromJson(const QJsonObject &o, const QString &base, Definition &o
             return bad();
         view = v;
     }
+    QDateTime savedAt;
+    if (!savedAtField(o, savedAt))
+        return bad();
     if (kind == "network") {
         Definition d;
         d.kind = ProfileKind::Network;
         d.view = view;
+        d.savedAt = savedAt;
         if (!keys(o, {"version", "id", "title", "kind", "links", "nodes", "displayOptions",
-                      "trackOptions", "view"}) ||
+                      "trackOptions", "view", "savedAt"}) ||
             !stringField(o, "id", d.id) || !stringField(o, "title", d.title) ||
             !stringList(o, "links", d.networkLinks) || !stringList(o, "nodes", d.networkNodes) ||
             !o.value("displayOptions").isObject() || !o.value("trackOptions").isObject())
@@ -333,11 +363,12 @@ bool definitionFromJson(const QJsonObject &o, const QString &base, Definition &o
                         "horizontalUnits", "elevationUnits", "verticalDatum", "primarySourceId",
                         "path", "sources", "series", "displayOptions"};
     if (version == 2)
-        allowed << QStringLiteral("kind") << QStringLiteral("view");
+        allowed << QStringLiteral("kind") << QStringLiteral("view") << QStringLiteral("savedAt");
     if (!keys(o, allowed) || o.value("coordinateConvention").toString() != "scene_xy_y_negated")
         return bad();
     Definition d;
     d.view = view;
+    d.savedAt = savedAt;
     if (!o.value("displayOptions").isObject())
         return bad();
     d.displayOptions = o.value("displayOptions").toObject();

@@ -13,11 +13,13 @@
 #include <ogrsf_frmts.h>
 #include "map/mapcanvas.h"
 #include "map/spatialreferencesystem.h"
+#include "plot/groundwatersectionstyle.h"
 #include "plot/meshprofileplotwidget.h"
 #include "plot/meshprofiletrackswidget.h"
 #include "plot/profilesectionseries.h"
 #include "project/openswmmvisworkspace.h"
 #include "project/profilesectionstore.h"
+#include "project/savedprofilebinding.h"
 #include "project/projectserializer.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/meshprofileplotdialog.h"
@@ -32,6 +34,10 @@
 #include <QLayout>
 #include <QPushButton>
 #include <QTableView>
+#include <QSignalSpy>
+#include <QSettings>
+#include <QAction>
+#include <QToolButton>
 #include <QtTest>
 #include <cmath>
 #include <memory>
@@ -191,6 +197,11 @@ private slots:
     {
         root_ = reviewDirectory();
         QVERIFY(QDir().mkpath(root_));
+        // Settings the panels write (the groundwater display default) stay in the review folder.
+        QCoreApplication::setOrganizationName("OpenSWMMSectionJourney");
+        QCoreApplication::setApplicationName("SectionJourney");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root_ + "/settings");
         inp_ = root_ + "/section-journey.inp";
         h5_ = root_ + "/section-journey.h5";
         QVERIFY(writeFile(inp_, deck));
@@ -386,14 +397,8 @@ private slots:
             GDALClose(dataset);
         }
         auto *store = ProfileSectionStore::forOwner(&window);
-        bool saved = false;
-        connect(&dialog, &MeshProfilePlotDialog::saveDefinitionRequested, store,
-                [&](const Definition &d) { saved = store->saveDefinition(d, &error); });
         window.setHasChanges(false);
-        auto *save = dialog.findChild<QPushButton *>("sectionSave");
-        QVERIFY(save);
-        save->click();
-        QVERIFY2(saved, qPrintable(error));
+        QVERIFY2(dialog.saveProfileAs(definition.title, &error), qPrintable(error));
         QVERIFY(window.hasChanges());
         QCOMPARE(store->definitions().size(), 1);
         const auto json = definitionToJson(store->definitions()[0], root_);
@@ -467,6 +472,113 @@ private slots:
     // The section dialog on a layer whose surface is fitted by the worker
     // (as the application configures it) must show the same current depths
     // and the same maximum as the dialog on a synchronous layer.
+    /**
+     * @brief A section saved under a name follows its edits (marker, station, zoom, groundwater
+     * display) into its entry; Save sets the point Revert returns to; a second tab opens the
+     * entry's view without marking the project changed; renames and deletions made elsewhere
+     * reach the open tabs; Save as new moves a tab to its copy; Saved profiles shows the count.
+     */
+    void savedSectionFollowsEditsAndReverts()
+    {
+        std::unique_ptr<OpenSWMMVisWorkspace> workspace(
+            OpenSWMMVisWorkspace::newInstance({}, nullptr));
+        QVERIFY(workspace);
+        SWMMVisProjectWindow window(workspace.get(), inp_);
+        QList<QString> warnings, errors;
+        QVERIFY2(window.loadModel(warnings, errors), qPrintable(errors.join("; ")));
+        QVERIFY(window.canvas()->setCanvasSRSByCode("EPSG", 32618));
+        auto *layer = new SWMM2DResultsLayer("Saved section review", workspace.get());
+        layer->setSRS(new SpatialReferenceSystem("EPSG", 32618), true);
+        auto source = std::make_unique<HDF5Mesh2DSource>();
+        QVERIFY(source->open(h5_));
+        layer->setSource(std::move(source));
+        window.canvas()->addLayer(layer, false);
+        const QVector<QPointF> path = {{500001, -4500005}, {500009, -4500005}};
+        MeshProfilePlotDialog dialog(nullptr, layer, nullptr, path, &window, &window);
+        auto *store = ProfileSectionStore::forOwner(&window);
+        auto *save = dialog.findChild<QAction *>("saveProfile");
+        auto *saveAsNew = dialog.findChild<QAction *>("saveProfileAsNew");
+        auto *revert = dialog.findChild<QAction *>("revertProfile");
+        auto *marker = dialog.findChild<QAction *>("showMapMarker");
+        auto *list = dialog.findChild<QToolButton *>("savedProfilesButton");
+        auto *plot = dialog.findChild<MeshProfilePlotWidget *>();
+        QVERIFY(save && saveAsNew && revert && marker && list && plot);
+        QVERIFY(!dialog.findChild<QPushButton *>("sectionSave"));
+        QVERIFY(!revert->isEnabled());
+        QCOMPARE(list->text(), QStringLiteral("Saved profiles (0)"));
+
+        QString error;
+        window.setHasChanges(false);
+        QVERIFY2(dialog.saveProfileAs(QStringLiteral("Review section"), &error), qPrintable(error));
+        QVERIFY(window.hasChanges());
+        QCOMPARE(store->definitions().size(), 1);
+        QCOMPARE(dialog.windowTitle(), QStringLiteral("Review section"));
+        QCOMPARE(list->text(), QStringLiteral("Saved profiles (1)"));
+        QVERIFY(revert->isEnabled());
+        const QString id = dialog.savedBinding()->savedId();
+        auto entry = [&] { return store->definitions()[0]; };
+        QVERIFY(entry().view);
+        QVERIFY(entry().view->markerShown);
+        QVERIFY(!entry().view->zoom);
+
+        marker->setChecked(false);
+        QCOMPARE(entry().view->markerShown, false);
+        marker->setChecked(true);
+        plot->setCursorChainage(3.0);
+        emit plot->cursorChainageChanged(3.0);
+        QCOMPARE(entry().view->markerStation, 3.0);
+        QVERIFY(plot->setVisibleXRange(1.0, 5.0));
+        plot->grab(); // the range is reported from the paint pass
+        QVERIFY(entry().view->zoom);
+        QCOMPARE(entry().view->zoom->xMinimum, 1.0);
+        QCOMPARE(entry().view->zoom->xMaximum, 5.0);
+        const bool table = !dialog.groundwaterStyle()->showTable();
+        dialog.groundwaterStyle()->setShowTable(table);
+        QCOMPARE(entry().view->groundwater.value("values").toObject().value("showTable").toBool(),
+                 table);
+        QCOMPARE(GroundwaterSectionStyle::shared()->showTable(), table); // the next one's default
+        QVERIFY(dialog.groundwaterStyle() != GroundwaterSectionStyle::shared());
+
+        revert->trigger();
+        QVERIFY(plot->fitMode());
+        QVERIFY(!entry().view->zoom);
+        QCOMPARE(dialog.groundwaterStyle()->showTable(), !table);
+        QCOMPARE(GroundwaterSectionStyle::shared()->showTable(), table); // reverting is no choice
+
+        marker->setChecked(false);
+        save->trigger(); // saved: no name asked, the revert point moves
+        QVERIFY(revert->isEnabled());
+        marker->setChecked(true);
+        revert->trigger();
+        QVERIFY(!marker->isChecked());
+
+        window.setHasChanges(false);
+        MeshProfilePlotDialog reopened(nullptr, layer, nullptr, path, &window, &window);
+        QVERIFY2(reopened.openSaved(id, &error), qPrintable(error));
+        QVERIFY(!reopened.findChild<QAction *>("showMapMarker")->isChecked());
+        QCOMPARE(reopened.windowTitle(), QStringLiteral("Review section"));
+        QCOMPARE(reopened.savedBinding()->savedId(), id);
+        QVERIFY(!window.hasChanges());
+        QVERIFY(!reopened.openSaved(QStringLiteral("missing"), &error));
+
+        auto renamed = entry();
+        renamed.title = QStringLiteral("Renamed section");
+        QVERIFY(store->saveDefinition(renamed));
+        QCOMPARE(dialog.windowTitle(), QStringLiteral("Renamed section"));
+        QCOMPARE(reopened.windowTitle(), QStringLiteral("Renamed section"));
+
+        QVERIFY(reopened.saveProfileAs(QStringLiteral("Copy of the section"), &error));
+        QCOMPARE(store->definitions().size(), 2);
+        QVERIFY(reopened.savedBinding()->savedId() != id);
+
+        QVERIFY(store->removeDefinition(id));
+        QVERIFY(!dialog.savedBinding()->isSaved());
+        QVERIFY(!revert->isEnabled());
+        QCOMPARE(list->text(), QStringLiteral("Saved profiles (1)"));
+        QSignalSpy asked(&dialog, &MeshProfilePlotDialog::savedProfilesRequested);
+        list->click();
+        QCOMPARE(asked.count(), 1);
+    }
     /** @brief Verify worker-fitted and synchronous result layers provide matching current/max depth samples across first/last/back frames.
      * Waits ten seconds for each worker frame/envelope and checks inactive plots catch up on reactivation. */
     void workerLayerFeedsTheSectionDialog()

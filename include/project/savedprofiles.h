@@ -13,6 +13,7 @@
 #include "project/modelannotations.h"
 
 #include <QList>
+#include <QMetaType>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -44,5 +45,7 @@ savedProfileEntries(const QVector<ProfileSection::Definition> &definitions,
                     const QList<ModelProfile> &modelProfiles);
 
 } // namespace openswmmvis::project
+
+Q_DECLARE_METATYPE(openswmmvis::project::SavedProfileEntry)
 
 #endif // OPENSWMMVIS_SAVEDPROFILES_H

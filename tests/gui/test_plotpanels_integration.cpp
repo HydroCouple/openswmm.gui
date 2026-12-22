@@ -44,10 +44,13 @@
 #include "ui/widgets/statssummarypanel.h"
 #include "project/openswmmvisworkspace.h"
 #include "project/profilesectionstore.h"
+#include "project/savedprofilesmodel.h"
+#include "project/savedprofilebinding.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/profileplotdialog.h"
 #include "ui/dialogs/meshprofileplotdialog.h"
 #include "ui/dialogs/rasterprofileplotdialog.h"
+#include "ui/dialogs/savedprofilesdialog.h"
 #include "ui/panels/plotdock.h"
 #include "ui/toolbars/terraintoolbar.h"
 #include "ui/toolbars/viewtoolbar.h"
@@ -87,6 +90,7 @@
 #include <QSettings>
 #include <QTabWidget>
 #include <QTabBar>
+#include <QToolButton>
 #include <QThreadPool>
 #include <QtTest>
 
@@ -1399,15 +1403,14 @@ private slots:
         QVERIFY(!drag->isChecked());
         QVERIFY(marker->isChecked());
         QVERIFY(!qobject_cast<MapToolProfileMarker *>(canvas->activeTool()));
-        auto definition = second->definition();
-        definition.title = "Saved section";
+        // Saved from its tab, the section is tied to it: opening it brings that tab forward.
         QString error;
-        QVERIFY2(second->setDefinition(definition, &error), qPrintable(error));
+        QVERIFY2(second->saveProfileAs(QStringLiteral("Saved section"), &error),
+                 qPrintable(error));
         auto *store = ProfileSectionStore::forOwner(project);
-        QVERIFY2(store->saveDefinition(definition, &error), qPrintable(error));
         QVERIFY(QMetaObject::invokeMethod(&app, "openSavedMeshProfile", Qt::DirectConnection,
                                           Q_ARG(SWMMVisProjectWindow *, project),
-                                          Q_ARG(QString, definition.id)));
+                                          Q_ARG(QString, second->savedBinding()->savedId())));
         QCOMPARE(dock->tabs()->count(), 2);
         QCOMPARE(dock->tabs()->currentWidget(), second.data());
         dock->hide();
@@ -1544,6 +1547,86 @@ private slots:
         QCOMPARE(canvas->activeTool(), previousTool);
         project->setHasChanges(false);
         QVERIFY(project->close());
+        QTRY_COMPARE(one->tabs()->count(), 0);
+    }
+
+    /**
+     * @brief Analysis ▸ Saved Profiles, Saved 2D Sections and a profile's Saved profiles button
+     * open one Saved profiles window per project, filtered by kind; opening an entry brings its
+     * tab forward. The project lists the saved profiles its tabs show, and reopenProfiles() opens
+     * them again unless reopening is off.
+     */
+    void savedProfilesWindowOpensAndReopensProfiles()
+    {
+        PlotTestWindow app;
+        app.resize(1200, 850);
+        app.show();
+        auto *project = open(app, "first.inp");
+        QVERIFY(project);
+        auto *one = app.findChild<PlotDock *>("dockWidgetProfiles1D");
+        QVERIFY(one);
+        QVERIFY(profile(app, project));
+        QPointer<ProfilePlotDialog> plot =
+            qobject_cast<ProfilePlotDialog *>(one->tabs()->widget(0));
+        QVERIFY(plot);
+        QVERIFY(project->property("openProfiles").toStringList().isEmpty());
+        QString error;
+        QVERIFY2(plot->saveProfileAs(QStringLiteral("Reach"), &error), qPrintable(error));
+        const QString id = plot->savedBinding()->savedId();
+        QCOMPARE(project->property("openProfiles").toStringList(), QStringList{id});
+
+        auto *savedProfiles = app.findChild<QAction *>("actionSavedProfiles");
+        auto *savedSections = app.findChild<QAction *>("actionSaved2DSections");
+        QVERIFY(savedProfiles && savedSections);
+        savedProfiles->trigger();
+        QPointer<SavedProfilesDialog> manager = project->findChild<SavedProfilesDialog *>();
+        QVERIFY(manager);
+        QTRY_VERIFY(manager->isVisible());
+        QVERIFY(manager->findChild<QToolButton *>("filterAll")->isChecked());
+        QVERIFY(manager->reopen());
+        int row = -1;
+        for (int i = 0; i < manager->model()->rowCount(); ++i)
+            if (manager->model()->entry(i).definitionId == id)
+                row = i;
+        QVERIFY(row >= 0);
+        savedSections->trigger();
+        QCOMPARE(project->findChildren<SavedProfilesDialog *>().size(), 1);
+        QVERIFY(manager->findChild<QToolButton *>("filterSection")->isChecked());
+        plot->findChild<QToolButton *>("savedProfilesButton")->click();
+        QCOMPARE(project->findChildren<SavedProfilesDialog *>().size(), 1);
+        QVERIFY(manager->findChild<QToolButton *>("filterAll")->isChecked());
+
+        // Opening the entry brings its tab forward instead of plotting it again.
+        QVERIFY(profile(app, project));
+        QCOMPARE(one->tabs()->count(), 2);
+        emit manager->openRequested(manager->model()->entry(row));
+        QCOMPARE(one->tabs()->count(), 2);
+        QCOMPARE(one->tabs()->currentWidget(), plot.data());
+        // The reopen setting is the project's.
+        project->setHasChanges(false);
+        emit manager->reopenChanged(false);
+        QCOMPARE(project->property("reopenProfiles").toBool(), false);
+        QVERIFY(project->hasChanges());
+
+        one->closeView(plot);
+        QTRY_VERIFY(plot.isNull());
+        QTRY_VERIFY(project->property("openProfiles").toStringList().isEmpty());
+        project->setProperty("openProfiles", QStringList{id});
+        QVERIFY(QMetaObject::invokeMethod(&app, "reopenProfiles", Qt::DirectConnection,
+                                          Q_ARG(SWMMVisProjectWindow *, project)));
+        QCOMPARE(one->tabs()->count(), 1); // reopening is off
+        project->setProperty("reopenProfiles", true);
+        QVERIFY(QMetaObject::invokeMethod(&app, "reopenProfiles", Qt::DirectConnection,
+                                          Q_ARG(SWMMVisProjectWindow *, project)));
+        QCOMPARE(one->tabs()->count(), 2);
+        auto *again = qobject_cast<ProfilePlotDialog *>(one->tabs()->widget(1));
+        QVERIFY(again);
+        QCOMPARE(again->savedBinding()->savedId(), id);
+        QCOMPARE(again->windowTitle(), QStringLiteral("Reach"));
+        QCOMPARE(project->property("openProfiles").toStringList(), QStringList{id});
+        manager->close();
+        QTRY_VERIFY(manager.isNull());
+        delete project;
         QTRY_COMPARE(one->tabs()->count(), 0);
     }
 

@@ -68,7 +68,6 @@
 #include <QFileDialog>
 #include "ui/util/fileopendialog.h"
 #include <QDir>
-#include <QInputDialog>
 #include <QJsonDocument>
 #include <algorithm>  // std::sort — Message Log copy actions
 #include <QClipboard> // 2026-06-04 — Message Log copy actions
@@ -105,6 +104,9 @@
 #include "core/enginestring.h"
 #include "project/modelannotations.h"
 #include "project/profilesectionstore.h"
+#include "project/savedprofilebinding.h"
+#include "project/savedprofiles.h"
+#include "project/savedprofilesmodel.h"
 #include "project/groundwaterrecipestore.h"
 #include "ui/dialogs/groundwaterassigndialog.h"
 #include "ui/dialogs/surfaceownershipdialog.h"
@@ -222,6 +224,7 @@
 #include <vector>
 #include "ui/dialogs/profileplotdialog.h"
 #include "ui/dialogs/meshprofileplotdialog.h"
+#include "ui/dialogs/savedprofilesdialog.h"
 #include "ui/dialogs/rasterprofileplotdialog.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/rainfallvisualizationdialog.h"
@@ -2770,67 +2773,21 @@ void SWMMVis::initializeMapTools()
 
     auto *savedSections = new QAction(tr("Saved 2D Sections…"), this);
     savedSections->setObjectName(QStringLiteral("actionSaved2DSections"));
-    savedSections->setStatusTip(tr("Reopen a saved surface and groundwater profile section"));
+    savedSections->setStatusTip(tr("Open, rename or delete the project's saved 2D sections"));
     if (ui->menuAnalysis)
         ui->menuAnalysis->addAction(savedSections);
     connect(savedSections, &QAction::triggered, this, [this] {
-        QPointer<SWMMVisProjectWindow> pw = activeProjectWindow();
-        if (!pw)
-            return;
-        const auto definitions = ProfileSectionStore::forOwner(pw)->definitions(
-            ProfileSection::ProfileKind::Section);
-        if (definitions.isEmpty()) {
-            QMessageBox::information(
-                pw, tr("Saved sections"),
-                tr("Trace a 2D profile and choose Save Section to add it here."));
-            return;
-        }
-        QStringList labels;
-        for (int i = 0; i < definitions.size(); ++i)
-            labels.append(tr("%1. %2").arg(i + 1).arg(definitions[i].title));
-        bool accepted = false;
-        const QString choice = QInputDialog::getItem(pw, tr("Saved sections"), tr("Section"),
-                                                     labels, 0, false, &accepted);
-        if (pw && accepted && labels.contains(choice))
-            openSavedMeshProfile(pw, definitions[labels.indexOf(choice)].id);
+        showSavedProfiles(activeProjectWindow(), ProfileSection::ProfileKind::Section);
     });
 
-    // Review G-01 — the model's saved 1D profiles ([PROFILES]), listed by name.
+    // Review G-01 — the saved profiles: the project's (both kinds) and the model's [PROFILES].
     auto *savedProfiles = new QAction(tr("Saved Profiles…"), this);
     savedProfiles->setObjectName(QStringLiteral("actionSavedProfiles"));
-    savedProfiles->setStatusTip(tr("Plot a profile saved in the model"));
+    savedProfiles->setStatusTip(tr("Open, rename, duplicate or delete the saved profiles"));
     if (ui->menuAnalysis)
         ui->menuAnalysis->insertAction(savedSections, savedProfiles);
-    connect(savedProfiles, &QAction::triggered, this, [this] {
-        QPointer<SWMMVisProjectWindow> pw = activeProjectWindow();
-        if (!pw || !pw->modelLayer())
-            return;
-        const auto profiles = openswmmvis::project::readProfiles(pw->modelLayer()->engine());
-        if (profiles.isEmpty()) {
-            QMessageBox::information(
-                pw, tr("Saved profiles"),
-                tr("Plot a profile and choose Save Profile to add it to the model."));
-            return;
-        }
-        QStringList names;
-        for (const auto &profile : profiles)
-            names.append(profile.name);
-        bool accepted = false;
-        const QString choice = QInputDialog::getItem(pw, tr("Saved profiles"), tr("Profile"),
-                                                     names, 0, false, &accepted);
-        if (!pw || !accepted || !names.contains(choice) || !pw->modelLayer())
-            return;
-        ProfileRouter::Path path;
-        QString error;
-        if (!openswmmvis::project::profilePath(pw->modelLayer()->engine(),
-                                               profiles[names.indexOf(choice)].links, &path.nodes,
-                                               &path.linkIds, &error)) {
-            QMessageBox::warning(pw, tr("Saved profiles"),
-                                 tr("The profile %1 cannot be plotted: %2").arg(choice, error));
-            return;
-        }
-        openProfilePlotFor(path);
-    });
+    connect(savedProfiles, &QAction::triggered, this,
+            [this] { showSavedProfiles(activeProjectWindow()); });
 
     // Rainfall Visualization — compare every rain gage's series (inline
     // [TIMESERIES] and rain files) on one chart. Programmatic like
@@ -4447,19 +4404,24 @@ void SWMMVis::openMeshVertexSeriesFor(SWMM2DMeshLayer *mesh, const QVector<int> 
     mTimeSeriesDock->reveal(dlg);
 }
 
-void SWMMVis::openProfilePlotFor(const ProfileRouter::Path &path)
+ProfilePlotDialog *SWMMVis::openProfilePlotFor(const ProfileRouter::Path &path)
 {
-    auto *pw = activeProjectWindow();
+    return openProfilePlotIn(activeProjectWindow(), path);
+}
+
+ProfilePlotDialog *SWMMVis::openProfilePlotIn(SWMMVisProjectWindow *pw,
+                                              const ProfileRouter::Path &path)
+{
     if (!pw)
-        return;
+        return nullptr;
     SWMMModelLayer *model = pw->modelLayer();
     if (!model) {
         QMessageBox::information(this, tr("No model loaded"),
                                  tr("Open a SWMM model before plotting a profile."));
-        return;
+        return nullptr;
     }
     if (path.nodes.size() < 2)
-        return;
+        return nullptr;
 
     auto *view = new ProfilePlotDialog(model, mAnimationController, path, pw, mProfiles1DDock);
     connect(view, &ProfilePlotDialog::plotAttributeRequested, this,
@@ -4474,23 +4436,35 @@ void SWMMVis::openProfilePlotFor(const ProfileRouter::Path &path)
     const QString start = QString::fromUtf8(swmm_node_id(model->engine(), path.nodes.first()));
     const QString end = QString::fromUtf8(swmm_node_id(model->engine(), path.nodes.last()));
     view->setWindowTitle(tr("%1 → %2").arg(start, end));
+    connect(view, &ProfilePlotDialog::savedProfilesRequested, pw,
+            [this, pw] { showSavedProfiles(pw); });
     mProfiles1DDock->addView(view, tr("%1 — %2").arg(pw->windowTitle(), view->windowTitle()), pw);
+    // The project file lists the saved profiles open, to reopen them.
+    connect(view->savedBinding(), &openswmmvis::project::SavedProfileBinding::bindingChanged, pw,
+            [this, pw] { updateOpenProfiles(pw); });
+    connect(view, &openswmmvis::ui::PlotPanelView::closed, pw, [this, pw] {
+        QTimer::singleShot(0, pw, [this, pw] { updateOpenProfiles(pw); });
+    });
+    updateOpenProfiles(pw);
+    return view;
 }
 
-void SWMMVis::openMeshProfileDialog(const QVector<QPointF> &scenePolyline,
-                                    SWMM2DResultsLayer *results, const QString &title,
-                                    SWMMVisProjectWindow *owner,
-                                    const ProfileSection::Definition *definition)
+MeshProfilePlotDialog *SWMMVis::openMeshProfileDialog(const QVector<QPointF> &scenePolyline,
+                                                      SWMM2DResultsLayer *results,
+                                                      const QString &title,
+                                                      SWMMVisProjectWindow *owner,
+                                                      const ProfileSection::Definition *definition,
+                                                      bool quiet)
 {
     auto *pw = owner ? owner : activeProjectWindow();
     if (!pw || scenePolyline.size() < 2)
-        return;
+        return nullptr;
     if (definition) {
         for (auto *view : mProfiles2DDock->findChildren<MeshProfilePlotDialog *>()) {
             if (mProfiles2DDock->contextFor(view) == pw &&
-                view->definition().id == definition->id) {
+                view->savedBinding()->savedId() == definition->id) {
                 mProfiles2DDock->reveal(view);
-                return;
+                return view;
             }
         }
     }
@@ -4521,45 +4495,44 @@ void SWMMVis::openMeshProfileDialog(const QVector<QPointF> &scenePolyline,
     if (definition && !savedMesh)
         mesh = nullptr;
     if (!mesh && !results) {
-        QMessageBox::information(pw, tr("No section geometry"),
-                                 tr("Load the section's 2D results or mesh before opening it."));
-        return;
+        if (!quiet)
+            QMessageBox::information(
+                pw, tr("No section geometry"),
+                tr("Load the section's 2D results or mesh before opening it."));
+        return nullptr;
     }
     auto *dlg = new MeshProfilePlotDialog(mesh, results, mAnimationController, scenePolyline, pw,
                                           mProfiles2DDock);
     dlg->setResultSources(sources);
-    auto *store = ProfileSectionStore::forOwner(pw);
-    dlg->setSavedDefinitions(store->definitions(ProfileSection::ProfileKind::Section));
-    connect(store, &ProfileSectionStore::definitionsChanged, dlg,
-            [dlg, store] {
-                dlg->setSavedDefinitions(store->definitions(ProfileSection::ProfileKind::Section));
-            });
-    connect(dlg, &MeshProfilePlotDialog::saveDefinitionRequested, store,
-            [dlg, store](const ProfileSection::Definition &section) {
-                QString error;
-                if (!store->saveDefinition(section, &error))
-                    QMessageBox::warning(dlg, tr("Save section"), error);
-            });
-    connect(dlg, &MeshProfilePlotDialog::openSavedDefinitionRequested, pw,
-            [this, pw](const QString &id) { openSavedMeshProfile(pw, id); });
+    connect(dlg, &MeshProfilePlotDialog::savedProfilesRequested, pw,
+            [this, pw] { showSavedProfiles(pw); });
     if (definition) {
         QString error;
-        if (!dlg->setDefinition(*definition, &error)) {
+        if (!dlg->openSaved(definition->id, &error)) {
             delete dlg;
-            QMessageBox::warning(pw, tr("Open section"), error);
-            return;
+            if (!quiet)
+                QMessageBox::warning(pw, tr("Open section"), error);
+            return nullptr;
         }
     }
     if (!title.isEmpty())
         dlg->setWindowTitle(title);
     const QString tabTitle = definition ? definition->title : dlg->windowTitle();
     mProfiles2DDock->addView(dlg, tr("%1 — %2").arg(pw->windowTitle(), tabTitle), pw);
+    // The project file lists the saved profiles open, to reopen them.
+    connect(dlg->savedBinding(), &openswmmvis::project::SavedProfileBinding::bindingChanged, pw,
+            [this, pw] { updateOpenProfiles(pw); });
+    connect(dlg, &openswmmvis::ui::PlotPanelView::closed, pw, [this, pw] {
+        QTimer::singleShot(0, pw, [this, pw] { updateOpenProfiles(pw); });
+    });
+    updateOpenProfiles(pw);
+    return dlg;
 }
 
-void SWMMVis::openSavedMeshProfile(SWMMVisProjectWindow *pw, const QString &id)
+bool SWMMVis::openSavedMeshProfile(SWMMVisProjectWindow *pw, const QString &id, bool quiet)
 {
     if (!pw)
-        return;
+        return false;
     const auto definitions =
         ProfileSectionStore::forOwner(pw)->definitions(ProfileSection::ProfileKind::Section);
     for (const auto &definition : definitions) {
@@ -4585,16 +4558,190 @@ void SWMMVis::openSavedMeshProfile(SWMMVisProjectWindow *pw, const QString &id)
         }
         const bool bedOnly = definition.primarySourceId.startsWith(QStringLiteral("mesh:"));
         if (!bedOnly && !primary) {
-            QMessageBox::information(
-                pw, tr("Section source unavailable"),
-                tr("Load the saved section’s result file before opening this section:\n%1")
-                    .arg(primaryPath));
-            return;
+            if (!quiet)
+                QMessageBox::information(
+                    pw, tr("Section source unavailable"),
+                    tr("Load the saved section’s result file before opening this section:\n%1")
+                        .arg(primaryPath));
+            return false;
         }
         // Never substitute another run's water levels when a saved source is unavailable.
-        openMeshProfileDialog(definition.scenePolyline, primary, definition.title, pw, &definition);
-        return;
+        return openMeshProfileDialog(definition.scenePolyline, primary, definition.title, pw,
+                                     &definition, quiet) != nullptr;
     }
+    return false;
+}
+
+void SWMMVis::showSavedProfiles(SWMMVisProjectWindow *pw,
+                                std::optional<ProfileSection::ProfileKind> kind)
+{
+    if (!pw || pw->isClosing())
+        return;
+    using openswmmvis::project::ModelProfile;
+    using openswmmvis::ui::SavedProfilesDialog;
+    auto *dialog = pw->findChild<SavedProfilesDialog *>(QString(), Qt::FindDirectChildrenOnly);
+    if (!dialog) {
+        // The model's [PROFILES], read and written live (the model may be reloaded meanwhile).
+        const QPointer<SWMMVisProjectWindow> owner(pw);
+        openswmmvis::project::ModelProfilesAccess model;
+        model.read = [owner] {
+            const SWMM_Engine engine =
+                owner && owner->modelLayer() ? owner->modelLayer()->engine() : nullptr;
+            return engine ? openswmmvis::project::readProfiles(engine) : QList<ModelProfile>{};
+        };
+        model.write = [owner](const QList<ModelProfile> &profiles, QString *error) {
+            const SWMM_Engine engine =
+                owner && owner->modelLayer() ? owner->modelLayer()->engine() : nullptr;
+            if (!engine) {
+                if (error)
+                    *error = tr("The model is closed.");
+                return false;
+            }
+            QString tag;
+            openswmmvis::project::readProfiles(engine, &tag);
+            if (!openswmmvis::project::writeProfiles(engine, profiles, tag, error))
+                return false;
+            owner->modelLayer()->markEdited();
+            return true;
+        };
+        const QString chosenProject = pw->property("extensionRestorePath").toString();
+        const QString projectFile = chosenProject.isEmpty()
+                                        ? ProjectSerializer::sidecarPathFor(pw->modelFilePath())
+                                        : chosenProject;
+        dialog = new SavedProfilesDialog(ProfileSectionStore::forOwner(pw), model, projectFile, pw);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        const QVariant reopen = pw->property("reopenProfiles");
+        dialog->setReopen(!reopen.isValid() || reopen.toBool());
+        connect(dialog, &SavedProfilesDialog::openRequested, pw,
+                [this, pw](const openswmmvis::project::SavedProfileEntry &entry) {
+                    openSavedProfile(pw, entry);
+                });
+        connect(dialog, &SavedProfilesDialog::reopenChanged, pw, [pw](bool on) {
+            pw->setProperty("reopenProfiles", on);
+            pw->setHasChanges(true);
+        });
+    }
+    dialog->showKind(kind);
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
+}
+
+bool SWMMVis::openSavedProfile(SWMMVisProjectWindow *pw,
+                               const openswmmvis::project::SavedProfileEntry &entry, bool quiet)
+{
+    if (!pw || pw->isClosing())
+        return false;
+    if (entry.kind == ProfileSection::ProfileKind::Section)
+        return openSavedMeshProfile(pw, entry.definitionId, quiet);
+    const auto refuse = [&](const QString &why) {
+        const QString text = tr("The profile %1 cannot be plotted: %2").arg(entry.name, why);
+        if (quiet) // a reopen at project open reports in the log, not in a message box
+            onLogMessage(text, OpenSWMMVisLogMessage::LogMessageType::Warning);
+        else
+            QMessageBox::warning(pw, tr("Saved profiles"), text);
+        return false;
+    };
+    const SWMM_Engine engine = pw->modelLayer() ? pw->modelLayer()->engine() : nullptr;
+    if (!engine)
+        return refuse(tr("the model is closed."));
+    if (!entry.definitionId.isEmpty()) {
+        for (auto *view : mProfiles1DDock->findChildren<ProfilePlotDialog *>()) {
+            if (mProfiles1DDock->contextFor(view) == pw &&
+                view->savedBinding()->savedId() == entry.definitionId) {
+                mProfiles1DDock->reveal(view);
+                return true;
+            }
+        }
+    }
+    ProfileRouter::Path path;
+    QString error;
+    if (!openswmmvis::project::profilePath(engine, entry.links, &path.nodes, &path.linkIds,
+                                           &error))
+        return refuse(error);
+    auto *view = openProfilePlotIn(pw, path);
+    if (!view)
+        return false;
+    if (entry.definitionId.isEmpty()) {
+        view->setWindowTitle(entry.name); // only in the model: opens unsaved, under its name
+        return true;
+    }
+    if (!view->openSaved(entry.definitionId, &error)) {
+        mProfiles1DDock->closeView(view);
+        return refuse(error);
+    }
+    return true;
+}
+
+void SWMMVis::updateOpenProfiles(SWMMVisProjectWindow *pw)
+{
+    if (!pw || pw->isClosing())
+        return;
+    QStringList open;
+    for (auto *dock : {mProfiles1DDock, mProfiles2DDock}) {
+        QTabWidget *tabs = dock ? dock->tabs() : nullptr;
+        for (int i = 0; tabs && i < tabs->count(); ++i) {
+            auto *view = qobject_cast<openswmmvis::ui::PlotPanelView *>(tabs->widget(i));
+            if (!view || dock->contextFor(view) != pw)
+                continue;
+            const openswmmvis::project::SavedProfileBinding *binding = nullptr;
+            if (auto *network = qobject_cast<ProfilePlotDialog *>(view))
+                binding = network->savedBinding();
+            else if (auto *section = qobject_cast<MeshProfilePlotDialog *>(view))
+                binding = section->savedBinding();
+            if (binding && binding->isSaved() && !open.contains(binding->savedId()))
+                open.append(binding->savedId());
+        }
+    }
+    // A section still waiting for its source stays listed.
+    const QStringList waiting = pw->property("openProfilesPending").toStringList();
+    for (const QString &id : waiting)
+        if (!open.contains(id))
+            open.append(id);
+    pw->setProperty("openProfiles", open);
+}
+
+void SWMMVis::reopenProfiles(SWMMVisProjectWindow *pw)
+{
+    if (!pw || pw->isClosing())
+        return;
+    const QVariant reopen = pw->property("reopenProfiles");
+    const QStringList ids = pw->property("openProfiles").toStringList();
+    auto *store = ProfileSectionStore::forOwner(pw, false);
+    if ((reopen.isValid() && !reopen.toBool()) || ids.isEmpty() || !store)
+        return;
+    const auto entries = openswmmvis::project::savedProfileEntries(store->definitions(), {});
+    QStringList waiting;
+    for (const QString &id : ids) {
+        const auto it = std::find_if(entries.cbegin(), entries.cend(),
+                                     [&id](const auto &entry) { return entry.definitionId == id; });
+        if (it == entries.cend())
+            continue; // deleted since the project was saved
+        if (!openSavedProfile(pw, *it, /*quiet=*/true) &&
+            it->kind == ProfileSection::ProfileKind::Section)
+            waiting.append(id);
+    }
+    pw->setProperty("openProfilesPending", waiting);
+    updateOpenProfiles(pw);
+    if (waiting.isEmpty() || !pw->canvas())
+        return;
+    // A section waits for its result file or mesh, which may load after the project file is read.
+    auto *waiter = new QObject(pw);
+    connect(pw->canvas(), &MapCanvas::layerAdded, waiter,
+            [this, pw, waiter](OpenSWMMVisLayer *layer) {
+                if (!qobject_cast<SWMM2DResultsLayer *>(layer) &&
+                    !qobject_cast<SWMM2DMeshLayer *>(layer))
+                    return;
+                const QStringList before = pw->property("openProfilesPending").toStringList();
+                QStringList left = before;
+                for (const QString &id : before)
+                    if (openSavedMeshProfile(pw, id, /*quiet=*/true))
+                        left.removeAll(id);
+                pw->setProperty("openProfilesPending", left);
+                updateOpenProfiles(pw);
+                if (left.isEmpty())
+                    waiter->deleteLater();
+            });
 }
 
 void SWMMVis::openMeshProfilePlotFor(const QVector<QPointF> &scenePolyline)
@@ -7510,6 +7657,8 @@ void SWMMVis::finalizeSingleINPOpen(SWMMVisProjectWindow *window, const QString 
                                  .arg(QFileInfo(oswp).fileName())
                                  .arg(sidecarTimer.elapsed()),
                              OpenSWMMVisLogMessage::LogMessageType::Information);
+                // The saved profiles open when the project was saved, once the open finishes.
+                QTimer::singleShot(0, window, [this, window] { reopenProfiles(window); });
             }
         }
         // Slice RB.4 — when no sibling .oswp exists, optionally create

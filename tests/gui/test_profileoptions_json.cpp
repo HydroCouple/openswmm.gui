@@ -169,6 +169,36 @@ private slots:
         QCOMPARE(differing, QStringList{});
     }
 
+    void defaultsRoundTrip_data() { addClassRows(); }
+    /**
+     * @brief The defaults, saved and restored over changed values, come back as they were:
+     * dashed pens keep their pattern, cap and join (the 1D EGL line and virtual junction outline).
+     */
+    void defaultsRoundTrip()
+    {
+        QFETCH(int, which);
+        auto source = make(which);
+        const QJsonObject defaults = toJson(*source);
+        auto restored = make(which);
+        QCOMPARE(perturbAll(*restored), QStringList{});
+        QString error;
+        QVERIFY2(fromJson(*restored, defaults, &error), qPrintable(error));
+        QCOMPARE(toJson(*restored), defaults);
+        if (which != 0)
+            return;
+        const auto &want = static_cast<ProfilePlotOptions &>(*source);
+        const auto &got = static_cast<ProfilePlotOptions &>(*restored);
+        for (const auto &[pen, back] : {std::pair{want.eglLinePen(), got.eglLinePen()},
+                                        std::pair{want.virtualJunctionOutlinePen(),
+                                                  got.virtualJunctionOutlinePen()}}) {
+            QCOMPARE(back.style(), Qt::CustomDashLine);
+            QCOMPARE(back.dashPattern(), pen.dashPattern());
+            QCOMPARE(back.capStyle(), pen.capStyle());
+            QCOMPARE(back.joinStyle(), pen.joinStyle());
+            QCOMPARE(back, pen);
+        }
+    }
+
     void malformedValueChangesNothing_data() { addClassRows(); }
     /** @brief A malformed recognized value refuses the whole payload, names it, emits nothing. */
     void malformedValueChangesNothing()

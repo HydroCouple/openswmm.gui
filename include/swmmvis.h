@@ -51,6 +51,7 @@ class SWMMVis;
 namespace ProfileSection
 {
 struct Definition;
+enum class ProfileKind;
 }
 QT_END_NAMESPACE
 
@@ -138,6 +139,11 @@ class SimulationStatusModel;
 class CheckpointModel;
 class CheckpointsDialog;
 class ProfilePlotDialog;
+class MeshProfilePlotDialog;
+namespace openswmmvis::project
+{
+struct SavedProfileEntry;
+}
 
 namespace openswmmvis::ui
 {
@@ -1754,8 +1760,12 @@ private slots:
      * a live matching model engine are required. Missing project is inert; missing model prompts.
      * Node indices are used for engine title lookup without validation here. Wires attribute
      * requests to a per-profile comparison view, closed when the profile closes.
+     * Opens in the active project (one argument, so a signal can name it with UniqueConnection).
+     * @return The new view (owned by its dock), or null when nothing was opened.
      */
-    void openProfilePlotFor(const ProfileRouter::Path &path);
+    ProfilePlotDialog *openProfilePlotFor(const ProfileRouter::Path &path);
+    /** @brief openProfilePlotFor() in project @p pw (borrowed; null is inert). */
+    ProfilePlotDialog *openProfilePlotIn(SWMMVisProjectWindow *pw, const ProfileRouter::Path &path);
 
     /**
      * @brief Open an analysis mesh profile with the active project's active 2D results when
@@ -1811,13 +1821,19 @@ private slots:
      * @param definition Optional borrowed saved section consumed synchronously. Matching owner/ID
      * reveals existing view; mesh primaries match stored path or layer ID. Result primaries never
      * fall back to authored mesh. Missing geometry informs; definition refusal deletes the new
-     * view and warns. View/store connections handle saved definitions. No raw inputs are owned
-     * by this dispatcher; caller must preserve context across warnings and nested dialogs.
+     * view and warns. The view is tied to the saved entry, which follows its edits. No raw
+     * inputs are owned by this dispatcher; caller must preserve context across warnings and
+     * nested dialogs.
+     * @param quiet No message boxes: a reopen at project open tries again later instead.
+     * @return The view shown (new or revealed), or null when nothing was opened.
      */
-    void openMeshProfileDialog(const QVector<QPointF> &scenePolyline,
-                               class SWMM2DResultsLayer *results, const QString &title,
-                               SWMMVisProjectWindow *owner = nullptr,
-                               const ProfileSection::Definition *definition = nullptr);
+    MeshProfilePlotDialog *openMeshProfileDialog(const QVector<QPointF> &scenePolyline,
+                                                 class SWMM2DResultsLayer *results,
+                                                 const QString &title,
+                                                 SWMMVisProjectWindow *owner = nullptr,
+                                                 const ProfileSection::Definition *definition =
+                                                     nullptr,
+                                                 bool quiet = false);
     /**
      * @brief Resolve a saved section by ID and open it only with its matching primary source.
      * @param owner Optional borrowed project; null is inert.
@@ -1825,8 +1841,35 @@ private slots:
      * loaded result sources, without canonical symlink resolution. Result sections with missing
      * primary source inform instead of substituting another run; mesh sections delegate matching
      * to openMeshProfileDialog. No definition mutation or ownership transfer.
+     * @param quiet No message boxes (a reopen at project open).
+     * @return True when the section is shown.
      */
-    void openSavedMeshProfile(SWMMVisProjectWindow *owner, const QString &id);
+    bool openSavedMeshProfile(SWMMVisProjectWindow *owner, const QString &id, bool quiet = false);
+    /**
+     * @brief Show the project's Saved profiles window (one per project), filtered to @p kind.
+     * @param pw Borrowed project; null is inert.
+     */
+    void showSavedProfiles(SWMMVisProjectWindow *pw,
+                           std::optional<ProfileSection::ProfileKind> kind = std::nullopt);
+    /**
+     * @brief Open a saved profile of @p pw: a 2D section with its saved source, a network profile
+     *   on its pipes. A tab already showing the entry is brought forward; a profile only in the
+     *   model's [PROFILES] opens unsaved, under its name.
+     * @param quiet No message boxes (a reopen at project open).
+     * @return True when the profile is shown.
+     */
+    bool openSavedProfile(SWMMVisProjectWindow *pw,
+                          const openswmmvis::project::SavedProfileEntry &entry, bool quiet = false);
+    /**
+     * @brief Record on @p pw the saved profiles its profile tabs show, in tab order (1D, then 2D),
+     *   plus any 2D section still waiting for its source; the project file keeps the list.
+     */
+    void updateOpenProfiles(SWMMVisProjectWindow *pw);
+    /**
+     * @brief Reopen the saved profiles @p pw's project file lists as open, unless reopening is
+     *   off. A 2D section whose result file or mesh is not loaded yet opens when it is added.
+     */
+    void reopenProfiles(SWMMVisProjectWindow *pw);
 
     /**
      * @brief Plot one requested edge attribute against the active project's active 2D results

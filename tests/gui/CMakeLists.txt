@@ -6370,6 +6370,39 @@ add_swmmvis_gui_test(test_profileoptions_json
     ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h)
+# Saved profiles: an open profile tied to its saved entry (Save, Revert, live updates).
+add_swmmvis_gui_test(test_savedprofilebinding
+    test_savedprofilebinding.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofilebinding.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofilebinding.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/profilesectionstore.h
+    ${CMAKE_SOURCE_DIR}/src/project/profilesectionstore.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/profilesectionio.cpp)
+# Saved profiles: the manager's model (rows, filters, rename, duplicate, delete).
+add_swmmvis_gui_test(test_savedprofilesmodel
+    test_savedprofilesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofilesmodel.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofilesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofiles.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofiles.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/profilesectionstore.h
+    ${CMAKE_SOURCE_DIR}/src/project/profilesectionstore.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/profilesectionio.cpp)
+# Saved profiles: the manager window.
+add_swmmvis_gui_test(test_savedprofilesdialog
+    test_savedprofilesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/savedprofilesdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/savedprofilesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofilesmodel.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofilesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofiles.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofiles.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/profilesectionstore.h
+    ${CMAKE_SOURCE_DIR}/src/project/profilesectionstore.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/profilesectionio.cpp)
 # Saved profiles: one list of the project's profiles and the model's [PROFILES].
 add_swmmvis_gui_test(test_savedprofiles
     test_savedprofiles.cpp
@@ -6509,7 +6542,8 @@ set_property(TEST test_groundwatertransportassignment APPEND PROPERTY ENVIRONMEN
     "SWMMVIS_GW_TRANSPORT_TEST_OUTPUT=${CMAKE_SOURCE_DIR}/workplans/artifacts/phase_35_profiles_forcing/transport")
 
 # The result-source interface exposes its coordinate transform type.
-foreach(profile_target test_profilesectionseries test_profilesectionstore test_meshprofile_combined)
+foreach(profile_target test_profilesectionseries test_profilesectionstore test_meshprofile_combined
+                       test_savedprofilebinding test_savedprofilesmodel test_savedprofilesdialog)
     target_link_libraries(${profile_target} PRIVATE GDAL::GDAL)
 endforeach()
 

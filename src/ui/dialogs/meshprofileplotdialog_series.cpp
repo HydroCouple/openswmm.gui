@@ -8,6 +8,7 @@
  */
 
 #include "ui/dialogs/meshprofileplotdialog.h"
+#include "project/savedprofilebinding.h"
 #include "plot/meshprofileplotwidget.h"
 #include "plot/meshprofileplotoptions.h"
 #include "plot/meshprofiletrackswidget.h"
@@ -21,7 +22,6 @@
 #include "ui/util/tableclipboard.h"
 #include "ui/widgets/scalarpickerpopup.h"
 #include "plot/meshattributesource.h"
-#include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
@@ -233,17 +233,6 @@ void MeshProfilePlotDialog::setResultSources(const QList<SWMM2DResultsLayer *> &
     }
     refreshSourceChoices();
     refreshSectionSeries();
-}
-void MeshProfilePlotDialog::setSavedDefinitions(const QVector<Definition> &definitions)
-{
-    const QString selected = m_savedSections->currentData().toString();
-    m_savedSections->clear();
-    for (const auto &definition : definitions)
-        m_savedSections->addItem(definition.title.isEmpty() ? definition.id : definition.title,
-                                 definition.id);
-    const int index = m_savedSections->findData(selected);
-    if (index >= 0)
-        m_savedSections->setCurrentIndex(index);
 }
 void MeshProfilePlotDialog::refreshSourceChoices()
 {
@@ -478,17 +467,6 @@ void MeshProfilePlotDialog::buildSectionControls(QVBoxLayout *layout)
     title->setAccessibleName(tr("Section title"));
     auto *titleLabel = new QLabel(tr("Section &title"), this);
     titleLabel->setBuddy(title);
-    auto *save = new QPushButton(tr("&Save section"), this);
-    save->setObjectName("sectionSave");
-    save->setAutoDefault(false);
-    save->setToolTip(tr(
-        "Store this section in the project. Closing without saving discards this dialog's changes."));
-    m_savedSections = new QComboBox(this);
-    m_savedSections->setObjectName("savedSections");
-    m_savedSections->setAccessibleName(tr("Saved section"));
-    auto *open = new QPushButton(tr("&Open saved"), this);
-    open->setAutoDefault(false);
-    open->setObjectName("sectionOpenSaved");
     auto *image = new QPushButton(tr("Export &image…"), this);
     image->setAutoDefault(false);
     image->setObjectName("sectionExportImage");
@@ -497,9 +475,6 @@ void MeshProfilePlotDialog::buildSectionControls(QVBoxLayout *layout)
     csv->setObjectName("sectionExportCsv");
     row->addWidget(titleLabel);
     row->addWidget(title, 1);
-    row->addWidget(save);
-    row->addWidget(m_savedSections, 1);
-    row->addWidget(open);
     row->addWidget(image);
     row->addWidget(csv);
     layout->addLayout(row);
@@ -537,6 +512,8 @@ void MeshProfilePlotDialog::buildSectionControls(QVBoxLayout *layout)
     connect(title, &QLineEdit::textEdited, this, [this](const QString &text) {
         m_definition.title = text;
         setWindowTitle(text.isEmpty() ? tr("2D Mesh Profile") : text);
+        if (m_binding && m_binding->isSaved() && !text.trimmed().isEmpty())
+            m_binding->rename(text); // a saved section's title is its saved name
         emit definitionChanged();
     });
     connect(m_seriesEditor, &MeshProfileSeriesEditor::definitionEdited, this, [this] {
@@ -547,19 +524,6 @@ void MeshProfilePlotDialog::buildSectionControls(QVBoxLayout *layout)
     connect(m_options, &MeshProfilePlotOptions::changed, this, [this] {
         if (!m_loadingDefinition)
             emit definitionChanged();
-    });
-    connect(save, &QPushButton::clicked, this, [this] {
-        QString error;
-        const auto def = definition();
-        if (!validateDefinition(def, &error)) {
-            m_sectionStatus->setText(error);
-            return;
-        }
-        emit saveDefinitionRequested(def);
-    });
-    connect(open, &QPushButton::clicked, this, [this] {
-        if (m_savedSections->currentIndex() >= 0)
-            emit openSavedDefinitionRequested(m_savedSections->currentData().toString());
     });
     connect(image, &QPushButton::clicked, this, &MeshProfilePlotDialog::exportSectionImage);
     connect(csv, &QPushButton::clicked, this, &MeshProfilePlotDialog::exportSectionTable);

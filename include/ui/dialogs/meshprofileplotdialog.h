@@ -33,7 +33,6 @@
 class QToolButton;
 class QVBoxLayout;
 class QAction;
-class QComboBox;
 class QLabel;
 class QTableView;
 class MeshProfileTracksWidget;
@@ -50,6 +49,11 @@ class OpenSWMMVisMapTool;
 class SWMM2DMeshLayer;
 class SWMM2DResultsLayer;
 class SWMMVisProjectWindow;
+class GroundwaterSectionStyle;
+namespace openswmmvis::project
+{
+class SavedProfileBinding;
+}
 
 class MeshProfilePlotDialog : public openswmmvis::ui::PlotPanelView
 {
@@ -109,12 +113,29 @@ public:
      * secondary time changes refresh only while active.
      */
     void setResultSources(const QList<SWMM2DResultsLayer *> &sources);
+    /** @brief The tie to this section's entry in the project's saved profiles. */
+    [[nodiscard]] openswmmvis::project::SavedProfileBinding *savedBinding() const
+    {
+        return m_binding;
+    }
     /**
-     * @brief Replace saved-section combo entries, retaining selected ID when present.
-     * @param[in] definitions Borrowed value list; stores each ID and title (ID fallback), without
-     * loading it or taking ownership.
+     * @brief Show the saved entry @p id (section, display and view) and tie this tab to it; the
+     * project is not marked changed.
+     * @return False (tab unchanged) for an unknown entry or one that cannot be shown here.
      */
-    void setSavedDefinitions(const QVector<ProfileSection::Definition> &definitions);
+    bool openSaved(const QString &id, QString *error = nullptr);
+    /**
+     * @brief Save the section as a new entry named @p name and tie this tab to it: Save on an
+     * unsaved tab, and Save as new.
+     */
+    bool saveProfileAs(const QString &name, QString *error = nullptr);
+    /** @brief How the section is viewed: marker shown and station, zoom, groundwater display. */
+    [[nodiscard]] ProfileSection::ViewState viewState() const;
+    /**
+     * @brief This tab's groundwater display. It starts as the shared default, and its edits
+     * become the default for the next profile.
+     */
+    [[nodiscard]] GroundwaterSectionStyle *groundwaterStyle() const { return m_gwStyle; }
     /**
      * @brief Borrow the cached sampled section.
      * @return Const reference owned by this panel; contents change on geometry/time/series refresh
@@ -128,18 +149,8 @@ public:
      */
     [[nodiscard]] QImage figureImage() const;
 signals:
-    /**
-     * @brief Request external persistence after validating the current section.
-     * @param[in] definition Borrowed signal argument containing a value snapshot; queued delivery
-     * copies it. The dialog does not save the project itself.
-     */
-    void saveDefinitionRequested(const ProfileSection::Definition &definition);
-    /**
-     * @brief Request the owner to resolve and open a saved section.
-     * @param[in] id Exact ID stored by the selected saved-section combo item; dialog performs no
-     * lookup/persistence itself.
-     */
-    void openSavedDefinitionRequested(const QString &id);
+    /** @brief Saved profiles (n) was pressed: show the project's saved profiles. */
+    void savedProfilesRequested();
     /**
      * @brief Notify title, series or display-option edits; option notifications are suppressed
      * during saved-definition loading.
@@ -155,12 +166,10 @@ private:
      */
     void buildLayout();
     /**
-     * @brief Append title/save/open/export, series editing, sortable samples and availability
-     * controls.
+     * @brief Append title/export, series editing, sortable samples and availability controls.
      * @param[in,out] layout Required borrowed vertical layout receiving child layouts/widgets;
      * initialized once by buildLayout.
-     * Save emits a validated definition, open emits an ID; sample-row selection moves
-     * chart/track/map chainage through normal cursor notifications.
+     * Sample-row selection moves chart/track/map chainage through normal cursor notifications.
      */
     void buildSectionControls(QVBoxLayout *layout);
     /**
@@ -255,6 +264,20 @@ private:
      * the cursor at mid-chainage. Called once after plot construction.
      */
     void setupMapOverlay();
+    /**
+     * @brief Tie the tab to the project's saved profiles: the binding, its live updates from
+     * every edit (display, series, title, marker, station, zoom, groundwater display) and the
+     * Save, Save as new, Revert and Saved profiles controls. Called once after the overlay.
+     */
+    void setupSavedProfile();
+    /*! \brief The Save controls, title and Saved profiles count after a save, rename or change. */
+    void refreshSavedControls();
+    /*! \brief Save (a saved tab moves its revert point) or name the profile and save it. */
+    void promptSave(bool asNew);
+    /*! \brief Show a saved view: marker, station, zoom and groundwater display. */
+    void applyViewState(const ProfileSection::ViewState &view);
+    /*! \brief Show @p title as the section's title, field and window title. */
+    void showTitle(const QString &title);
     /*! \brief The marker's label (the distance) and its water table, for \p chainage. */
     void updateMarkerDetails(double chainage);
     /*! \brief Read the soil columns under the section at the shown time and hand them to the
@@ -303,7 +326,6 @@ private:
     MeshProfileSamplesModel *m_samplesModel = nullptr;
     MeshProfileSeriesEditor *m_seriesEditor = nullptr;
     QTableView *m_samplesTable = nullptr;
-    QComboBox *m_savedSections = nullptr;
     QLabel *m_sectionStatus = nullptr;
     QWidget *m_figure = nullptr;
     QSplitter *m_figureSplit = nullptr;   ///< elevation plot | scalar tracks pane
@@ -322,6 +344,13 @@ private:
     QAction *m_markerAction = nullptr; ///< "Marker on map and 3D": shows or hides the marker
     QAction *m_dragAction = nullptr;   ///< "Drag": takes the map tool to drag the marker
     QToolButton *m_gwButton = nullptr; ///< "Groundwater ▾"
+    GroundwaterSectionStyle *m_gwStyle = nullptr; ///< this tab's groundwater display
+    openswmmvis::project::SavedProfileBinding *m_binding = nullptr;
+    QAction *m_saveAction = nullptr;          ///< "Save ▾": Save as new…, Revert to saved
+    QAction *m_saveAsNewAction = nullptr;
+    QAction *m_revertAction = nullptr;
+    QToolButton *m_savedListButton = nullptr; ///< "Saved profiles (n)"
+    bool m_applyingView = false;              ///< showing a saved view: not the user's choice
     QPointer<class GroundwaterDisplayPopup> m_gwPopup;
     QVector<GroundwaterSection::Station> m_gwStations; ///< what the plot draws, axis units
     QToolButton *m_scalarButton = nullptr; ///< "Add scalar ▾"

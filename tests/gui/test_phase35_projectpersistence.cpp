@@ -386,6 +386,49 @@ private slots:
         QCOMPARE(sectionEdits.count(), 0);
         QCOMPARE(assignmentEdits.count(), 0);
     }
+    /**
+     * @brief The saved profiles open when the project was saved, and whether to reopen them, are
+     *   kept in the session. Neither key is written while unused, so other projects save as before.
+     */
+    void openProfilesAndReopenSettingRoundTrip()
+    {
+        std::unique_ptr<OpenSWMMVisWorkspace> workspace(
+            OpenSWMMVisWorkspace::newInstance({}, nullptr));
+        SWMMVisProjectWindow first(workspace.get(), {}), second(workspace.get(), {}),
+            plain(workspace.get(), {});
+        QVERIFY(initialize(first));
+        QVERIFY(initialize(second));
+        QVERIFY(initialize(plain));
+        QString error;
+        const auto plainPath = output("open-profiles-unused.oswp");
+        QVERIFY2(ProjectSerializer::saveToFile(plainPath, &plain, &error), qPrintable(error));
+        const auto unused =
+            QJsonDocument::fromJson(bytes(plainPath)).object()["sessions"].toArray()[0].toObject();
+        QVERIFY(!unused.contains("openProfiles"));
+        QVERIFY(!unused.contains("reopenProfiles"));
+
+        const QStringList open{QStringLiteral("network-1"), QStringLiteral("section-2")};
+        first.setProperty("openProfiles", open);
+        first.setProperty("reopenProfiles", false);
+        const auto path = output("open-profiles.oswp");
+        QVERIFY2(ProjectSerializer::saveToFile(path, &first, &error), qPrintable(error));
+        const auto session =
+            QJsonDocument::fromJson(bytes(path)).object()["sessions"].toArray()[0].toObject();
+        QCOMPARE(session["openProfiles"].toArray().size(), 2);
+        QCOMPARE(session["reopenProfiles"].toBool(true), false);
+        second.setHasChanges(false);
+        QStringList warnings;
+        QVERIFY2(ProjectSerializer::applyFromFile(path, &second, &error, &warnings),
+                 qPrintable(error));
+        QCOMPARE(second.property("openProfiles").toStringList(), open);
+        QCOMPARE(second.property("reopenProfiles").toBool(), false);
+        QCoreApplication::processEvents();
+        QVERIFY(!second.hasChanges());
+        // A project without the keys reopens nothing and keeps reopening on.
+        QVERIFY(ProjectSerializer::applyFromFile(plainPath, &second, &error, &warnings));
+        QVERIFY(second.property("openProfiles").toStringList().isEmpty());
+        QCOMPARE(second.property("reopenProfiles").toBool(), true);
+    }
     /** @brief Verify malformed saved section metadata loads with warnings and prevents overwriting the original sidecar bytes. */
     void malformedSidecarWarnsAndCannotOverwriteOriginal()
     {
