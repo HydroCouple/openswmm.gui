@@ -3862,18 +3862,45 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
         return;
     }
     progress(95, QObject::tr("Measuring final cell quality…"));
-    mesh::SizingAuditReport sizingAudit;
+    mesh::SizingAuditReport sizingAudit, baseSizingAudit;
+    // A hierarchy's red-green levels can step the nominal size by 2 across a level boundary,
+    // whatever the base grading: the green half of a coarser cell beside the green half of the
+    // next finer one is 4:1 in area, and the tree's 2:1 balance bounds it there. So the base
+    // mesh (the tree's level 0) is held to the transition and the delivered mesh to twice it.
+    const bool treeLevelSteps = useHierarchy && result.hasRefinement();
+    const double allowedAdjacentRatio = treeLevelSteps ? 2.0 * in.sizeRatio : in.sizeRatio;
     if(in.genOpts.verifiedSizing) {
         mesh::SizingAuditOptions options;
         options.minimumTarget=in.minCellSize;
         options.maximumSize=in.maximumCellSize;
         options.minimumEdge=in.resolution->minimumEdgeM.value_or(0)/in.meshLinearUnitToSI;
-        options.adjacentRatio=in.sizeRatio;
+        options.adjacentRatio = allowedAdjacentRatio;
         options.cancelled=[&]{return promise.isCanceled();};
         if(useGrading) options.footprintMaximum=[&](const QRectF &box){return sizeField.minimumSizeInBox(box);};
         sizingAudit=mesh::auditMeshSizing(result,options);
         if(!sizingAudit.complete || !sizingAudit.valid) {
             fail(QObject::tr("Delivered sizing audit failed: %1").arg(sizingAudit.error)); return;
+        }
+        if (treeLevelSteps) {
+            mesh::MeshResult base;
+            base.ok = true;
+            base.vertices = result.vertices.mid(0, hierarchy.baseVertices);
+            base.triangles.reserve(result.refineBase.size());
+            for (const auto &row : std::as_const(result.refineBase)) {
+                mesh::MeshTriangle cell;
+                cell.v0 = row.v1;
+                cell.v1 = row.v2;
+                cell.v2 = row.v3;
+                base.triangles.append(cell);
+            }
+            mesh::SizingAuditOptions baseOptions;
+            baseOptions.adjacentRatio = in.sizeRatio;
+            baseOptions.cancelled = options.cancelled;
+            baseSizingAudit = mesh::auditMeshSizing(base, baseOptions);
+            if (!baseSizingAudit.complete || !baseSizingAudit.valid) {
+                fail(QObject::tr("Base mesh sizing audit failed: %1").arg(baseSizingAudit.error));
+                return;
+            }
         }
         for(int i=0;i<sizingAudit.cellFlags.size();++i)
             if(sizingAudit.cellFlags[i] & ~mesh::TouchesConstraint) markException(i);
@@ -3891,14 +3918,35 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
             << "[Mesh][sizing] local repair inserted" << generationStats.sizingRepairInserted
             << "vertices in" << generationStats.sizingRepairPasses << "passes; repair limit reached"
             << generationStats.sizingRepairLimited;
-        if(!sizingAudit.limitsSatisfied()) {
+        QString treeNote;
+        if (treeLevelSteps) {
+            reporter.line(meshkit::Severity::Info)
+                << "[Mesh][sizing] hierarchy: a level boundary may step by" << allowedAdjacentRatio
+                << "(twice the transition); base mesh transition faces"
+                << baseSizingAudit.transitionFaces << "; largest base ratio"
+                << baseSizingAudit.largestAdjacentRatio;
+            for (const auto &example : baseSizingAudit.examples)
+                reporter.line(meshkit::Severity::Warning)
+                    << "[Mesh][sizing] base cell" << example.cell + 1 << "near" << example.location
+                    << example.message << "measured/requested" << example.measured
+                    << example.requested;
+            treeNote = QObject::tr(" In a hierarchical mesh a face across a level boundary may "
+                                   "step by up to %1 (twice the transition); %2 faces of the base "
+                                   "mesh exceed the transition itself.")
+                           .arg(allowedAdjacentRatio, 0, 'g', 3)
+                           .arg(baseSizingAudit.transitionFaces);
+        }
+        if (!sizingAudit.limitsSatisfied() || baseSizingAudit.transitionFaces > 0) {
             const QString conflicts=QObject::tr("%1 global maximum, %2 footprint maximum, %3 minimum-edge cells; %4 transition faces. Fixed quads and constraint/terrain/shape gates can prevent repair. Review cell examples in the run log.")
                 .arg(sizingAudit.aboveMaximum).arg(sizingAudit.aboveLocalMaximum)
                 .arg(sizingAudit.belowEdgeFloor).arg(sizingAudit.transitionFaces);
             if(in.resolution->sizing==mesh::ResolutionSettings::Sizing::Strict) {
-                fail(QObject::tr("Strict sizing refused the candidate: %1").arg(conflicts)); return;
+                fail(QObject::tr("Strict sizing refused the candidate: %1")
+                         .arg(conflicts + treeNote));
+                return;
             }
-            alignmentWarnings << QObject::tr("Verified sizing completed with unresolved limits: %1").arg(conflicts);
+            alignmentWarnings << QObject::tr("Verified sizing completed with unresolved limits: %1")
+                                     .arg(conflicts + treeNote);
         }
     }
 
@@ -4227,6 +4275,15 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
         {"largestNominalM",sizingAudit.largestNominal*in.meshLinearUnitToSI},
         {"repairInserted",generationStats.sizingRepairInserted},{"repairPasses",generationStats.sizingRepairPasses},
         {"repairLimited",generationStats.sizingRepairLimited}};
+    if (in.genOpts.verifiedSizing) {
+        QJsonObject audit = out.metrics["sizingAudit"].toObject();
+        audit.insert("allowedAdjacentRatio", allowedAdjacentRatio);
+        if (treeLevelSteps) {
+            audit.insert("baseTransitionFaces", qint64(baseSizingAudit.transitionFaces));
+            audit.insert("baseLargestAdjacentRatio", baseSizingAudit.largestAdjacentRatio);
+        }
+        out.metrics["sizingAudit"] = audit;
+    }
     out.metrics["coarsenRemoved"] = generationStats.coarsenRemoved;
     out.metrics["coarsenRejectedAngle"] = generationStats.coarsenRejectedAngle;
     out.metrics["coarsenRejectedSize"] = generationStats.coarsenRejectedSize;

@@ -259,6 +259,62 @@ private slots:
                               .toUtf8()));
     }
 
+    /*! Strict sizing on a hierarchy. Red-green levels can step the nominal size by 2 across a
+     *  level boundary: the green half of a coarser cell beside the green half of the next finer
+     *  one is 4:1 in area, and the 2:1 balance bounds it there. So Strict holds the base mesh
+     *  to the transition and the delivered mesh to the transition times 2. At the default
+     *  transition 2.0 and a 0.05 m tolerance this fixture delivers two faces above 2.0 (the
+     *  owner's refusal); at 1.45 some faces also exceed 1.45 times sqrt(2). */
+    void strictSizingAllowsTheTreesLevelStep()
+    {
+        QString root = qEnvironmentVariable("SWMMVIS_AMR_MESHER_OUTPUT");
+        if (root.isEmpty())
+            root = QDir::current().filePath(QStringLiteral("amr_mesher_output"));
+        const struct {
+            double transition, tolerance;
+        } cases[] = {{2.0, 0.05}, {1.45, 0.02}};
+        for (const auto &c : cases) {
+            const QString label =
+                QStringLiteral("transition %1, tolerance %2 m").arg(c.transition).arg(c.tolerance);
+            const QDir dir(root + QStringLiteral("/strict_level_step_%1").arg(c.transition));
+            Inputs in;
+            QVERIFY(prepareFixture(dir, in));
+            in.resolution->sizing = mesh::ResolutionSettings::Sizing::Strict;
+            in.resolution->transition = c.transition;
+            in.resolution->toleranceM = c.tolerance;
+
+            const Result result = run(in);
+            QVERIFY2(result.ok, qPrintable(label + QStringLiteral(": ") + result.errorMsg));
+            QVERIFY(result.meshResult.hasRefinement());
+            const QJsonObject s = result.metrics[QStringLiteral("sizingAudit")].toObject();
+            QVERIFY2(s[QStringLiteral("limitsSatisfied")].toBool(), qPrintable(label));
+            QCOMPARE(s[QStringLiteral("allowedAdjacentRatio")].toDouble(), 2.0 * c.transition);
+            QCOMPARE(s[QStringLiteral("baseTransitionFaces")].toInt(-1), 0);
+            QVERIFY2(s[QStringLiteral("largestAdjacentRatio")].toDouble() > c.transition,
+                     qPrintable(label + QStringLiteral(": a level step above the transition "
+                                                       "itself was delivered")));
+        }
+    }
+
+    /*! Allowing the level step does not loosen the base mesh: a transition no unstructured
+     *  base mesh meets is still refused under Strict, and the refusal names the base mesh. */
+    void strictSizingStillHoldsTheBaseMeshToTheTransition()
+    {
+        QString root = qEnvironmentVariable("SWMMVIS_AMR_MESHER_OUTPUT");
+        if (root.isEmpty())
+            root = QDir::current().filePath(QStringLiteral("amr_mesher_output"));
+        const QDir dir(root + QStringLiteral("/strict_base_transition"));
+        Inputs in;
+        QVERIFY(prepareFixture(dir, in));
+        in.resolution->sizing = mesh::ResolutionSettings::Sizing::Strict;
+        in.resolution->transition = 1.05;
+
+        const Result result = run(in);
+        QVERIFY(!result.ok);
+        QVERIFY2(result.errorMsg.contains(QStringLiteral("base mesh")),
+                 qPrintable(result.errorMsg));
+    }
+
     /*! The plan's G'1 gate on the real model: Bellinge remeshed in hierarchical mode through
      *  the dialog's own collector, its junctions constrained and mapped onto the refined cells,
      *  written as Project Save writes it, opens in the engine with a valid tree. Minutes on a
