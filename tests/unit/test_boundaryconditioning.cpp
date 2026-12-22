@@ -146,6 +146,43 @@ TEST(BoundaryConditioning, ThinProtrusionsAndRedundantVerticesGo)
     EXPECT_NEAR(e.MaxY, 60, 1e-9);
 }
 
+TEST(BoundaryConditioning, PinchesAreFilled)
+{
+    // Two 20 x 20 squares meeting corner to corner, as two subcatchments meeting 1 cm out of line
+    // do: overlapping by 0.01 (one polygon with a 0.014 neck) or 0.01 apart (two polygons).
+    // Closing and opening at gap 2 keep both squares and their corner contact, which would force
+    // a 1 cm mesh edge with a sliver cell on each side. The contact is filled instead, so eroding
+    // the result by a quarter gap leaves one piece.
+    for (const char *text :
+         {"POLYGON((0 0,20 0,20 19.99,39.99 19.99,39.99 39.99,19.99 39.99,19.99 20,0 20,0 0))",
+          "MULTIPOLYGON(((0 0,20 0,20 20,0 20,0 0)),"
+          "((20.01 20.01,40.01 20.01,40.01 40.01,20.01 40.01,20.01 20.01)))"}) {
+        SCOPED_TRACE(text);
+        auto g = wkt(text);
+        BoundaryConditionReport r;
+        auto out = condition(g.get(), 2.0, &r);
+        ASSERT_TRUE(out);
+        EXPECT_EQ(r.pinchesFilled, 1);
+        EXPECT_EQ(r.polygonsOut, 1);
+        std::unique_ptr<OGRGeometry> eroded(out->Buffer(-0.5));
+        ASSERT_TRUE(eroded);
+        EXPECT_EQ(wkbFlatten(eroded->getGeometryType()), wkbPolygon);
+        EXPECT_GT(r.areaOut, 800.0);
+        EXPECT_LT(r.areaOut, 825.0); // the fill and its simplified flanks only
+    }
+}
+
+TEST(BoundaryConditioning, SquaresMoreThanHalfAGapApartAreNoPinch)
+{
+    auto g = wkt("MULTIPOLYGON(((0 0,20 0,20 20,0 20,0 0)),((24 24,44 24,44 44,24 44,24 24)))");
+    BoundaryConditionReport r;
+    auto out = condition(g.get(), 2.0, &r);
+    ASSERT_TRUE(out);
+    EXPECT_EQ(r.pinchesFilled, 0);
+    EXPECT_EQ(r.polygonsOut, 2);
+    EXPECT_NEAR(r.areaOut, 800.0, 1e-6);
+}
+
 TEST(BoundaryConditioning, NonPositiveGapOrNonPolygonIsRefused)
 {
     auto g = wkt("POLYGON((0 0,1 0,1 1,0 1,0 0))");

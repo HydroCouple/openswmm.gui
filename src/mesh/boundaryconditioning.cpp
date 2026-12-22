@@ -18,8 +18,11 @@
 
 #include <cmath>
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <numeric>
+#include <tuple>
+#include <vector>
 
 namespace mesh
 {
@@ -352,6 +355,129 @@ void appendPolygons(const OGRGeometry *g, OGRMultiPolygon *out)
             appendPolygons(part, out);
 }
 
+/**
+ * @brief Find pinches, places where an outline comes back close to itself.
+ * @param[in] g Required borrowed polygon or multipolygon, unchanged.
+ * @param[in] limit Finite positive distance below which a ring vertex and a segment that does not
+ * touch it pinch.
+ * @param[in] minArc A segment on the vertex's own ring counts only when it lies more than this far
+ * along the ring, so the edges around a corner never do.
+ * @return One point per pinch, midway between the vertex and the nearest point of the segment,
+ * narrowest first; a pinch closer than \p limit to one already kept is dropped.
+ */
+std::vector<OGRRawPoint> findPinches(const OGRGeometry *g, double limit, double minArc)
+{
+    struct Ring {
+        std::vector<OGRRawPoint> p;
+        std::vector<double> s; // arc length at each vertex; s.back() is the perimeter
+    };
+    std::vector<Ring> rings;
+    const auto addRing = [&](const OGRLinearRing *ring) {
+        const int n = ring->getNumPoints() - 1; // closed: the last point repeats the first
+        if (n < 3)
+            return;
+        Ring r;
+        for (int i = 0; i < n; ++i)
+            r.p.emplace_back(ring->getX(i), ring->getY(i));
+        r.s.push_back(0.0);
+        for (int i = 0; i < n; ++i) {
+            const OGRRawPoint &a = r.p[i], &b = r.p[(i + 1) % n];
+            r.s.push_back(r.s.back() + std::hypot(b.x - a.x, b.y - a.y));
+        }
+        rings.push_back(std::move(r));
+    };
+    const auto addPolygon = [&](const OGRPolygon *poly) {
+        addRing(poly->getExteriorRing());
+        for (int i = 0; i < poly->getNumInteriorRings(); ++i)
+            addRing(poly->getInteriorRing(i));
+    };
+    if (wkbFlatten(g->getGeometryType()) == wkbPolygon)
+        addPolygon(g->toPolygon());
+    else
+        for (const OGRPolygon *poly : *g->toMultiPolygon())
+            addPolygon(poly);
+
+    // Each segment is sampled at steps of at most `limit` into a grid of `limit` cells, so a
+    // vertex within `limit` of a segment finds it in the 5 x 5 cells around its own.
+    struct Entry {
+        qint64 ix, iy;
+        int ring, seg;
+    };
+    const auto index = [limit](double v) { return qint64(std::floor(v / limit)); };
+    const auto before = [](const Entry &a, const Entry &b) {
+        return std::tie(a.ix, a.iy) < std::tie(b.ix, b.iy);
+    };
+    std::vector<Entry> entries;
+    for (int r = 0; r < int(rings.size()); ++r) {
+        const std::vector<OGRRawPoint> &p = rings[r].p;
+        const int n = int(p.size());
+        for (int j = 0; j < n; ++j) {
+            const OGRRawPoint &a = p[j], &b = p[(j + 1) % n];
+            const int steps = int(std::ceil(std::hypot(b.x - a.x, b.y - a.y) / limit));
+            qint64 lastX = std::numeric_limits<qint64>::min(), lastY = lastX;
+            for (int k = 0; k <= steps; ++k) {
+                const double t = steps > 0 ? double(k) / steps : 0.0;
+                const qint64 ix = index(a.x + t * (b.x - a.x)), iy = index(a.y + t * (b.y - a.y));
+                if (ix != lastX || iy != lastY)
+                    entries.push_back({ix, iy, r, j});
+                lastX = ix;
+                lastY = iy;
+            }
+        }
+    }
+    std::sort(entries.begin(), entries.end(), before);
+
+    struct Pinch {
+        double x, y, d;
+    };
+    std::vector<Pinch> found;
+    for (int r = 0; r < int(rings.size()); ++r) {
+        const Ring &ring = rings[r];
+        const int n = int(ring.p.size());
+        const double perimeter = ring.s.back();
+        // Distance from vertex i to vertex e along the ring, the shorter way round.
+        const auto along = [&](int i, int e) {
+            const double d = std::abs(ring.s[i] - ring.s[e]);
+            return std::min(d, perimeter - d);
+        };
+        for (int i = 0; i < n; ++i) {
+            const OGRRawPoint &v = ring.p[i];
+            const qint64 vx = index(v.x), vy = index(v.y);
+            for (qint64 ix = vx - 2; ix <= vx + 2; ++ix)
+                for (qint64 iy = vy - 2; iy <= vy + 2; ++iy) {
+                    const auto [first, last] = std::equal_range(entries.begin(), entries.end(),
+                                                                Entry{ix, iy, 0, 0}, before);
+                    for (auto e = first; e != last; ++e) {
+                        const Ring &other = rings[e->ring];
+                        const int m = int(other.p.size());
+                        const int j = e->seg, j1 = (j + 1) % m;
+                        if (e->ring == r &&
+                            (j == i || j1 == i || std::min(along(i, j), along(i, j1)) <= minArc))
+                            continue;
+                        const OGRRawPoint &a = other.p[j], &b = other.p[j1];
+                        const double dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+                        const double t =
+                            len2 > 0.0
+                                ? std::clamp(((v.x - a.x) * dx + (v.y - a.y) * dy) / len2, 0.0, 1.0)
+                                : 0.0;
+                        const double qx = a.x + t * dx, qy = a.y + t * dy;
+                        const double d = std::hypot(v.x - qx, v.y - qy);
+                        if (d < limit)
+                            found.push_back({0.5 * (v.x + qx), 0.5 * (v.y + qy), d});
+                    }
+                }
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const Pinch &a, const Pinch &b) { return a.d < b.d; });
+    std::vector<OGRRawPoint> kept;
+    for (const Pinch &p : found)
+        if (std::none_of(kept.begin(), kept.end(), [&](const OGRRawPoint &k) {
+                return std::hypot(p.x - k.x, p.y - k.y) < limit;
+            }))
+            kept.emplace_back(p.x, p.y);
+    return kept;
+}
+
 } // namespace
 
 OGRGeometry *conditionMeshRegion(const OGRGeometry *region, double gap, double simplifyTolerance,
@@ -432,7 +558,32 @@ OGRGeometry *conditionMeshRegion(const OGRGeometry *region, double gap, double s
     }
     if (!result)
         return nullptr;
-    result = finish(result, gap, simplifyTolerance);
+    // Opening keeps two parts that meet at a corner, so the outline can come back to within
+    // millimeters of itself (two subcatchments meeting 3 cm out of line); the mesh would need an
+    // edge that short there, with a sliver cell on each side. Fill a disk of radius gap/2 at each
+    // pinch and finish again, until none is left (four rounds at most).
+    GeomPtr opened = own(result);
+    result = finish(opened->clone(), gap, simplifyTolerance);
+    int pinchesFilled = 0;
+    for (int round = 0; result && round < 4; ++round) {
+        const std::vector<OGRRawPoint> pinches = findPinches(result, 0.5 * gap, 2.0 * gap);
+        if (pinches.empty())
+            break;
+        OGRMultiPolygon parts;
+        appendPolygons(opened.get(), &parts);
+        for (const OGRRawPoint &p : pinches) {
+            const OGRPoint centre(p.x, p.y);
+            GeomPtr disk = own(centre.Buffer(0.5 * gap, 2));
+            appendPolygons(disk.get(), &parts);
+        }
+        GeomPtr filled = own(parts.UnaryUnion());
+        if (!filled || filled->IsEmpty() || !polygonal(filled.get()))
+            break;
+        opened = std::move(filled);
+        OGRGeometryFactory::destroyGeometry(result);
+        result = finish(opened->clone(), gap, simplifyTolerance);
+        pinchesFilled += int(pinches.size());
+    }
     if (!result)
         return nullptr;
     if (report) {
@@ -444,6 +595,7 @@ OGRGeometry *conditionMeshRegion(const OGRGeometry *region, double gap, double s
         measurePolygonal(result, &report->polygonsOut, &report->holesOut, &report->verticesOut,
                          &report->areaOut, gap, &report->shortEdgesOut);
         report->tiles = perSide * perSide;
+        report->pinchesFilled = pinchesFilled;
         report->milliseconds = clock.elapsed();
     }
     return result;

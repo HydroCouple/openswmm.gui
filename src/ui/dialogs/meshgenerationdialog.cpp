@@ -860,7 +860,7 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
                 region = conditioned;
                 reporter.line(meshkit::Severity::Info).noquote()
                     << QStringLiteral(
-                           "[Mesh][boundary] conditioned at %1: polygons %2 -> %3, holes %4 -> %5, vertices %6 -> %7, area %8 -> %9 (%10 ms)")
+                           "[Mesh][boundary] conditioned at %1: polygons %2 -> %3, holes %4 -> %5, vertices %6 -> %7, area %8 -> %9, pinches filled %10 (%11 ms)")
                            .arg(in.minCellSize)
                            .arg(rep.polygonsIn)
                            .arg(rep.polygonsOut)
@@ -870,6 +870,7 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
                            .arg(rep.verticesOut)
                            .arg(rep.areaIn, 0, 'f', 1)
                            .arg(rep.areaOut, 0, 'f', 1)
+                           .arg(rep.pinchesFilled)
                            .arg(rep.milliseconds);
                 stageMark("boundary: conditioning");
             };

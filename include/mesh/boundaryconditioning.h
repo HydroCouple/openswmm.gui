@@ -19,6 +19,9 @@
  *     vertex go (buffering leaves short bevel and junction segments), and
  *     invalid individual collapsed rings fall back to their originals.
  *     No final whole-geometry MakeValid pass is performed.
+ *  5. Pinch filling: two parts that meet at a corner keep touching through
+ *     the opening, so where the outline comes back within g/2 of itself a
+ *     disk of radius g/2 fills the contact and steps 3-4 run again.
  *
  * Buffers use mitred joins, so right-angled building corners stay square.
  * Large regions are conditioned as parallel tiles with a 3-gap margin.
@@ -45,6 +48,7 @@ struct BoundaryConditionReport {
     qint64 shortEdgesIn = 0, shortEdgesOut = 0; ///< Ring edges shorter than the gap.
     qint64 milliseconds = 0;
     int tiles = 1; ///< Parallel tiles used (1 = conditioned whole).
+    int pinchesFilled = 0; ///< Places the outline came back within gap/2 of itself, filled.
 };
 
 /**
