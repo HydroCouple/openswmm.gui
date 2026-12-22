@@ -18,6 +18,14 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **The Windows and Linux packages carry the engine's CUDA plugin (2026-12-21).** The build
+  workflow installs the CUDA Toolkit's compiler on the Windows and Linux legs (CUDA 13.3; no GPU is
+  needed to compile), builds the engine's `openswmm_gpu_cuda` plugin beside its OpenMP one, and the
+  existing bundling rules put it and its CUDA runtime library in the installer, the archive and
+  the AppImage. The plugin is compiled only and no workflow runs it; it loads on a machine with
+  an NVIDIA driver and is skipped elsewhere. The AppImage step keeps the driver's `libcuda.so.1`
+  out of the bundle. Needs an engine with `OPENSWMM_GPU_EXTRA_PLUGIN_DIR`; an older `engine_ref`
+  is packaged without the plugin.
 - **Particle tracking runs in the engine (2026-12-21).** The 2D particle tracer (mesh flux
   reconstruction, random walk, sidecar writer) now lives in `openswmm.engine` as a post-processor
   with a C API (`openswmm_particle_tracking.h`), also bound in the engine's Python and WASM

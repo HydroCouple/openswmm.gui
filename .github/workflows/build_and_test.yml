@@ -55,6 +55,9 @@ env:
   # The engine's vcpkg features, for the same reason: the build job's engine build and the
   # seed-vcpkg job must request the same set.
   OPENSWMM_ENGINE_VCPKG_FEATURES: "2d;gpu"
+  # CUDA Toolkit the Windows and Linux legs compile the engine's CUDA plugin with (compiled only:
+  # the runners have no NVIDIA GPU). Keep it at the engine's deployment.yml value.
+  CUDA_VERSION: "13.3.1"
   OMP_NUM_THREADS: 1
 
   # Compiler-cache bypass. "0" = normal (ccache/sccache read + write, the fast
@@ -117,10 +120,10 @@ jobs:
           #   the engine pin to one arch (Qt from aqtinstall ships single-arch). .dmg.
           legs=$(cat <<'JSON'
           [
-            {"os": "windows-latest", "cmake_preset": "Windows", "build_subdir": "windows",
+            {"os": "windows-latest", "cmake_preset": "Windows", "cuda_preset": "Windows-cuda", "build_subdir": "windows",
              "vcpkg_triplet": "x64-windows", "shell_ext": ".bat", "qt_arch": "win64_msvc2022_64",
              "cmake_osx_arch": "", "artifact_glob": "packages/*.exe"},
-            {"os": "ubuntu-latest", "cmake_preset": "Linux", "build_subdir": "linux",
+            {"os": "ubuntu-latest", "cmake_preset": "Linux", "cuda_preset": "Linux-cuda", "build_subdir": "linux",
              "vcpkg_triplet": "x64-linux", "shell_ext": ".sh", "qt_arch": "linux_gcc_64",
              "appimage_arch": "x86_64", "cmake_osx_arch": "",
              "artifact_glob": "packages/*.tar.gz\npackages/*.AppImage\n"},
@@ -632,6 +635,21 @@ jobs:
           echo "$RUNNER_TEMP/metal-toolchain/install/bin" >> "$GITHUB_PATH"
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
+      # The Windows and Linux packages carry the engine's CUDA plugin beside its OpenMP one. An
+      # engine checkout from before OPENSWMM_GPU_EXTRA_PLUGIN_DIR cannot build the two together
+      # (an engine_ref input may name one), and the packages are then built without it.
+      - name: Check the engine can add its CUDA plugin
+        id: cuda
+        if: matrix.cuda_preset
+        shell: bash
+        run: |
+          if grep -q 'OPENSWMM_GPU_EXTRA_PLUGIN_DIR' openswmm.engine/src/engine/2d/gpu/CMakeLists.txt \
+             && grep -q '"name": "${{ matrix.cuda_preset }}"' openswmm.engine/CMakePresets.json; then
+            echo "preset=${{ matrix.cuda_preset }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::this engine checkout cannot add its CUDA plugin to an OpenMP build; packaging without it"
+          fi
+
       - name: Restore engine install tree
         id: engine_cache
         uses: actions/cache/restore@v4
@@ -639,7 +657,7 @@ jobs:
           path: openswmm.engine/install/${{ matrix.cmake_preset }}
           # No restore-keys: a partial/stale engine tree is worse than no tree —
           # it would be silently linked into the GUI. Exact match or rebuild.
-          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}
+          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}${{ steps.cuda.outputs.preset && format('.cuda{0}', env.CUDA_VERSION) || '' }}
 
       # Skipped entirely on an engine-cache hit (see "Restore engine install tree").
       # NOTE what is deliberately NOT guarded by this condition:
@@ -648,6 +666,69 @@ jobs:
       #     time even when the engine itself was restored rather than built.
       #   - the Kokkos verify gate below: it is precisely the check that
       #     catches a bad or stale restored tree, so it must run on every path.
+      # The CUDA plugin is compiled and never run. Compiling takes the toolkit's compiler, headers
+      # and link libraries, not a GPU or a driver. Skipped with the engine build on a cache hit.
+      - name: Install the CUDA compiler (Linux)
+        if: steps.cuda.outputs.preset && steps.engine_cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          series="${CUDA_VERSION%.*}"
+          . /etc/os-release
+          repo="https://developer.download.nvidia.com/compute/cuda/repos/ubuntu${VERSION_ID//./}/x86_64"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cuda-keyring.deb" "$repo/cuda-keyring_1.1-1_all.deb"
+          sudo dpkg -i "$RUNNER_TEMP/cuda-keyring.deb"
+          sudo apt-get update
+          # nvcc brings its CRT headers, NVVM, the runtime link libraries and the CCCL headers.
+          sudo apt-get install -y --no-install-recommends "cuda-nvcc-${series/./-}"
+          root="/usr/local/cuda-$series"
+          echo "CUDA_PATH=$root" >> "$GITHUB_ENV"
+          echo "$root/bin" >> "$GITHUB_PATH"
+          printf '__global__ void kernel() {}\nint main() { return 0; }\n' > "$RUNNER_TEMP/cuda_smoke.cu"
+          "$root/bin/nvcc" --version
+          "$root/bin/nvcc" -c "$RUNNER_TEMP/cuda_smoke.cu" -o "$RUNNER_TEMP/cuda_smoke.o"
+
+      - name: Install the CUDA compiler (Windows)
+        if: steps.cuda.outputs.preset && steps.engine_cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $series = ($env:CUDA_VERSION -split '\.')[0..1] -join '.'
+          $installer = Join-Path $env:RUNNER_TEMP 'cuda_network.exe'
+          $url = "https://developer.download.nvidia.com/compute/cuda/$($env:CUDA_VERSION)/network_installers/cuda_$($env:CUDA_VERSION)_windows_network.exe"
+          foreach ($attempt in 1..3) {
+            try { Invoke-WebRequest -Uri $url -OutFile $installer; break }
+            catch {
+              if ($attempt -eq 3) { throw }
+              Write-Host "attempt $attempt of 3 failed: $url"
+              Start-Sleep -Seconds 20
+            }
+          }
+          # Run the installer only if NVIDIA signed it.
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'NVIDIA Corporation') {
+            Write-Host "::error::the CUDA installer is not signed by NVIDIA (signature: $($signature.Status))"
+            exit 1
+          }
+          # The compiler with its CRT headers and code generators, the runtime
+          # link libraries and the CCCL headers. No driver, no math libraries.
+          $packages = 'nvcc', 'crt', 'nvvm', 'nvptxcompiler', 'cudart', 'cccl' | ForEach-Object { "${_}_$series" }
+          $install = Start-Process -FilePath $installer -ArgumentList (@('-s', '-n') + $packages) -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            Write-Host "::error::the CUDA installer exited with $($install.ExitCode)"
+            exit 1
+          }
+          $root = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v$series"
+          "CUDA_PATH=$root" >> $env:GITHUB_ENV
+          "$root\bin" >> $env:GITHUB_PATH
+          Set-Content -Path "$env:RUNNER_TEMP\cuda_smoke.cu" -Value "__global__ void kernel() {}`nint main() { return 0; }"
+          & "$root\bin\nvcc.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$root\bin\nvcc.exe" -c "$env:RUNNER_TEMP\cuda_smoke.cu" -o "$env:RUNNER_TEMP\cuda_smoke.obj"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::nvcc could not compile a kernel: the installed CUDA sub-packages are incomplete"
+            exit 1
+          }
+
       - name: Build and install openswmm.engine (Kokkos plugin)
         id: engine_build
         if: steps.engine_cache.outputs.cache-hit != 'true'
@@ -673,7 +754,25 @@ jobs:
                         "-DOPENSWMM_KOKKOS_SOURCE_DIR=$RUNNER_TEMP/metal-kokkos"
                         "-DOPENSWMM_METAL_SDK=$(xcrun --show-sdk-path)")
           fi
-          bash "${{ github.workspace }}/scripts/ci_configure_retry.sh" cmake --preset=${{ matrix.cmake_preset }} "${metal_args[@]}" \
+          # A build has one GPU backend, so the CUDA plugin comes from a second build tree of
+          # the same source, compiler and flags (the engine refuses a plugin built otherwise:
+          # cmake/GpuContract.cmake). Only the plugin is built there. It is staged with its CUDA
+          # runtime library, and the engine install below puts the staged files beside the
+          # OpenMP plugin, where the GUI's CMake collects every openswmm_gpu_* plugin.
+          cuda_args=()
+          if [[ -n "${{ steps.cuda.outputs.preset }}" ]]; then
+            bash "${{ github.workspace }}/scripts/ci_configure_retry.sh" cmake --preset=${{ steps.cuda.outputs.preset }} -B build/cuda \
+              -DOPENSWMM_GPU_PLUGIN_INSTALL_DESTINATION=. \
+              -DOPENSWMM_BUILD_TESTS=OFF \
+              -DOPENSWMM_BUILD_UNIT_TESTS=OFF \
+              -DOPENSWMM_BUILD_REGRESSION_TESTS=OFF \
+              -DOPENSWMM_BUILD_BENCHMARKS=OFF
+            cmake --build build/cuda --config Release --target openswmm_gpu_cuda
+            cmake --install build/cuda/src/engine/2d/gpu --config Release --prefix "$PWD/build/cuda-plugin"
+            ls -l build/cuda-plugin
+            cuda_args+=("-DOPENSWMM_GPU_EXTRA_PLUGIN_DIR=$PWD/build/cuda-plugin")
+          fi
+          bash "${{ github.workspace }}/scripts/ci_configure_retry.sh" cmake --preset=${{ matrix.cmake_preset }} "${metal_args[@]}" "${cuda_args[@]}" \
             -DCMAKE_INSTALL_PREFIX="$PWD/install/${{ matrix.cmake_preset }}" \
             -DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_osx_arch }} \
             -DCMAKE_C_COMPILER_LAUNCHER=$CMAKE_COMPILER_LAUNCHER \
@@ -712,6 +811,17 @@ jobs:
             exit 1
           fi
           echo "Kokkos plugin installed: $PLUGIN"
+          if [[ -n "${{ steps.cuda.outputs.preset }}" ]]; then
+            CUDA_PLUGIN=$(find "$INST/lib" "$INST/bin" \
+                            \( -name 'libopenswmm_gpu_cuda.so' -o -name 'openswmm_gpu_cuda.dll' \) \
+                            2>/dev/null | head -1 || true)
+            if [ -z "$CUDA_PLUGIN" ]; then
+              echo "::error::CUDA GPU plugin (openswmm_gpu_cuda) missing from $INST"
+              find "$INST" -maxdepth 2 -type f | sort
+              exit 1
+            fi
+            echo "CUDA plugin installed: $CUDA_PLUGIN"
+          fi
           # The GUI launches the legacy (EPA-SWMM) engine via a subprocess worker
           # (openswmm-legacy-worker) which the GUI's CMake bundles next to the app.
           # Fail early if the engine didn't ship it, otherwise the legacy run
@@ -1583,14 +1693,31 @@ jobs:
           export LD_LIBRARY_PATH=${{ github.workspace }}/AppDir/usr/lib:${LD_LIBRARY_PATH}
           export QMAKE=$QT_ROOT_DIR/bin/qmake
 
+          # The engine's CUDA plugin loads libcuda.so.1 from the user's NVIDIA driver. This runner
+          # has no driver and the AppImage must not carry that library, but linuxdeploy stops at a
+          # library it cannot find: give it an empty stand-in to resolve, and keep it out.
+          cuda_driver=()
+          if find AppDir -name 'libopenswmm_gpu_cuda.so' | grep -q .; then
+            mkdir -p "$RUNNER_TEMP/cuda-driver-stand-in"
+            gcc -shared -Wl,-soname,libcuda.so.1 -o "$RUNNER_TEMP/cuda-driver-stand-in/libcuda.so.1" -x c /dev/null
+            export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$RUNNER_TEMP/cuda-driver-stand-in"
+            cuda_driver=(--exclude-library 'libcuda.so*')
+          fi
+
           ./linuxdeploy-x86_64.AppImage \
               --appdir AppDir \
+              "${cuda_driver[@]}" \
               --executable AppDir/usr/bin/SWMMVis \
               --desktop-file packaging/linux/org.openswmm.swmmvis.desktop \
               --icon-file resources/swmmvis.png \
               --icon-filename org.openswmm.swmmvis \
               --plugin qt \
               --output appimage
+
+          if find AppDir -name 'libcuda.so*' | grep -q .; then
+            echo "::error::the AppImage carries the CUDA driver stand-in; a real NVIDIA driver could not load"
+            exit 1
+          fi
 
           mkdir -p packages
           mv SWMMVis-*.AppImage packages/
@@ -1695,7 +1822,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: openswmm.engine/install/${{ matrix.cmake_preset }}
-          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}
+          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}${{ steps.cuda.outputs.preset && format('.cuda{0}', env.CUDA_VERSION) || '' }}
 
       # Skipped while COMPILER_CACHE_BYPASS is on: with ccache inert, the dir holds
       # nothing new, and saving it would write a near-empty cache under a fresh key
