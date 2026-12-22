@@ -14,8 +14,10 @@
 #include "history/scenariolistmodel.h"
 #include "ui/theme/thememanager.h"
 
+#include <QCheckBox>
 #include <QDir>
 #include <QGroupBox>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QPushButton>
@@ -74,6 +76,18 @@ template <typename T> T *child(QWidget &parent, const char *name)
     return parent.findChild<T *>(QLatin1String(name));
 }
 
+/// G16: a view saved with Alt B's head, r6, and one with r5, the head of Alt A and Alt C.
+QHash<QString, SwitchScenarioDialog::ViewOffer> designOffers()
+{
+    return {{QStringLiteral("r6"),
+             {QStringLiteral("R6"),
+              QStringLiteral("Saved by Ada Modeler, Dec 16: 6 layers with their styles and "
+                             "labels, and the map extent.")}},
+            {QStringLiteral("r5"),
+             {QStringLiteral("R5"), QStringLiteral("Saved by Grace Hydro, Dec 15: 1 layer with "
+                                                   "its style.")}}};
+}
+
 } // namespace
 
 class TestSwitchScenarioDialog : public QObject
@@ -84,6 +98,7 @@ private slots:
     void initTestCase();
     void listsTheScenarios();
     void asksAboutUncommittedChanges();
+    void offersTheSavedView();
     void accessibilityAndCapture();
 
 private:
@@ -163,6 +178,51 @@ void TestSwitchScenarioDialog::asksAboutUncommittedChanges()
              QStringLiteral("&Commit them first"));
 }
 
+void TestSwitchScenarioDialog::offersTheSavedView()
+{
+    SwitchScenarioDialog dialog(&mModel);
+    auto *box = child<QFrame>(dialog, "switchViewBox");
+    auto *restore = child<QCheckBox>(dialog, "switchRestoreView");
+    dialog.setViewOffers(designOffers());
+    QVERIFY2(!box->isVisibleTo(&dialog), "nothing is selected yet");
+    QVERIFY(!dialog.restoreView());
+
+    dialog.setScenario(QStringLiteral("Alt B"));
+    QVERIFY(box->isVisibleTo(&dialog));
+    QCOMPARE(restore->text(), QStringLiteral("&Restore the view saved with R6"));
+    QCOMPARE(child<QLabel>(dialog, "switchViewDetail")->text(),
+             QStringLiteral("Saved by Ada Modeler, Dec 16: 6 layers with their styles and labels, "
+                            "and the map extent. Unchecked, the current view stays."));
+    QVERIFY2(restore->isChecked(), "checked when there is one");
+    QVERIFY(dialog.restoreView());
+    restore->setChecked(false);
+    QVERIFY(!dialog.restoreView());
+
+    // Baseline's head has none.
+    dialog.setScenario(QStringLiteral("Baseline"));
+    QVERIFY(!box->isVisibleTo(&dialog));
+    QVERIFY(!dialog.restoreView());
+
+    // Alt C's head has one; a scenario chosen again is offered checked again.
+    dialog.setScenario(QStringLiteral("Alt C"));
+    QCOMPARE(restore->text(), QStringLiteral("&Restore the view saved with R5"));
+    QVERIFY(dialog.restoreView());
+    dialog.setScenario(QStringLiteral("Alt B"));
+    QVERIFY(dialog.restoreView());
+
+    // The current scenario is no switch, so nothing is offered.
+    dialog.setScenario(QStringLiteral("Alt A"));
+    QVERIFY(!box->isVisibleTo(&dialog));
+    QVERIFY(!dialog.restoreView());
+
+    // Offers that arrive after the choice show at once.
+    SwitchScenarioDialog late(&mModel);
+    late.setScenario(QStringLiteral("Alt B"));
+    QVERIFY(!late.restoreView());
+    late.setViewOffers(designOffers());
+    QVERIFY(late.restoreView());
+}
+
 void TestSwitchScenarioDialog::accessibilityAndCapture()
 {
     for (const auto mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
@@ -179,6 +239,20 @@ void TestSwitchScenarioDialog::accessibilityAndCapture()
         QVERIFY(dialog.grab().save(dir + (mode == ThemeManager::Mode::Light
                                               ? QStringLiteral("/switch-built.png")
                                               : QStringLiteral("/switch-built-dark.png"))));
+
+        // Screen 16b: the same switch, offering the view saved with Alt B's head.
+        SwitchScenarioDialog withView(&mModel);
+        withView.setUncommitted(5, QStringLiteral("Alt A: upsized trunk"), QStringLiteral("r5"),
+                                QStringLiteral("Move J7"));
+        withView.setViewOffers(designOffers());
+        withView.setScenario(QStringLiteral("Alt B"));
+        swmmvis_test::assertDialogA11y(&withView);
+        withView.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&withView));
+        QVERIFY(withView.grab().save(
+            dir + (mode == ThemeManager::Mode::Light
+                       ? QStringLiteral("/16b-switch-with-view-built.png")
+                       : QStringLiteral("/16b-switch-with-view-built-dark.png"))));
     }
     ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
 }

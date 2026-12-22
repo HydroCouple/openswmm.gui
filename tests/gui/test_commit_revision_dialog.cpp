@@ -109,6 +109,7 @@ private slots:
     void authorAndTool();
     void changesList();
     void undoMode();
+    void savesTheView();
     void accessibility();
     void captures();
 };
@@ -289,6 +290,51 @@ void TestCommitRevisionDialog::undoMode()
     QVERIFY(dialog.grab().save(kOutput + QStringLiteral("/undo-revision-built.png")));
 }
 
+void TestCommitRevisionDialog::savesTheView()
+{
+    // G16: the view is offered only when the caller describes it.
+    const QString summary =
+        QStringLiteral("6 layers with their styles and labels, and the map extent");
+    CommitRevisionDialog dialog;
+    fill(dialog);
+    auto *box = child<QFrame>(dialog, "commitViewBox");
+    auto *save = child<QCheckBox>(dialog, "commitSaveView");
+    QVERIFY(!box->isVisibleTo(&dialog));
+    QVERIFY(!dialog.saveView());
+
+    dialog.setViewSummary(summary);
+    QVERIFY(box->isVisibleTo(&dialog));
+    QCOMPARE(save->text(), QStringLiteral("Save the current &view with this revision"));
+    QCOMPARE(text(dialog, "commitViewHint"),
+             QStringLiteral("6 layers with their styles and labels, and the map extent. "
+                            "Switching to this revision later offers to restore them."));
+    QVERIFY2(!save->isChecked(), "unchecked unless the last commit saved one");
+    QVERIFY(!dialog.saveView());
+    dialog.setSaveView(true);
+    QVERIFY(dialog.saveView());
+
+    // Tab reaches it after the changes list.
+    const QStringList order{QStringLiteral("commitSummary"),  QStringLiteral("commitDetails"),
+                            QStringLiteral("commitChanges"),  QStringLiteral("commitSaveView"),
+                            QStringLiteral("commitRunAfter"), QStringLiteral("commitMilestone"),
+                            QStringLiteral("commitCancel"),   QStringLiteral("commitAccept")};
+    QCOMPARE(tabOrder(child<QLineEdit>(dialog, "commitSummary")), order);
+
+    // Nothing to describe, nothing offered: the choice is kept but not taken.
+    dialog.setViewSummary({});
+    QVERIFY(!box->isVisibleTo(&dialog));
+    QVERIFY(save->isChecked());
+    QVERIFY(!dialog.saveView());
+
+    // An undo keeps no view.
+    dialog.setViewSummary(summary);
+    dialog.setUndo(QStringLiteral("R5"), QStringLiteral("Ponding area at J8"));
+    QVERIFY(!box->isVisibleTo(&dialog));
+    QVERIFY(!dialog.saveView());
+    dialog.setViewSummary(summary);
+    QVERIFY(!box->isVisibleTo(&dialog));
+}
+
 void TestCommitRevisionDialog::accessibility()
 {
     CommitRevisionDialog dialog;
@@ -325,6 +371,21 @@ void TestCommitRevisionDialog::captures()
                                  ? QStringLiteral("03-commit-revision-built.png")
                                  : QStringLiteral("03-commit-revision-built-dark.png");
         QVERIFY(dialog.grab().save(kOutput + QLatin1Char('/') + name));
+
+        // Screen 16a: the same commit, keeping the view.
+        CommitRevisionDialog withView;
+        fill(withView);
+        withView.setViewSummary(
+            QStringLiteral("6 layers with their styles and labels, and the map extent"));
+        withView.setSaveView(true);
+        swmmvis_test::assertDialogA11y(&withView);
+        withView.resize(820, withView.sizeHint().height());
+        withView.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&withView));
+        const QString viewName = mode == ThemeManager::Mode::Light
+                                     ? QStringLiteral("16a-commit-with-view-built.png")
+                                     : QStringLiteral("16a-commit-with-view-built-dark.png");
+        QVERIFY(withView.grab().save(kOutput + QLatin1Char('/') + viewName));
     }
     ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
 }

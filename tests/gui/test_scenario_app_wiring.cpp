@@ -13,7 +13,8 @@
  * New scenario from this run… (G9) creates a scenario at the run's revision and switches to it;
  * a run older than the history is given a revision first. Run (G11) keeps the run in the history
  * of a project whose model names no writers; Result deltas compares it with the run before it and
- * Plot vs baseline plots the selection from both runs.
+ * Plot vs baseline plots the selection from both runs. A commit that keeps the map view (G16)
+ * offers it back when the scenario is switched to again, and the reopened window shows it.
  * Work files and the app's settings go to tests/output/scenario_app_wiring.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
@@ -34,8 +35,10 @@
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/applypatchdialog.h"
 #include "ui/dialogs/combineintodialog.h"
+#include "ui/dialogs/commitrevisiondialog.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/newscenariodialog.h"
+#include "ui/dialogs/switchscenariodialog.h"
 #include "ui/panels/resultdeltasbar.h"
 #include "ui/panels/scenariocomparebar.h"
 #include "ui/panels/scenariospanel.h"
@@ -46,6 +49,9 @@
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -136,6 +142,7 @@ private slots:
     void applyPatchFromTheHistoryMenu();
     void combineIntoFromTheHistoryMenu();
     void aRunIsKeptAndComparedWithTheRunBefore();
+    void aViewSavedWithARevisionIsRestored();
     void cleanupTestCase();
 
 private:
@@ -789,6 +796,173 @@ void TestScenarioAppWiring::combineIntoFromTheHistoryMenu()
     QCOMPARE(merge->kind, QStringLiteral("merge"));
     QCOMPARE(merge->parents, (QStringList{f.revisions[4], f.revisions[5]}));
     QVERIFY(!state.status.dirty);
+}
+
+void TestScenarioAppWiring::aViewSavedWithARevisionIsRestored()
+{
+    using openswmmvis::history::Attachment;
+    using openswmmvis::ui::CommitRevisionDialog;
+    using openswmmvis::ui::SwitchScenarioDialog;
+    // G16: Alt A, from Baseline's R1, with C7's roughness changed and not committed.
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/view"),
+                                QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(b.ok(), qPrintable(b.error()));
+    QVERIFY2(b.save(patch_fixture::pinnedDepths()), qPrintable(b.error()));
+    const QString r1 = b.commit(QStringLiteral("Imported site_drainage_model.inp"));
+    QVERIFY2(!r1.isEmpty(), qPrintable(b.error()));
+    QVERIFY2(b.createScenario(QStringLiteral("Alt A"), r1, QStringLiteral("upsized trunk")) &&
+                 b.switchTo(QStringLiteral("Alt A"), b.text()),
+             qPrintable(b.error()));
+    QVERIFY2(b.save({combine_fixture::roughness("C7\\s+J6\\s+J8\\s+95\\.00", "0\\.016", "0.013")}),
+             qPrintable(b.error()));
+    const QString path = QFileInfo(b.project()).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto windowOn = [this, path](const QString &scenario,
+                                       int revisions) -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path) {
+                ScenarioService *s = pw->scenarioService();
+                if (s->isAvailable() && !s->isBusy() && s->state().revisions.size() == revisions &&
+                    s->state().status.scenario == scenario)
+                    return pw;
+            }
+        return nullptr;
+    };
+    const QString altA = QStringLiteral("Alt A"), baseline = QStringLiteral("Baseline");
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(altA, 1), 60000);
+    mPw = windowOn(altA, 1);
+    QVERIFY(mPw->scenarioService()->state().status.dirty);
+
+    // The map shows part of the network; that is the view the commit keeps.
+    mPw->canvas()->setExtent(MapExtent(900, 560, 1100, 700), false);
+    const MapExtent kept = mPw->canvas()->extent();
+    QVERIFY(kept.isValid());
+
+    auto *commitAction = mWin->findChild<QAction *>(QStringLiteral("actionCommitRevision"));
+    QVERIFY(commitAction);
+    QTRY_VERIFY(commitAction->isEnabled());
+    commitAction->trigger();
+    const auto commitDialog = [this]() -> CommitRevisionDialog * {
+        for (auto *d : mWin->findChildren<CommitRevisionDialog *>())
+            if (d->isVisible())
+                return d;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(commitDialog(), 60000);
+    CommitRevisionDialog *commit = commitDialog();
+    auto *save = commit->findChild<QCheckBox *>(QStringLiteral("commitSaveView"));
+    QVERIFY(save->isVisibleTo(commit));
+    QVERIFY2(!save->isChecked(), "unchecked the first time");
+    QVERIFY2(commit->findChild<QLabel *>(QStringLiteral("commitViewHint"))
+                 ->text()
+                 .contains(QLatin1String("and the map extent")),
+             qPrintable(commit->findChild<QLabel *>(QStringLiteral("commitViewHint"))->text()));
+    save->setChecked(true);
+    commit->findChild<QLineEdit *>(QStringLiteral("commitSummary"))
+        ->setText(QStringLiteral("Smoother C7"));
+    commit->commitButton()->click();
+
+    // R2 keeps the view; the next commit dialog starts checked.
+    QTRY_VERIFY_WITH_TIMEOUT(
+        windowOn(altA, 2) && !windowOn(altA, 2)->scenarioService()->state().status.dirty, 60000);
+    const QString r2 = mPw->scenarioService()->state().status.baseRevisionId;
+    const auto viewsOf = [path](const QString &revision) {
+        QVector<Attachment> found;
+        openswmmvis::history::engine::attachments(path, revision, QStringLiteral("view"), &found);
+        return found;
+    };
+    QTRY_COMPARE_WITH_TIMEOUT(viewsOf(r2).size(), 1, 30000);
+    const QVector<Attachment> attachments = viewsOf(r2);
+    const QJsonObject saved =
+        QJsonDocument::fromJson(attachments.front().content.toUtf8()).object();
+    const QJsonArray savedExtent =
+        saved.value(QStringLiteral("canvas")).toObject().value(QStringLiteral("extent")).toArray();
+    QCOMPARE(savedExtent.size(), 4);
+    QCOMPARE(savedExtent.at(0).toDouble(), kept.xMin());
+    QCOMPARE(savedExtent.at(3).toDouble(), kept.yMax());
+    QCOMPARE(attachments.front().actor, mPw->scenarioService()->state().revision(r2)->author);
+    QVERIFY(QSettings().value(QStringLiteral("SWMMVis::History/SaveViewWithRevision")).toBool());
+
+    // Baseline's R1 gets a view too, framing the other end of the network.
+    QJsonObject other = saved;
+    QJsonObject otherCanvas = other.value(QStringLiteral("canvas")).toObject();
+    otherCanvas.insert(QStringLiteral("extent"), QJsonArray{1200, 400, 1400, 520});
+    other.insert(QStringLiteral("canvas"), otherCanvas);
+    QVERIFY(openswmmvis::history::engine::attach(
+                path, r1, QStringLiteral("view"),
+                QString::fromUtf8(QJsonDocument(other).toJson(QJsonDocument::Compact)),
+                {QStringLiteral("Grace Hydro"), {}, QStringLiteral("test_scenario_app_wiring")})
+                .ok());
+
+    const auto switchDialog = [this]() -> SwitchScenarioDialog * {
+        for (auto *d : mWin->findChildren<SwitchScenarioDialog *>())
+            if (d->isVisible())
+                return d;
+        return nullptr;
+    };
+    const auto shows = [](const MapExtent &a, const MapExtent &b) {
+        return qAbs(a.xMin() - b.xMin()) < 1e-6 && qAbs(a.yMin() - b.yMin()) < 1e-6 &&
+               qAbs(a.xMax() - b.xMax()) < 1e-6 && qAbs(a.yMax() - b.yMax()) < 1e-6;
+    };
+    const auto print = [](const MapExtent &e) {
+        return QStringLiteral("%1 %2 %3 %4")
+            .arg(e.xMin())
+            .arg(e.yMin())
+            .arg(e.xMax())
+            .arg(e.yMax());
+    };
+    auto *switchAction = mWin->findChild<QAction *>(QStringLiteral("actionSwitchScenario"));
+    QVERIFY(switchAction);
+
+    // Saved, then panned: a pan is no unsaved change, so the switch saves nothing itself. Switch
+    // to Baseline and leave its view unchecked: the map stays where it is (the project settings
+    // still hold the committed view).
+    mWin->findChild<QAction *>(QStringLiteral("actionSave"))->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(!mPw->hasChanges(), 30000);
+    mPw->canvas()->setExtent(MapExtent(950, 600, 1050, 680), false);
+    QVERIFY(!mPw->hasChanges());
+    const MapExtent current = mPw->canvas()->extent();
+    QVERIFY(!shows(current, kept));
+    QTRY_VERIFY(switchAction->isEnabled());
+    switchAction->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(switchDialog(), 60000);
+    SwitchScenarioDialog *dialog = switchDialog();
+    dialog->setScenario(baseline);
+    auto *restore = dialog->findChild<QCheckBox *>(QStringLiteral("switchRestoreView"));
+    QTRY_VERIFY_WITH_TIMEOUT(restore->isVisibleTo(dialog), 30000);
+    QCOMPARE(restore->text(), QStringLiteral("&Restore the view saved with R1"));
+    const QString detail = dialog->findChild<QLabel *>(QStringLiteral("switchViewDetail"))->text();
+    QVERIFY2(detail.startsWith(QLatin1String("Saved by Grace Hydro, ")), qPrintable(detail));
+    restore->setChecked(false);
+    dialog->switchButton()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(baseline, 2), 60000);
+    mPw = windowOn(baseline, 2);
+    QVERIFY2(shows(mPw->canvas()->extent(), current),
+             qPrintable(QStringLiteral("current %1, shown %2")
+                            .arg(print(current), print(mPw->canvas()->extent()))));
+
+    // Back to Alt A: R2's view is offered checked, and the reopened window shows it.
+    QTRY_VERIFY(switchAction->isEnabled());
+    switchAction->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(switchDialog(), 60000);
+    dialog = switchDialog();
+    dialog->setScenario(altA);
+    restore = dialog->findChild<QCheckBox *>(QStringLiteral("switchRestoreView"));
+    QTRY_VERIFY_WITH_TIMEOUT(restore->isVisibleTo(dialog), 30000);
+    QCOMPARE(restore->text(), QStringLiteral("&Restore the view saved with R2"));
+    QVERIFY(dialog->restoreView());
+    QVERIFY2(dialog->findChild<QLabel *>(QStringLiteral("switchViewDetail"))
+                 ->text()
+                 .startsWith(QStringLiteral("Saved by %1, ").arg(attachments.front().actor)),
+             "the committing author");
+    dialog->switchButton()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(altA, 2), 60000);
+    mPw = windowOn(altA, 2);
+    QVERIFY2(
+        shows(mPw->canvas()->extent(), kept),
+        qPrintable(
+            QStringLiteral("kept %1, shown %2").arg(print(kept), print(mPw->canvas()->extent()))));
 }
 
 void TestScenarioAppWiring::cleanupTestCase()

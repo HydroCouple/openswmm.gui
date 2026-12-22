@@ -106,6 +106,7 @@ class QDateTimeEdit;
 class QProgressBar;
 class QTimer; // 2026-07-19 — mScrubCoalesceTimer (scrub coalescing)
 class QStandardItemModel;
+class QJsonObject;
 class QDragEnterEvent;
 class QDragMoveEvent;
 class QDropEvent;
@@ -481,6 +482,8 @@ private:
     bool prepareWorkingCopyReplacement(SWMMVisProjectWindow *pw);
     /// Close @p pw and open its file again, after history replaced the working copy.
     void reloadProjectWindow(SWMMVisProjectWindow *pw);
+    /// Reload, restoring @p view, a map view saved with a revision (G16), when it is not empty.
+    void reloadProjectWindow(SWMMVisProjectWindow *pw, const QJsonObject &view);
     /// History › Compare with…: show the active project's compare bar, change overlay and
     /// Changes table (screen 01).
     void compareWith();

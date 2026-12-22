@@ -354,6 +354,15 @@ struct CombinePlan {
     QString revisionId; ///< The merge revision, once committed.
 };
 
+/// Content kept with a revision under a kind (engine #409), such as the saved map view.
+struct Attachment {
+    QString revisionId;
+    QString kind;
+    QString content;
+    QString createdAt; ///< UTC, ISO 8601.
+    QString actor;     ///< Who attached it.
+};
+
 /// What an engine call returned.
 struct Result {
     int code = 0;  ///< SWMM_SCN_OK, SWMM_SCN_NOTHING_TO_COMMIT, or a negative error code.
@@ -432,6 +441,12 @@ Result merge(const QString &path, const QString &theirs, MergeState *merge);
 /// Answer conflict @p seq of the merge in progress: SWMM_SCN_KEEP_TARGET keeps ours,
 /// SWMM_SCN_TAKE_PATCH takes theirs, SWMM_SCN_USE_VALUE writes @p value (stored units).
 Result resolve(const QString &path, int seq, int choice, const QString &value);
+/// Keep @p content with revision @p ref under @p kind, replacing what it had under that kind.
+Result attach(const QString &path, const QString &ref, const QString &kind, const QString &content,
+              const Actor &who);
+/// The attachments of revision @p ref, by kind; an empty @p kind lists every kind.
+Result attachments(const QString &path, const QString &ref, const QString &kind,
+                   QVector<Attachment> *out);
 Result journalAppend(const QString &path, const QString &session, const QString &description,
                      const QString &objectRefsJson, const Actor &who);
 Result journalUndo(const QString &path, const QString &session);

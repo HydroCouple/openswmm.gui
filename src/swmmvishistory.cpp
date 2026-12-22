@@ -20,12 +20,16 @@
 #include "history/lanecolors.h"
 #include "history/patchapplymodel.h"
 #include "history/revisiongraphmodel.h"
+#include "history/savedview.h"
 #include "history/scenariolistmodel.h"
 #include "history/scenarioservice.h"
 #include "history/updateplanmodel.h"
 #include "layers/swmmmodellayer.h"
+#include "map/mapcanvas.h"
 #include "plot/gpkgrunlayer.h"
 #include "project/modelsnapshot.h"
+#include "project/projectserializer.h"
+#include "render/labelconfig.h"
 #include "simulation/modelcheck.h"
 #include "swmmvisprojectwindow.h"
 #include "selection/selectionmanager.h"
@@ -61,11 +65,16 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QFutureWatcher>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QPointer>
+#include <QSaveFile>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
@@ -81,6 +90,8 @@ namespace
 
 /// Set once the scenario panes were arranged as screen 01 (HydroCouple/openswmm.gui#23).
 constexpr char kScenarioDocksArranged[] = "SWMMVis::History/ScenarioDocksArranged";
+/// The last choice of "Save the current view with this revision" (G16).
+constexpr char kSaveViewWithRevision[] = "SWMMVis::History/SaveViewWithRevision";
 
 /// The History commands, in ribbon order; a null name starts a new menu section.
 struct HistoryCommand {
@@ -135,6 +146,66 @@ QString scenarioTitle(const openswmmvis::history::State &state, const QString &s
         if (ref.isScenario() && ref.name == scenario && !ref.description.isEmpty())
             return scenario + QStringLiteral(": ") + ref.description;
     return scenario;
+}
+
+/// The map as the Commit dialog describes it before it is saved; empty without a map.
+QString currentViewSummary(SWMMVisProjectWindow *pw)
+{
+    MapCanvas *canvas = pw->canvas();
+    if (!canvas || !pw->modelLayer())
+        return {};
+    const auto &layers = canvas->layers();
+    const int count = int(std::count_if(layers.cbegin(), layers.cend(),
+                                        [](const auto *layer) { return !layer->isTemporary(); }));
+    return openswmmvis::history::viewSummary(
+        count, pw->modelLayer()->labelConfig() != OpenSWMM::Render::LabelConfig(),
+        canvas->extent().isValid());
+}
+
+/// The project settings file a reopen applies.
+QString settingsPathOf(const QString &modelPath)
+{
+    return ProjectSerializer::sidecarPathFor(modelPath);
+}
+
+/// Save the window's project settings, as a save does, and read its map view back (G16).
+QJsonObject captureView(SWMMVisProjectWindow *pw, QString *error)
+{
+    const QString path = settingsPathOf(pw->modelLayer()->modelFilePath());
+    if (!ProjectSerializer::saveToFile(path, pw, error))
+        return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = file.errorString();
+        return {};
+    }
+    return openswmmvis::history::viewOf(QJsonDocument::fromJson(file.readAll()).object());
+}
+
+/// Write @p view into the project settings at @p path, which the next open applies.
+bool writeViewInto(const QString &path, const QJsonObject &view, QString *error)
+{
+    QJsonObject settings;
+    QFile in(path);
+    if (in.exists()) {
+        QJsonParseError parse{};
+        if (in.open(QIODevice::ReadOnly))
+            settings = QJsonDocument::fromJson(in.readAll(), &parse).object();
+        if (!in.isOpen() || parse.error != QJsonParseError::NoError) {
+            *error = in.isOpen() ? parse.errorString() : in.errorString();
+            return false;
+        }
+    }
+    if (!settings.contains(QStringLiteral("schemaVersion")))
+        settings.insert(QStringLiteral("schemaVersion"), ProjectSerializer::kCurrentSchemaVersion);
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly) ||
+        out.write(QJsonDocument(openswmmvis::history::withView(settings, view)).toJson()) < 0 ||
+        !out.commit()) {
+        *error = out.errorString();
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -338,6 +409,9 @@ void SWMMVis::openCommitDialog(SWMMVisProjectWindow *pw, const QStringList &edit
     dialog->setChanges(changes.objectChanges());
     dialog->setDraft(edits);
     dialog->setActor(service->actor());
+    const QString viewHint = currentViewSummary(pw);
+    dialog->setViewSummary(viewHint);
+    dialog->setSaveView(mSettings.value(QLatin1String(kSaveViewWithRevision)).toBool());
 
     // The model check runs on a copy, as Check Model does; it informs and does not block.
     QString error;
@@ -364,14 +438,24 @@ void SWMMVis::openCommitDialog(SWMMVisProjectWindow *pw, const QStringList &edit
     }
 
     const QPointer<SWMMVisProjectWindow> owner(pw);
-    connect(dialog, &QDialog::accepted, this, [this, owner, dialog] {
+    connect(dialog, &QDialog::accepted, this, [this, owner, dialog, viewHint] {
         if (!owner)
             return;
         const QString milestone = dialog->milestoneName();
         const bool runAfter = dialog->runAfterCommit();
+        // The view is read now, as the map is; it is kept once the revision exists.
+        QJsonObject view;
+        if (!viewHint.isEmpty())
+            mSettings.setValue(QLatin1String(kSaveViewWithRevision), dialog->saveView());
+        if (dialog->saveView()) {
+            QString error;
+            view = captureView(owner, &error);
+            if (view.isEmpty())
+                statusBar()->showMessage(tr("The view was not saved: %1").arg(error), 15000);
+        }
         const QPointer<ScenarioService> service(owner->scenarioService());
         service->commit(
-            dialog->message(), [this, owner, service, milestone, runAfter](const Result &r) {
+            dialog->message(), [this, owner, service, milestone, runAfter, view](const Result &r) {
                 if (!r.ok() || !service)
                     return; // the service reported the failure
                 if (r.code == SWMM_SCN_NOTHING_TO_COMMIT) {
@@ -379,6 +463,10 @@ void SWMMVis::openCommitDialog(SWMMVisProjectWindow *pw, const QStringList &edit
                     return;
                 }
                 statusBar()->showMessage(tr("Committed the working copy."), 8000);
+                if (!view.isEmpty())
+                    service->attach(
+                        r.value, openswmmvis::history::kViewKind,
+                        QString::fromUtf8(QJsonDocument(view).toJson(QJsonDocument::Compact)));
                 if (!milestone.isEmpty())
                     service->tagMilestone(milestone, r.value, {});
                 if (runAfter && owner && owner == activeProjectWindow())
@@ -659,10 +747,15 @@ bool SWMMVis::prepareWorkingCopyReplacement(SWMMVisProjectWindow *pw)
 
 void SWMMVis::reloadProjectWindow(SWMMVisProjectWindow *pw)
 {
+    reloadProjectWindow(pw, QJsonObject());
+}
+
+void SWMMVis::reloadProjectWindow(SWMMVisProjectWindow *pw, const QJsonObject &view)
+{
     // After the service's callback returns: closing the window ends its service.
     const QPointer<SWMMVisProjectWindow> owner(pw);
     const QString path = pw->modelFilePath();
-    QTimer::singleShot(0, this, [this, owner, path] {
+    QTimer::singleShot(0, this, [this, owner, path, view] {
         if (!owner || owner->isClosing() || path.isEmpty())
             return;
         if (!owner->close()) {
@@ -670,6 +763,10 @@ void SWMMVis::reloadProjectWindow(SWMMVisProjectWindow *pw)
                 tr("Close and open %1 again to load the new working copy.").arg(path), 15000);
             return;
         }
+        // A view to restore goes into the project settings, which the open applies (G16).
+        QString error;
+        if (!view.isEmpty() && !writeViewInto(settingsPathOf(path), view, &error))
+            statusBar()->showMessage(tr("The saved view was not restored: %1").arg(error), 15000);
         openSingleINP(path);
     });
 }
@@ -704,18 +801,62 @@ void SWMMVis::openSwitchDialog(SWMMVisProjectWindow *pw, const QString &name, co
         dialog->setUncommitted(state.changedObjects(), scenarioTitle(state, state.status.scenario),
                                state.status.baseRevisionId, draft);
 
+    // The views saved with the scenarios' heads (G16), read once; the dialog offers them.
+    QStringList heads;
+    QHash<QString, QString> headOf, labels;
+    for (const ScenarioRef &ref : state.refs)
+        if (ref.isScenario() && !ref.revisionId.isEmpty()) {
+            headOf.insert(ref.name, ref.revisionId);
+            labels.insert(ref.revisionId, state.revisionLabel(ref.revisionId));
+            if (!heads.contains(ref.revisionId))
+                heads << ref.revisionId;
+        }
+    auto views = std::make_shared<QHash<QString, QJsonObject>>();
+    const QPointer<SwitchScenarioDialog> asking(dialog);
+    service->attachmentsOf(
+        heads, kViewKind, [this, asking, views, labels](const QHash<QString, Attachment> &found) {
+            if (!asking)
+                return;
+            QHash<QString, SwitchScenarioDialog::ViewOffer> offers;
+            for (auto it = found.cbegin(); it != found.cend(); ++it) {
+                const QJsonObject view = QJsonDocument::fromJson(it->content.toUtf8()).object();
+                if (view.isEmpty())
+                    continue;
+                views->insert(it.key(), view);
+                const QDate day =
+                    QDateTime::fromString(it->createdAt, Qt::ISODate).toLocalTime().date();
+                offers.insert(it.key(),
+                              {labels.value(it.key()),
+                               tr("Saved by %1, %2: %3.")
+                                   .arg(it->actor, QLocale().toString(day, QStringLiteral("MMM d")),
+                                        viewSummary(view))});
+            }
+            asking->setViewOffers(offers);
+        });
+
     const QPointer<SWMMVisProjectWindow> owner(pw);
-    connect(dialog, &QDialog::accepted, this, [this, owner, dialog] {
+    connect(dialog, &QDialog::accepted, this, [this, owner, dialog, views, headOf] {
         if (!owner)
             return;
         const QString target = dialog->scenario();
+        const QString head = headOf.value(target);
+        QJsonObject view;
+        if (dialog->restoreView()) {
+            view = views->value(head);
+        } else if (views->contains(head)) {
+            // Offered and unchecked, the current view stays: the reopen applies it.
+            QString error;
+            view = captureView(owner, &error);
+            if (view.isEmpty())
+                statusBar()->showMessage(tr("The current view was not kept: %1").arg(error), 15000);
+        }
         const QPointer<ScenarioService> service(owner->scenarioService());
-        const auto switchTo = [this, owner, service, target](int onDirty) {
-            service->switchTo(target, onDirty, [this, owner, target](const Result &r) {
+        const auto switchTo = [this, owner, service, target, view](int onDirty) {
+            service->switchTo(target, onDirty, [this, owner, target, view](const Result &r) {
                 if (!r.ok() || !owner)
                     return; // the service reported the failure
                 statusBar()->showMessage(tr("Switched to %1.").arg(target), 8000);
-                reloadProjectWindow(owner);
+                reloadProjectWindow(owner, view);
             });
         };
         switch (dialog->uncommitted()) {

@@ -986,6 +986,43 @@ Result resolve(const QString &path, int seq, int choice, const QString &value)
     return r;
 }
 
+Result attach(const QString &path, const QString &ref, const QString &kind, const QString &content,
+              const Actor &who)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *r = nullptr;
+    const QByteArray rb = utf8OrNull(ref, &r), kb = kind.toUtf8(), cb = content.toUtf8();
+    CActor actor(who);
+    const int rc = swmm_scn_attach(p.get(), r, kb.constData(), cb.constData(), &actor.actor);
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
+}
+
+Result attachments(const QString &path, const QString &ref, const QString &kind,
+                   QVector<Attachment> *out)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *r = nullptr, *k = nullptr;
+    const QByteArray rb = utf8OrNull(ref, &r), kb = utf8OrNull(kind, &k);
+    SWMM_ScnAttachments list = nullptr;
+    const int rc = swmm_scn_attachments(p.get(), r, k, &list);
+    if (rc < 0)
+        return p.fail(rc);
+    for (int i = 0; i < swmm_scn_attachments_count(list); ++i) {
+        SWMM_ScnAttachment a{};
+        if (swmm_scn_attachments_get(list, i, &a) == SWMM_SCN_OK && out)
+            out->append({text(a.revision_id), text(a.kind), text(a.content), text(a.created_at),
+                         text(a.actor)});
+    }
+    swmm_scn_attachments_free(list);
+    return {};
+}
+
 Result exportPatch(const QString &path, const QString &fromRef, const QString &toRef,
                    const QString &title, const Actor &who, const QString &outPath)
 {

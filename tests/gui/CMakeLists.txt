@@ -5931,6 +5931,13 @@ target_compile_definitions(test_combine_into_dialog PRIVATE
     SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/combine_into_dialog"
     SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
 set_tests_properties(test_combine_into_dialog PROPERTIES TIMEOUT 300)
+# Scenario provenance phase 3, G16: the map view a revision keeps: what it takes of the project
+# settings, what restoring it replaces and keeps, and its summary.
+add_swmmvis_gui_test(test_saved_view
+    test_saved_view.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/savedview.h
+    ${CMAKE_SOURCE_DIR}/src/history/savedview.cpp
+)
 # Interface modernization V2 — the token-generated chrome stylesheet: parses, holds only token
 # colors, light and dark differ, high contrast widens focus, ThemeManager installs it. Set
 # SWMMVIS_CHROME_GALLERY_OUTPUT to write a control gallery per scheme.

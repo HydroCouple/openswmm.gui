@@ -104,6 +104,13 @@ public:
     /// changed the working copy.
     void revert(const QString &ref, const QString &message, Done done = {});
     void tagMilestone(const QString &name, const QString &ref, const QString &note, Done done = {});
+    /// Keep @p content with revision @p revisionId under @p kind (a saved map view: "view").
+    void attach(const QString &revisionId, const QString &kind, const QString &content,
+                Done done = {});
+    /// What each of @p revisions keeps under @p kind, by revision ID; a revision with nothing
+    /// is absent.
+    void attachmentsOf(const QStringList &revisions, const QString &kind,
+                       std::function<void(const QHash<QString, Attachment> &)> done);
     /// Compare two refs (empty: the base and the working copy) into the changes model;
     /// compareChanged() follows once it is there.
     void compare(const QString &fromRef, const QString &toRef, Done done = {});

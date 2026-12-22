@@ -235,6 +235,7 @@ set(
         include/history/resultdeltamodel.h
         include/history/updateplanmodel.h
         include/history/combineplanmodel.h
+        include/history/savedview.h
 
         # ── Animation ────────────────────────────────────────────────────────
         include/animation/animationcontroller.h
@@ -1260,6 +1261,7 @@ set(
         src/history/resultdeltamodel.cpp
         src/history/updateplanmodel.cpp
         src/history/combineplanmodel.cpp
+        src/history/savedview.cpp
 
         # Animation
         src/animation/animationcontroller.cpp

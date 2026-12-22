@@ -369,6 +369,47 @@ void ScenarioService::tagMilestone(const QString &name, const QString &ref, cons
         std::move(done));
 }
 
+void ScenarioService::attach(const QString &revisionId, const QString &kind, const QString &content,
+                             Done done)
+{
+    const QString path = mPath;
+    const Actor who = mActor;
+    write(
+        tr("Saving the view"),
+        [path, revisionId, kind, content, who] {
+            return engine::attach(path, revisionId, kind, content, who);
+        },
+        std::move(done));
+}
+
+void ScenarioService::attachmentsOf(const QStringList &revisions, const QString &kind,
+                                    std::function<void(const QHash<QString, Attachment> &)> done)
+{
+    if (!isAvailable() || revisions.isEmpty()) {
+        if (done)
+            done({});
+        return;
+    }
+    const QString path = mPath;
+    auto out = std::make_shared<QHash<QString, Attachment>>();
+    enqueue(
+        [path, revisions, kind, out] {
+            for (const QString &revision : revisions) {
+                QVector<Attachment> found;
+                const Result r = engine::attachments(path, revision, kind, &found);
+                if (!r.ok())
+                    return r;
+                if (!found.isEmpty())
+                    out->insert(revision, found.first());
+            }
+            return Result{};
+        },
+        [out, done](const Result &) {
+            if (done)
+                done(*out);
+        });
+}
+
 void ScenarioService::compare(const QString &fromRef, const QString &toRef, Done done)
 {
     mCompareFrom = fromRef;
