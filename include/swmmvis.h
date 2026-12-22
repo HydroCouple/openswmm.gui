@@ -179,6 +179,7 @@ class ScenarioService;
 struct Change;
 struct PatchInfo;
 struct PatchReport;
+struct Result;
 }
 
 /*!
@@ -452,9 +453,13 @@ private:
     /// History › Apply patch… (screen 04): pick a patch, save the edits, check it against the
     /// working copy, ask how to resolve conflicts, then apply and commit it and reload.
     void applyPatch();
+    /// @p report is the strict check; @p threeWay and @p merged the three-way check's result and
+    /// report, which Three-way shows when the check succeeded.
     void openApplyPatchDialog(SWMMVisProjectWindow *pw, const QString &patchPath,
                               const openswmmvis::history::PatchInfo &info,
-                              const openswmmvis::history::PatchReport &report);
+                              const openswmmvis::history::PatchReport &report,
+                              const openswmmvis::history::Result &threeWay,
+                              const openswmmvis::history::PatchReport &merged);
     /// History › Export patch…: pick two states and a title, then a file to write.
     void exportPatch();
     /// Before history replaces @p pw's working copy: settle editors' unapplied changes as for a

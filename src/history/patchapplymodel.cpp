@@ -78,7 +78,11 @@ void PatchApplyModel::setPatch(const PatchInfo &info, const PatchReport &report,
 {
     beginResetModel();
     mInfo = info;
+    mStrict = report;
     mReport = report;
+    mThreeWay = PatchReport{};
+    mHasThreeWay = false;
+    mThreeWayRefusal.clear();
     mDigest = PatchDigest::read(patchText);
     mTarget = targetName;
     mDescriber = describer;
@@ -87,7 +91,30 @@ void PatchApplyModel::setPatch(const PatchInfo &info, const PatchReport &report,
     mFormat->setFlowUnits(flowUnits);
     mFormat->setMapUnits(mapUnits);
     mAnswers.clear();
+    rebuildBlocks();
+    mMode = conflicts().isEmpty() ? Mode::Strict : Mode::Interactive;
+    endResetModel();
+    emit answersChanged();
+}
 
+void PatchApplyModel::setThreeWay(const PatchReport &report)
+{
+    mThreeWay = report;
+    mHasThreeWay = true;
+    mThreeWayRefusal.clear();
+    emit answersChanged();
+}
+
+void PatchApplyModel::setThreeWayRefused(const QString &reason)
+{
+    mThreeWay = PatchReport{};
+    mHasThreeWay = false;
+    mThreeWayRefusal = reason;
+    emit answersChanged();
+}
+
+void PatchApplyModel::rebuildBlocks()
+{
     mBlocks.clear();
     QHash<int, int> rowOfBlock;
     for (const PatchChange &c : mReport.changes) {
@@ -128,23 +155,32 @@ void PatchApplyModel::setPatch(const PatchInfo &info, const PatchReport &report,
         }
         b.summary = summaryOf(b);
     }
-    mMode = conflicts().isEmpty() ? Mode::Strict : Mode::Interactive;
-    endResetModel();
-    emit answersChanged();
 }
 
 void PatchApplyModel::setMode(Mode mode)
 {
-    if (mode == Mode::ThreeWay || mode == mMode)
+    if (mode == mMode || (mode == Mode::ThreeWay && !mHasThreeWay))
         return;
+    const bool otherCheck = mode == Mode::ThreeWay || mMode == Mode::ThreeWay;
     mMode = mode;
-    notifyStatuses();
+    if (!otherCheck) {
+        notifyStatuses();
+        return;
+    }
+    // The two checks number their changes apart, so the answers go with the old one.
+    beginResetModel();
+    mReport = mode == Mode::ThreeWay ? mThreeWay : mStrict;
+    mAnswers.clear();
+    rebuildBlocks();
+    endResetModel();
+    emit answersChanged();
 }
 
 void PatchApplyModel::setResolution(int change, int choice, const QString &value)
 {
     mAnswers.insert(change, PatchResolution{change, choice, value});
-    mMode = Mode::Interactive;
+    if (mMode != Mode::ThreeWay)
+        mMode = Mode::Interactive;
     notifyStatuses();
 }
 
@@ -159,7 +195,7 @@ std::optional<PatchResolution> PatchApplyModel::resolution(int change) const
 QVector<PatchResolution> PatchApplyModel::resolutions() const
 {
     QVector<PatchResolution> out;
-    if (mMode != Mode::Interactive)
+    if (!takesAnswers())
         return out;
     for (int change : conflicts()) {
         const auto at = mAnswers.constFind(change);
@@ -195,7 +231,7 @@ bool PatchApplyModel::isResolved(int change) const
 {
     if (mMode == Mode::Force)
         return true;
-    if (mMode != Mode::Interactive)
+    if (!takesAnswers())
         return false;
     const auto at = mAnswers.constFind(change);
     if (at == mAnswers.cend())
@@ -276,14 +312,13 @@ bool PatchApplyModel::canApply() const
     case Mode::Strict:
         return conflicts().isEmpty();
     case Mode::Interactive:
+    case Mode::ThreeWay:
         for (int change : conflicts())
             if (!isResolved(change))
                 return false;
         return true;
     case Mode::Force:
         return true;
-    case Mode::ThreeWay:
-        break;
     }
     return false;
 }
@@ -320,7 +355,8 @@ QString PatchApplyModel::footnote() const
                              .arg(idList(ids));
         }
         break;
-    case Mode::Interactive: {
+    case Mode::Interactive:
+    case Mode::ThreeWay: {
         int unanswered = 0;
         for (int change : open)
             unanswered += isResolved(change) ? 0 : 1;
@@ -349,8 +385,6 @@ QString PatchApplyModel::footnote() const
                       "overwritten.")
                 .arg(open.size());
         break;
-    case Mode::ThreeWay:
-        return {};
     }
     return toApply() == 0 ? nothing() : applying();
 }
@@ -637,7 +671,7 @@ QString PatchApplyModel::toMarkdown() const
             QString answer = tr("None");
             if (mMode == Mode::Force) {
                 answer = tr("Take the patch's value");
-            } else if (mMode == Mode::Interactive && isResolved(change)) {
+            } else if (takesAnswers() && isResolved(change)) {
                 const PatchResolution &r = mAnswers[change];
                 answer = r.choice == SWMM_SCN_KEEP_TARGET  ? tr("Keep %1's value").arg(where)
                          : r.choice == SWMM_SCN_TAKE_PATCH ? tr("Take the patch's value")

@@ -246,8 +246,6 @@ ApplyPatchDialog::ApplyPatchDialog(PatchApplyModel *model, QWidget *parent)
         mModes->addButton(button, int(m.mode));
         segments->addWidget(button);
     }
-    // Three-way merges the patch through its base revision, which comes with merging.
-    mModes->button(int(Mode::ThreeWay))->setEnabled(false);
     modes->addLayout(segments);
     mModeHelp = new QLabel(this);
     mModeHelp->setObjectName(QStringLiteral("applyPatchModeHelp"));
@@ -387,6 +385,7 @@ void ApplyPatchDialog::setPatchFile(const QString &fileName, const QString &from
     mFromLabel = fromLabel;
     mToLabel = toLabel;
     showPatch();
+    refresh(); // the mode tooltips and help name the from revision
 }
 
 void ApplyPatchDialog::setTarget(const QString &title, const QColor &lane)
@@ -401,11 +400,26 @@ void ApplyPatchDialog::setNetwork(const history::NetworkSketch &network)
     mPreview->setNetwork(network);
 }
 
-void ApplyPatchDialog::setOrigin(int change, const QString &text)
+void ApplyPatchDialog::setOrigin(const QString &kind, const QString &id, const QString &text)
+{
+    mOriginOf.insert(originKey(kind, id), text);
+    for (auto it = mCardOf.cbegin(); it != mCardOf.cend(); ++it)
+        showOrigin(it.key());
+}
+
+QString ApplyPatchDialog::originKey(const QString &kind, const QString &id)
+{
+    return kind + QLatin1Char('\n') + id;
+}
+
+void ApplyPatchDialog::showOrigin(int change)
 {
     QFrame *card = mCardOf.value(change);
-    if (!card)
+    if (!card || !mModel)
         return;
+    const history::PatchChange &c = mModel->report().changes[change];
+    const QString text =
+        mOriginOf.value(originKey(c.objectKind, c.targetId.isEmpty() ? c.objectId : c.targetId));
     if (auto *origin = card->findChild<QLabel *>(QStringLiteral("applyPatchOrigin"))) {
         origin->setText(text);
         origin->setVisible(!text.isEmpty());
@@ -466,10 +480,6 @@ void ApplyPatchDialog::showPatch()
     mTarget->setText(dot + tr("%1 · working copy").arg(title.toHtmlEscaped()));
     mTarget->setAccessibleName(tr("Apply to: %1, working copy").arg(title));
 
-    const QString needs = revision(mFromLabel, info.fromRevision);
-    mModes->button(int(Mode::ThreeWay))
-        ->setToolTip(
-            tr("Comes in a later version. Needs %1 in the history of %2.").arg(needs, targetShown));
     mPreview->setCaption(tr("Dry run preview on %1").arg(targetShown));
     mAfterText->setText(
         tr("The engine loads the result before anything is kept. A new revision on %1 records "
@@ -491,6 +501,7 @@ void ApplyPatchDialog::rebuildCards()
         QFrame *card = conflictCard(change);
         mCardOf.insert(change, card);
         mCards->addWidget(card);
+        showOrigin(change);
     }
     const int rows = mList->model()->rowCount();
     mList->setFixedHeight(rows > 0 ? rows * mList->sizeHintForRow(0) : 0);
@@ -642,6 +653,19 @@ void ApplyPatchDialog::refresh()
     const ThemeColors &c = ThemeManager::instance()->colors();
     if (QAbstractButton *b = mModes->button(int(mModel->mode())))
         b->setChecked(true);
+    // Three-way needs the patch's from revision in the target's history (the engine's check).
+    const history::PatchInfo &info = mModel->info();
+    const QString from = !mFromLabel.isEmpty() ? mFromLabel : info.fromRevision.left(7);
+    const QString target =
+        mModel->targetName().isEmpty() ? tr("the working copy") : mModel->targetName();
+    QAbstractButton *threeWay = mModes->button(int(Mode::ThreeWay));
+    threeWay->setEnabled(mModel->canThreeWay());
+    threeWay->setToolTip(
+        mModel->canThreeWay()
+            ? tr("Merge the patch against %1, the revision it was made from").arg(from)
+        : mModel->threeWayRefusal().isEmpty()
+            ? tr("Needs %1 in the history of %2.").arg(from, target)
+            : mModel->threeWayRefusal());
     switch (mModel->mode()) {
     case Mode::Strict:
         mModeHelp->setText(tr("Stops at any conflict and writes nothing."));
@@ -654,7 +678,8 @@ void ApplyPatchDialog::refresh()
             tr("Takes the patch value for every conflict and reports what it overwrote."));
         break;
     case Mode::ThreeWay:
-        mModeHelp->clear();
+        mModeHelp->setText(
+            tr("Merges with what changed since %1; resolve what both changed.").arg(from));
         break;
     }
 

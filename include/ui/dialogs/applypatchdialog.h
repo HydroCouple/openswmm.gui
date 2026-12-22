@@ -55,9 +55,10 @@ public:
     /// lane color for the dot.
     void setTarget(const QString &title, const QColor &lane = {});
     void setNetwork(const history::NetworkSketch &network);
-    /// Where the target's value came from, under the conflict card of @p change: "Alt B changed
-    /// it in R6 (openswmm.mcp for Caleb: underdrain tie-in)."
-    void setOrigin(int change, const QString &text);
+    /// Where the target's value of object @p kind / @p id came from, under its conflict cards:
+    /// "Alt B changed it in R6 (openswmm.mcp for Caleb: underdrain tie-in)." Kept by object, as
+    /// the strict and the three-way check number their changes apart.
+    void setOrigin(const QString &kind, const QString &id, const QString &text);
 
     /// Write the check as Markdown (Save report…).
     bool saveReport(const QString &path) const;
@@ -71,6 +72,10 @@ private:
     void refresh();
     void applyTheme();
     QFrame *conflictCard(int change);
+    /// "kind\nid" of an object in the target.
+    static QString originKey(const QString &kind, const QString &id);
+    /// The origin kept for @p change's object, on its card.
+    void showOrigin(int change);
     void saveReportAs();
 
     QPointer<history::PatchApplyModel> mModel;
@@ -92,7 +97,8 @@ private:
     PatchPreviewView *mPreview = nullptr;
     QListView *mList = nullptr;
     QVBoxLayout *mCards = nullptr;
-    QHash<int, QFrame *> mCardOf; ///< By change index.
+    QHash<int, QFrame *> mCardOf;      ///< By change index.
+    QHash<QString, QString> mOriginOf; ///< By originKey.
     QFrame *mAfter = nullptr;
     QLabel *mAfterText = nullptr;
     QLabel *mNote = nullptr;

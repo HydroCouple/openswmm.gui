@@ -964,14 +964,23 @@ void SWMMVis::applyPatch()
                                              15000);
                     return;
                 }
-                openApplyPatchDialog(owner, patchPath, info, report);
+                // Three-way needs the patch's from revision in this project; the engine checks.
+                owner->scenarioService()->checkPatch(
+                    patchPath, SWMM_SCN_APPLY_THREE_WAY, {},
+                    [this, owner, patchPath, info, report](const Result &threeWay,
+                                                           const PatchReport &merged) {
+                        if (owner && !owner->isClosing())
+                            openApplyPatchDialog(owner, patchPath, info, report, threeWay, merged);
+                    });
             });
     });
 }
 
 void SWMMVis::openApplyPatchDialog(SWMMVisProjectWindow *pw, const QString &patchPath,
                                    const openswmmvis::history::PatchInfo &info,
-                                   const openswmmvis::history::PatchReport &report)
+                                   const openswmmvis::history::PatchReport &report,
+                                   const openswmmvis::history::Result &threeWay,
+                                   const openswmmvis::history::PatchReport &merged)
 {
     using namespace openswmmvis::history;
     ScenarioService *service = pw->scenarioService();
@@ -988,6 +997,11 @@ void SWMMVis::openApplyPatchDialog(SWMMVisProjectWindow *pw, const QString &patc
     auto *model = new PatchApplyModel(this);
     model->setPatch(info, report, text, status.scenario, engineObjectDescriber(engine),
                     engineFlowUnits(engine()), engineMapUnits(engine()));
+    if (threeWay.ok())
+        model->setThreeWay(merged);
+    else // The strict check read the patch, so an invalid request is the missing from revision.
+        model->setThreeWayRefused(threeWay.code == SWMM_SCN_ERR_INVALID ? QString()
+                                                                        : threeWay.error);
 
     auto *dialog = new openswmmvis::ui::ApplyPatchDialog(model, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -1005,14 +1019,22 @@ void SWMMVis::openApplyPatchDialog(SWMMVisProjectWindow *pw, const QString &patc
     dialog->setNetwork(engineNetworkSketch(engine()));
 
     // Where each conflicting value came from: the newest revision on the working copy's line
-    // that changed the object.
+    // that changed the object, for the objects either check finds in conflict.
     const QHash<QString, int> lanes = revisionLanes(state);
     const QPointer<openswmmvis::ui::ApplyPatchDialog> card(dialog);
-    for (int change : model->conflicts()) {
-        const PatchChange &c = report.changes[change];
+    QVector<QPair<QString, QString>> conflicting;
+    for (const PatchReport *checked : {&report, &merged})
+        for (const PatchChange &c : checked->changes) {
+            const QPair<QString, QString> object(c.objectKind,
+                                                 c.targetId.isEmpty() ? c.objectId : c.targetId);
+            if (c.status == QLatin1String("conflict") && !conflicting.contains(object))
+                conflicting.append(object);
+        }
+    for (const auto &object : std::as_const(conflicting)) {
+        const QString kind = object.first, id = object.second;
         service->objectHistory(
-            c.objectKind, c.targetId.isEmpty() ? c.objectId : c.targetId, status.baseRevisionId,
-            [this, card, change, owner = QPointer<SWMMVisProjectWindow>(pw), scenarios,
+            kind, id, status.baseRevisionId,
+            [this, card, kind, id, owner = QPointer<SWMMVisProjectWindow>(pw), scenarios,
              lanes](const QVector<QPair<QString, QString>> &entries) {
                 if (!card || !owner || entries.isEmpty())
                     return;
@@ -1029,9 +1051,10 @@ void SWMMVis::openApplyPatchDialog(SWMMVisProjectWindow *pw, const QString &patc
                 const QString why =
                     tr("%1: %2").arg(who, r->message.section(QLatin1Char('\n'), 0, 0));
                 const QString label = now.revisionLabel(r->id);
-                card->setOrigin(
-                    change, line.isEmpty() ? tr("Last changed in %1 (%2).").arg(label, why)
-                                           : tr("%1 changed it in %2 (%3).").arg(line, label, why));
+                card->setOrigin(kind, id,
+                                line.isEmpty()
+                                    ? tr("Last changed in %1 (%2).").arg(label, why)
+                                    : tr("%1 changed it in %2 (%3).").arg(line, label, why));
             });
     }
 

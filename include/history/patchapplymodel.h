@@ -6,12 +6,13 @@
  * @date      2026
  * @license   GPL-3.0-or-later
  *
- * The rows come from the engine's check (swmm_scn_patch_check, strict and forward): each patch
- * block is one object, and its changes are clean, already in the model, conflicting or skipped.
- * The model keeps the mode (Strict, Interactive, Force; Three-way comes in phase 3) and an
- * answer per conflict, and derives what the dialog shows from them: each object's status, the
+ * The rows come from the engine's check (swmm_scn_patch_check, forward): each patch block is one
+ * object, and its changes are clean, already in the model, conflicting or skipped. Strict,
+ * Interactive and Force show the strict check; Three-way shows the three-way check (against the
+ * patch's from revision), when the project's history allows one. The model keeps the mode and
+ * an answer per conflict, and derives what the dialog shows from them: each object's status, the
  * counts, whether Apply is allowed and the footer's note. Answering a conflict switches the mode
- * to Interactive (brief, screen 04).
+ * to Interactive (brief, screen 04), except in Three-way, which takes answers too.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -77,19 +78,32 @@ public:
     void setPatch(const PatchInfo &info, const PatchReport &report, const QString &patchText,
                   const QString &targetName, const ObjectDescriber &describer, int flowUnits,
                   const QString &mapUnits);
+    /// The patch checked three-way against the same target: Three-way shows @p report.
+    void setThreeWay(const PatchReport &report);
+    /// Three-way cannot be used here: @p reason says why; empty when the project's history does
+    /// not hold the patch's from revision.
+    void setThreeWayRefused(const QString &reason = {});
+    bool canThreeWay() const { return mHasThreeWay; }
+    /// Why Three-way cannot be used; empty when it can, when the history lacks the patch's from
+    /// revision, or before setThreeWay or setThreeWayRefused.
+    QString threeWayRefusal() const { return mThreeWayRefusal; }
+
     const PatchInfo &info() const { return mInfo; }
+    /// The check the current mode shows: the three-way one in Three-way, else the strict one.
     const PatchReport &report() const { return mReport; }
     const QVector<Block> &blocks() const { return mBlocks; }
     QString targetName() const { return mTarget; }
 
     Mode mode() const { return mMode; }
-    /// Three-way is refused: it comes with merging in phase 3.
+    /// Choosing Three-way, or leaving it, shows the other check's rows and drops every answer.
+    /// Three-way is refused until setThreeWay.
     void setMode(Mode mode);
     /// Answer conflict @p change (SWMM_SCN_KEEP_TARGET, _TAKE_PATCH or _USE_VALUE with
-    /// @p value in display units); switches the mode to Interactive.
+    /// @p value in display units); switches the mode to Interactive, except in Three-way.
     void setResolution(int change, int choice, const QString &value = {});
     std::optional<PatchResolution> resolution(int change) const;
-    /// The answers as the engine takes them (values in stored units); empty outside Interactive.
+    /// The answers as the engine takes them (values in stored units); empty outside Interactive
+    /// and Three-way.
     QVector<PatchResolution> resolutions() const;
 
     /// The conflicting changes, in report order.
@@ -133,13 +147,21 @@ signals:
     void answersChanged();
 
 private:
+    /// One row per object of mReport.
+    void rebuildBlocks();
+    /// Answers are given in Interactive and Three-way.
+    bool takesAnswers() const { return mMode == Mode::Interactive || mMode == Mode::ThreeWay; }
     Change asChange(const PatchChange &c, const QString &oldValue, const QString &newValue) const;
     QString summaryOf(const Block &b) const;
     QString statusText(Status status) const;
     void notifyStatuses();
 
     PatchInfo mInfo;
-    PatchReport mReport;
+    PatchReport mReport; ///< The check shown: mStrict or mThreeWay.
+    PatchReport mStrict;
+    PatchReport mThreeWay;
+    bool mHasThreeWay = false;
+    QString mThreeWayRefusal;
     PatchDigest mDigest;
     QString mTarget;
     ObjectDescriber mDescriber;

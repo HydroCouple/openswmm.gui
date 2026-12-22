@@ -87,8 +87,15 @@ struct Fixture {
     bool ok() const { return error.isEmpty(); }
 };
 
-/// Build the project in @p dir (emptied first) from @p baseInp.
-inline Fixture build(const QString &dir, const QString &baseInp)
+/// Alt B's edits: J4's invert 4971 to 4970 and J7 moved as Alt A moves it.
+inline QVector<Edit> altBEdits()
+{
+    return {{QStringLiteral("^(J4\\s+)4971(\\s)"), QStringLiteral("\\14970\\2")}, movesJ7()};
+}
+
+/// Build the project in @p dir (emptied first) from @p baseInp; Alt B commits @p altB.
+inline Fixture build(const QString &dir, const QString &baseInp,
+                     const QVector<Edit> &altB = altBEdits())
 {
     Fixture f;
     scenario_fixture::Builder b(dir, baseInp);
@@ -121,8 +128,7 @@ inline Fixture build(const QString &dir, const QString &baseInp)
 
     if (!b.createScenario(QStringLiteral("Alt B"), f.revisions[1],
                           QStringLiteral("green infrastructure")) ||
-        !b.switchTo(QStringLiteral("Alt B"), textR1) ||
-        !b.save({{QStringLiteral("^(J4\\s+)4971(\\s)"), QStringLiteral("\\14970\\2")}, movesJ7()}))
+        !b.switchTo(QStringLiteral("Alt B"), textR1) || !b.save(altB))
         return failed(QStringLiteral("Alt B"));
     f.revisions[3] = b.commit(QStringLiteral("Underdrain tie-in for the S3 bioretention"),
                               QStringLiteral("Ada Modeler"), QStringLiteral("openswmm.mcp"));

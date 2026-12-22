@@ -64,20 +64,25 @@ private slots:
     void answeringTheConflictAllowsApply();
     void typedValueAnswersInDisplayUnits();
     void strictAndForce();
+    void threeWayShowsTheMergeAndKeepsItsAnswers();
+    void threeWayMergesWhatStrictRefuses();
+    void threeWayIsRefusedWithoutTheFromRevision();
     void originAndReport();
     void accessibilityAndCapture();
     void previewDrawsTheNetworkInTheDesignsColors();
     void exportDialogOffersTheStates();
 
 private:
-    /// A model of the patch checked against Alt B, owned by @p parent.
-    PatchApplyModel *checkedModel(QObject *parent);
+    /// A model of the patch checked against Alt B, owned by @p parent; with @p threeWay, the
+    /// three-way check too.
+    PatchApplyModel *checkedModel(QObject *parent, bool threeWay = false);
 
     QString mProject;
     QString mPatch;
     State mState;
     PatchInfo mInfo;
     PatchReport mReport;
+    PatchReport mThreeWay;
     SWMM_Engine mEngine = nullptr;
 };
 
@@ -93,6 +98,10 @@ void TestApplyPatchDialog::initTestCase()
     QVERIFY(mState.ok());
     QVERIFY(engine::inspectPatch(mPatch, &mInfo).ok());
     QVERIFY(engine::checkPatch(mProject, mPatch, SWMM_SCN_APPLY_STRICT, {}, &mReport).ok());
+    // The project's history holds the patch's from revision (R1), so three-way can check it.
+    const Result threeWay =
+        engine::checkPatch(mProject, mPatch, SWMM_SCN_APPLY_THREE_WAY, {}, &mThreeWay);
+    QVERIFY2(threeWay.ok(), qPrintable(threeWay.error));
 
     // The open model the dialog's describer and preview read: a copy of Alt B.
     const QString dir = kOutput + QStringLiteral("/open");
@@ -115,13 +124,15 @@ void TestApplyPatchDialog::cleanupTestCase()
     }
 }
 
-PatchApplyModel *TestApplyPatchDialog::checkedModel(QObject *parent)
+PatchApplyModel *TestApplyPatchDialog::checkedModel(QObject *parent, bool threeWay)
 {
     auto *model = new PatchApplyModel(parent);
     SWMM_Engine e = mEngine;
     model->setPatch(mInfo, mReport, scenario_fixture::readText(mPatch), QStringLiteral("Alt B"),
                     engineObjectDescriber([e] { return e; }), engineFlowUnits(e),
                     engineMapUnits(e));
+    if (threeWay)
+        model->setThreeWay(mThreeWay);
     return model;
 }
 
@@ -145,8 +156,8 @@ void TestApplyPatchDialog::showsThePatchAndItsTarget()
     QVERIFY(child<QPushButton>(dialog, "applyPatchModeInteractive")->isChecked());
     auto *threeWay = child<QPushButton>(dialog, "applyPatchModeThreeWay");
     QVERIFY(!threeWay->isEnabled());
-    QCOMPARE(threeWay->toolTip(),
-             QStringLiteral("Comes in a later version. Needs R1 in the history of Alt B."));
+    // Before a three-way check the dialog cannot offer one.
+    QCOMPARE(threeWay->toolTip(), QStringLiteral("Needs R1 in the history of Alt B."));
     QCOMPARE(child<QLabel>(dialog, "applyPatchModeHelp")->text(),
              QStringLiteral("Resolve each conflict below, then apply."));
     QCOMPARE(child<QLabel>(dialog, "applyPatchCleanChip")->text(), QStringLiteral("4 clean"));
@@ -254,6 +265,155 @@ void TestApplyPatchDialog::strictAndForce()
     QVERIFY(child<QPushButton>(dialog, "applyPatchModeInteractive")->isChecked());
 }
 
+void TestApplyPatchDialog::threeWayShowsTheMergeAndKeepsItsAnswers()
+{
+    // Alt B and the patch both changed J4's invert since R1: a three-way conflict too.
+    QObject owner;
+    PatchApplyModel *model = checkedModel(&owner, true);
+    ApplyPatchDialog dialog(model);
+    dialog.setPatchFile(QStringLiteral("reroute-j3.swmmpatch"),
+                        mState.revisionLabel(mInfo.fromRevision),
+                        mState.revisionLabel(mInfo.toRevision));
+    dialog.setOrigin(QStringLiteral("node"), QStringLiteral("J4"),
+                     QStringLiteral("Alt B changed it in R3."));
+    auto *threeWay = child<QPushButton>(dialog, "applyPatchModeThreeWay");
+    QVERIFY(threeWay->isEnabled());
+    QCOMPARE(threeWay->toolTip(),
+             QStringLiteral("Merge the patch against R1, the revision it was made from"));
+    child<QRadioButton>(*dialog.findChild<QFrame *>(QStringLiteral("applyPatchConflict")),
+                        "applyPatchKeep")
+        ->click();
+    QCOMPARE(model->resolutions().size(), 1);
+
+    threeWay->click();
+    QCOMPARE(model->mode(), PatchApplyModel::Mode::ThreeWay);
+    QVERIFY(threeWay->isChecked());
+    QCOMPARE(child<QLabel>(dialog, "applyPatchModeHelp")->text(),
+             QStringLiteral("Merges with what changed since R1; resolve what both changed."));
+    // The three-way check's rows: its own numbering, so the answer given before is gone.
+    QCOMPARE(model->report().changes.size(), mThreeWay.changes.size());
+    QVERIFY(model->resolutions().isEmpty());
+    QVERIFY(!dialog.applyButton()->isEnabled());
+    const QList<QFrame *> cards =
+        dialog.findChildren<QFrame *>(QStringLiteral("applyPatchConflict"));
+    QCOMPARE(cards.size(), 1);
+    QFrame &card = *cards.front();
+    QCOMPARE(child<QLabel>(card, "applyPatchOrigin")->text(),
+             QStringLiteral("Alt B changed it in R3."));
+    // R1's value, Alt B's and the patch's.
+    QCOMPARE(child<QLabel>(card, "applyPatchExpected")->text(), QStringLiteral("4971.0 ft"));
+    QCOMPARE(child<QLabel>(card, "applyPatchTargetValue")->text(), QStringLiteral("4970.0 ft"));
+    QCOMPARE(child<QLabel>(card, "applyPatchPatchValue")->text(), QStringLiteral("4970.5 ft"));
+
+    // An answer in Three-way stays in Three-way, and allows the apply.
+    child<QRadioButton>(card, "applyPatchTake")->click();
+    QCOMPARE(model->mode(), PatchApplyModel::Mode::ThreeWay);
+    QVERIFY(threeWay->isChecked());
+    QCOMPARE(model->resolutions().size(), 1);
+    QCOMPARE(model->resolutions().front().choice, int(SWMM_SCN_TAKE_PATCH));
+    QVERIFY(dialog.applyButton()->isEnabled());
+    QVERIFY(model->toMarkdown().contains(QStringLiteral("- Mode: Three-way\n")));
+
+    // Back to Interactive: the strict check again, with no answer.
+    child<QPushButton>(dialog, "applyPatchModeInteractive")->click();
+    QCOMPARE(model->report().changes.size(), mReport.changes.size());
+    QVERIFY(model->resolutions().isEmpty());
+    QVERIFY(!dialog.applyButton()->isEnabled());
+}
+
+void TestApplyPatchDialog::threeWayMergesWhatStrictRefuses()
+{
+    // Alt B retagged C8 and the patch drops C3's tag: two lines of one section. Strict finds the
+    // section changed; three-way merges the lines, and the apply commits a patch revision.
+    const patch_fixture::Fixture f = patch_fixture::build(
+        kOutput + QStringLiteral("/three_way_tags"), QStringLiteral(SCENARIO_TEST_MODEL),
+        {{QStringLiteral("^(Link\\s+C8\\s+)Swale"), QStringLiteral("\\1Gutter")}});
+    QVERIFY2(f.ok(), qPrintable(f.error));
+    PatchInfo info;
+    QVERIFY(engine::inspectPatch(f.patch, &info).ok());
+    PatchReport strict, merged;
+    QVERIFY(engine::checkPatch(f.project, f.patch, SWMM_SCN_APPLY_STRICT, {}, &strict).ok());
+    const Result threeWayCheck =
+        engine::checkPatch(f.project, f.patch, SWMM_SCN_APPLY_THREE_WAY, {}, &merged);
+    QVERIFY2(threeWayCheck.ok(), qPrintable(threeWayCheck.error));
+
+    QObject owner;
+    auto *model = new PatchApplyModel(&owner);
+    SWMM_Engine e = mEngine;
+    model->setPatch(info, strict, scenario_fixture::readText(f.patch), QStringLiteral("Alt B"),
+                    engineObjectDescriber([e] { return e; }), engineFlowUnits(e),
+                    engineMapUnits(e));
+    model->setThreeWay(merged);
+    ApplyPatchDialog dialog(model);
+    QCOMPARE(model->conflicts().size(), 1);
+    const PatchChange &tags = strict.changes[model->conflicts().front()];
+    QCOMPARE(tags.objectKind, QStringLiteral("section"));
+    QCOMPARE(child<QLabel>(dialog, "applyPatchNote")->text(),
+             QStringLiteral("Resolve 1 conflict to continue."));
+
+    child<QPushButton>(dialog, "applyPatchModeThreeWay")->click();
+    QVERIFY(model->conflicts().isEmpty());
+    QVERIFY(!child<QLabel>(dialog, "applyPatchConflictChip")->isVisibleTo(&dialog));
+    QVERIFY(dialog.findChildren<QFrame *>(QStringLiteral("applyPatchConflict")).isEmpty());
+    QVERIFY(dialog.applyButton()->isEnabled());
+    bool mergedByLine = false;
+    for (const PatchChange &c : model->report().changes)
+        mergedByLine =
+            mergedByLine || (c.objectKind == tags.objectKind && c.objectId == tags.objectId &&
+                             c.reason == QLatin1String("merged by line"));
+    QVERIFY(mergedByLine);
+
+    // What the dialog accepts is what SWMMVis applies.
+    PatchReport applied;
+    const Result r =
+        engine::applyPatch(f.project, f.patch, int(model->mode()), model->resolutions(), {},
+                           patch_fixture::tester(), &applied);
+    QVERIFY2(r.ok(), qPrintable(r.error));
+    QVERIFY(applied.applied);
+    const State after = engine::readState(f.project);
+    const Revision *revision = after.revision(r.value);
+    QVERIFY(revision);
+    QCOMPARE(revision->kind, QStringLiteral("patch"));
+    QCOMPARE(revision->parents.value(0), f.revisions[3]);
+}
+
+void TestApplyPatchDialog::threeWayIsRefusedWithoutTheFromRevision()
+{
+    // A project made from the same model, with a history of its own: no R1 of the patch's.
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/three_way_refused"),
+                                QStringLiteral(SCENARIO_TEST_MODEL));
+    QVERIFY2(b.save(patch_fixture::pinnedDepths()), qPrintable(b.error()));
+    QVERIFY2(!b.commit(QStringLiteral("Another history")).isEmpty(), qPrintable(b.error()));
+    PatchReport strict, merged;
+    QVERIFY(engine::checkPatch(b.project(), mPatch, SWMM_SCN_APPLY_STRICT, {}, &strict).ok());
+    const Result refused =
+        engine::checkPatch(b.project(), mPatch, SWMM_SCN_APPLY_THREE_WAY, {}, &merged);
+    QCOMPARE(refused.code, int(SWMM_SCN_ERR_INVALID));
+    QVERIFY2(refused.error.contains(QStringLiteral("three-way needs the patch's from revision")),
+             qPrintable(refused.error));
+
+    QObject owner;
+    auto *model = new PatchApplyModel(&owner);
+    SWMM_Engine e = mEngine;
+    model->setPatch(mInfo, strict, scenario_fixture::readText(mPatch), QStringLiteral("Baseline"),
+                    engineObjectDescriber([e] { return e; }), engineFlowUnits(e),
+                    engineMapUnits(e));
+    model->setThreeWayRefused(); // as SWMMVis passes SWMM_SCN_ERR_INVALID
+    ApplyPatchDialog dialog(model);
+    dialog.setPatchFile(QStringLiteral("reroute-j3.swmmpatch"));
+    auto *threeWay = child<QPushButton>(dialog, "applyPatchModeThreeWay");
+    QVERIFY(!threeWay->isEnabled());
+    QCOMPARE(
+        threeWay->toolTip(),
+        QStringLiteral("Needs %1 in the history of Baseline.").arg(mInfo.fromRevision.left(7)));
+    model->setMode(PatchApplyModel::Mode::ThreeWay);
+    QVERIFY(model->mode() != PatchApplyModel::Mode::ThreeWay);
+
+    // Any other failure shows the engine's message.
+    model->setThreeWayRefused(QStringLiteral("The project cannot be opened."));
+    QCOMPARE(threeWay->toolTip(), QStringLiteral("The project cannot be opened."));
+}
+
 void TestApplyPatchDialog::originAndReport()
 {
     QObject owner;
@@ -262,7 +422,7 @@ void TestApplyPatchDialog::originAndReport()
     auto &card = *dialog.findChild<QFrame *>(QStringLiteral("applyPatchConflict"));
     auto *origin = child<QLabel>(card, "applyPatchOrigin");
     QVERIFY(!origin->isVisibleTo(&dialog));
-    dialog.setOrigin(model->conflicts().front(),
+    dialog.setOrigin(QStringLiteral("node"), QStringLiteral("J4"),
                      QStringLiteral("Alt B changed it in R3 (openswmm.mcp for Ada Modeler: "
                                     "Underdrain tie-in for the S3 bioretention)."));
     QVERIFY(origin->isVisibleTo(&dialog));
@@ -287,7 +447,7 @@ void TestApplyPatchDialog::accessibilityAndCapture()
                             mState.revisionLabel(mInfo.toRevision));
         dialog.setTarget(QStringLiteral("Alt B: green infrastructure"), QColor(0xE3, 0x74, 0x00));
         dialog.setNetwork(engineNetworkSketch(mEngine));
-        dialog.setOrigin(model->conflicts().front(),
+        dialog.setOrigin(QStringLiteral("node"), QStringLiteral("J4"),
                          QStringLiteral("Alt B changed it in R3 (openswmm.mcp for Ada Modeler: "
                                         "Underdrain tie-in for the S3 bioretention)."));
         swmmvis_test::assertDialogA11y(&dialog);
