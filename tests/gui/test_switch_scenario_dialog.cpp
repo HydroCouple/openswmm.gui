@@ -99,6 +99,7 @@ private slots:
     void listsTheScenarios();
     void asksAboutUncommittedChanges();
     void offersTheSavedView();
+    void keepsTheChoiceWhenTheHistoryRefreshes();
     void accessibilityAndCapture();
 
 private:
@@ -221,6 +222,20 @@ void TestSwitchScenarioDialog::offersTheSavedView()
     QVERIFY(!late.restoreView());
     late.setViewOffers(designOffers());
     QVERIFY(late.restoreView());
+}
+
+void TestSwitchScenarioDialog::keepsTheChoiceWhenTheHistoryRefreshes()
+{
+    // A run that ends while the dialog is open reads the history again: the scenario chosen, its
+    // offered view and the Switch button stay.
+    SwitchScenarioDialog dialog(&mModel);
+    dialog.setViewOffers(designOffers());
+    dialog.setScenario(QStringLiteral("Alt B"));
+    QVERIFY(dialog.restoreView());
+    mModel.setState(designState());
+    QCOMPARE(dialog.scenario(), QStringLiteral("Alt B"));
+    QVERIFY(dialog.restoreView());
+    QVERIFY(dialog.switchButton()->isEnabled());
 }
 
 void TestSwitchScenarioDialog::accessibilityAndCapture()
