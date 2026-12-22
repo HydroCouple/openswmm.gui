@@ -287,6 +287,14 @@ add_swmmvis_unit_test(test_boundaryconditioning
 )
 target_link_libraries(test_boundaryconditioning PRIVATE GDAL::GDAL Qt6::Concurrent)
 
+# The Windows icon is the transparent app artwork at every size (no black frame).
+add_swmmvis_unit_test(test_appicon
+    test_appicon.cpp
+)
+target_link_libraries(test_appicon PRIVATE Qt6::Gui)
+target_compile_definitions(test_appicon
+    PRIVATE SWMMVIS_RESOURCES_DIR="${PROJECT_SOURCE_DIR}/resources")
+
 # Channel burn-in, phases P2/P3: the corridor lattice and its mesh products.
 # Gates V5 (conformal lattice, exact z), V6 (all-quad corridor) and V7 (the
 # densification guard). Needs Qt6::Gui for QPolygonF, and meshpatch/

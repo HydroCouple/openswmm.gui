@@ -19,6 +19,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
@@ -131,6 +132,11 @@ SWMMVisApplication::SWMMVisApplication(int &argc, char *argv[])
     setApplicationVersion(version);
     setApplicationName("SWMMVis Stormwater Management Model");
     setApplicationDisplayName("SWMM");
+
+    // One app icon everywhere: the transparent artwork. Windows and Linux give it to every
+    // window; on macOS it is what the Dock shows while the app runs, since macOS 26 draws a
+    // bundle .icns that does not fill the rounded square on a gray plate.
+    setWindowIcon(QIcon(QStringLiteral(":/swmmvis/AppIcon")));
 
     // A manual-figure capture run gets its own QSettings scope. The app
     // persists UI state as you use it — the ribbon remembers its last tab, the

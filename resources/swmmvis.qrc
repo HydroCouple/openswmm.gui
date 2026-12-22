@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/swmmvis">
+        <file alias="AppIcon">swmmvis.png</file>
         <file alias="New">images/new.svg</file>
         <file alias="SaveAs">images/save_as.svg</file>
         <file alias="Save">images/save.svg</file>
