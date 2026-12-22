@@ -66,6 +66,9 @@
 #include <QTreeWidget>
 #include <QHeaderView>
 #include <QSplitter>
+#include "plot/meshprofiletrackswidget.h"
+#include <QWheelEvent>
+#include <QScrollArea>
 #include <QLineSeries>
 #include <QLegend>
 #include <QSortFilterProxyModel>
@@ -1425,6 +1428,72 @@ private slots:
         delete project;
         QTRY_COMPARE(dock->tabs()->count(), 0);
         QTRY_VERIFY(second.isNull());
+    }
+
+    /**
+     * @brief A 2D section's plot and scalar tracks sit in a vertical splitter (neither pane
+     * collapses; the tracks scroll in their own pane), the tracks' zoom moves the plot's
+     * chainage range, and the figure image still holds every track.
+     */
+    void meshSectionFigureSplitsPlotAndTracks()
+    {
+        PlotTestWindow app;
+        app.resize(1200, 850);
+        app.show();
+        auto *project = open(app, "first.inp");
+        QVERIFY(project);
+        auto *canvas = project->canvas();
+        QVERIFY(canvas->setCanvasSRSByCode("EPSG", 32618));
+        mesh::MeshResult mesh;
+        mesh.vertices = {{{0, 0}, 10}, {{20, 0}, 11}, {{0, 20}, 12}};
+        mesh::MeshTriangle triangle;
+        triangle.v0 = 0;
+        triangle.v1 = 1;
+        triangle.v2 = 2;
+        mesh.triangles.append(triangle);
+        auto *layer = new SWMM2DMeshLayer(mesh);
+        layer->setSRS(new SpatialReferenceSystem("EPSG", 32618), true);
+        canvas->addLayer(layer, false);
+        auto *dock = app.findChild<PlotDock *>("dockWidgetProfiles2D");
+        QVERIFY(dock);
+        emit project->meshProfileTraced({{1, -1}, {12, -1}});
+        auto *dialog = qobject_cast<MeshProfilePlotDialog *>(dock->tabs()->currentWidget());
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->isPlotActive());
+
+        auto *split = dialog->findChild<QSplitter *>("sectionFigureSplitter");
+        QVERIFY(split);
+        QCOMPARE(split->orientation(), Qt::Vertical);
+        QCOMPARE(split->count(), 2);
+        auto *plot = qobject_cast<MeshProfilePlotWidget *>(split->widget(0));
+        auto *pane = qobject_cast<QScrollArea *>(split->widget(1));
+        QVERIFY(plot && pane);
+        auto *tracks = qobject_cast<MeshProfileTracksWidget *>(pane->widget());
+        QVERIFY(tracks);
+        QVERIFY(!split->isCollapsible(0));
+        QVERIFY(!split->isCollapsible(1));
+        QTRY_VERIFY(plot->height() > pane->height());
+
+        // The tracks' wheel zoom becomes the plot's chainage range; the plot keeps its elevations.
+        plot->grab();
+        const QRectF before = plot->visibleDataRange();
+        const QPointF at(tracks->width() / 2.0, 20);
+        QWheelEvent wheel(at, tracks->mapToGlobal(at), QPoint(), QPoint(0, 120), Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(tracks, &wheel);
+        const QRectF after = plot->visibleDataRange();
+        QVERIFY(after.width() < before.width() * 0.9);
+        QCOMPARE(after.top(), before.top());
+        QCOMPARE(after.bottom(), before.bottom());
+
+        // A pane shorter than its tracks scrolls, and the figure image keeps them all. (The traced
+        // mesh has no results, so five tracks' height stands in for five scalar tracks.)
+        tracks->setMinimumHeight(4 + 5 * 72 + 6);
+        split->setSizes({split->height() - 100, 100});
+        QTRY_VERIFY(pane->height() < tracks->height());
+        const QImage image = dialog->figureImage();
+        QCOMPARE(image.height(), plot->height() + tracks->height());
+        QCOMPARE(image.width(), plot->width());
     }
 
     /** @brief Terrain traces use independent dock tabs and transfer map ownership safely. */

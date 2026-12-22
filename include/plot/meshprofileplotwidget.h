@@ -161,6 +161,14 @@ public:
      */
     bool setAxisEdgeValue(AxisEdge edge, double value);
     /**
+     * @brief Show chainages @p xMinimum to @p xMaximum, keeping the elevation range: the scalar
+     * tracks' zoom and pan.
+     * @return False for a nonfinite or empty range, leaving the view unchanged; true leaves fit
+     * mode and repaints.
+     * @note viewRangeChanged() follows from the paint pass, as for every other range change.
+     */
+    bool setVisibleXRange(double xMinimum, double xMaximum);
+    /**
      * @return Normalized data rectangle with horizontal chainage and vertical elevation units; no pixel transformation or source access occurs.
      */
     [[nodiscard]] QRectF visibleDataRange() const;

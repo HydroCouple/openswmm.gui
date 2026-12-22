@@ -103,6 +103,8 @@ public:
      * @return Number of visible Scalar-role series; error/empty rows still count and reserve track space.
      */
     int trackCount() const;
+    /*! \brief The tracks' natural height: their minimum, so a scroll area or splitter fits them. */
+    QSize sizeHint() const override;
 signals:
     /**
      * @brief Notify local mouse/keyboard movement of the shared cursor.
@@ -111,6 +113,13 @@ signals:
     void cursorChainageChanged(double chainage);
     /*! \brief A track's Remove button was clicked: drop the series \p seriesId. */
     void removeRequested(const QString &seriesId);
+    /**
+     * @brief The user zoomed (wheel) or panned (middle-button drag) the chainage range.
+     * @param[in] xMinimum,xMaximum The new range, minimum below maximum.
+     * @note The dialog applies it to the elevation plot, whose range comes back through
+     * setViewRange(); the tracks already show it.
+     */
+    void viewRangeRequested(double xMinimum, double xMaximum);
 
 protected:
     /**
@@ -126,6 +135,10 @@ protected:
     /*! \brief A pointing hand over a Remove button. */
     void mouseMoveEvent(QMouseEvent *event) override;
     void leaveEvent(QEvent *event) override;
+    /*! \brief Zoom the chainage range about the pointer, as the elevation plot does. */
+    void wheelEvent(QWheelEvent *event) override;
+    /*! \brief Ends a middle-button pan. */
+    void mouseReleaseEvent(QMouseEvent *event) override;
     /**
      * @brief Navigate sorted unique station chainages with Left/Right/Home/End.
      * @param[in,out] event Borrowed Qt key event. Navigation uses points from all additional series, including hidden/non-scalar/error rows; no built-in stations are added automatically. Empty/other-key cases delegate to QWidget.
@@ -136,12 +149,16 @@ protected:
 private:
     ProfileSection::Section m_section;
     double m_xMin = 0, m_xMax = 1, m_cursor = -1;
+    bool m_panActive = false; ///< middle-button drag in progress
+    double m_lastPanX = 0;    ///< pointer x at the last pan step
     int m_marginLeft = 64; ///< follows the elevation plot's left gutter (setLeftMargin)
     int m_marginRight = 16; ///< follows the elevation plot's right gutter (setRightMargin)
     int m_hoverRemove = -1; ///< the track whose Remove button is under the pointer
     /*! \brief The visible scalar series, top to bottom. */
     [[nodiscard]] QVector<const ProfileSection::SampledSeries *> tracks() const;
     /*! \brief Track \p i's value box (the mock's 52 px box under its header). */
+    /*! \brief One track's height: the pane shared by the tracks, at least 72 px each. */
+    [[nodiscard]] double trackHeight() const;
     [[nodiscard]] QRectF trackBox(int i) const;
     /*! \brief Track \p i's Remove button: in the right gutter when it fits, else its header. */
     [[nodiscard]] QRectF removeButton(int i) const;

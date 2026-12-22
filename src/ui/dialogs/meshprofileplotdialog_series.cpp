@@ -29,14 +29,17 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
+#include <QPixmap>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QTableView>
 #include <QSortFilterProxyModel>
+#include <QSplitter>
 #include <QTabWidget>
 #include <QUuid>
 #include <QSet>
 #include <QVBoxLayout>
+#include <algorithm>
 
 using namespace ProfileSection;
 namespace
@@ -463,6 +466,7 @@ void MeshProfilePlotDialog::refreshSectionSeries()
     m_tracks->setSection(m_profile);
     m_tracks->setViewRange(m_plot->visibleDataRange());
     m_tracks->setVisible(true); // its empty state points to Add scalar
+    fitTracksPane();
     refreshScalarPicker();
     m_samplesModel->setSection(m_profile, m_definition);
 }
@@ -582,6 +586,39 @@ void MeshProfilePlotDialog::exportSectionTable()
     else
         m_sectionStatus->setText(tr("Section samples exported."));
 }
+QImage MeshProfilePlotDialog::figureImage() const
+{
+    // grab() settles pending layout before it measures and paints, so each piece is drawn at the
+    // size it is measured at (a hidden panel's splitter places its panes only when resized). The
+    // tracks widget keeps its full height inside its pane, so scrolled-out tracks are drawn too.
+    m_figureSplit->refresh();
+    const QPixmap plot = m_plot->grab();
+    const QPixmap tracks = m_tracks->grab();
+    const QSize plotSize = plot.deviceIndependentSize().toSize();
+    const QSize tracksSize = tracks.deviceIndependentSize().toSize();
+    QImage image(QSize(plotSize.width(), plotSize.height() + tracksSize.height()),
+                 QImage::Format_ARGB32_Premultiplied);
+    image.fill(palette().base().color());
+    QPainter painter(&image);
+    painter.drawPixmap(QPoint(0, 0), plot);
+    painter.drawPixmap(QPoint(0, plotSize.height()), tracks);
+    return image;
+}
+void MeshProfilePlotDialog::fitTracksPane()
+{
+    const int count = m_tracks->trackCount();
+    if (count == m_tracksPaneCount)
+        return;
+    const QList<int> sizes = m_figureSplit->sizes();
+    const int total = sizes.value(0) + sizes.value(1);
+    if (total <= 0)
+        return; // not laid out yet: the pane starts at the tracks' own height (stretch 0)
+    m_tracksPaneCount = count;
+    if (m_tracksPaneDragged)
+        return;
+    const int pane = std::min(m_tracks->sizeHint().height(), total * 45 / 100);
+    m_figureSplit->setSizes({total - pane, pane});
+}
 void MeshProfilePlotDialog::exportSectionImage()
 {
     QPointer<MeshProfilePlotDialog> guard(this);
@@ -589,15 +626,13 @@ void MeshProfilePlotDialog::exportSectionImage()
                                                       tr("PNG (*.png)"));
     if (!guard || !m_contextValid || path.isEmpty())
         return;
-    const QSize size = m_figure->size();
+    const QSize size(m_plot->width(), m_plot->height() + m_tracks->height());
     if (qint64(size.width()) * size.height() > 64000000) {
         m_sectionStatus->setText(
             tr("The figure is too large to export. Reduce the number of visible tracks."));
         return;
     }
-    QImage image(size, QImage::Format_ARGB32_Premultiplied);
-    image.fill(palette().base().color());
-    m_figure->render(&image);
+    const QImage image = figureImage();
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || !image.save(&file, "PNG") || !file.commit()) {
         m_sectionStatus->setText(tr("The section image could not be saved."));

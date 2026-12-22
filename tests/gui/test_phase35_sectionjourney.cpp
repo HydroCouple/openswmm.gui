@@ -22,6 +22,7 @@
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/meshprofileplotdialog.h"
 #include <openswmm/engine/openswmm_engine.h>
+#include <QSplitter>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -432,16 +433,12 @@ private slots:
         auto *tracks = reopened.findChild<MeshProfileTracksWidget *>();
         QVERIFY(tracks);
         QCOMPARE(tracks->trackCount(), 1);
-        auto *figure = plot->parentWidget();
-        QVERIFY(figure);
-        QVERIFY(figure == tracks->parentWidget());
-        // The dialog's window is never shown here, so its scroll area leaves the figure at its
-        // first minimum size: lay the figure out at the size a shown 1100 x 850 dialog gives it.
-        figure->resize(1060, 600);
-        figure->layout()->activate();
-        QImage image(figure->size(), QImage::Format_ARGB32_Premultiplied);
-        image.fill(Qt::white);
-        figure->render(&image);
+        // The plot and its scalar tracks share a splitter inside the figure.
+        auto *split = reopened.findChild<QSplitter *>("sectionFigureSplitter");
+        QVERIFY(split);
+        QVERIFY(split->isAncestorOf(plot) && split->isAncestorOf(tracks));
+        const QImage image = reopened.figureImage();
+        QCOMPARE(image.height(), plot->height() + tracks->height());
         int magenta = 0;
         for (int y = 0; y < image.height(); ++y)
             for (int x = 0; x < image.width(); ++x) {

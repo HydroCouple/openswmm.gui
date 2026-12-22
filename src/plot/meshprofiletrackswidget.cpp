@@ -15,6 +15,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -225,6 +226,10 @@ MeshProfileTracksWidget::MeshProfileTracksWidget(QWidget *parent) : QWidget(pare
     setMouseTracking(true);
     setMinimumHeight(kTrackTop + kEmptyHeight);
 }
+QSize MeshProfileTracksWidget::sizeHint() const
+{
+    return QSize(400, minimumHeight());
+}
 int MeshProfileTracksWidget::trackCount() const
 {
     int count = 0;
@@ -300,11 +305,19 @@ QVector<const SampledSeries *> MeshProfileTracksWidget::tracks() const
             out.append(&s);
     return out;
 }
+double MeshProfileTracksWidget::trackHeight() const
+{
+    const int count = trackCount();
+    if (count <= 0)
+        return kTrackHeight;
+    return std::max<double>(kTrackHeight, double(height() - kTrackTop - 6) / count);
+}
 QRectF MeshProfileTracksWidget::trackBox(int i) const
 {
-    const double top = kTrackTop + i * kTrackHeight + kHeaderHeight;
+    const double rowHeight = trackHeight();
+    const double top = kTrackTop + i * rowHeight + kHeaderHeight;
     return QRectF(m_marginLeft, top, std::max(1, width() - m_marginLeft - m_marginRight),
-                  kBoxHeight);
+                  rowHeight - (kTrackHeight - kBoxHeight));
 }
 QRectF MeshProfileTracksWidget::removeButton(int i) const
 {
@@ -515,6 +528,13 @@ void MeshProfileTracksWidget::paintEvent(QPaintEvent *)
 }
 void MeshProfileTracksWidget::mousePressEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::MiddleButton) { // pan, as on the elevation plot
+        m_panActive = true;
+        m_lastPanX = event->position().x();
+        setCursor(Qt::ClosedHandCursor);
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton) {
         const int remove = removeAt(event->position());
         if (remove >= 0) {
@@ -535,6 +555,17 @@ void MeshProfileTracksWidget::mousePressEvent(QMouseEvent *event)
 }
 void MeshProfileTracksWidget::mouseMoveEvent(QMouseEvent *event)
 {
+    if (m_panActive) {
+        const double boxWidth = std::max(1, width() - m_marginLeft - m_marginRight);
+        const double shift = -(event->position().x() - m_lastPanX) / boxWidth * (m_xMax - m_xMin);
+        m_lastPanX = event->position().x();
+        m_xMin += shift;
+        m_xMax += shift;
+        update();
+        emit viewRangeRequested(m_xMin, m_xMax);
+        event->accept();
+        return;
+    }
     const int hover = removeAt(event->position());
     if (hover != m_hoverRemove) {
         m_hoverRemove = hover;
@@ -542,6 +573,34 @@ void MeshProfileTracksWidget::mouseMoveEvent(QMouseEvent *event)
         update();
     }
     QWidget::mouseMoveEvent(event);
+}
+void MeshProfileTracksWidget::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::MiddleButton && m_panActive) {
+        m_panActive = false;
+        unsetCursor();
+        event->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
+}
+void MeshProfileTracksWidget::wheelEvent(QWheelEvent *event)
+{
+    const double steps = event->angleDelta().y() / 120.0;
+    if (steps == 0.0) {
+        QWidget::wheelEvent(event);
+        return;
+    }
+    const double factor = std::pow(0.85, steps); // below one zooms in, as on the elevation plot
+    const double boxWidth = std::max(1, width() - m_marginLeft - m_marginRight);
+    const double fraction = std::clamp((event->position().x() - m_marginLeft) / boxWidth, 0., 1.);
+    const double anchor = m_xMin + fraction * (m_xMax - m_xMin);
+    const double span = (m_xMax - m_xMin) * factor;
+    m_xMin = anchor - fraction * span;
+    m_xMax = m_xMin + span;
+    update();
+    emit viewRangeRequested(m_xMin, m_xMax);
+    event->accept();
 }
 void MeshProfileTracksWidget::leaveEvent(QEvent *event)
 {

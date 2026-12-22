@@ -300,20 +300,33 @@ void MeshProfilePlotDialog::buildLayout()
     actSectionSettings->setChecked(false);
     root->addWidget(toolbar);
 
+    // The plot above its scalar tracks, in a splitter so their heights can be traded (as in the
+    // 1D profile). Neither pane collapses; the tracks scroll in their own pane when they outgrow
+    // it, and the plot takes extra height when the panel grows.
     m_figure = new QWidget(this);
+    m_figure->setAccessibleName(tr("Elevation and scalar section figure"));
     auto *figureLayout = new QVBoxLayout(m_figure);
     figureLayout->setContentsMargins(0, 0, 0, 0);
-    m_plot = new MeshProfilePlotWidget(m_figure);
+    m_figureSplit = new QSplitter(Qt::Vertical, m_figure);
+    m_figureSplit->setObjectName(QStringLiteral("sectionFigureSplitter"));
+    m_plot = new MeshProfilePlotWidget(m_figureSplit);
     m_plot->setOptions(m_options);
     m_plot->setGroundwaterStyle(GroundwaterSectionStyle::shared());
-    figureLayout->addWidget(m_plot, 1);
-    m_tracks = new MeshProfileTracksWidget(m_figure);
-    figureLayout->addWidget(m_tracks);
-    auto *scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setWidget(m_figure);
-    scroll->setAccessibleName(tr("Elevation and scalar section figure"));
-    root->addWidget(scroll, /*stretch=*/1);
+    m_figureSplit->addWidget(m_plot);
+    m_tracksPane = new QScrollArea(m_figureSplit);
+    m_tracksPane->setWidgetResizable(true);
+    m_tracksPane->setFrameShape(QFrame::NoFrame);
+    m_tracksPane->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_tracks = new MeshProfileTracksWidget;
+    m_tracksPane->setWidget(m_tracks);
+    m_figureSplit->addWidget(m_tracksPane);
+    m_figureSplit->setCollapsible(0, false);
+    m_figureSplit->setCollapsible(1, false);
+    m_figureSplit->setStretchFactor(0, 1);
+    m_figureSplit->setStretchFactor(1, 0);
+    figureLayout->addWidget(m_figureSplit);
+    root->addWidget(m_figure, /*stretch=*/1);
+    connect(m_figureSplit, &QSplitter::splitterMoved, this, [this] { m_tracksPaneDragged = true; });
     auto *sectionSettings = new QWidget(this);
     sectionSettings->setObjectName(QStringLiteral("sectionSettings"));
     auto *sectionLayout = new QVBoxLayout(sectionSettings);
@@ -324,6 +337,9 @@ void MeshProfilePlotDialog::buildLayout()
     connect(actSectionSettings, &QAction::toggled, sectionSettings, &QWidget::setVisible);
     connect(m_plot, &MeshProfilePlotWidget::viewRangeChanged, m_tracks,
             &MeshProfileTracksWidget::setViewRange);
+    // The tracks' zoom and pan move the plot, whose range then comes back to the tracks above.
+    connect(m_tracks, &MeshProfileTracksWidget::viewRangeRequested, m_plot,
+            &MeshProfilePlotWidget::setVisibleXRange);
     connect(m_plot, &MeshProfilePlotWidget::leftMarginChanged, m_tracks,
             &MeshProfileTracksWidget::setLeftMargin);
     connect(m_plot, &MeshProfilePlotWidget::rightMarginChanged, m_tracks,

@@ -424,6 +424,17 @@ MeshProfilePlotWidget::AxisEdge MeshProfilePlotWidget::axisEdgeAt(const QPoint &
     return AxisEdge::None;
 }
 
+bool MeshProfilePlotWidget::setVisibleXRange(double xMinimum, double xMaximum)
+{
+    if (!std::isfinite(xMinimum) || !std::isfinite(xMaximum) || !(xMinimum < xMaximum))
+        return false;
+    m_dataXMin = xMinimum;
+    m_dataXMax = xMaximum;
+    m_fitMode = false;
+    update();
+    return true;
+}
+
 bool MeshProfilePlotWidget::setAxisEdgeValue(AxisEdge edge, double value)
 {
     if (!std::isfinite(value))

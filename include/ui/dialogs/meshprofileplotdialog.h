@@ -22,6 +22,7 @@
 #include "plot/profilesectionseries.h"
 
 #include <QDateTime>
+#include <QImage>
 #include <memory>
 #include <QHash>
 #include "ui/panels/plotpanelview.h"
@@ -36,6 +37,8 @@ class QComboBox;
 class QLabel;
 class QTableView;
 class MeshProfileTracksWidget;
+class QScrollArea;
+class QSplitter;
 class MeshProfileSamplesModel;
 class MeshProfileSeriesEditor;
 class AnimationController;
@@ -118,6 +121,12 @@ public:
      * and lifetime ends with the panel.
      */
     const ProfileSection::Section &section() const { return m_profile; }
+    /**
+     * @brief The figure as one image: the elevation plot above every scalar track.
+     * @return The plot at its size, then the whole tracks widget (including tracks scrolled out
+     * of their pane); the panel's base colour behind both.
+     */
+    [[nodiscard]] QImage figureImage() const;
 signals:
     /**
      * @brief Request external persistence after validating the current section.
@@ -183,6 +192,9 @@ private:
      * save section configuration.
      */
     void exportSectionImage();
+    /*! \brief Size the tracks pane to its tracks (at most 45 % of the figure) when their number
+     *  changes, unless the user has moved the splitter. */
+    void fitTracksPane();
     /**
      * @brief Prompt for CSV export of the current cached section/definition.
      * Rechecks panel lifetime/context after the picker and reports exporter failure/success in
@@ -294,6 +306,10 @@ private:
     QComboBox *m_savedSections = nullptr;
     QLabel *m_sectionStatus = nullptr;
     QWidget *m_figure = nullptr;
+    QSplitter *m_figureSplit = nullptr;   ///< elevation plot | scalar tracks pane
+    QScrollArea *m_tracksPane = nullptr;  ///< scrolls the tracks when they outgrow their pane
+    bool m_tracksPaneDragged = false;     ///< the user moved the splitter: keep their heights
+    int m_tracksPaneCount = -1;           ///< track count the pane was last fitted to
     QDateTime m_requestedTime;
     bool m_loadingDefinition = false;
     bool m_settingTimeFromAnimation = false;
