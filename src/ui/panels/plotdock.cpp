@@ -88,6 +88,8 @@ void PlotDock::addView(PlotPanelView *view, const QString &title, QObject *conte
         connect(owner, &QWidget::windowTitleChanged, view, refreshTitle);
     connect(view, &PlotPanelView::closed, this, [this, view] {
         m_contexts.remove(view);
+        // Let go of it: deleted later, it can outlive this dock's members (the app's end).
+        disconnect(view, nullptr, this, nullptr);
         m_tabs->removeTab(m_tabs->indexOf(view));
         view->deleteLater();
     });

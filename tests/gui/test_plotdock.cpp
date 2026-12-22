@@ -24,6 +24,22 @@
 
 using namespace openswmmvis::ui;
 
+/// A plot view that, as it goes, says whether its host still listened for its end.
+class EndWatchedView : public PlotPanelView
+{
+public:
+    EndWatchedView(const QObject *host, bool *heard) : m_host(host), m_heard(heard) {}
+    ~EndWatchedView() override
+    {
+        // Disconnecting also keeps a listening host from running after its members are gone.
+        *m_heard = QObject::disconnect(this, &QObject::destroyed, m_host, nullptr);
+    }
+
+private:
+    const QObject *m_host;
+    bool *m_heard;
+};
+
 class TestPlotDock : public QObject
 {
     Q_OBJECT
@@ -221,6 +237,24 @@ private slots:
         QVERIFY(second.restoreState(state, 2));
         QCOMPARE(second.dockWidgetArea(restored), Qt::RightDockWidgetArea);
         QCOMPARE(restored->tabs()->count(), 0);
+    }
+    /**
+     * @brief A tab closed as its project closes is deleted later. When the dock goes first, as
+     * at the app's end, the dock no longer listens for that tab's end: its members are gone by
+     * then (found 2026-12-21 as a crash in a test's teardown).
+     */
+    void aClosedTabGoingWithTheDockIsLetGo()
+    {
+        auto *window = new QMainWindow;
+        auto *dock = new PlotDock("Terrain Profiles", "terrainProfiles", window);
+        window->addDockWidget(Qt::BottomDockWidgetArea, dock);
+        bool heard = false;
+        auto *view = new EndWatchedView(dock, &heard);
+        dock->addView(view, "Profile");
+        view->close();
+        QCOMPARE(dock->tabs()->count(), 0);
+        delete window; // before the tab's deferred deletion comes round
+        QVERIFY2(!heard, "the dock still listened for a tab it had let go");
     }
 };
 QTEST_MAIN(TestPlotDock)

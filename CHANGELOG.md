@@ -98,6 +98,9 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   held in memory while the profile is open; nothing is written to disk or added to the map. It
   follows the online terrain preference: at once with *Always* or an online Ground, after a
   question with *Ask*, and not at all with *Never*.
+- **Fixed: a crash when the main window was destroyed with a plot tab open (2026-12-21).** A tab
+  closed with its project waits to be deleted; the plot dock no longer listens for its end, which
+  could come after the dock's own.
 - **Mapterhorn as the DEM (2026-12-20).** The Terrain tab's DEM list ends with **Online terrain
   (Mapterhorn)**. Picking it downloads the model and a margin beside the model and makes that the
   active terrain, listed as **Mapterhorn**, so inverts, Z, profiles, imports and meshes use it.
