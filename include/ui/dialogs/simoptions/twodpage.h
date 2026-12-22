@@ -164,6 +164,16 @@ public:
      * and does not refresh mirrored values or apply engine options.
      */
     void setScheduleHooks(ScheduleHooks hooks);
+    /**
+     * @brief Read HEAT_TRANSPORT for the Adaptive Mesh conflict list from another page's draft.
+     * @param hook Moved callback returning the Heat transport draft; empty reads the model's
+     * option instead. Caller keeps captures live until replacement/page destruction.
+     * Assignment invokes nothing and does not refresh the list.
+     */
+    void setHeatTransportDraftHook(std::function<bool()> hook)
+    {
+        m_heatTransportDraft = std::move(hook);
+    }
 
     /*! \brief TRANSPORT_* state, read by the Models page's matrix. */
     /**
@@ -315,6 +325,7 @@ private:
     QTabWidget *m_tabs = nullptr;
     QWidget *m_outputPage = nullptr;
     ScheduleHooks m_schedule;
+    std::function<bool()> m_heatTransportDraft; ///< Quality page's Heat transport draft
 
     QDoubleSpinBox *m_maxTimestepSpin = nullptr;
     QGroupBox *m_marcherGroup = nullptr;

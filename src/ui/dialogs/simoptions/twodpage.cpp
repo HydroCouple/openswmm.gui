@@ -1641,7 +1641,7 @@ void TwoDPage::readRefinementTree()
 QStringList TwoDPage::amrConflicts() const
 {
     // What the engine refuses under AMR DYNAMIC (SurfaceRouter2D.cpp, initialize and
-    // attachSolver), from the drafts on this page and the rows the model holds.
+    // attachSolver), from the drafts in this dialog and the rows the model holds.
     QStringList out;
     if (!m_amrModeCombo || m_amrModeCombo->currentData() != QLatin1String("DYNAMIC"))
         return out;
@@ -1661,7 +1661,12 @@ QStringList TwoDPage::amrConflicts() const
         return QString::fromUtf8(buf).trimmed();
     };
     using SOD = SimulationOptionsDialog;
-    if (SOD::parseEngineBool(ctx_.option("HEAT_TRANSPORT", QStringLiteral("NO"))) == Qt::Checked &&
+    const bool heatTransport =
+        m_heatTransportDraft
+            ? m_heatTransportDraft()
+            : SOD::parseEngineBool(ctx_.option("HEAT_TRANSPORT", QStringLiteral("NO"))) ==
+                  Qt::Checked;
+    if (heatTransport &&
         (m_transport2DBox[SWMM_TRANSPORT_CLASS_TEMPERATURE]->isChecked() ||
          ext("HEAT_MODEL").compare(QLatin1String("COUPLED"), Qt::CaseInsensitive) == 0))
         out << tr("heat transport on the mesh (Quality & Transport, Heat transport; Transport, "

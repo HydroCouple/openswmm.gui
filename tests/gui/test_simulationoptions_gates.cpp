@@ -267,6 +267,9 @@ private slots:
     /** @brief AMR: a setting the engine refuses under DYNAMIC (here RK2 at order 2) is listed
      *  on the tab with the tab that sets it, Apply warns, and the list follows the settings. */
     void amrConflictsAreListedAndWarned();
+    /** @brief AMR: the heat-transport conflict follows the Quality page's Heat transport draft,
+     *  before Apply. */
+    void amrHeatConflictFollowsTheDraft();
     /** @brief Review G-02: the ARD transport table models offer the model's nodes, conduits
      *  and reaction species, refuse each bad row by name, and write the rows they validate. */
     void ardTransportRowsAreCheckedBeforeApply();
@@ -2686,4 +2689,29 @@ void TestSimulationOptionsGates::amrConflictsAreListedAndWarned()
     scheme->setCurrentIndex(scheme->findData(QStringLiteral("RK2")));
     mode->setCurrentIndex(mode->findData(QStringLiteral("OFF")));
     QVERIFY2(!conflicts->text().contains(QStringLiteral("RK2")), qPrintable(conflicts->text()));
+}
+
+void TestSimulationOptionsGates::amrHeatConflictFollowsTheDraft()
+{
+    const QString deck = amrDeck(QStringLiteral("amr_tree_heat.inp"));
+    QVERIFY(writeAmrTreeDeck(deck, "AMR DYNAMIC\n"));
+    auto layer = openLayer(deck);
+    QVERIFY(layer);
+    if (!engineKnowsAmr(layer->engine()))
+        QSKIP("The attached engine predates [2D_OPTIONS] AMR.");
+    SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                nullptr);
+    auto *heat = qobject_cast<QCheckBox *>(amrOptionEditor(dlg, "HEAT_TRANSPORT"));
+    auto *temperature = qobject_cast<QCheckBox *>(amrOptionEditor(dlg, "TRANSPORT_TEMPERATURE"));
+    auto *conflicts = dlg.findChild<QLabel *>(QStringLiteral("amrConflictsLabel"));
+    QVERIFY(heat && temperature && conflicts);
+    QVERIFY(!heat->isChecked());
+    temperature->setChecked(true);
+    const QString heatLine = QStringLiteral("heat transport on the mesh");
+    QVERIFY2(!conflicts->text().contains(heatLine), qPrintable(conflicts->text()));
+
+    heat->setChecked(true); // a draft on the Quality page; nothing is applied
+    QVERIFY2(conflicts->text().contains(heatLine), qPrintable(conflicts->text()));
+    heat->setChecked(false);
+    QVERIFY2(!conflicts->text().contains(heatLine), qPrintable(conflicts->text()));
 }

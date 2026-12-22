@@ -455,6 +455,8 @@ void SimulationOptionsDialog::buildUi()
         [this] { return m_datesPage->reportStepSeconds(); },
         [this] { return m_datesPage->durationSeconds(); },
     });
+    // The Adaptive Mesh conflict list follows the Quality page's Heat transport draft.
+    m_twoDPage->setHeatTransportDraftHook([this] { return m_qualityPage->heatEnabled(); });
     connect(m_datesPage, &openswmmvis::ui::DatesPage::scheduleChanged, m_twoDPage,
             &openswmmvis::ui::TwoDPage::scheduleChanged);
     // The Models page's transport matrix and the 2D page's TRANSPORT_* boxes
