@@ -182,8 +182,10 @@ QJsonObject captureView(SWMMVisProjectWindow *pw, QString *error)
     return openswmmvis::history::viewOf(QJsonDocument::fromJson(file.readAll()).object());
 }
 
-/// Write @p view into the project settings at @p path, which the next open applies.
-bool writeViewInto(const QString &path, const QJsonObject &view, QString *error)
+/// The project settings at @p path (none when it does not exist) with @p view in place of
+/// their own view.
+bool settingsWithView(const QString &path, const QJsonObject &view, QJsonObject *out,
+                      QString *error)
 {
     QJsonObject settings;
     QFile in(path);
@@ -198,9 +200,18 @@ bool writeViewInto(const QString &path, const QJsonObject &view, QString *error)
     }
     if (!settings.contains(QStringLiteral("schemaVersion")))
         settings.insert(QStringLiteral("schemaVersion"), ProjectSerializer::kCurrentSchemaVersion);
+    *out = openswmmvis::history::withView(settings, view);
+    return true;
+}
+
+/// Write @p view into the project settings at @p path, which the next open applies.
+bool writeViewInto(const QString &path, const QJsonObject &view, QString *error)
+{
+    QJsonObject settings;
+    if (!settingsWithView(path, view, &settings, error))
+        return false;
     QSaveFile out(path);
-    if (!out.open(QIODevice::WriteOnly) ||
-        out.write(QJsonDocument(openswmmvis::history::withView(settings, view)).toJson()) < 0 ||
+    if (!out.open(QIODevice::WriteOnly) || out.write(QJsonDocument(settings).toJson()) < 0 ||
         !out.commit()) {
         *error = out.errorString();
         return false;
@@ -758,6 +769,14 @@ void SWMMVis::reloadProjectWindow(SWMMVisProjectWindow *pw, const QJsonObject &v
     QTimer::singleShot(0, this, [this, owner, path, view] {
         if (!owner || owner->isClosing() || path.isEmpty())
             return;
+        // Without a saved view to restore, the current view comes back, held in memory: the
+        // project settings file keeps what was last saved (the owner, 2026-12-22).
+        QJsonObject current;
+        if (view.isEmpty()) {
+            QJsonObject settings;
+            if (ProjectSerializer::rootJsonOf(settingsPathOf(path), {owner.data()}, &settings))
+                current = openswmmvis::history::viewOf(settings);
+        }
         if (!owner->close()) {
             statusBar()->showMessage(
                 tr("Close and open %1 again to load the new working copy.").arg(path), 15000);
@@ -767,8 +786,19 @@ void SWMMVis::reloadProjectWindow(SWMMVisProjectWindow *pw, const QJsonObject &v
         QString error;
         if (!view.isEmpty() && !writeViewInto(settingsPathOf(path), view, &error))
             statusBar()->showMessage(tr("The saved view was not restored: %1").arg(error), 15000);
+        if (!current.isEmpty())
+            mHeldViews.insert(path, current);
         openSingleINP(path);
     });
+}
+
+bool SWMMVis::applySettingsWithView(SWMMVisProjectWindow *window, const QString &oswp,
+                                    const QJsonObject &view, QString *error, QStringList *warnings,
+                                    int sessionIndex)
+{
+    QJsonObject settings;
+    return settingsWithView(oswp, view, &settings, error) &&
+           ProjectSerializer::applyFromJson(settings, oswp, window, error, warnings, sessionIndex);
 }
 
 void SWMMVis::switchScenario(const QString &name)
@@ -840,16 +870,8 @@ void SWMMVis::openSwitchDialog(SWMMVisProjectWindow *pw, const QString &name, co
             return;
         const QString target = dialog->scenario();
         const QString head = headOf.value(target);
-        QJsonObject view;
-        if (dialog->restoreView()) {
-            view = views->value(head);
-        } else if (views->contains(head)) {
-            // Offered and unchecked, the current view stays: the reopen applies it.
-            QString error;
-            view = captureView(owner, &error);
-            if (view.isEmpty())
-                statusBar()->showMessage(tr("The current view was not kept: %1").arg(error), 15000);
-        }
+        // Unchecked, or with no view to offer, the current view stays (reloadProjectWindow).
+        const QJsonObject view = dialog->restoreView() ? views->value(head) : QJsonObject();
         const QPointer<ScenarioService> service(owner->scenarioService());
         const auto switchTo = [this, owner, service, target, view](int onDirty) {
             service->switchTo(target, onDirty, [this, owner, target, view](const Result &r) {

@@ -31,6 +31,7 @@
 #include "combine_fixture.h"
 #include "patch_fixture.h"
 #include "plot/comparisonplotmodel.h"
+#include "project/projectserializer.h"
 #include "scenario_fixture.h"
 #include "selection/selectionmanager.h"
 #include "swmmvis.h"
@@ -147,6 +148,7 @@ private slots:
     void combineIntoFromTheHistoryMenu();
     void aRunIsKeptAndComparedWithTheRunBefore();
     void aViewSavedWithARevisionIsRestored();
+    void aSwitchKeepsTheCurrentView();
     void cleanupTestCase();
 
 private:
@@ -1147,6 +1149,77 @@ void TestScenarioAppWiring::aViewSavedWithARevisionIsRestored()
         shows(mPw->canvas()->extent(), kept),
         qPrintable(
             QStringLiteral("kept %1, shown %2").arg(print(kept), print(mPw->canvas()->extent()))));
+}
+
+// Every reload of the working copy keeps the current view, held in memory (the owner,
+// 2026-12-22): a switch with no saved view to offer leaves the map where it was panned to, and
+// the project settings file is not written.
+void TestScenarioAppWiring::aSwitchKeepsTheCurrentView()
+{
+    using openswmmvis::ui::SwitchScenarioDialog;
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/keep_view"),
+                                QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(b.ok(), qPrintable(b.error()));
+    QVERIFY2(b.save(patch_fixture::pinnedDepths()), qPrintable(b.error()));
+    const QString r1 = b.commit(QStringLiteral("Imported site_drainage_model.inp"));
+    QVERIFY2(!r1.isEmpty(), qPrintable(b.error()));
+    QVERIFY2(b.createScenario(QStringLiteral("Alt A"), r1, QStringLiteral("upsized trunk")),
+             qPrintable(b.error()));
+    const QString path = QFileInfo(b.project()).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto windowOn = [this, path](const QString &scenario) -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path) {
+                ScenarioService *s = pw->scenarioService();
+                if (s->isAvailable() && !s->isBusy() && s->state().status.scenario == scenario)
+                    return pw;
+            }
+        return nullptr;
+    };
+    const QString baseline = QStringLiteral("Baseline"), altA = QStringLiteral("Alt A");
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(baseline), 60000);
+    mPw = windowOn(baseline);
+
+    // Saved, so the settings file holds the full extent; then panned, which is no change.
+    mWin->findChild<QAction *>(QStringLiteral("actionSave"))->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(!mPw->hasChanges(), 30000);
+    QFile settings(ProjectSerializer::sidecarPathFor(path));
+    QVERIFY2(settings.open(QIODevice::ReadOnly), qPrintable(settings.fileName()));
+    const QByteArray saved = settings.readAll();
+    settings.close();
+    mPw->canvas()->setExtent(MapExtent(950, 600, 1050, 680), false);
+    QVERIFY(!mPw->hasChanges());
+    const MapExtent panned = mPw->canvas()->extent();
+
+    auto *switchAction = mWin->findChild<QAction *>(QStringLiteral("actionSwitchScenario"));
+    QVERIFY(switchAction);
+    QTRY_VERIFY(switchAction->isEnabled());
+    switchAction->trigger();
+    const auto switchDialog = [this]() -> SwitchScenarioDialog * {
+        for (auto *d : mWin->findChildren<SwitchScenarioDialog *>())
+            if (d->isVisible())
+                return d;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(switchDialog(), 60000);
+    SwitchScenarioDialog *dialog = switchDialog();
+    dialog->setScenario(altA);
+    QVERIFY(!dialog->restoreView()); // Alt A's head has no saved view
+    QTRY_VERIFY(dialog->switchButton()->isEnabled());
+    dialog->switchButton()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(altA), 60000);
+    mPw = windowOn(altA);
+    const MapExtent shown = mPw->canvas()->extent();
+    QVERIFY2(qAbs(shown.xMin() - panned.xMin()) < 1e-6 && qAbs(shown.yMax() - panned.yMax()) < 1e-6,
+             qPrintable(QStringLiteral("panned %1 %2, shown %3 %4")
+                            .arg(panned.xMin())
+                            .arg(panned.yMax())
+                            .arg(shown.xMin())
+                            .arg(shown.yMax())));
+    QVERIFY(!mPw->hasChanges());
+    QVERIFY(settings.open(QIODevice::ReadOnly));
+    QVERIFY2(settings.readAll() == saved, "the switch wrote the project settings");
 }
 
 void TestScenarioAppWiring::cleanupTestCase()

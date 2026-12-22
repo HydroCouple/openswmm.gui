@@ -109,6 +109,34 @@ public:
                               QString *errorOut = nullptr, QStringList *warningsOut = nullptr,
                               int sessionIndex = 0);
 
+    /*! Apply project settings already read, as applyFromFile() applies a file's.
+     * @param[in] root The settings' root object.
+     * @param[in] oswpPath The sidecar the settings belong to: stored paths resolve against it;
+     *     it need not exist.
+     * @param[in,out] pw Required window with its model already loaded, on the GUI thread.
+     * @param[out] errorOut Optional diagnostic, as applyFromFile().
+     * @param[in,out] warningsOut Optional warnings, as applyFromFile().
+     * @param[in] sessionIndex Zero-based entry in a modern sessions array.
+     * @return As applyFromFile(), after the file is read.
+     */
+    static bool applyFromJson(const QJsonObject &root, const QString &oswpPath,
+                              SWMMVisProjectWindow *pw, QString *errorOut = nullptr,
+                              QStringList *warningsOut = nullptr, int sessionIndex = 0);
+
+    /*! The project settings @p windows would save to @p oswpPath, built in memory: nothing is
+     *  written and no analysis asset is copied. A reload of the working copy keeps the current
+     *  view with it.
+     * @param[in] oswpPath The sidecar stored paths are made relative to; it need not exist.
+     * @param[in] windows Nonempty borrowed window list, as writeRootJson(); null entries are
+     *     skipped, and the canvas, basemaps and GIS layers come from the first.
+     * @param[out] rootOut The settings' root object, on success.
+     * @param[out] errorOut Optional diagnostic: no windows, or one closed while collecting.
+     * @return True when @p rootOut was filled.
+     * @note GUI thread. Unlike saveToFile(), it does not check that analyses are saved.
+     */
+    static bool rootJsonOf(const QString &oswpPath, const QVector<SWMMVisProjectWindow *> &windows,
+                           QJsonObject *rootOut, QString *errorOut = nullptr);
+
     /*! Apply one saved `meshLayers` entry's display state to a live mesh layer.
      *  Used by applySession for layers already on the canvas and by SWMMVis's
      *  mesh auto-load for the layer it adopts after the sidecar has applied.

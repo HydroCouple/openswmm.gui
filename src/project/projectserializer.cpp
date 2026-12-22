@@ -1578,18 +1578,14 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
 // Save — schema v4 builder over a list of windows.
 // ---------------------------------------------------------------------------
 
-bool ProjectSerializer::writeRootJson(const QString &oswpPath,
-                                      const QVector<SWMMVisProjectWindow *> &windows,
-                                      QString *errorOut)
+bool ProjectSerializer::rootJsonOf(const QString &oswpPath,
+                                   const QVector<SWMMVisProjectWindow *> &windows,
+                                   QJsonObject *rootOut, QString *errorOut)
 {
     auto setErr = [&](const QString &m) {
         if (errorOut)
             *errorOut = m;
     };
-    if (oswpPath.isEmpty()) {
-        setErr(QObject::tr("Empty .oswp path"));
-        return false;
-    }
     if (windows.isEmpty()) {
         setErr(QObject::tr("No project windows to serialize"));
         return false;
@@ -1607,117 +1603,6 @@ bool ProjectSerializer::writeRootJson(const QString &oswpPath,
         }
         return true;
     };
-    for (auto *pw : windows) {
-        if (!pw)
-            continue;
-        if (auto *controller = openswmmvis::trace::TraceController::forProject(pw, false)) {
-            if (controller->busy()) {
-                setErr(QObject::tr(
-                    "Wait for the analysis write to finish, or cancel it before saving the project."));
-                return false;
-            }
-        }
-        for (auto *mapLayer : pw->canvas()->layers()) {
-            auto *output = qobject_cast<SWMMResultsLayer *>(mapLayer);
-            if (!output)
-                continue;
-            for (auto *sub : output->sublayers()) {
-                auto *trace = dynamic_cast<openswmmvis::trace::TraceSublayer *>(sub);
-                if (trace && !trace->layer()->result()->saved) {
-                    setErr(QObject::tr(
-                        "An analysis is not saved. Use its layer details to retry saving."));
-                    return false;
-                }
-            }
-        }
-        // Managed analysis assets travel with Save As. Explicit external
-        // destinations remain references; existing destinations are never overwritten.
-        for (const auto &run : pw->statsRegistry()->runs()) {
-            if (!run.packagePath.contains("/analysis/" + run.id + "/"))
-                continue;
-            QDir source(QFileInfo(run.packagePath).absolutePath());
-            QDir destination(
-                QDir(QFileInfo(oswpPath).absolutePath()).filePath("analysis/" + run.id));
-            if (source.absolutePath() == destination.absolutePath())
-                continue;
-            if (!QDir().mkpath(destination.absolutePath())) {
-                setErr(QObject::tr("Cannot create saved analysis folder %1")
-                           .arg(destination.absolutePath()));
-                return false;
-            }
-            for (const auto &name : source.entryList(QDir::Files)) {
-                const QString target = destination.filePath(name);
-                if (QFileInfo::exists(target)) {
-                    bool matching = false;
-                    if (name == QFileInfo(run.packagePath).fileName()) {
-                        QString error;
-                        const auto data =
-                            openswmmvis::trace::AnalysisStore::readDataset(target, &error);
-                        matching =
-                            data && data->runId == run.id && data->fingerprint == run.fingerprint;
-                    } else {
-                        QFile left(source.filePath(name)), right(target);
-                        if (left.open(QIODevice::ReadOnly) && right.open(QIODevice::ReadOnly)) {
-                            matching = left.size() == right.size();
-                            while (matching && !left.atEnd())
-                                matching = left.read(1024 * 1024) == right.read(1024 * 1024);
-                        }
-                        if (matching)
-                            continue;
-                    }
-                    if (!matching) {
-                        setErr(
-                            QObject::tr(
-                                "Analysis asset already exists: %1. Choose a new project folder.")
-                                .arg(target));
-                        return false;
-                    }
-                }
-                QFile input(source.filePath(name));
-                QSaveFile copy(target);
-                if (!input.open(QIODevice::ReadOnly) || !copy.open(QIODevice::WriteOnly)) {
-                    setErr(QObject::tr("Cannot copy analysis asset to %1").arg(target));
-                    return false;
-                }
-                while (!input.atEnd()) {
-                    const auto bytes = input.read(1024 * 1024);
-                    if (input.error() != QFile::NoError || copy.write(bytes) != bytes.size()) {
-                        setErr(QObject::tr("Cannot copy analysis asset to %1").arg(target));
-                        return false;
-                    }
-                }
-                if (!copy.commit()) {
-                    setErr(QObject::tr("Cannot finish analysis copy %1").arg(target));
-                    return false;
-                }
-            }
-        }
-        if (auto *store = ProfileSectionStore::forOwner(pw, false)) {
-            QJsonArray sections;
-            QString error;
-            if (!store->serialize(QFileInfo(oswpPath).absolutePath(), sections, &error)) {
-                setErr(error);
-                return false;
-            }
-        }
-        if (auto *store = GroundwaterRecipeStore::forOwner(pw, false)) {
-            QJsonArray history;
-            QString error;
-            if (!store->serialize(QFileInfo(oswpPath).absolutePath(), history, &error)) {
-                setErr(error);
-                return false;
-            }
-        }
-        if (!pw->corridorRecipeLoadError().isEmpty()) {
-            setErr(pw->corridorRecipeLoadError());
-            return false;
-        }
-        QString recipeError;
-        if (!MeshCorridorRecipe::encode(pw->corridorSources(), oswpPath, nullptr, &recipeError)) {
-            setErr(recipeError);
-            return false;
-        }
-    }
 
     QJsonObject root;
     root[kSchemaVersion] = ProjectSerializer::kCurrentSchemaVersion;
@@ -1848,6 +1733,142 @@ bool ProjectSerializer::writeRootJson(const QString &oswpPath,
         if (!gisArr.isEmpty())
             root[kGisLayers] = gisArr;
     }
+
+    *rootOut = root;
+    return true;
+}
+
+bool ProjectSerializer::writeRootJson(const QString &oswpPath,
+                                      const QVector<SWMMVisProjectWindow *> &windows,
+                                      QString *errorOut)
+{
+    auto setErr = [&](const QString &m) {
+        if (errorOut)
+            *errorOut = m;
+    };
+    if (oswpPath.isEmpty()) {
+        setErr(QObject::tr("Empty .oswp path"));
+        return false;
+    }
+    if (windows.isEmpty()) {
+        setErr(QObject::tr("No project windows to serialize"));
+        return false;
+    }
+    for (auto *pw : windows) {
+        if (!pw)
+            continue;
+        if (auto *controller = openswmmvis::trace::TraceController::forProject(pw, false)) {
+            if (controller->busy()) {
+                setErr(QObject::tr(
+                    "Wait for the analysis write to finish, or cancel it before saving the project."));
+                return false;
+            }
+        }
+        for (auto *mapLayer : pw->canvas()->layers()) {
+            auto *output = qobject_cast<SWMMResultsLayer *>(mapLayer);
+            if (!output)
+                continue;
+            for (auto *sub : output->sublayers()) {
+                auto *trace = dynamic_cast<openswmmvis::trace::TraceSublayer *>(sub);
+                if (trace && !trace->layer()->result()->saved) {
+                    setErr(QObject::tr(
+                        "An analysis is not saved. Use its layer details to retry saving."));
+                    return false;
+                }
+            }
+        }
+        // Managed analysis assets travel with Save As. Explicit external
+        // destinations remain references; existing destinations are never overwritten.
+        for (const auto &run : pw->statsRegistry()->runs()) {
+            if (!run.packagePath.contains("/analysis/" + run.id + "/"))
+                continue;
+            QDir source(QFileInfo(run.packagePath).absolutePath());
+            QDir destination(
+                QDir(QFileInfo(oswpPath).absolutePath()).filePath("analysis/" + run.id));
+            if (source.absolutePath() == destination.absolutePath())
+                continue;
+            if (!QDir().mkpath(destination.absolutePath())) {
+                setErr(QObject::tr("Cannot create saved analysis folder %1")
+                           .arg(destination.absolutePath()));
+                return false;
+            }
+            for (const auto &name : source.entryList(QDir::Files)) {
+                const QString target = destination.filePath(name);
+                if (QFileInfo::exists(target)) {
+                    bool matching = false;
+                    if (name == QFileInfo(run.packagePath).fileName()) {
+                        QString error;
+                        const auto data =
+                            openswmmvis::trace::AnalysisStore::readDataset(target, &error);
+                        matching =
+                            data && data->runId == run.id && data->fingerprint == run.fingerprint;
+                    } else {
+                        QFile left(source.filePath(name)), right(target);
+                        if (left.open(QIODevice::ReadOnly) && right.open(QIODevice::ReadOnly)) {
+                            matching = left.size() == right.size();
+                            while (matching && !left.atEnd())
+                                matching = left.read(1024 * 1024) == right.read(1024 * 1024);
+                        }
+                        if (matching)
+                            continue;
+                    }
+                    if (!matching) {
+                        setErr(
+                            QObject::tr(
+                                "Analysis asset already exists: %1. Choose a new project folder.")
+                                .arg(target));
+                        return false;
+                    }
+                }
+                QFile input(source.filePath(name));
+                QSaveFile copy(target);
+                if (!input.open(QIODevice::ReadOnly) || !copy.open(QIODevice::WriteOnly)) {
+                    setErr(QObject::tr("Cannot copy analysis asset to %1").arg(target));
+                    return false;
+                }
+                while (!input.atEnd()) {
+                    const auto bytes = input.read(1024 * 1024);
+                    if (input.error() != QFile::NoError || copy.write(bytes) != bytes.size()) {
+                        setErr(QObject::tr("Cannot copy analysis asset to %1").arg(target));
+                        return false;
+                    }
+                }
+                if (!copy.commit()) {
+                    setErr(QObject::tr("Cannot finish analysis copy %1").arg(target));
+                    return false;
+                }
+            }
+        }
+        if (auto *store = ProfileSectionStore::forOwner(pw, false)) {
+            QJsonArray sections;
+            QString error;
+            if (!store->serialize(QFileInfo(oswpPath).absolutePath(), sections, &error)) {
+                setErr(error);
+                return false;
+            }
+        }
+        if (auto *store = GroundwaterRecipeStore::forOwner(pw, false)) {
+            QJsonArray history;
+            QString error;
+            if (!store->serialize(QFileInfo(oswpPath).absolutePath(), history, &error)) {
+                setErr(error);
+                return false;
+            }
+        }
+        if (!pw->corridorRecipeLoadError().isEmpty()) {
+            setErr(pw->corridorRecipeLoadError());
+            return false;
+        }
+        QString recipeError;
+        if (!MeshCorridorRecipe::encode(pw->corridorSources(), oswpPath, nullptr, &recipeError)) {
+            setErr(recipeError);
+            return false;
+        }
+    }
+
+    QJsonObject root;
+    if (!rootJsonOf(oswpPath, windows, &root, errorOut))
+        return false;
 
     QSaveFile f(oswpPath);
     f.setDirectWriteFallback(false);
@@ -2010,7 +2031,21 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
         return false;
     }
 
-    const QJsonObject root = doc.object();
+    return applyFromJson(doc.object(), oswpPath, pw, errorOut, warningsOut, sessionIndex);
+}
+
+bool ProjectSerializer::applyFromJson(const QJsonObject &root, const QString &oswpPath,
+                                      SWMMVisProjectWindow *pw, QString *errorOut,
+                                      QStringList *warningsOut, int sessionIndex)
+{
+    auto setErr = [&](const QString &m) {
+        if (errorOut)
+            *errorOut = m;
+    };
+    if (!pw) {
+        setErr(QObject::tr("No project window"));
+        return false;
+    }
     const int ver = root.value(kSchemaVersion).toInt(0);
 
     // v0 = pre-Slice-X format (just a `layers` array of inp paths) —

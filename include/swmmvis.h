@@ -483,7 +483,15 @@ private:
     /// Close @p pw and open its file again, after history replaced the working copy.
     void reloadProjectWindow(SWMMVisProjectWindow *pw);
     /// Reload, restoring @p view, a map view saved with a revision (G16), when it is not empty.
+    /// Otherwise the current view comes back, held in memory: the project settings file keeps
+    /// what was last saved.
     void reloadProjectWindow(SWMMVisProjectWindow *pw, const QJsonObject &view);
+    /// Apply the project settings at @p oswp (none when it does not exist) with @p view in place
+    /// of their own view, in memory: how the reopen of such a reload applies its settings.
+    /// Arguments and result as ProjectSerializer::applyFromFile().
+    bool applySettingsWithView(SWMMVisProjectWindow *window, const QString &oswp,
+                               const QJsonObject &view, QString *error, QStringList *warnings,
+                               int sessionIndex);
     /// History › Compare with…: show the active project's compare bar, change overlay and
     /// Changes table (screen 01).
     void compareWith();
@@ -2228,6 +2236,9 @@ private:
     QHash<int, QUuid> mLatestRunAttempts; ///< Current attempt epoch for each reusable status row.
     QHash<QUuid, QPointer<SWMMVisProjectWindow>> mRunAttemptOwners; ///< Counted run/preparation reservations.
     QHash<QString, QUuid> mPreparingRunAttempts; ///< Session/engine preparations, before runner creation.
+    /// The view a reloading model file comes back with (reloadProjectWindow), until its open
+    /// takes it.
+    QHash<QString, QJsonObject> mHeldViews;
     QHash<QUuid, QUuid> mLastAcceptedRunAttempts; ///< Last accepted UUID per session, including preparation failure.
     /// IRunParticipants registrations per open session; native runs copy their session's list.
     QHash<QUuid, openswmmvis::simulation::RunParticipantSlots> mRunParticipants;
