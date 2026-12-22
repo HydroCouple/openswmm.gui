@@ -43,6 +43,7 @@ public:
     using Done = std::function<void(const Result &)>;
     using PatchDone = std::function<void(const Result &, const PatchReport &)>;
     using UpdateDone = std::function<void(const Result &, const UpdateReport &)>;
+    using CombineDone = std::function<void(const Result &, const CombinePlan &)>;
 
     explicit ScenarioService(QObject *parent = nullptr);
     ~ScenarioService() override;
@@ -153,6 +154,16 @@ public:
     /// Move every scenario of update @p batch back; @p movesOpenScenario when the open scenario
     /// was one of them, for workingCopyReplaced().
     void undoUpdate(const QString &batch, bool movesOpenScenario, Done done = {});
+    /// Combine into…: switch the working copy to @p target (uncommitted changes: @p onDirty),
+    /// combine @p source into it and compare their common ancestor with each side.
+    /// SWMM_SCN_ERR_CONFLICT (a conflict waits for an answer), SWMM_SCN_ERR_MODEL (the combined
+    /// model does not load) and SWMM_SCN_NOTHING_TO_COMMIT are answers, not failures. Nothing is
+    /// refreshed: finishCombine() follows, or a switch with SWMM_SCN_DISCARD gives the merge up.
+    void startCombine(const QString &source, const QString &target, int onDirty, CombineDone done);
+    /// Answer the merge's conflicts, write the combined model and commit the merge revision (the
+    /// plan's revisionId); workingCopyReplaced() follows. On SWMM_SCN_ERR_MODEL the merge keeps
+    /// its answers and the plan's merge says why.
+    void finishCombine(const QVector<MergeAnswer> &answers, CombineDone done);
     void journalAppend(const QString &description, const QString &objectRefsJson = {});
     /// Flag the newest entry undone; when it is committed, append "Undo <description>".
     void journalUndo(const QString &description);

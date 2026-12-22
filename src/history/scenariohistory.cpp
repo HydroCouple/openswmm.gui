@@ -919,6 +919,73 @@ Result undoUpdate(const QString &path, const QString &batch)
     return r;
 }
 
+Result merge(const QString &path, const QString &theirs, MergeState *merge)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *ref = nullptr;
+    const QByteArray rb = utf8OrNull(theirs, &ref);
+    SWMM_ScnMerge out = nullptr;
+    const int rc = swmm_scn_merge(p.get(), ref, &out);
+    Result r;
+    r.code = rc;
+    if (rc < 0)
+        r = p.fail(rc);
+    SWMM_ScnMergeSummary s{};
+    if (merge && out && swmm_scn_merge_summary(out, &s) == SWMM_SCN_OK) {
+        *merge = {};
+        merge->ours = text(s.ours);
+        merge->theirs = text(s.theirs);
+        merge->ancestor = text(s.ancestor);
+        merge->open = s.open;
+        merge->written = s.written != 0;
+        merge->report = reportOf(swmm_scn_merge_report(out));
+        const int n = swmm_scn_merge_conflict_count(out);
+        for (int i = 0; i < n; ++i) {
+            SWMM_ScnMergeConflict c{};
+            if (swmm_scn_merge_conflict_get(out, i, &c) != SWMM_SCN_OK)
+                continue;
+            MergeConflict mc;
+            mc.seq = c.seq;
+            mc.objectKind = text(c.object_kind);
+            mc.objectId = text(c.object_id);
+            mc.table = text(c.table_name);
+            mc.column = text(c.column_name);
+            mc.key = text(c.key);
+            mc.hasAncestor = c.ancestor != nullptr;
+            mc.ancestor = text(c.ancestor);
+            mc.hasOurs = c.ours != nullptr;
+            mc.ours = text(c.ours);
+            mc.hasTheirs = c.theirs != nullptr;
+            mc.theirs = text(c.theirs);
+            mc.reason = text(c.reason);
+            mc.choice = c.choice;
+            mc.value = text(c.value);
+            mc.canTake = c.can_take != 0;
+            mc.canValue = c.can_value != 0;
+            merge->conflicts.push_back(mc);
+        }
+    }
+    swmm_scn_merge_free(out);
+    return r;
+}
+
+Result resolve(const QString &path, int seq, int choice, const QString &value)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const QByteArray vb = value.toUtf8();
+    const int rc = swmm_scn_resolve(p.get(), seq, choice,
+                                    choice == SWMM_SCN_USE_VALUE ? vb.constData() : nullptr);
+    if (rc < 0)
+        return p.fail(rc);
+    Result r;
+    r.code = rc;
+    return r;
+}
+
 Result exportPatch(const QString &path, const QString &fromRef, const QString &toRef,
                    const QString &title, const Actor &who, const QString &outPath)
 {

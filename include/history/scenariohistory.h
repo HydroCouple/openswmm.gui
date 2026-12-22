@@ -300,6 +300,60 @@ struct UpdateReport {
     QString batch; ///< `update:<n>` for swmm_scn_update_undo(); empty when nothing moved.
 };
 
+/// One conflict of a merge (swmm_scn_merge_conflict_get): ours is the working copy's base, theirs
+/// the revision combined into it.
+struct MergeConflict {
+    int seq = 0; ///< Names the conflict to engine::resolve().
+    QString objectKind;
+    QString objectId;
+    QString table;  ///< Empty for a whole object.
+    QString column; ///< Empty for a whole object.
+    QString key;
+    QString ancestor; ///< The common ancestor's value; see hasAncestor.
+    QString ours;     ///< See hasOurs.
+    QString theirs;   ///< See hasTheirs.
+    bool hasAncestor = false;
+    bool hasOurs = false;
+    bool hasTheirs = false;
+    QString reason;
+    int choice = -1; ///< -1 while open; SWMM_SCN_KEEP_TARGET (ours), _TAKE_PATCH or _USE_VALUE.
+    QString value;   ///< The value of a SWMM_SCN_USE_VALUE answer.
+    bool canTake = false;
+    bool canValue = false;
+};
+
+/// A merge in progress (swmm_scn_merge_summary, _report and _conflict_get).
+struct MergeState {
+    QString ours;         ///< The revision the working copy is based on.
+    QString theirs;       ///< The revision combined into it.
+    QString ancestor;     ///< Their nearest common ancestor.
+    int open = 0;         ///< Conflicts without an answer.
+    bool written = false; ///< The combined model is in the working copy and loads.
+    /// The check or the write of theirs' changes: its warnings name edits one link apart, and
+    /// its model errors say why the combined model does not load.
+    PatchReport report;
+    QVector<MergeConflict> conflicts; ///< Answered ones included, in seq order.
+};
+
+/// An answer to one conflict of a merge.
+struct MergeAnswer {
+    int seq = 0;    ///< MergeConflict::seq.
+    int choice = 0; ///< SWMM_SCN_KEEP_TARGET, SWMM_SCN_TAKE_PATCH or SWMM_SCN_USE_VALUE.
+    QString value;  ///< SWMM_SCN_USE_VALUE: the value as text, in stored units.
+};
+
+/// What Combine into… shows: the merge, and what each side changed since their common ancestor.
+struct CombinePlan {
+    MergeState merge;
+    QVector<Change> theirs; ///< The ancestor against theirs.
+    QVector<Change> ours;   ///< The ancestor against ours.
+    /// The history once the combine started: with what a commit or a park before it made.
+    State state;
+    /// The working copy was switched to the target: giving up switches back, discarding.
+    bool switched = false;
+    QString revisionId; ///< The merge revision, once committed.
+};
+
 /// What an engine call returned.
 struct Result {
     int code = 0;  ///< SWMM_SCN_OK, SWMM_SCN_NOTHING_TO_COMMIT, or a negative error code.
@@ -369,6 +423,15 @@ Result updateFrom(const QString &path, const QString &source, const QStringList 
 /// Move every scenario of update @p batch (empty: the newest not undone) back to the head it
 /// had before. SWMM_SCN_ERR_DIRTY when the open scenario would move with uncommitted changes.
 Result undoUpdate(const QString &path, const QString &batch);
+/// Combine @p theirs (a scenario, revision, milestone or run) into the working copy; an empty
+/// @p theirs checks the merge in progress again, which writes the combined model once every
+/// conflict has an answer. @p merge is filled whenever there is a merge: also on
+/// SWMM_SCN_ERR_CONFLICT (a conflict has no answer) and SWMM_SCN_ERR_MODEL (the combined model
+/// does not load).
+Result merge(const QString &path, const QString &theirs, MergeState *merge);
+/// Answer conflict @p seq of the merge in progress: SWMM_SCN_KEEP_TARGET keeps ours,
+/// SWMM_SCN_TAKE_PATCH takes theirs, SWMM_SCN_USE_VALUE writes @p value (stored units).
+Result resolve(const QString &path, int seq, int choice, const QString &value);
 Result journalAppend(const QString &path, const QString &session, const QString &description,
                      const QString &objectRefsJson, const Actor &who);
 Result journalUndo(const QString &path, const QString &session);

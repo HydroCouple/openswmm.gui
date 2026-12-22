@@ -25,6 +25,7 @@
 #include "map/mapcanvas.h"
 #include "map/spatialreferencesystem.h"
 #include "map/scenariochangesoverlay.h"
+#include "combine_fixture.h"
 #include "patch_fixture.h"
 #include "plot/comparisonplotmodel.h"
 #include "scenario_fixture.h"
@@ -32,6 +33,7 @@
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/applypatchdialog.h"
+#include "ui/dialogs/combineintodialog.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/newscenariodialog.h"
 #include "ui/panels/resultdeltasbar.h"
@@ -50,6 +52,7 @@
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSettings>
 #include <QTimer>
 #include <QToolButton>
@@ -131,6 +134,7 @@ private slots:
     void newScenarioFromTheWorkingCopy();
     void newScenarioFromARunOlderThanTheHistory();
     void applyPatchFromTheHistoryMenu();
+    void combineIntoFromTheHistoryMenu();
     void aRunIsKeptAndComparedWithTheRunBefore();
     void cleanupTestCase();
 
@@ -708,6 +712,83 @@ void TestScenarioAppWiring::aRunIsKeptAndComparedWithTheRunBefore()
     const int flow = int(openswmmvis::plot::PlotAttribute::LinkFlow);
     QCOMPARE(plotted, QStringList({QStringLiteral("A C7 %1").arg(flow),
                                    QStringLiteral("B C7 %1").arg(flow)}));
+}
+
+void TestScenarioAppWiring::combineIntoFromTheHistoryMenu()
+{
+    using openswmmvis::ui::CombineIntoDialog;
+    // The combine fixture: Alt A is open, and combining it into Baseline conflicts at C4.
+    const combine_fixture::Fixture f = combine_fixture::build(kOutput + QStringLiteral("/combine"),
+                                                              QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(f.ok(), qPrintable(f.error));
+    const QString path = QFileInfo(f.project).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto windowOn = [this, path](const QString &scenario,
+                                       int revisions) -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path) {
+                ScenarioService *s = pw->scenarioService();
+                if (s->isAvailable() && !s->isBusy() && s->state().revisions.size() == revisions &&
+                    s->state().status.scenario == scenario)
+                    return pw;
+            }
+        return nullptr;
+    };
+    const QString altA = QStringLiteral("Alt A"), baseline = QStringLiteral("Baseline");
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(altA, 5), 60000);
+    mPw = windowOn(altA, 5);
+    auto *combine = mWin->findChild<QAction *>(QStringLiteral("actionCombineInto"));
+    QVERIFY(combine);
+    QTRY_VERIFY(combine->isEnabled());
+
+    // The dialog switches to Baseline and combines Alt A into it; C4 waits for an answer.
+    const auto planned = [this]() -> CombineIntoDialog * {
+        auto *d = mWin->findChild<CombineIntoDialog *>();
+        return d && d->isVisible() && d->findChild<QFrame *>(QStringLiteral("combineConflict"))
+                   ? d
+                   : nullptr;
+    };
+    combine->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(planned(), 60000);
+    CombineIntoDialog *dialog = planned();
+    QCOMPARE(dialog->findChild<QLabel *>(QStringLiteral("combineTitle"))->text(),
+             QStringLiteral("Combine Alt A into Baseline"));
+    QCOMPARE(dialog->selectedObject(), QStringLiteral("C4"));
+    QVERIFY(!dialog->combineButton()->isEnabled());
+    auto *origin = dialog->findChild<QLabel *>(QStringLiteral("combineOrigin"));
+    QTRY_VERIFY_WITH_TIMEOUT(origin->text().contains(QLatin1String("Alt A changed it in R3")),
+                             30000);
+    QCOMPARE(origin->text(),
+             QStringLiteral("Baseline changed it in R2 (Ada Modeler: Calibrate roughness). Alt A "
+                            "changed it in R3 (Ada Modeler: Upsize C4 and C9)."));
+    QCOMPARE(openswmmvis::history::engine::readState(path).status.scenario, baseline);
+
+    // Cancel goes back to Alt A, discarding the merge; nothing was committed.
+    dialog->reject();
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(altA, 5), 60000);
+    mPw = windowOn(altA, 5);
+    QCOMPARE(openswmmvis::history::engine::merge(path, {}, nullptr).code,
+             int(SWMM_SCN_ERR_NOT_FOUND));
+
+    // Again, taking Alt A's roughness: Baseline gains a merge revision and the window loads it.
+    QTRY_VERIFY(combine->isEnabled());
+    combine->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(planned(), 60000);
+    dialog = planned();
+    dialog->findChild<QFrame *>(QStringLiteral("combineConflict"))
+        ->findChild<QRadioButton *>(QStringLiteral("combineTake"))
+        ->click();
+    QVERIFY(dialog->combineButton()->isEnabled());
+    dialog->combineButton()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(baseline, 6), 60000);
+    mPw = windowOn(baseline, 6);
+    const State &state = mPw->scenarioService()->state();
+    const openswmmvis::history::Revision *merge = state.revision(state.status.baseRevisionId);
+    QVERIFY(merge);
+    QCOMPARE(merge->kind, QStringLiteral("merge"));
+    QCOMPARE(merge->parents, (QStringList{f.revisions[4], f.revisions[5]}));
+    QVERIFY(!state.status.dirty);
 }
 
 void TestScenarioAppWiring::cleanupTestCase()

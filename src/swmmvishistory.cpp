@@ -15,6 +15,7 @@
 #include "ui_swmmvis.h"
 
 #include "history/changesetmodel.h"
+#include "history/combineplanmodel.h"
 #include "history/engineobjectdescriber.h"
 #include "history/lanecolors.h"
 #include "history/patchapplymodel.h"
@@ -30,6 +31,7 @@
 #include "selection/selectionmanager.h"
 #include "ui/actionregistry.h"
 #include "ui/dialogs/applypatchdialog.h"
+#include "ui/dialogs/combineintodialog.h"
 #include "ui/dialogs/commitrevisiondialog.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/exportpatchdialog.h"
@@ -122,12 +124,6 @@ const HistoryCommand kHistoryCommands[] = {
      QT_TRANSLATE_NOOP("SWMMVis", "Plot vs baseline"),
      QT_TRANSLATE_NOOP("SWMMVis", "Plot the selected objects against the baseline run")},
 };
-
-/// Commands that need merging, which comes in a later version (plan, phase 3).
-bool needsMerge(const char *name)
-{
-    return qstrcmp(name, "actionCombineInto") == 0;
-}
 
 /// The scenario Update from Baseline… takes from (C3-38).
 const QString kUpdateSource = QStringLiteral("Baseline");
@@ -271,6 +267,10 @@ void SWMMVis::initializeHistory()
     if (auto *update = findChild<QAction *>(QStringLiteral("actionUpdateFromBaseline"))) {
         update->setProperty("historyWired", true);
         connect(update, &QAction::triggered, this, &SWMMVis::updateFromBaseline);
+    }
+    if (auto *combine = findChild<QAction *>(QStringLiteral("actionCombineInto"))) {
+        combine->setProperty("historyWired", true);
+        connect(combine, &QAction::triggered, this, &SWMMVis::combineInto);
     }
     if (auto *deltas = findChild<QAction *>(QStringLiteral("actionResultDeltas"))) {
         deltas->setProperty("historyWired", true);
@@ -579,10 +579,8 @@ void SWMMVis::updateHistoryStatus()
             continue;
         const bool wired = act->property("historyWired").toBool();
         QString why = reason;
-        if (needsMerge(c.name))
-            why = tr("Needs merging scenarios, which comes in a later version.");
-        else if (why.isEmpty() && qstrcmp(c.name, "actionNewScenario") == 0 &&
-                 service->state().status.baseRevisionId.isEmpty())
+        if (why.isEmpty() && qstrcmp(c.name, "actionNewScenario") == 0 &&
+            service->state().status.baseRevisionId.isEmpty())
             why = tr("Commit a first revision: a scenario starts from one.");
         else if (why.isEmpty() && qstrcmp(c.name, "actionUpdateFromBaseline") == 0) {
             const auto &refs = service->state().refs;
@@ -596,6 +594,11 @@ void SWMMVis::updateHistoryStatus()
                           .arg(kUpdateSource);
             else if (std::count_if(refs.cbegin(), refs.cend(), scenario) < 2)
                 why = tr("Needs another scenario to update from %1.").arg(kUpdateSource);
+        } else if (why.isEmpty() && qstrcmp(c.name, "actionCombineInto") == 0) {
+            const auto &refs = service->state().refs;
+            if (std::count_if(refs.cbegin(), refs.cend(),
+                              [](const auto &r) { return r.isScenario(); }) < 2)
+                why = tr("Needs two scenarios: one is combined into the other.");
         } else if (!wired && why.isEmpty())
             why = tr("Not available yet.");
         act->setEnabled(why.isEmpty());
@@ -1346,4 +1349,220 @@ void SWMMVis::undoScenarioUpdate(const QString &path, const QString &batch,
             if (movesOpen)
                 reloadProjectWindow(owner);
         });
+}
+
+void SWMMVis::combineInto()
+{
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing() ||
+        !prepareWorkingCopyReplacement(pw))
+        return;
+    // The draft is read after the refresh the save queued, so the dialog shows the saved state.
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    service->journalDraft([this, owner](const openswmmvis::history::Result &draft) {
+        if (owner && !owner->isClosing())
+            openCombineDialog(owner, draft.ok() ? draft.value : QString());
+    });
+}
+
+void SWMMVis::openCombineDialog(SWMMVisProjectWindow *pw, const QString &draft)
+{
+    using namespace openswmmvis::history;
+    using openswmmvis::ui::CombineIntoDialog;
+    ScenarioService *service = pw->scenarioService();
+    const State &state = service->state();
+    if (!state.ok())
+        return; // the service reported the read failure
+    const QPointer<SWMMModelLayer> layer(pw->modelLayer());
+    const auto engine = [layer]() -> SWMM_Engine { return layer ? layer->engine() : nullptr; };
+    auto *model = new CombinePlanModel(this);
+    model->setProject(state, engineObjectDescriber(engine), engineFlowUnits(engine()));
+
+    // The open scenario goes into Baseline; from Baseline, the first other scenario comes in.
+    const QString open = state.status.scenario;
+    const QStringList names = model->scenarios();
+    const QString target = names.contains(kUpdateSource) ? kUpdateSource : names.value(0);
+    QString source = open;
+    if (source.isEmpty() || source == target) {
+        source.clear();
+        for (const QString &name : names)
+            if (name != target) {
+                source = name;
+                break;
+            }
+    }
+    model->setPair(source, target);
+    auto *dialog = new CombineIntoDialog(model, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    model->setParent(dialog);
+    // Giving up returns to what was open: its scenario, or the revision it is on.
+    const QString returnTo = open.isEmpty() ? state.status.baseRevisionId : open;
+    dialog->setWorkingCopy(open.isEmpty() ? state.revisionLabel(state.status.baseRevisionId) : open,
+                           state.status.dirty ? std::max(1, state.changedObjects()) : 0, draft);
+
+    const QPointer<CombineIntoDialog> card(dialog);
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    auto switched = std::make_shared<bool>(false); // the working copy left returnTo
+    auto ended = std::make_shared<bool>(false);
+    auto generation = std::make_shared<int>(0);
+
+    // Cancel, or a dialog closed while a combine was starting: back to what was open, discarding
+    // the merge (C3-42).
+    const auto giveUp = [this, owner, returnTo, switched, ended] {
+        if (*ended || !*switched || !owner || owner->isClosing())
+            return;
+        *ended = true;
+        owner->scenarioService()->switchTo(
+            returnTo, SWMM_SCN_DISCARD, [this, owner, returnTo](const Result &r) {
+                if (!r.ok() || !owner)
+                    return; // the service reported the failure
+                statusBar()->showMessage(
+                    tr("Combine cancelled: the working copy is back on %1.").arg(returnTo), 8000);
+                reloadProjectWindow(owner);
+            });
+    };
+
+    // Where each side's value of a conflict came from: the newest revision on its line that
+    // changed the object. Asked once per object and pair.
+    auto asked = std::make_shared<QSet<QString>>();
+    auto origins = std::make_shared<QHash<QString, QStringList>>();
+    const auto askOrigins = [this, card, model, owner, asked, origins, generation] {
+        if (!card || !owner)
+            return;
+        const MergeState &m = model->plan().merge;
+        const int mine = *generation;
+        for (const MergeConflict &c : m.conflicts) {
+            const QString key = c.objectKind + QLatin1Char('\n') + c.objectId;
+            if (asked->contains(key))
+                continue;
+            asked->insert(key);
+            origins->insert(key, {QString(), QString()});
+            const QString sides[2][2] = {{model->target(), m.ours}, {model->source(), m.theirs}};
+            for (int at = 0; at < 2; ++at) {
+                const QString kind = c.objectKind, id = c.objectId, scenario = sides[at][0];
+                owner->scenarioService()->objectHistory(
+                    kind, id, sides[at][1],
+                    [this, card, model, origins, generation, mine, key, kind, id, scenario,
+                     at](const QVector<QPair<QString, QString>> &entries) {
+                        if (!card || mine != *generation)
+                            return;
+                        const State &now = model->state();
+                        for (const auto &entry : entries) {
+                            if (entry.second == QLatin1String("untouched"))
+                                continue;
+                            if (const Revision *r = now.revision(entry.first)) {
+                                const QString who =
+                                    r->agentSession.isEmpty()
+                                        ? r->author
+                                        : tr("%1 for %2").arg(r->agentSession, r->author);
+                                (*origins)[key][at] =
+                                    tr("%1 changed it in %2 (%3: %4).")
+                                        .arg(scenario, now.revisionLabel(r->id), who,
+                                             r->message.section(QLatin1Char('\n'), 0, 0));
+                            }
+                            break;
+                        }
+                        QStringList parts = origins->value(key);
+                        parts.removeAll(QString());
+                        card->setOrigin(kind, id, parts.join(QLatin1Char(' ')));
+                    });
+            }
+        }
+    };
+
+    // Start the combine of the model's pair: switch to the target and merge. Once switched, a
+    // new pair starts over from the merge, which the switch discards.
+    const auto start = [this, card, model, owner, switched, generation, asked, askOrigins,
+                        giveUp](int onDirty) {
+        if (!card || !owner)
+            return;
+        const int mine = ++*generation;
+        asked->clear();
+        card->setBusy(true, tr("Switching the working copy to %1 and combining %2 into it…")
+                                .arg(model->target(), model->source()));
+        owner->scenarioService()->startCombine(model->source(), model->target(),
+                                               *switched ? SWMM_SCN_DISCARD : onDirty,
+                                               [card, model, switched, generation, mine, askOrigins,
+                                                giveUp](const Result &r, const CombinePlan &plan) {
+                                                   if (plan.switched)
+                                                       *switched = true;
+                                                   if (!card) {
+                                                       giveUp();
+                                                       return;
+                                                   }
+                                                   if (mine != *generation)
+                                                       return;
+                                                   card->setBusy(false);
+                                                   model->setPlan(r, plan);
+                                                   askOrigins();
+                                               });
+    };
+
+    // The banner's answer about uncommitted changes, then the start.
+    connect(dialog, &CombineIntoDialog::continueRequested, this, [this, card, owner, model, start] {
+        if (!card || !owner)
+            return;
+        switch (card->uncommitted()) {
+        case CombineIntoDialog::Uncommitted::Commit: {
+            QString message = card->commitMessage();
+            if (message.isEmpty())
+                message = tr("Changes before combining into %1").arg(model->target());
+            card->setBusy(true, tr("Committing the uncommitted changes…"));
+            owner->scenarioService()->commit(message, [card, start](const Result &r) {
+                if (!card)
+                    return;
+                card->setBusy(false);
+                if (!r.ok())
+                    return; // the service reported the failure
+                card->setStarted();
+                start(SWMM_SCN_REFUSE);
+            });
+            break;
+        }
+        case CombineIntoDialog::Uncommitted::Park:
+            card->setStarted();
+            start(SWMM_SCN_PARK);
+            break;
+        case CombineIntoDialog::Uncommitted::Discard:
+            card->setStarted();
+            start(SWMM_SCN_DISCARD);
+            break;
+        }
+    });
+    connect(model, &CombinePlanModel::checkNeeded, dialog, [card, start] {
+        if (card && card->isStarted())
+            start(SWMM_SCN_REFUSE);
+    });
+
+    connect(dialog, &CombineIntoDialog::combineRequested, this, [this, card, model, owner] {
+        if (!card || !owner)
+            return;
+        const QString source = model->source(), target = model->target();
+        card->setBusy(true, tr("Combining %1 into %2…").arg(source, target));
+        owner->scenarioService()->finishCombine(
+            model->answers(),
+            [this, card, model, owner, source, target](const Result &r, const CombinePlan &done) {
+                if (!card)
+                    return;
+                card->setBusy(false);
+                if (!r.ok()) {
+                    // The model did not load, or the engine refused: the note says why.
+                    CombinePlan next = model->plan();
+                    if (!done.merge.ours.isEmpty())
+                        next.merge = done.merge;
+                    model->setPlan(r, next);
+                    return;
+                }
+                statusBar()->showMessage(tr("Combined %1 into %2.").arg(source, target), 10000);
+                card->accept();
+                if (owner)
+                    reloadProjectWindow(owner);
+            });
+    });
+    connect(dialog, &QDialog::rejected, this, giveUp);
+
+    dialog->open();
+    if (dialog->isStarted())
+        start(SWMM_SCN_REFUSE);
 }

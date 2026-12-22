@@ -471,6 +471,11 @@ private:
                           const openswmmvis::history::UpdateReport &report);
     /// Undo update @p batch of the project at @p path, which moved the scenarios @p moved.
     void undoScenarioUpdate(const QString &path, const QString &batch, const QStringList &moved);
+    /// History › Combine into… (screen 13): save the edits, then combine one scenario into
+    /// another in the dialog, which switches the working copy to the target (C3-42).
+    void combineInto();
+    /// @p draft is the journal's draft, for committing uncommitted changes first.
+    void openCombineDialog(SWMMVisProjectWindow *pw, const QString &draft);
     /// Before history replaces @p pw's working copy: settle editors' unapplied changes as for a
     /// close and save the edits. False when the user cancelled or the save did not happen.
     bool prepareWorkingCopyReplacement(SWMMVisProjectWindow *pw);
