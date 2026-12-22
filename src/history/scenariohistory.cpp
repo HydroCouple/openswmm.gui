@@ -1023,6 +1023,18 @@ Result attachments(const QString &path, const QString &ref, const QString &kind,
     return {};
 }
 
+Result exportInp(const QString &path, const QString &ref, const QString &inpPath)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const int rc =
+        swmm_scn_export_inp(p.get(), ref.toUtf8().constData(), inpPath.toUtf8().constData());
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
+}
+
 Result exportPatch(const QString &path, const QString &fromRef, const QString &toRef,
                    const QString &title, const Actor &who, const QString &outPath)
 {

@@ -14,6 +14,7 @@
 #include "ui/panels/changestyle.h"
 #include "ui/theme/thememanager.h"
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
@@ -83,6 +84,34 @@ ScenarioCompareBar::ScenarioCompareBar(QWidget *parent)
     mBase->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     against->setBuddy(mBase);
 
+    // How the compare is shown (G15): one map with the changes over it, or two maps.
+    mViews = new QWidget(this);
+    mViews->setObjectName(QStringLiteral("compareViews"));
+    auto *views = new QHBoxLayout(mViews);
+    views->setContentsMargins(0, 0, 0, 0);
+    views->setSpacing(0);
+    auto *viewGroup = new QButtonGroup(mViews);
+    for (QToolButton **button : {&mOverlayView, &mSideBySideView}) {
+        *button = new QToolButton(mViews);
+        (*button)->setCheckable(true);
+        (*button)->setCursor(Qt::PointingHandCursor);
+        viewGroup->addButton(*button);
+        views->addWidget(*button);
+    }
+    mOverlayView->setObjectName(QStringLiteral("compareOverlay"));
+    mOverlayView->setText(tr("Overlay"));
+    mOverlayView->setToolTip(tr("Draw the changes over the map"));
+    mOverlayView->setChecked(true);
+    mSideBySideView->setObjectName(QStringLiteral("compareSideBySide"));
+    mSideBySideView->setText(tr("Side by side"));
+    mSideBySideView->setToolTip(
+        tr("Show the working copy beside the revision it is compared with"));
+    mLink = new QCheckBox(tr("&Link pan, zoom and selection"), this);
+    mLink->setObjectName(QStringLiteral("compareLink"));
+    mLink->setChecked(true);
+    mLink->setToolTip(tr("Pan, zoom and select on both maps at once"));
+    mLink->hide();
+
     mRule = new QFrame(this);
     mRule->setFrameShape(QFrame::VLine);
     mRule->setFixedHeight(22);
@@ -122,6 +151,7 @@ ScenarioCompareBar::ScenarioCompareBar(QWidget *parent)
         emit overlayChanged();
     });
     connect(mClose, &QToolButton::clicked, this, &ScenarioCompareBar::closeRequested);
+    connect(mSideBySideView, &QToolButton::toggled, this, &ScenarioCompareBar::onViewChanged);
     connect(ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
         applyTheme();
         emit overlayChanged();
@@ -132,6 +162,25 @@ ScenarioCompareBar::ScenarioCompareBar(QWidget *parent)
 }
 
 ScenarioCompareBar::~ScenarioCompareBar() = default;
+
+bool ScenarioCompareBar::isSideBySide() const
+{
+    return mSideBySideView->isChecked();
+}
+
+void ScenarioCompareBar::onViewChanged()
+{
+    const bool sideBySide = isSideBySide();
+    // Side by side, the left map is the working copy (owner, 2026-12-21): it is what is shown.
+    mAgainst->setText(sideBySide ? tr("beside") : tr("against"));
+    mBase->setAccessibleName(sideBySide ? tr("Beside") : tr("Against"));
+    if (sideBySide && mTarget->currentIndex() != 0)
+        mTarget->setCurrentIndex(0);
+    mTarget->setEnabled(mTarget->count() > 1 && !sideBySide);
+    mWrap = -1;
+    placeWrapped();
+    emit sideBySideChanged(sideBySide);
+}
 
 void ScenarioCompareBar::setService(ScenarioService *service)
 {
@@ -184,7 +233,7 @@ void ScenarioCompareBar::onStateChanged()
         mTarget->setCurrentIndex(qMax(0, target));
         mBase->setCurrentIndex(qMax(0, mBase->findData(mService->compareFromRevision())));
     }
-    mTarget->setEnabled(mTarget->count() > 1);
+    mTarget->setEnabled(mTarget->count() > 1 && !isSideBySide());
     mBase->setEnabled(mBase->count() > 0);
     mFilling = false;
 }
@@ -239,6 +288,10 @@ void ScenarioCompareBar::showEvent(QShowEvent *event)
 void ScenarioCompareBar::hideEvent(QHideEvent *event)
 {
     QWidget::hideEvent(event);
+    // Closing the compare ends side by side; it opens again as an overlay. (Hidden with its
+    // window, as on a tab switch, the bar is not hidden itself.)
+    if (isHidden() && isSideBySide())
+        mOverlayView->setChecked(true);
     mOverlay->setVisible(false);
     emit overlayChanged();
 }
@@ -255,15 +308,18 @@ void ScenarioCompareBar::placeWrapped()
     // the ghost check.
     const int gap = mRow->spacing();
     const QMargins m = mRow->contentsMargins();
-    int fixed = m.left() + m.right() + 5 * gap;
+    int fixed = m.left() + m.right() + 6 * gap;
     for (QWidget *w : {static_cast<QWidget *>(mShowing), static_cast<QWidget *>(mTarget),
-                       static_cast<QWidget *>(mAgainst), static_cast<QWidget *>(mBase),
+                       static_cast<QWidget *>(mAgainst), static_cast<QWidget *>(mBase), mViews,
                        static_cast<QWidget *>(mClose)})
         fixed += w->sizeHint().width();
     int chips = mRule->sizeHint().width() + gap;
     for (QToolButton *chip : mChips)
         chips += chip->sizeHint().width() + gap;
-    const int ghost = mGhost->sizeHint().width() + gap;
+    // Overlay shows the ghost check; side by side, the link check in its place.
+    QCheckBox *const trailing = isSideBySide() ? mLink : mGhost;
+    QCheckBox *const other = trailing == mLink ? mGhost : mLink;
+    const int ghost = trailing->sizeHint().width() + gap;
     const int wrap = width() >= fixed + chips + ghost ? 0 : width() >= fixed + chips ? 1 : 2;
     if (wrap != mWrap) {
         mWrap = wrap;
@@ -275,6 +331,7 @@ void ScenarioCompareBar::placeWrapped()
         mRow->addWidget(mTarget);
         mRow->addWidget(mAgainst);
         mRow->addWidget(mBase);
+        mRow->addWidget(mViews);
         mRule->setVisible(wrap < 2);
         if (wrap < 2)
             mRow->addWidget(mRule);
@@ -283,11 +340,11 @@ void ScenarioCompareBar::placeWrapped()
             chipRow->addWidget(chip);
         mRow->addStretch(1);
         if (wrap == 0) {
-            mRow->addWidget(mGhost);
+            mRow->addWidget(trailing);
         } else {
             if (wrap == 2)
                 second->addStretch(1);
-            second->addWidget(mGhost);
+            second->addWidget(trailing);
             if (wrap == 1)
                 second->addStretch(1);
         }
@@ -297,7 +354,8 @@ void ScenarioCompareBar::placeWrapped()
         // height counts it and Tab reaches it.
         for (QToolButton *chip : mChips)
             chip->show();
-        mGhost->show();
+        trailing->show();
+        other->hide();
     }
     layout()->activate();
     const int h = layout()->sizeHint().height();
@@ -337,6 +395,20 @@ void ScenarioCompareBar::applyTheme()
         paint.end();
         mChips[std::size_t(k)]->setIcon(QIcon(dot));
     }
+    // Overlay | Side by side: one segmented control, the chosen half filled with the accent.
+    sheet += QStringLiteral("QToolButton#compareOverlay, QToolButton#compareSideBySide { border: "
+                            "1px solid %1; padding: 2px 10px; background: %2; color: %3; }"
+                            "QToolButton#compareOverlay { border-top-left-radius: 6px; "
+                            "border-bottom-left-radius: 6px; }"
+                            "QToolButton#compareSideBySide { border-left: none; "
+                            "border-top-right-radius: 6px; border-bottom-right-radius: 6px; }"
+                            "QToolButton#compareOverlay:checked, "
+                            "QToolButton#compareSideBySide:checked { background: %4; color: %5; "
+                            "border-color: %4; font-weight: 600; }")
+                 .arg(c.controlBorder.name(), c.surfaceRaised.name(), c.text.name(),
+                      c.accent.name(), c.accentText.name());
+    for (QToolButton *view : {mOverlayView, mSideBySideView})
+        view->setFont(small);
     setStyleSheet(sheet);
     for (QLabel *label : findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) {
         label->setFont(small);
@@ -345,6 +417,7 @@ void ScenarioCompareBar::applyTheme()
         label->setPalette(p);
     }
     mGhost->setFont(small);
+    mLink->setFont(small);
 }
 
 } // namespace openswmmvis::ui

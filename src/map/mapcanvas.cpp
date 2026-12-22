@@ -2026,6 +2026,15 @@ ScaleBarSettings *MapCanvas::scaleBarSettings() const
     return m_scaleBarSettings;
 }
 
+void MapCanvas::setDecorationMargins(const QMargins &margins)
+{
+    if (margins == m_decorationMargins)
+        return;
+    m_decorationMargins = margins;
+    update();
+    emit decorationMarginsChanged();
+}
+
 void MapCanvas::syncScaleBarFromPreferences()
 {
     auto *p = PreferencesManager::instance();
@@ -4347,23 +4356,24 @@ void MapCanvas::renderScaleBar(QPainter &painter) const
     if (barPixels < 2)
         barPixels = 2;
 
+    const QRect area = decorationRect();
     int barX, barY;
     switch (m_scaleBarSettings->position()) {
     case ScaleBarSettings::BottomRight:
-        barX = width() - margin - barPixels;
-        barY = height() - margin - 6;
+        barX = area.right() + 1 - margin - barPixels;
+        barY = area.bottom() + 1 - margin - 6;
         break;
     case ScaleBarSettings::TopLeft:
-        barX = margin;
-        barY = margin + 20;
+        barX = area.left() + margin;
+        barY = area.top() + margin + 20;
         break;
     case ScaleBarSettings::TopRight:
-        barX = width() - margin - barPixels;
-        barY = margin + 20;
+        barX = area.right() + 1 - margin - barPixels;
+        barY = area.top() + margin + 20;
         break;
     default: // BottomLeft
-        barX = margin;
-        barY = height() - margin - 6;
+        barX = area.left() + margin;
+        barY = area.bottom() + 1 - margin - 6;
         break;
     }
 
@@ -4418,8 +4428,9 @@ void MapCanvas::renderCoordinates(QPainter &painter, double mapX, double mapY) c
     QFontMetrics fm(painter.font());
     int textW = fm.horizontalAdvance(text);
     int textH = fm.height();
-    int x = width() - textW - 12;
-    int y = height() - 8;
+    const QRect area = decorationRect();
+    int x = area.right() + 1 - textW - 12;
+    int y = area.bottom() + 1 - 8;
 
     painter.fillRect(x - 3, y - textH, textW + 6, textH + 4, QColor(255, 255, 255, 180));
     painter.setPen(Qt::black);

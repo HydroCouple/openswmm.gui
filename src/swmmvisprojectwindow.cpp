@@ -7,6 +7,7 @@
 #include "map/scenariochangesoverlay.h"
 #include "ui/panels/resultdeltasbar.h"
 #include "ui/panels/scenariocomparebar.h"
+#include "ui/panels/sidebysideview.h"
 #include "ui/widgets/maplegendcard.h"
 #include "ui/dialogs/textlayersdialog.h"
 #include "simulation/runpathresolver.h"
@@ -111,6 +112,7 @@
 #include "mesh/meshobjectref.h" // MeshCell ref parsing for cell highlight
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDebug>
@@ -902,6 +904,8 @@ SWMMVisProjectWindow::~SWMMVisProjectWindow()
             mExtensionRegistry->beginClosing(extensionSessionId());
         emit aboutToClose();
     }
+    if (!mSideBySideFolder.isEmpty())
+        QDir(mSideBySideFolder).removeRecursively();
 }
 
 QUuid SWMMVisProjectWindow::extensionSessionId() const
@@ -3578,7 +3582,9 @@ openswmmvis::ui::MapLegendCard *addLegendCard(MapCanvas *canvas, const QString &
         const ScaleBarSettings *bar = map ? map->scaleBarSettings() : nullptr;
         return bar && map->showScaleBar() && bar->position() == ScaleBarSettings::BottomLeft;
     });
-    // Its corner follows the scale bar.
+    // It keeps to the map's part for decorations, and its corner follows the scale bar.
+    card->setArea([map] { return map ? map->decorationRect() : QRect(); });
+    QObject::connect(canvas, &MapCanvas::decorationMarginsChanged, card, &MapLegendCard::refresh);
     QObject::connect(canvas, &MapCanvas::showScaleBarChanged, card, &MapLegendCard::refresh);
     if (ScaleBarSettings *bar = canvas->scaleBarSettings())
         QObject::connect(bar, &ScaleBarSettings::changed, card, &MapLegendCard::refresh);
@@ -3640,6 +3646,17 @@ void SWMMVisProjectWindow::setupScenarioCompare()
     connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::overlayChanged, this, repaint);
     connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::closeRequested, mCompareBar,
             &QWidget::hide);
+    // Side by side (G15): the compared revision on a second map, kept in step with the compare.
+    connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::sideBySideChanged, this,
+            &SWMMVisProjectWindow::setSideBySide);
+    connect(mCompareBar->linkCheck(), &QCheckBox::toggled, this, [this](bool linked) {
+        if (mSideBySide)
+            mSideBySide->setLinked(linked);
+    });
+    connect(mScenarioService, &openswmmvis::history::ScenarioService::compareChanged, this, [this] {
+        if (mSideBySide && mScenarioService->compareFromRevision() != mSideBySide->revisionId())
+            showSideBySideRevision();
+    });
     // Model coordinates to the scene: the canvas CRS, then y flipped.
     const auto bindTransform = [this, overlay, repaint] {
         const auto toCanvas = modelToCanvas();
@@ -3705,6 +3722,81 @@ void SWMMVisProjectWindow::setupScenarioCompare()
                 const QScopedValueRollback<bool> guard(mSyncingChangeSelection, true);
                 mSelectionManager->select(SWMMObjectRef(type, id));
             });
+}
+
+openswmmvis::ui::SideBySideView *SWMMVisProjectWindow::sideBySideView() const
+{
+    return mSideBySide.data();
+}
+
+void SWMMVisProjectWindow::setSideBySide(bool on)
+{
+    using openswmmvis::ui::SideBySideView;
+    if (!mCompareBar)
+        return;
+    ScenarioChangesOverlay *overlay = mCompareBar->overlay();
+    if (!on) {
+        ++mSideBySideLoad;
+        delete mSideBySide.data();
+        if (!mSideBySideFolder.isEmpty())
+            QDir(mSideBySideFolder).removeRecursively();
+        mSideBySideFolder.clear();
+        overlay->setSide(ScenarioChangesOverlay::Side::Both);
+        emit mCompareBar->overlayChanged();
+        if (mSideBySideFrom3D) {
+            mSideBySideFrom3D = false;
+            setMapRenderer(MapRenderer::Scene3D);
+        }
+        return;
+    }
+    if (mSideBySide)
+        return;
+    // Two maps in 2D: the 3D view steps aside while they are shown, and comes back after.
+    if (mMapRenderer == MapRenderer::Scene3D) {
+        mSideBySideFrom3D = true;
+        setMapRenderer(MapRenderer::Canvas2D);
+    }
+    overlay->setSide(ScenarioChangesOverlay::Side::Target);
+    emit mCompareBar->overlayChanged();
+    mSideBySide = new SideBySideView(mCanvas, mSelectionManager, mScenarioService, this);
+    mSideBySide->setLinked(mCompareBar->linkCheck()->isChecked());
+    repositionCompareBar();
+    showSideBySideRevision();
+}
+
+void SWMMVisProjectWindow::showSideBySideRevision()
+{
+    const QString revision = mScenarioService->compareFromRevision();
+    const QString model = mModelLayer ? mModelLayer->modelFilePath() : QString();
+    if (!mSideBySide || revision.isEmpty() || model.isEmpty())
+        return;
+    // Beside the model, as its snapshots are (.swmmvis/<purpose>/), and removed after.
+    if (!mSideBySideFolder.isEmpty())
+        QDir(mSideBySideFolder).removeRecursively();
+    mSideBySideFolder =
+        QFileInfo(model).absolutePath() + QStringLiteral("/.swmmvis/compare/") + revision.left(12);
+    QDir().mkpath(mSideBySideFolder);
+    const QString inp = mSideBySideFolder + QStringLiteral("/model.inp");
+    const quint64 load = ++mSideBySideLoad;
+    const QPointer<SWMMVisProjectWindow> self(this);
+    mScenarioService->exportModel(
+        revision, inp, [self, load, revision, inp](const openswmmvis::history::Result &r) {
+            if (!self || load != self->mSideBySideLoad || !self->mSideBySide)
+                return;
+            QString error = r.error;
+            if (r.ok()) {
+                const auto toCanvas = self->modelToCanvas();
+                const auto toScene = [toCanvas](const QPointF &p) {
+                    const QPointF c = toCanvas(p);
+                    return QPointF(c.x(), -c.y());
+                };
+                if (self->mSideBySide->showRevision(
+                        revision, inp, self->mModelLayer ? self->mModelLayer->srs() : nullptr,
+                        toScene, &error))
+                    return;
+            }
+            emit self->mScenarioService->operationFailed(tr("Side by side"), error);
+        });
 }
 
 void SWMMVisProjectWindow::showCompareBar()
@@ -3902,6 +3994,9 @@ void SWMMVisProjectWindow::repositionCompareBar()
     if (!mCompareBar || !mCanvas)
         return;
     mCompareBar->setGeometry(0, 0, mCanvas->width(), mCompareBar->sizeHint().height());
+    // Side by side, the right map lies over the canvas from its top: the bar stays over it.
+    if (mSideBySide)
+        mSideBySide->place(mCompareBar->isVisible() ? mCompareBar->height() : 0);
     mCompareBar->raise();
 }
 

@@ -56,22 +56,30 @@ void MapLegendCard::refresh()
     update();
 }
 
-void MapLegendCard::place()
+QRect MapLegendCard::area() const
 {
     const QWidget *map = parentWidget();
-    if (!map)
+    const QRect part = mArea ? mArea() : QRect();
+    return part.isEmpty() && map ? map->rect() : part;
+}
+
+void MapLegendCard::place()
+{
+    if (!parentWidget())
         return;
-    const QSize room(std::max(0, map->width() - width()), std::max(0, map->height() - height()));
+    const QRect a = area();
+    const QSize room(std::max(0, a.width() - width()), std::max(0, a.height() - height()));
     QPoint at;
     if (mPlacement) {
         at =
             QPoint(qRound(mPlacement->x() * room.width()), qRound(mPlacement->y() * room.height()));
     } else {
         const bool right = mScaleBarAtLeft && mScaleBarAtLeft();
-        at = QPoint(right ? map->width() - kMargin - width() : kMargin,
-                    map->height() - kMargin - height());
+        at = QPoint(right ? a.width() - kMargin - width() : kMargin,
+                    a.height() - kMargin - height());
     }
-    move(std::clamp(at.x(), 0, room.width()), std::clamp(at.y(), 0, room.height()));
+    move(a.left() + std::clamp(at.x(), 0, room.width()),
+         a.top() + std::clamp(at.y(), 0, room.height()));
 }
 
 void MapLegendCard::paintEvent(QPaintEvent * /*event*/)
@@ -102,8 +110,9 @@ void MapLegendCard::mouseMoveEvent(QMouseEvent *event)
         return;
     }
     const QPoint at = mapToParent(event->position().toPoint()) - *mGrab;
-    move(std::clamp(at.x(), 0, std::max(0, map->width() - width())),
-         std::clamp(at.y(), 0, std::max(0, map->height() - height())));
+    const QRect a = area();
+    move(std::clamp(at.x(), a.left(), a.left() + std::max(0, a.width() - width())),
+         std::clamp(at.y(), a.top(), a.top() + std::max(0, a.height() - height())));
     event->accept();
 }
 
@@ -116,9 +125,10 @@ void MapLegendCard::mouseReleaseEvent(QMouseEvent *event)
     }
     mGrab.reset();
     setCursor(Qt::OpenHandCursor);
-    const int roomX = map->width() - width(), roomY = map->height() - height();
-    mPlacement =
-        QPointF(roomX > 0 ? double(x()) / roomX : 0.0, roomY > 0 ? double(y()) / roomY : 0.0);
+    const QRect a = area();
+    const int roomX = a.width() - width(), roomY = a.height() - height();
+    mPlacement = QPointF(roomX > 0 ? double(x() - a.left()) / roomX : 0.0,
+                         roomY > 0 ? double(y() - a.top()) / roomY : 0.0);
     emit placementChanged();
     event->accept();
 }

@@ -9,7 +9,10 @@
  * Owns the project window's ScenarioChangesOverlay. The window binds the overlay to its map
  * (MapCanvas::addOverlay) and repaints the map on overlayChanged(); the bar keeps the overlay in
  * step with the service's ChangeSetModel. A chip hides its kind in the overlay, the Changes table
- * and the counts' exports alike, since all of them read the one model.
+ * and the counts' exports alike, since all of them read the one model. Overlay / Side by side
+ * (G15) chooses how the compare is shown; side by side shows the working copy beside the base
+ * revision, which the window draws on a second map, and links them when "Link pan, zoom and
+ * selection" is checked.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -57,11 +60,18 @@ public:
     QToolButton *chip(history::ChangeKind kind) const { return mChips[std::size_t(kind)]; }
     QCheckBox *ghostCheck() const { return mGhost; }
     QToolButton *closeButton() const { return mClose; }
+    QToolButton *overlayButton() const { return mOverlayView; }
+    QToolButton *sideBySideButton() const { return mSideBySideView; }
+    QCheckBox *linkCheck() const { return mLink; }
+    /// The working copy beside the base revision, on two maps (G15).
+    bool isSideBySide() const;
 
 signals:
     /// The overlay has something new to draw: repaint the map.
     void overlayChanged();
     void closeRequested();
+    /// Overlay or Side by side was chosen.
+    void sideBySideChanged(bool sideBySide);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -74,6 +84,7 @@ private:
     void onComboChanged();
     void updateChips();
     void applyTheme();
+    void onViewChanged();
     /// As the design's bar wraps (flex-wrap): the ghost check, then the chips with it, take a
     /// second row when the first has no room for them; the bar takes the height of its rows.
     void placeWrapped();
@@ -85,6 +96,10 @@ private:
     std::array<QToolButton *, history::kChangeKindCount> mChips{};
     QCheckBox *mGhost = nullptr;
     QToolButton *mClose = nullptr;
+    QWidget *mViews = nullptr; ///< Overlay | Side by side, one segmented control.
+    QToolButton *mOverlayView = nullptr;
+    QToolButton *mSideBySideView = nullptr;
+    QCheckBox *mLink = nullptr; ///< In the ghost check's place, side by side.
     QLabel *mShowing = nullptr;
     QLabel *mAgainst = nullptr;
     QFrame *mRule = nullptr;       ///< Between the combos and the chips, on the first row.

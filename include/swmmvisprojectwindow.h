@@ -74,6 +74,7 @@ namespace openswmmvis::ui
 {
 class ResultDeltasBar;
 class ScenarioCompareBar;
+class SideBySideView;
 }
 
 namespace openswmmvis::scene
@@ -198,6 +199,11 @@ public:
     openswmmvis::ui::ScenarioCompareBar *compareBar() const { return mCompareBar; }
     /** @brief Show the compare bar and its change overlay over the map. */
     void showCompareBar();
+    /**
+     * @return Borrowed view of the working copy beside the compared revision (G15), while the
+     *   compare bar shows Side by side; null otherwise.
+     */
+    openswmmvis::ui::SideBySideView *sideBySideView() const;
     /**
      * @return Borrowed result deltas bar floating over the top of the map (History › Result
      *   deltas, G11); hidden until shown. It owns the map's deltas overlay.
@@ -1422,6 +1428,10 @@ private:
     void repositionCompareBar();
     /** @brief Create the compare bar and bind its overlay, model and selection to this window. */
     void setupScenarioCompare();
+    /** @brief Show the working copy beside the compared revision on two maps, or stop (G15). */
+    void setSideBySide(bool on);
+    /** @brief Export the compared revision's model and show it on the right map (G15). */
+    void showSideBySideRevision();
     /** @brief The result deltas bar across the top of the map, at its preferred height, raised. */
     void repositionDeltasBar();
     /** @brief Create the result deltas bar and bind its overlay and model to this window. */
@@ -1495,6 +1505,10 @@ private:
     openswmmvis::history::ScenarioService *mScenarioService = nullptr; ///< Owned (Qt parent).
     openswmmvis::ui::ScenarioCompareBar *mCompareBar = nullptr;        ///< A child of mCanvas.
     openswmmvis::ui::ResultDeltasBar *mDeltasBar = nullptr;            ///< A child of mCanvas.
+    QPointer<openswmmvis::ui::SideBySideView> mSideBySide; ///< While side by side (G15).
+    QString mSideBySideFolder;      ///< The compared revision's exported model, removed after.
+    quint64 mSideBySideLoad = 0;    ///< Counts exports: a late one is not shown.
+    bool mSideBySideFrom3D = false; ///< The 3D view stepped aside for side by side.
     bool mSyncingChangeSelection = false; ///< The map's and the changes' selections echo.
     SelectionManager *mSelectionManager = nullptr;
     bool mCanvasCRSAdopted = false; // true after first successful loadModel

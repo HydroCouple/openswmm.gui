@@ -111,6 +111,9 @@ public:
     /// is absent.
     void attachmentsOf(const QStringList &revisions, const QString &kind,
                        std::function<void(const QHash<QString, Attachment> &)> done);
+    /// Write revision @p revisionId's model to @p inpPath, for a map of it beside the working
+    /// copy's (G15). Nothing in the history changes.
+    void exportModel(const QString &revisionId, const QString &inpPath, Done done);
     /// Compare two refs (empty: the base and the working copy) into the changes model;
     /// compareChanged() follows once it is there.
     void compare(const QString &fromRef, const QString &toRef, Done done = {});

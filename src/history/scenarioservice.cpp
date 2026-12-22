@@ -805,6 +805,18 @@ void ScenarioService::journalRedo(const QString &description)
         });
 }
 
+void ScenarioService::exportModel(const QString &revisionId, const QString &inpPath, Done done)
+{
+    if (!isAvailable()) {
+        if (done)
+            done({SWMM_SCN_ERR_NOT_FOUND, {}, tr("The project has no history.")});
+        return;
+    }
+    const QString path = mPath;
+    enqueue([path, revisionId, inpPath] { return engine::exportInp(path, revisionId, inpPath); },
+            std::move(done));
+}
+
 void ScenarioService::journalDraft(Done done)
 {
     if (!isAvailable()) {

@@ -447,6 +447,8 @@ Result attach(const QString &path, const QString &ref, const QString &kind, cons
 /// The attachments of revision @p ref, by kind; an empty @p kind lists every kind.
 Result attachments(const QString &path, const QString &ref, const QString &kind,
                    QVector<Attachment> *out);
+/// Write revision @p ref's model to @p inpPath as an .inp file, without switching (G15).
+Result exportInp(const QString &path, const QString &ref, const QString &inpPath);
 Result journalAppend(const QString &path, const QString &session, const QString &description,
                      const QString &objectRefsJson, const Actor &who);
 Result journalUndo(const QString &path, const QString &session);

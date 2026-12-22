@@ -9,7 +9,9 @@
  * removed) opens in SWMMVis; the engine also reports C6 moved (it ends at J7) and the TAGS section
  * (C3's tag). History › Compare with… shows the compare bar over the map, its
  * overlay and the Changes dock; the map's selection and the changes' selection follow each other;
- * Zoom to frames a change; Revert this change puts one object back and reloads the window.
+ * Zoom to frames a change; Side by side (G15) shows the compared revision on a second map that
+ * pans, zooms and selects with the first; Revert this change puts one object back and reloads
+ * the window.
  * New scenario from this run… (G9) creates a scenario at the run's revision and switches to it;
  * a run older than the history is given a revision first. Run (G11) keeps the run in the history
  * of a project whose model names no writers; Result deltas compares it with the run before it and
@@ -42,6 +44,7 @@
 #include "ui/panels/resultdeltasbar.h"
 #include "ui/panels/scenariocomparebar.h"
 #include "ui/panels/scenariospanel.h"
+#include "ui/panels/sidebysideview.h"
 
 #include <QAction>
 #include <QCheckBox>
@@ -135,6 +138,7 @@ private slots:
     void compareShowsBarOverlayAndDock();
     void mapAndChangesShareSelection();
     void zoomFramesAChange();
+    void sideBySideKeepsTheMapsInStep();
     void revertPutsOneObjectBack();
     void newScenarioFromARun();
     void newScenarioFromTheWorkingCopy();
@@ -319,6 +323,186 @@ void TestScenarioAppWiring::zoomFramesAChange()
     // it, so model and canvas coordinates agree.
     QVERIFY(framed.xMin() < j7.first().x() && j7.first().x() < framed.xMax());
     QVERIFY(framed.yMin() < j7.first().y() && j7.first().y() < framed.yMax());
+}
+
+void TestScenarioAppWiring::sideBySideKeepsTheMapsInStep()
+{
+    using openswmmvis::ui::SideBySideView;
+    // G15: the working copy on the window's map, the compared R1 beside it on a read-only one.
+    auto *bar = mPw->compareBar();
+    QVERIFY(bar->isVisible());
+    MapCanvas *left = mPw->canvas();
+    left->zoomToFullExtent(false);
+    bar->sideBySideButton()->click();
+    QVERIFY(bar->isSideBySide());
+    QVERIFY(bar->linkCheck()->isVisible());
+    QVERIFY(!bar->ghostCheck()->isVisible());
+    QVERIFY2(!bar->targetCombo()->isEnabled(), "the left map is the working copy");
+    QTRY_VERIFY_WITH_TIMEOUT(mPw->sideBySideView() && mPw->sideBySideView()->rightModel(), 60000);
+    SideBySideView *view = mPw->sideBySideView();
+    QCOMPARE(view->revisionId(), mRevision);
+    const QString folder = QFileInfo(mProject).absolutePath() +
+                           QStringLiteral("/.swmmvis/compare/") + mRevision.left(12);
+    QVERIFY(QFileInfo::exists(folder + QStringLiteral("/model.inp")));
+
+    // The right half of the map, under the bar; the revision still has C3, which the working
+    // copy removed.
+    const QPointer<QWidget> pane(view->rightPane());
+    QCOMPARE(pane->parentWidget(), static_cast<QWidget *>(left));
+    QCOMPARE(pane->x(), left->width() / 2);
+    QCOMPARE(pane->height(), left->height());
+    QVERIFY(pane->isVisible());
+    QCOMPARE(view->leftHeader()->y(), bar->height());
+    // The bar stays over the right map, and each map's scale bar and legends keep to its own
+    // half, above the strip of values.
+    QWidget *onBar = left->childAt(QPoint(left->width() - 8, bar->height() / 2));
+    QVERIFY2(onBar == bar || bar->isAncestorOf(onBar),
+             onBar ? onBar->metaObject()->className() : "nothing");
+    const QRect leftRoom = left->decorationRect();
+    QVERIFY(leftRoom.right() < pane->x());
+    QVERIFY(leftRoom.bottom() < view->strip()->y());
+    QVERIFY(view->rightCanvas()->decorationRect().bottom() < view->strip()->y());
+    auto *legend = left->findChild<QWidget *>(QStringLiteral("scenarioChangesLegend"));
+    QVERIFY(legend && legend->isVisible());
+    QVERIFY2(leftRoom.contains(legend->geometry()), qPrintable(QStringLiteral("%1,%2 %3x%4")
+                                                                   .arg(legend->x())
+                                                                   .arg(legend->y())
+                                                                   .arg(legend->width())
+                                                                   .arg(legend->height())));
+    QVERIFY(view->rightModel()->linkIndex(QStringLiteral("C3")) >= 0);
+    QVERIFY(mPw->modelLayer()->linkIndex(QStringLiteral("C3")) < 0);
+    QVERIFY2(view->leftHeader()
+                 ->findChild<QLabel *>(QStringLiteral("sideBySideLeftDetail"))
+                 ->text()
+                 .endsWith(QStringLiteral("uncommitted changes on R1")),
+             qPrintable(view->leftHeader()
+                            ->findChild<QLabel *>(QStringLiteral("sideBySideLeftDetail"))
+                            ->text()));
+    QCOMPARE(view->rightPane()
+                 ->findChild<QLabel *>(QStringLiteral("sideBySideRightDetail"))
+                 ->text()
+                 .section(QStringLiteral(" · "), 0, 0),
+             QStringLiteral("Imported site_drainage_model.inp"));
+
+    // Each map draws its own side: the removed conduit on the right only, J7's old spot there.
+    const auto shapesOf = [](const ScenarioChangesOverlay *overlay) {
+        QStringList out;
+        for (const auto &s : overlay->shapes())
+            out << s.objectId;
+        out.sort();
+        return out.join(QLatin1Char(' '));
+    };
+    QCOMPARE(shapesOf(bar->overlay()), QStringLiteral("C6 C7 J7"));
+    QCOMPARE(shapesOf(view->rightOverlay()), QStringLiteral("C3 C6 C7 J7"));
+    for (const auto &s : view->rightOverlay()->shapes())
+        if (s.objectId == QLatin1String("J7"))
+            QCOMPARE(s.label, QStringLiteral("J7 before the move"));
+
+    // The two maps stay in step: the right one shows the part of the left one beside it, and
+    // the left one follows the right one.
+    const auto inStep = [](const MapExtent &a, const MapExtent &b) {
+        const double tolerance = 0.02 * a.width();
+        return qAbs((a.xMin() + a.xMax()) - (b.xMin() + b.xMax())) / 2 < tolerance &&
+               qAbs((a.yMin() + a.yMax()) - (b.yMin() + b.yMax())) / 2 < tolerance &&
+               qAbs(a.width() - b.width()) < tolerance;
+    };
+    const auto print = [](const MapExtent &e) {
+        return QStringLiteral("%1 %2 %3 %4")
+            .arg(e.xMin())
+            .arg(e.yMin())
+            .arg(e.xMax())
+            .arg(e.yMax());
+    };
+    MapCanvas *right = view->rightCanvas();
+    QVERIFY2(inStep(right->extent(), view->leftVisibleExtent()),
+             qPrintable(print(right->extent()) + QStringLiteral(" / ") +
+                        print(view->leftVisibleExtent())));
+    left->setExtent(MapExtent(700, 500, 1100, 800), false);
+    QVERIFY2(inStep(right->extent(), view->leftVisibleExtent()),
+             qPrintable(print(right->extent()) + QStringLiteral(" / ") +
+                        print(view->leftVisibleExtent())));
+    right->setExtent(MapExtent(800, 600, 1000, 750), false);
+    QVERIFY2(inStep(view->leftVisibleExtent(), right->extent()),
+             qPrintable(print(view->leftVisibleExtent()) + QStringLiteral(" / ") +
+                        print(right->extent())));
+    // Resized while hidden, as a theme change lays the window out again: the resize reaches
+    // the view as the map is shown, before the bar is visible and before the map has fitted
+    // its view to the new size. They stay in step, under the bar.
+    const QSize size = left->size();
+    left->hide();
+    left->resize(size.width(), size.height() / 2);
+    left->show();
+    QVERIFY2(inStep(right->extent(), view->leftVisibleExtent()),
+             qPrintable(print(right->extent()) + QStringLiteral(" / ") +
+                        print(view->leftVisibleExtent())));
+    onBar = left->childAt(QPoint(left->width() - 8, bar->height() / 2));
+    QVERIFY2(onBar == bar || bar->isAncestorOf(onBar),
+             onBar ? onBar->metaObject()->className() : "nothing");
+    left->resize(size);
+
+    // Selection: one object on both maps, and its values on both sides in the strip.
+    SelectionManager *selection = mPw->selectionManager();
+    ChangeSetModel *changes = mPw->scenarioService()->changes();
+    auto *values = view->strip()->findChild<QLabel *>(QStringLiteral("sideBySideStripValues"));
+    auto *kind = view->strip()->findChild<QLabel *>(QStringLiteral("sideBySideStripKind"));
+    selection->select(SWMMObjectRef(SWMMObjectRef::Link, QStringLiteral("C7")));
+    QCOMPARE(view->rightModel()->selectedElementNames(), QStringList{QStringLiteral("C7")});
+    QVERIFY(kind->isVisibleTo(view->strip()));
+    QCOMPARE(kind->text(), QStringLiteral("Modified"));
+    QVERIFY2(values->text().contains(QLatin1String("Working copy <b>0.013</b>")) &&
+                 values->text().contains(QLatin1String("R1 <b>0.016</b>")),
+             qPrintable(values->text()));
+    selection->select(SWMMObjectRef(SWMMObjectRef::Node, QStringLiteral("J4")));
+    QCOMPARE(view->rightModel()->selectedElementNames(), QStringList{QStringLiteral("J4")});
+    QCOMPARE(values->text(), QStringLiteral("The same on both sides."));
+
+    // A click on the right map: C3 is only there, so the changes select it and the left map
+    // selects nothing.
+    right->zoomToFullExtent(false);
+    QPolygonF c3;
+    for (const auto &s : view->rightOverlay()->shapes())
+        if (s.objectId == QLatin1String("C3"))
+            c3 = s.old;
+    QCOMPARE(c3.size(), 2);
+    const QPointF middle = (c3[0] + c3[1]) / 2.0; // scene: x, -y
+    int px = 0, py = 0;
+    right->toPixelCoords(middle.x(), -middle.y(), px, py);
+    QTest::mouseClick(right, Qt::LeftButton, {}, QPoint(px, py));
+    QCOMPARE(changes->selectedId(), QStringLiteral("C3"));
+    QVERIFY(selection->selection().isEmpty());
+    QCOMPARE(view->rightModel()->selectedElementNames(), QStringList{QStringLiteral("C3")});
+    QCOMPARE(kind->text(), QStringLiteral("Removed"));
+
+    // Unlinked, each map pans on its own.
+    bar->linkCheck()->setChecked(false);
+    const MapExtent before = right->extent();
+    left->setExtent(MapExtent(600, 400, 1300, 900), false);
+    QCOMPARE(print(right->extent()), print(before));
+    QCOMPARE(view->strip()->findChild<QLabel *>(QStringLiteral("sideBySideStripHint"))->text(),
+             QStringLiteral("Pan, zoom and selection are not linked."));
+    bar->linkCheck()->setChecked(true);
+    QVERIFY(inStep(right->extent(), view->leftVisibleExtent()));
+
+    // Overlay again: one map, every change on it, and the exported model is gone.
+    bar->overlayButton()->click();
+    QVERIFY(!mPw->sideBySideView());
+    QTRY_VERIFY(!pane);
+    QCOMPARE(bar->overlay()->side(), ScenarioChangesOverlay::Side::Both);
+    QCOMPARE(left->decorationMargins(), QMargins());
+    QCOMPARE(shapesOf(bar->overlay()), QStringLiteral("C3 C6 C7 J7"));
+    QVERIFY(!QFileInfo::exists(folder));
+    QVERIFY(bar->targetCombo()->isEnabled());
+
+    // Closing the bar ends side by side too; the compare opens again as an overlay.
+    bar->sideBySideButton()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(mPw->sideBySideView() && mPw->sideBySideView()->rightModel(), 60000);
+    emit bar->closeRequested();
+    QVERIFY(!mPw->sideBySideView());
+    QVERIFY(!bar->isSideBySide());
+    QVERIFY(!QFileInfo::exists(folder));
+    mPw->showCompareBar();
+    QVERIFY(bar->isVisible());
+    QVERIFY(bar->overlayButton()->isChecked());
 }
 
 void TestScenarioAppWiring::revertPutsOneObjectBack()

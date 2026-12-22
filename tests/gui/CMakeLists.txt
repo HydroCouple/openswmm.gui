@@ -7225,8 +7225,9 @@ set_tests_properties(test_tool_scenarios PROPERTIES TIMEOUT 300)
 
 # Scenario management S10: the mockups' screens built from the fixture scripted in
 # tests/gui/data/scenario_fixture and captured, light and dark, into
-# tests/verification/scenario_mgmt_2026-12-19 beside the design's images; the docks and bars take the
-# shared accessibility checks. The fixture's projects go to tests/output/scenario_conformance.
+# tests/verification/scenario_mgmt_2026-12-19 beside the design's images (phase 3's screens into
+# tests/verification/scenario_mgmt_2026-12-20); the docks and bars take the shared accessibility
+# checks. The fixture's projects go to tests/output/scenario_conformance.
 add_swmmvis_gui_test(test_scenario_conformance
     test_scenario_conformance.cpp
     scenario_fixture.h
@@ -7240,7 +7241,8 @@ swmmvis_link_full_app_deps(test_scenario_conformance)
 target_compile_definitions(test_scenario_conformance PRIVATE
     SCENARIO_CONFORMANCE_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
     SCENARIO_CONFORMANCE_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_conformance"
-    SCENARIO_CONFORMANCE_CAPTURES="${CMAKE_SOURCE_DIR}/tests/verification/scenario_mgmt_2026-12-19")
+    SCENARIO_CONFORMANCE_CAPTURES="${CMAKE_SOURCE_DIR}/tests/verification/scenario_mgmt_2026-12-19"
+    SCENARIO_PHASE3_CAPTURES="${CMAKE_SOURCE_DIR}/tests/verification/scenario_mgmt_2026-12-20")
 set_tests_properties(test_scenario_conformance PROPERTIES TIMEOUT 300)
 
 # 3D globe viewer P2.4 (owner's answer to R1): documents open in the 3D Scene, so every gui test

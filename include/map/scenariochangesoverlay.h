@@ -43,6 +43,12 @@ public:
         QString label;     ///< "C12", or "J7 moved 26 ft".
     };
 
+    /// Which map the overlay is drawn on (G15). Both: the one map of the overlay compare. Target:
+    /// the compare's target beside its base (the working copy, on the left): every change but a
+    /// removed object. Base: the base revision's map: removed and modified objects, and moved
+    /// ones at their old spot ("J7 before the move").
+    enum class Side { Both, Target, Base };
+
     explicit ScenarioChangesOverlay(openswmmvis::history::ChangeSetModel *model = nullptr);
 
     void setModel(openswmmvis::history::ChangeSetModel *model);
@@ -52,6 +58,8 @@ public:
 
     void setVisible(bool visible) { mVisible = visible; }
     bool isVisible() const { return mVisible; }
+    void setSide(Side side);
+    Side side() const { return mSide; }
     /// Show where moved objects were ("Ghost of base revision").
     void setGhostVisible(bool visible) { mGhost = visible; }
     bool ghostVisible() const { return mGhost; }
@@ -76,6 +84,7 @@ private:
     QVector<Shape> mShapes;
     bool mVisible = true;
     bool mGhost = true;
+    Side mSide = Side::Both;
 };
 
 #endif // SCENARIOCHANGESOVERLAY_H
