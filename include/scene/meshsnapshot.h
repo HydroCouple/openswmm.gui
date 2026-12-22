@@ -20,6 +20,7 @@
 #define OPENSWMMVIS_SCENE_MESHSNAPSHOT_H
 
 #include "layers/fastsurfacevalues.h" // S3: the values on the GPU
+#include "scene/edgewalk.h"           // EdgeWalk, MeshEdgeIndex, kNoMeshEdge
 #include "scene/networksnapshot.h"    // NetworkMarker
 #include "scene/scenemath.h"
 
@@ -68,8 +69,6 @@ inline constexpr quint32 kMaxMeshCells = (1u << kMeshCellBits) - 1u;
 inline constexpr quint32 kMeshCornerShift = 24;
 /*! \brief Shift of the diagonal mask in MeshVertex::packed. */
 inline constexpr quint32 kMeshDiagonalShift = 26;
-/*! \brief C6b: MeshVertex::edges' value for no edge: a quad's diagonal, a skirt wall. */
-inline constexpr quint32 kNoMeshEdge = 0xffffffffu;
 /*! \brief Phase D: MeshVertex::triangle's value on a skirt wall (no display triangle). */
 inline constexpr quint32 kNoMeshTriangle = 0xffffffffu;
 
@@ -604,24 +603,6 @@ enum class MeshGroundGeometry : int { Prism = 0, Locator = 1 };
 buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
                   const HeightField *relief = nullptr,
                   MeshGroundGeometry geometry = MeshGroundGeometry::Prism);
-
-/*!
- * \struct MeshEdgeIndex
- * \brief Scalability S5a (2026-12-12): a mesh's unique edges by their two vertices, the one
- *        lookup of an edge's wireframe index (MeshTopology::edges' order) for the cells'
- *        snapshot and the locator. Each vertex's row lists the edges it is the lesser end of.
- */
-struct MeshEdgeIndex {
-    std::vector<quint32> start; ///< Per vertex, its row's first entry; vertex count + 1 entries.
-    std::vector<int> ends;      ///< Per entry, the edge's greater vertex.
-    std::vector<quint32> ids;   ///< Per entry, the edge's wireframe index.
-
-    /*! \brief The index of the edge \p a to \p b (either order); kNoMeshEdge when there is none
-     *         (a == b, a vertex out of range, two vertices no edge joins). */
-    [[nodiscard]] quint32 find(int a, int b) const;
-    /*! \brief How many edges it holds. */
-    [[nodiscard]] std::size_t size() const { return ids.size(); }
-};
 
 /*!
  * \brief S5a: the index of \p edges (unique, none from a vertex to itself, every vertex under

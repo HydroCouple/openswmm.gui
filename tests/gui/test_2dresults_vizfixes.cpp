@@ -859,6 +859,8 @@ private slots:
      * reported through the test framework.
      */
     void edgesAreDeduplicated();
+    // 3D 10M open (2026-12-22): the wireframe's order and directions
+    void theWireframeIsFiledInCellOrderByTheFirstWriter();
     // Scalability S5b (2026-12-12): a worker reading the geometry holds it
     void aGeometryChangeWaitsForAHeldReader();
     /**
@@ -4179,6 +4181,27 @@ void Test2DResultsVizFixes::edgesAreDeduplicated()
     SWMM2DResultsLayer layer;
     layer.setSource(std::make_unique<FakeSource>(false, std::vector<float>{0.5f}));
     QCOMPARE(layer.m_sceneEdges.size(), 5);
+}
+
+// 3D 10M open (2026-12-22): the wireframe's edges, each once, in
+// cell order, the first writer of a shared edge keeping it in its
+// own direction; a quad's diagonal never. Pinned by hand: the 3D
+// view's topology files them with the same walk, so comparing the
+// two cannot catch a fault in it.
+void Test2DResultsVizFixes::theWireframeIsFiledInCellOrderByTheFirstWriter()
+{
+    SWMM2DResultsLayer layer;
+    layer.setSource(std::make_unique<FakeMixedSource>(0.4f, 0.2f));
+    // The quad {0,1,2,3}, then the triangle {1,4,2}, whose side
+    // 2-1 the quad filed as 1-2. Scene y = -y.
+    const std::vector<std::pair<QPointF, QPointF>> expected{
+        {{0, 0}, {1, 0}},  {{1, 0}, {1, -1}},   {{1, -1}, {0, -1}},
+        {{0, -1}, {0, 0}}, {{1, 0}, {2, -0.5}}, {{2, -0.5}, {1, -1}}};
+    QCOMPARE(layer.m_sceneEdges.size(), int(expected.size()));
+    for (int e = 0; e < layer.m_sceneEdges.size(); ++e) {
+        QCOMPARE(layer.m_sceneEdges[e].a, expected[size_t(e)].first);
+        QCOMPARE(layer.m_sceneEdges[e].b, expected[size_t(e)].second);
+    }
 }
 
 // Scalability S5b (2026-12-12): the 3D view reads the layer's topology on a worker (holdGeometryFor);

@@ -46,6 +46,7 @@
 // Slice Z.14-paint — polygon clip mask.
 #include "render/maskclipresolver.h"
 #include "render/markershape.h"
+#include "scene/edgewalk.h"
 #include "ui/dialogs/ilayerstylesubject.h"
 
 #include <QScopedValueRollback>
@@ -5214,16 +5215,28 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     // results wireframe matches the mesh layer and no shared edge is stroked
     // twice; double-stroking the translucent edge color darkened the overlay.
     {
-        QSet<QPair<int, int>> seen;
-        seen.reserve(static_cast<int>(tris_.size()) * 3);
         m_sceneEdges.reserve(static_cast<int>(tris_.size()) * 3);
-        auto pushEdge = [&](int a, int b) {
-            if (a == b || a < 0 || b < 0 || a >= nVerts || b >= nVerts)
+        // 3D 10M open (2026-12-22): filed by the 3D view's walk (scene/edgewalk.h), two passes
+        // over the same sides, not a hash of the edges (3.75 s of a 10M scene build). The rule
+        // is unchanged: each edge once, kept by its first writer in that writer's direction.
+        openswmmvis::scene::EdgeWalk walk(nVerts);
+        // Walk the CELL boundary (true quad outline — the VFR diagonal is a
+        // storage-model artifact, not a mesh edge, so it is never stroked).
+        const auto forEachSide = [&](const auto &side) {
+            for (const auto &cell : cells_) {
+                const int nv = cellVertexCount(cell);
+                for (int k = 0; k < nv; ++k) {
+                    const int a = cell[k];
+                    const int b = cell[(k + 1) % nv];
+                    if (a >= 0 && b >= 0 && a < nVerts && b < nVerts)
+                        side(a, b);
+                }
+            }
+        };
+        forEachSide([&](int a, int b) { walk.count(a, b); });
+        forEachSide([&](int a, int b) {
+            if (!walk.add(a, b, quint32(m_sceneEdges.size())))
                 return;
-            const QPair<int, int> key = (a < b) ? qMakePair(a, b) : qMakePair(b, a);
-            if (seen.contains(key))
-                return;
-            seen.insert(key);
             const double dx = vx_[a] - vx_[b];
             const double dy = vy_[a] - vy_[b];
             const double dist = std::sqrt(dx * dx + dy * dy);
@@ -5234,14 +5247,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
             e.slope = (dist > 1e-9) ? float(dz / dist) : 0.0f;
             m_maxEdgeSlope = std::max(m_maxEdgeSlope, e.slope);
             m_sceneEdges.append(e);
-        };
-        // Walk the CELL boundary (true quad outline — the VFR diagonal is a
-        // storage-model artifact, not a mesh edge, so it is never stroked).
-        for (const auto &cell : cells_) {
-            const int nv = cellVertexCount(cell);
-            for (int k = 0; k < nv; ++k)
-                pushEdge(cell[k], cell[(k + 1) % nv]);
-        }
+        });
     }
 
     // Build the point-location index over the triangle bboxes (parallel to

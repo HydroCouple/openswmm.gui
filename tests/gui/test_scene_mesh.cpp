@@ -1138,6 +1138,8 @@ private slots:
     void meshTopologyIsTheWireframe();
     // Scalability S5a (2026-12-12): one edge index, built with the topology
     void theTopologyFindsEveryEdgeByItsEnds();
+    // 3D 10M open (2026-12-22): the edge walk the 2D wireframe shares
+    void theEdgeWalkKeepsTheFirstWriterOfEachEdge();
     // Scalability S5b (2026-12-12): the bare geometry built on a worker
     void aWorkerBuildsTheSameBareGeometry();
     void vertexMarksCarryTheRowsLook();
@@ -5683,6 +5685,31 @@ void TestSceneMesh::theTopologyFindsEveryEdgeByItsEnds()
     if (QTest::currentTestFailed())
         return;
     check(meshTopology(meshLayer, 0.5), "mesh");
+}
+
+void TestSceneMesh::theEdgeWalkKeepsTheFirstWriterOfEachEdge()
+{
+    // 3D 10M open (2026-12-22): the 2D results layer files its
+    // wireframe with the 3D view's walk (scene/edgewalk.h) instead
+    // of a hash of the edges, 3.75 s of a 10M scene build. The
+    // walk files a side when its edge is new, either direction,
+    // and refuses a vertex to itself; the index it finishes finds
+    // each edge at the id its first writer gave.
+    using Side = std::array<int, 2>;
+    const std::vector<Side> sides{{0, 1}, {1, 2}, {2, 0}, {2, 1}, {1, 3}, {3, 2}, {0, 0}, {3, 1}};
+    const std::vector<bool> filed{true, true, true, false, true, true, false, false};
+    EdgeWalk walk(4);
+    for (const Side &s : sides)
+        walk.count(s[0], s[1]);
+    for (std::size_t i = 0; i < sides.size(); ++i)
+        QCOMPARE(walk.add(sides[i][0], sides[i][1], quint32(i)), bool(filed[i]));
+    const MeshEdgeIndex index = walk.finish();
+    QCOMPARE(index.size(), std::size_t(5));
+    QCOMPARE(index.find(2, 1), quint32(1)); // first writer, either way
+    QCOMPARE(index.find(1, 3), quint32(4));
+    QCOMPARE(index.find(3, 1), quint32(4));
+    QCOMPARE(index.find(0, 2), quint32(2));
+    QCOMPARE(index.find(0, 3), kNoMeshEdge);
 }
 
 void TestSceneMesh::aWorkerBuildsTheSameBareGeometry()
