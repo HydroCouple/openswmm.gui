@@ -18,6 +18,7 @@
 
 #include "plot/numberformat.h"
 
+#include <QJsonObject>
 #include <QBrush>
 #include <QColor>
 #include <QFont>
@@ -246,6 +247,19 @@ public:
      * @note Construction emits no changed() notification. Typed setters edit only this cache, emit changed() for effective changes and do not write application preferences; connected views apply rendering/resampling as needed. Use on the GUI thread.
      */
     explicit ProfilePlotOptions(QObject *parent = nullptr);
+
+    /**
+     * @brief Serialize the declared properties for a saved profile (PropertyJson shape).
+     * @return Owned {version 1, values} object; no settings IO.
+     */
+    [[nodiscard]] QJsonObject toJson() const;
+    /**
+     * @brief Apply saved properties; see PropertyJson::fromJson for the rules.
+     * @param[in] json Empty is a no-op; otherwise version 1 with an object of values.
+     * @param[out] error Optional diagnostic naming the first malformed property.
+     * @return False with nothing changed for a malformed payload; true emits changed() once.
+     */
+    bool fromJson(const QJsonObject &json, QString *error = nullptr);
 
     /*!
      * \brief Human-readable label QPropertyModel uses in the row header

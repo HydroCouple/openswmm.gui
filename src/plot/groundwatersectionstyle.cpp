@@ -8,6 +8,7 @@
  */
 
 #include "plot/groundwatersectionstyle.h"
+#include "plot/propertyjson.h"
 
 #include <QCoreApplication>
 #include <QHash>
@@ -239,4 +240,14 @@ void GroundwaterSectionStyle::save() const
     s.setValue(QStringLiteral("shadingOpacity"), m_shadingOpacity);
     s.setValue(QStringLiteral("layerLinePen"), QVariant::fromValue(m_layerLinePen));
     s.endGroup();
+}
+
+QJsonObject GroundwaterSectionStyle::toJson() const
+{
+    return PropertyJson::toJson(*this);
+}
+
+bool GroundwaterSectionStyle::fromJson(const QJsonObject &json, QString *error)
+{
+    return PropertyJson::fromJson(*this, json, error);
 }

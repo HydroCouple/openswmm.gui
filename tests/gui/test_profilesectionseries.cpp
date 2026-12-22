@@ -11,7 +11,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <cmath>
+#include <limits>
 #include "plot/profilesection.h"
 #include "plot/profilesectionseries.h"
 #include "layers/swmm2dresultslayer.h"
@@ -189,6 +191,21 @@ Definition definition(const Source &s)
     v.variableKey = s.faceVariables()[0].key();
     v.role = SeriesRole::Elevation;
     d.series = {v};
+    return d;
+}
+/**
+ * @brief A saved network profile: two links and their three nodes, with options objects.
+ */
+Definition networkDefinition()
+{
+    Definition d;
+    d.kind = ProfileKind::Network;
+    d.id = "network-1";
+    d.title = "Trunk A";
+    d.networkLinks = {"C1", "C2"};
+    d.networkNodes = {"J1", "J2", "O1"};
+    d.displayOptions = QJsonObject{{"version", 1}, {"values", QJsonObject{{"showHGL", true}}}};
+    d.trackOptions = QJsonObject{{"version", 1}, {"values", QJsonObject{}}};
     return d;
 }
 /**
@@ -480,6 +497,174 @@ private slots:
         bad["series"] = QJsonObject{};
         QVERIFY(!definitionFromJson(bad, base, decoded, &e));
         QCOMPARE(decoded.series.size(), 1);
+    }
+    /**
+     * @brief A section with no view state is written as version one, with no kind or view keys,
+     * and decodes back to the same object, so projects saved before saved profiles round-trip.
+     */
+    void versionOneSectionsRoundTripUnchanged()
+    {
+        Source src;
+        src.path = outputPath("source/run.h5");
+        const auto d = definition(src);
+        QCOMPARE(d.kind, ProfileKind::Section);
+        QVERIFY(!d.view);
+        const QString base = QFileInfo(outputPath("section.json")).absolutePath();
+        const auto j = definitionToJson(d, base);
+        QCOMPARE(j.value("version").toInt(), 1);
+        QVERIFY(!j.contains("kind"));
+        QVERIFY(!j.contains("view"));
+        Definition decoded;
+        QString e;
+        QVERIFY2(definitionFromJson(j, base, decoded, &e), qPrintable(e));
+        QCOMPARE(decoded.kind, ProfileKind::Section);
+        QVERIFY(!decoded.view);
+        QCOMPARE(definitionToJson(decoded, base), j);
+    }
+    /**
+     * @brief View state (marker, zoom, groundwater style) makes a section version two; it
+     * round-trips, and a marker placed nowhere is stored as null.
+     */
+    void sectionViewStateWritesVersionTwo()
+    {
+        Source src;
+        src.path = outputPath("source/run.h5");
+        auto d = definition(src);
+        d.view = ViewState{};
+        d.view->markerShown = false;
+        d.view->markerStation = 12.5;
+        d.view->zoom = AxisRanges{0.0, 40.0, 99.5, 104.0};
+        d.view->groundwater =
+            QJsonObject{{"version", 1}, {"values", QJsonObject{{"showTable", false}}}};
+        const QString base = QFileInfo(outputPath("section.json")).absolutePath();
+        const auto j = definitionToJson(d, base);
+        QCOMPARE(j.value("version").toInt(), 2);
+        QCOMPARE(j.value("kind").toString(), QStringLiteral("section"));
+        const auto view = j.value("view").toObject();
+        QCOMPARE(view.value("markerShown").toBool(true), false);
+        QCOMPARE(view.value("markerStation").toDouble(), 12.5);
+        QCOMPARE(view.value("zoom").toArray(), (QJsonArray{0.0, 40.0, 99.5, 104.0}));
+        QCOMPARE(view.value("groundwater").toObject(), d.view->groundwater);
+        Definition decoded;
+        QString e;
+        QVERIFY2(definitionFromJson(j, base, decoded, &e), qPrintable(e));
+        QVERIFY(decoded.view);
+        QCOMPARE(decoded.view->markerShown, false);
+        QCOMPARE(decoded.view->markerStation, 12.5);
+        QVERIFY(decoded.view->zoom);
+        QCOMPARE(decoded.view->zoom->yMaximum, 104.0);
+        QCOMPARE(decoded.view->groundwater, d.view->groundwater);
+        QCOMPARE(definitionToJson(decoded, base), j);
+
+        d.view->markerStation = std::numeric_limits<double>::quiet_NaN();
+        d.view->zoom.reset();
+        d.view->groundwater = {};
+        const auto j2 = definitionToJson(d, base);
+        const auto view2 = j2.value("view").toObject();
+        QVERIFY(view2.value("markerStation").isNull());
+        QVERIFY(!view2.contains("zoom"));
+        QVERIFY(!view2.contains("groundwater"));
+        QVERIFY2(definitionFromJson(j2, base, decoded, &e), qPrintable(e));
+        QVERIFY(std::isnan(decoded.view->markerStation));
+        QVERIFY(!decoded.view->zoom);
+        QVERIFY(decoded.view->groundwater.isEmpty());
+    }
+    /**
+     * @brief A network profile is saved by link and node IDs with its 1D and track options and
+     * view, and carries none of a section's scene fields.
+     */
+    void networkProfilesRoundTripWithoutSceneFields()
+    {
+        auto d = networkDefinition();
+        d.view = ViewState{};
+        d.view->markerStation = 250.0;
+        QString e;
+        QVERIFY2(validateDefinition(d, &e), qPrintable(e));
+        const auto j = definitionToJson(d, {});
+        auto keys = j.keys();
+        keys.sort();
+        QCOMPARE(keys, (QStringList{"displayOptions", "id", "kind", "links", "nodes", "title",
+                                    "trackOptions", "version", "view"}));
+        QCOMPARE(j.value("version").toInt(), 2);
+        QCOMPARE(j.value("kind").toString(), QStringLiteral("network"));
+        QCOMPARE(j.value("links").toArray(), (QJsonArray{"C1", "C2"}));
+        QCOMPARE(j.value("nodes").toArray(), (QJsonArray{"J1", "J2", "O1"}));
+        Definition decoded;
+        QVERIFY2(definitionFromJson(j, {}, decoded, &e), qPrintable(e));
+        QCOMPARE(decoded.kind, ProfileKind::Network);
+        QCOMPARE(decoded.title, d.title);
+        QCOMPARE(decoded.networkLinks, d.networkLinks);
+        QCOMPARE(decoded.networkNodes, d.networkNodes);
+        QCOMPARE(decoded.displayOptions, d.displayOptions);
+        QCOMPARE(decoded.trackOptions, d.trackOptions);
+        QVERIFY(decoded.view);
+        QCOMPARE(decoded.view->markerShown, true);
+        QCOMPARE(decoded.view->markerStation, 250.0);
+        QVERIFY(decoded.scenePolyline.isEmpty());
+        QVERIFY(decoded.sources.isEmpty());
+        QCOMPARE(definitionToJson(decoded, {}), j);
+    }
+    /**
+     * @brief Each version keeps strict keys: version one refuses a kind, version two refuses
+     * foreign or broken fields, and a refused decode leaves the caller's definition alone.
+     */
+    void savedKindsRefuseForeignOrBrokenFields()
+    {
+        Source src;
+        src.path = outputPath("source/run.h5");
+        const QString base = QFileInfo(outputPath("section.json")).absolutePath();
+        auto section = definition(src);
+        const auto v1 = definitionToJson(section, base);
+        section.view = ViewState{};
+        const auto v2 = definitionToJson(section, base);
+        const auto net = definitionToJson(networkDefinition(), {});
+        Definition decoded = networkDefinition();
+        decoded.id = "kept";
+        QString e;
+        auto refused = [&](QJsonObject j, const char *what) {
+            const bool ok = definitionFromJson(j, base, decoded, &e);
+            if (ok)
+                qWarning("accepted: %s", what);
+            return !ok && decoded.id == QStringLiteral("kept");
+        };
+        auto with = [](QJsonObject j, const QString &key, const QJsonValue &value) {
+            j[key] = value;
+            return j;
+        };
+        auto without = [](QJsonObject j, const QString &key) {
+            j.remove(key);
+            return j;
+        };
+        auto withView = [&](const QString &key, const QJsonValue &value) {
+            auto view = v2.value("view").toObject();
+            view[key] = value;
+            return with(v2, "view", view);
+        };
+        QVERIFY(refused(with(v1, "kind", "section"), "kind in version 1"));
+        QVERIFY(refused(with(v1, "view", QJsonObject{}), "view in version 1"));
+        QVERIFY(refused(without(v2, "kind"), "version 2 without kind"));
+        QVERIFY(refused(with(v2, "kind", "pipe"), "unknown kind"));
+        QVERIFY(refused(withView("extra", 1), "unknown view key"));
+        QVERIFY(refused(withView("markerStation", -1.0), "negative station"));
+        QVERIFY(refused(withView("markerStation", "x"), "text station"));
+        QVERIFY(refused(withView("zoom", QJsonArray{5.0, 5.0, 0.0, 1.0}), "empty x range"));
+        QVERIFY(refused(withView("zoom", QJsonArray{0.0, 5.0, 1.0}), "three zoom entries"));
+        QVERIFY(refused(withView("groundwater", 3), "groundwater not an object"));
+        QVERIFY(refused(with(net, "path", QJsonArray{}), "network with a scene path"));
+        QVERIFY(refused(without(net, "nodes"), "network without nodes"));
+        QVERIFY(refused(with(net, "nodes", QJsonArray{"J1", "J2"}), "one node short"));
+        QVERIFY(refused(with(with(net, "links", QJsonArray{}), "nodes", QJsonArray{"J1"}),
+                        "no links"));
+        QVERIFY(refused(with(net, "links", QJsonArray{"C1", " "}), "blank link"));
+        QVERIFY(refused(with(net, "version", 3), "version 3"));
+        QVERIFY(refused(with(net, "title", ""), "untitled network"));
+
+        auto badNetwork = networkDefinition();
+        badNetwork.scenePolyline = {{0, 0}, {1, 0}};
+        QVERIFY(!validateDefinition(badNetwork, &e));
+        auto badSection = definition(src);
+        badSection.networkLinks = {"C1"};
+        QVERIFY(!validateDefinition(badSection, &e));
     }
     /**
      *

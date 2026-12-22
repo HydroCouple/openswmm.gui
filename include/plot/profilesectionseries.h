@@ -19,12 +19,15 @@
 #include <QVector>
 #include <functional>
 #include <limits>
+#include <optional>
 
 class IMesh2DSource;
 namespace ProfileSection
 {
 struct Section;
 enum class SeriesRole { Elevation, Scalar };
+/** @brief What a saved profile follows: a 2D section line, or a path of network links. */
+enum class ProfileKind { Section, Network };
 enum class TimePolicy { Exact, Hold };
 struct SourceReference {
     QString id, path, verticalDatum;
@@ -39,6 +42,17 @@ struct SeriesDefinition {
     bool customRange = false;
     double minimum = 0.0, maximum = 1.0;
 };
+/** @brief Plot extent: chainage (x) and elevation (y), each minimum below maximum. */
+struct AxisRanges {
+    double xMinimum = 0.0, xMaximum = 0.0, yMinimum = 0.0, yMaximum = 0.0;
+};
+/** @brief How a saved profile was being viewed: marker, zoom and groundwater style. */
+struct ViewState {
+    bool markerShown = true;
+    double markerStation = std::numeric_limits<double>::quiet_NaN(); // chainage; NaN = unplaced
+    std::optional<AxisRanges> zoom;                                  // none = fit to the profile
+    QJsonObject groundwater; // GroundwaterSectionStyle::toJson(); empty = the app's current style
+};
 struct Definition {
     QString id, title;
     QVector<QPointF>
@@ -48,6 +62,11 @@ struct Definition {
     QVector<SourceReference> sources;
     QVector<SeriesDefinition> series;
     QJsonObject displayOptions; // viewer-owned versioned display-property values
+    ProfileKind kind = ProfileKind::Section;
+    std::optional<ViewState> view; // saved with the profile; none = the viewer's defaults
+    QStringList networkLinks;      // network: link IDs in path order
+    QStringList networkNodes;      // network: node IDs, one more than networkLinks
+    QJsonObject trackOptions;      // network: attribute-track options (toJson shape)
 };
 struct SeriesStation {
     double chainage = 0.0;
@@ -119,6 +138,7 @@ bool sampleSeries(Section &section, const Definition &definition,
  * @param[in] d Definition to inspect without mutation. Requires a nonzero finite path of 2..100000 points, 1..64 unique sources containing primarySourceId, and at most 128 uniquely named nonreserved series.
  * @param[out] error Optional first-failure diagnostic cleared on entry.
  * @return True when structural requirements hold: nonblank identity/sceneCRS/horizontalUnits, m/ft elevation units, known roles/policies, valid color, pen width (0,32], opacity [0,1], finite range bounds and increasing custom range. Does not access source files/catalogs, verify a CRS definition/horizontal-unit token or validate every pen enum/dash field.
+ * @note A view needs an unplaced (NaN) or finite nonnegative marker station and finite increasing zoom ranges. A network profile instead needs a nonblank id and title, 1..100000 link IDs and one more node ID, each nonblank without spaces, and no scene path, frame, sources or series; a section carries no network links, nodes or track options.
  */
 bool validateDefinition(const Definition &d, QString *error = nullptr);
 /**
@@ -126,6 +146,7 @@ bool validateDefinition(const Definition &d, QString *error = nullptr);
  * @param[in] d Definition copied without validation, including source/series styles and viewer displayOptions.
  * @param[in] baseDirectory Directory used to relativize absolute resolved source paths; empty paths remain empty.
  * @return Owned JSON with scene_xy_y_negated convention and pen/brush metadata. No file/source IO occurs.
+ * @note A section without a view is written as version 1, unchanged from earlier releases. A view makes it version 2 with kind and view. A network profile is version 2 with id, title, kind, links, nodes, displayOptions, trackOptions and an optional view, and no scene fields.
  */
 QJsonObject definitionToJson(const Definition &d, const QString &baseDirectory);
 /**
@@ -134,7 +155,7 @@ QJsonObject definitionToJson(const Definition &d, const QString &baseDirectory);
  * @param[in] baseDirectory Directory used to resolve nonempty relative source paths, without checking existence.
  * @param[out] out Replaced only on full successful decode/validateDefinition().
  * @param[out] error Optional diagnostic cleared on entry and assigned on failure.
- * @return False for malformed/unsupported schema, count/style/dash errors or invalid definition; true yields an owned validated value. Limits are 100000 points, 64 sources, 128 series and 64 positive dash entries (custom dash requires an even nonempty list).
+ * @return False for malformed/unsupported schema, count/style/dash errors or invalid definition; true yields an owned validated value. Limits are 100000 points, 64 sources, 128 series and 64 positive dash entries (custom dash requires an even nonempty list). * @note Version 1 is a section with no kind or view key. Version 2 requires kind (section or network) and allows view; each version and kind refuses keys outside its own set.
  */
 bool definitionFromJson(const QJsonObject &o, const QString &baseDirectory, Definition &out,
                         QString *error = nullptr);

@@ -439,6 +439,8 @@ set(
         include/assignment/rasterfluxintegration.h
         include/assignment/spatialassignment.h
         include/project/profilesectionstore.h
+        include/project/savedprofiles.h
+        include/plot/propertyjson.h
         include/project/modelannotations.h
         include/plot/profilesectionseries.h
         include/plot/meshprofiletrackswidget.h
@@ -1416,6 +1418,7 @@ set(
         src/assignment/rasterfluxintegration.cpp
         src/assignment/spatialassignment.cpp
         src/project/profilesectionstore.cpp
+        src/project/savedprofiles.cpp
         src/project/modelannotations.cpp
         src/plot/profilesectionseries.cpp
         src/io/profilesectionio.cpp

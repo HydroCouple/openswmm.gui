@@ -6351,6 +6351,30 @@ add_swmmvis_gui_test(test_profilesectionstore
     ${CMAKE_SOURCE_DIR}/src/project/profilesectionstore.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
     ${CMAKE_SOURCE_DIR}/src/io/profilesectionio.cpp)
+# Saved profiles: options JSON of the 1D profile, attribute tracks and groundwater style.
+add_swmmvis_gui_test(test_profileoptions_json
+    test_profileoptions_json.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/propertyjson.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileattributetrackoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileattributetrackoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/plotattribute.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h)
+# Saved profiles: one list of the project's profiles and the model's [PROFILES].
+add_swmmvis_gui_test(test_savedprofiles
+    test_savedprofiles.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofiles.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofiles.cpp)
 add_swmmvis_gui_test(test_groundwaterassignment
     ../unit/test_groundwaterassignment.cpp
     ${CMAKE_SOURCE_DIR}/src/assignment/groundwaterassignment.cpp)

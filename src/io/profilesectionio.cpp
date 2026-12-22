@@ -17,6 +17,7 @@
 #include <cmath>
 #include <filesystem>
 #include <limits>
+#include <optional>
 
 namespace ProfileSection
 {
@@ -140,6 +141,69 @@ bool alias(const QString &a, const QString &b)
     return !e && aa == bb;
 }
 }
+namespace
+{
+/** @brief A saved view as JSON; an unplaced marker is null, absent zoom/style are omitted. */
+QJsonObject viewToJson(const ViewState &v)
+{
+    QJsonObject o{{"markerShown", v.markerShown},
+                  {"markerStation", std::isfinite(v.markerStation) ? QJsonValue(v.markerStation)
+                                                                    : QJsonValue()}};
+    if (v.zoom)
+        o["zoom"] = QJsonArray{v.zoom->xMinimum, v.zoom->xMaximum, v.zoom->yMinimum,
+                               v.zoom->yMaximum};
+    if (!v.groundwater.isEmpty())
+        o["groundwater"] = v.groundwater;
+    return o;
+}
+/** @brief Decode a strict saved view; ranges and station are checked by validateDefinition(). */
+bool viewFromJson(const QJsonValue &value, ViewState &v)
+{
+    if (!value.isObject())
+        return false;
+    const auto o = value.toObject();
+    if (!keys(o, {"markerShown", "markerStation", "zoom", "groundwater"}) ||
+        !boolField(o, "markerShown", v.markerShown))
+        return false;
+    const auto station = o.value("markerStation");
+    if (station.isNull())
+        v.markerStation = std::numeric_limits<double>::quiet_NaN();
+    else if (station.isDouble() && std::isfinite(station.toDouble()))
+        v.markerStation = station.toDouble();
+    else
+        return false;
+    if (o.contains("zoom")) {
+        const auto z = o.value("zoom").toArray();
+        if (!o.value("zoom").isArray() || z.size() != 4)
+            return false;
+        for (const auto &item : z)
+            if (!item.isDouble() || !std::isfinite(item.toDouble()))
+                return false;
+        v.zoom = AxisRanges{z[0].toDouble(), z[1].toDouble(), z[2].toDouble(), z[3].toDouble()};
+    }
+    if (o.contains("groundwater")) {
+        if (!o.value("groundwater").isObject())
+            return false;
+        v.groundwater = o.value("groundwater").toObject();
+    }
+    return true;
+}
+/** @brief A JSON array of at most 100001 strings. */
+bool stringList(const QJsonObject &o, const char *k, QStringList &out)
+{
+    const auto a = o.value(QLatin1String(k));
+    if (!a.isArray() || a.toArray().size() > 100001)
+        return false;
+    QStringList list;
+    for (const auto &item : a.toArray()) {
+        if (!item.isString())
+            return false;
+        list.append(item.toString());
+    }
+    out = list;
+    return true;
+}
+} // namespace
 /*
  * @brief Serialize a saved section using version-one scene-coordinate metadata.
  * @param[in] d Definition with scene XY polyline and source/series display metadata.
@@ -148,6 +212,19 @@ bool alias(const QString &a, const QString &b)
  */
 QJsonObject definitionToJson(const Definition &d, const QString &base)
 {
+    if (d.kind == ProfileKind::Network) {
+        QJsonObject o{{"version", 2},
+                      {"id", d.id},
+                      {"title", d.title},
+                      {"kind", "network"},
+                      {"links", QJsonArray::fromStringList(d.networkLinks)},
+                      {"nodes", QJsonArray::fromStringList(d.networkNodes)},
+                      {"displayOptions", d.displayOptions},
+                      {"trackOptions", d.trackOptions}};
+        if (d.view)
+            o["view"] = viewToJson(*d.view);
+        return o;
+    }
     QJsonObject o{{"version", 1},
                   {"id", d.id},
                   {"title", d.title},
@@ -197,6 +274,11 @@ QJsonObject definitionToJson(const Definition &d, const QString &base)
                         {"maximum", s.maximum}});
     }
     o["series"] = series;
+    if (d.view) { // version 1 stays byte-identical for sections saved before view state
+        o["version"] = 2;
+        o["kind"] = "section";
+        o["view"] = viewToJson(*d.view);
+    }
     return o;
 }
 /*
@@ -215,13 +297,47 @@ bool definitionFromJson(const QJsonObject &o, const QString &base, Definition &o
         return fail(
             error, QStringLiteral("The saved section is malformed or uses an unsupported schema."));
     };
-    if (!keys(o, {"version", "id", "title", "sceneCRS", "coordinateConvention", "horizontalUnits",
-                  "elevationUnits", "verticalDatum", "primarySourceId", "path", "sources", "series",
-                  "displayOptions"}) ||
-        !o.value("version").isDouble() || o.value("version").toDouble() != 1 ||
-        o.value("coordinateConvention").toString() != "scene_xy_y_negated")
+    const double version = o.value("version").isDouble() ? o.value("version").toDouble() : 0.0;
+    if (version != 1 && version != 2)
+        return bad();
+    QString kind = QStringLiteral("section");
+    if (version == 2 && !stringField(o, "kind", kind))
+        return bad();
+    if (kind != "section" && kind != "network")
+        return bad();
+    std::optional<ViewState> view;
+    if (o.contains("view")) {
+        ViewState v;
+        if (version == 1 || !viewFromJson(o.value("view"), v))
+            return bad();
+        view = v;
+    }
+    if (kind == "network") {
+        Definition d;
+        d.kind = ProfileKind::Network;
+        d.view = view;
+        if (!keys(o, {"version", "id", "title", "kind", "links", "nodes", "displayOptions",
+                      "trackOptions", "view"}) ||
+            !stringField(o, "id", d.id) || !stringField(o, "title", d.title) ||
+            !stringList(o, "links", d.networkLinks) || !stringList(o, "nodes", d.networkNodes) ||
+            !o.value("displayOptions").isObject() || !o.value("trackOptions").isObject())
+            return bad();
+        d.displayOptions = o.value("displayOptions").toObject();
+        d.trackOptions = o.value("trackOptions").toObject();
+        if (!validateDefinition(d, error))
+            return false;
+        out = std::move(d);
+        return true;
+    }
+    QStringList allowed{"version", "id", "title", "sceneCRS", "coordinateConvention",
+                        "horizontalUnits", "elevationUnits", "verticalDatum", "primarySourceId",
+                        "path", "sources", "series", "displayOptions"};
+    if (version == 2)
+        allowed << QStringLiteral("kind") << QStringLiteral("view");
+    if (!keys(o, allowed) || o.value("coordinateConvention").toString() != "scene_xy_y_negated")
         return bad();
     Definition d;
+    d.view = view;
     if (!o.value("displayOptions").isObject())
         return bad();
     d.displayOptions = o.value("displayOptions").toObject();

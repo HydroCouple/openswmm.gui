@@ -30,6 +30,18 @@ public:
      */
     const QVector<ProfileSection::Definition> &definitions() const { return definitions_; }
     /**
+     * @brief Saved definitions of one kind (2D sections or network profiles), in stored order.
+     * @return Owned copy; the store's order across kinds is kept within each kind.
+     */
+    QVector<ProfileSection::Definition> definitions(ProfileSection::ProfileKind kind) const
+    {
+        QVector<ProfileSection::Definition> result;
+        for (const auto &definition : definitions_)
+            if (definition.kind == kind)
+                result.append(definition);
+        return result;
+    }
+    /**
      * @brief Inspect the restoration error that blocks edits and serialization.
      * @return Empty on a usable store, otherwise the retained diagnostic.
      */

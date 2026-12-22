@@ -25,6 +25,7 @@
 
 #include "plot/plotattribute.h"
 
+#include <QJsonObject>
 #include <QHash>
 #include <QObject>
 #include <QPen>
@@ -84,6 +85,19 @@ public:
      * @param[in] parent Optional QObject owner. Initial pens use 1.6 logical-pixel width; no changed() signal or settings IO occurs at construction.
      */
     explicit ProfileAttributeTrackOptions(QObject *parent = nullptr);
+
+    /**
+     * @brief Serialize the declared properties for a saved profile (PropertyJson shape).
+     * @return Owned {version 1, values} object; no settings IO.
+     */
+    [[nodiscard]] QJsonObject toJson() const;
+    /**
+     * @brief Apply saved properties; see PropertyJson::fromJson for the rules.
+     * @param[in] json Empty is a no-op; otherwise version 1 with an object of values.
+     * @param[out] error Optional diagnostic naming the first malformed property.
+     * @return False with nothing changed for a malformed payload; true emits changed() once.
+     */
+    bool fromJson(const QJsonObject &json, QString *error = nullptr);
 
     // ── Generic accessors (the API the widget / menus actually use) ────
     /**

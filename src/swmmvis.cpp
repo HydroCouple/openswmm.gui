@@ -2777,7 +2777,8 @@ void SWMMVis::initializeMapTools()
         QPointer<SWMMVisProjectWindow> pw = activeProjectWindow();
         if (!pw)
             return;
-        const auto definitions = ProfileSectionStore::forOwner(pw)->definitions();
+        const auto definitions = ProfileSectionStore::forOwner(pw)->definitions(
+            ProfileSection::ProfileKind::Section);
         if (definitions.isEmpty()) {
             QMessageBox::information(
                 pw, tr("Saved sections"),
@@ -4528,9 +4529,11 @@ void SWMMVis::openMeshProfileDialog(const QVector<QPointF> &scenePolyline,
                                           mProfiles2DDock);
     dlg->setResultSources(sources);
     auto *store = ProfileSectionStore::forOwner(pw);
-    dlg->setSavedDefinitions(store->definitions());
+    dlg->setSavedDefinitions(store->definitions(ProfileSection::ProfileKind::Section));
     connect(store, &ProfileSectionStore::definitionsChanged, dlg,
-            [dlg, store] { dlg->setSavedDefinitions(store->definitions()); });
+            [dlg, store] {
+                dlg->setSavedDefinitions(store->definitions(ProfileSection::ProfileKind::Section));
+            });
     connect(dlg, &MeshProfilePlotDialog::saveDefinitionRequested, store,
             [dlg, store](const ProfileSection::Definition &section) {
                 QString error;
@@ -4557,7 +4560,8 @@ void SWMMVis::openSavedMeshProfile(SWMMVisProjectWindow *pw, const QString &id)
 {
     if (!pw)
         return;
-    const auto definitions = ProfileSectionStore::forOwner(pw)->definitions();
+    const auto definitions =
+        ProfileSectionStore::forOwner(pw)->definitions(ProfileSection::ProfileKind::Section);
     for (const auto &definition : definitions) {
         if (definition.id != id)
             continue;

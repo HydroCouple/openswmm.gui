@@ -138,6 +138,47 @@ private slots:
         QVERIFY(!s.restore(QJsonArray{j, j}, "/models", &error));
         QVERIFY(s.definitions().isEmpty());
     }
+    /**
+     * @brief Sections and network profiles share one store and its order; definitions(kind)
+     * lists one kind, and a mixed list writes version 1 and 2 entries that restore unchanged.
+     */
+    void definitionsByKindKeepStoreOrder()
+    {
+        ProfileSectionStore store;
+        ProfileSection::Definition network;
+        network.kind = ProfileSection::ProfileKind::Network;
+        network.id = "network-1";
+        network.title = "Trunk A";
+        network.networkLinks = {"C1"};
+        network.networkNodes = {"J1", "O1"};
+        auto second = definition();
+        second.id = "section-b";
+        QVERIFY(store.saveDefinition(definition()));
+        QVERIFY(store.saveDefinition(network));
+        QVERIFY(store.saveDefinition(second));
+        QCOMPARE(store.definitions().size(), 3);
+        const auto sections = store.definitions(ProfileSection::ProfileKind::Section);
+        QCOMPARE(sections.size(), 2);
+        QCOMPARE(sections[0].id, QStringLiteral("section-a"));
+        QCOMPARE(sections[1].id, QStringLiteral("section-b"));
+        const auto networks = store.definitions(ProfileSection::ProfileKind::Network);
+        QCOMPARE(networks.size(), 1);
+        QCOMPARE(networks[0].id, QStringLiteral("network-1"));
+
+        QJsonArray payload;
+        QString error;
+        QVERIFY2(store.serialize({}, payload, &error), qPrintable(error));
+        QCOMPARE(payload.size(), 3);
+        QCOMPARE(payload[0].toObject().value("version").toInt(), 1);
+        QCOMPARE(payload[1].toObject().value("version").toInt(), 2);
+        QCOMPARE(payload[1].toObject().value("kind").toString(), QStringLiteral("network"));
+        ProfileSectionStore restored;
+        QVERIFY2(restored.restore(payload, {}, &error), qPrintable(error));
+        QJsonArray again;
+        QVERIFY(restored.serialize({}, again, &error));
+        QCOMPARE(again, payload);
+        QCOMPARE(restored.definitions(ProfileSection::ProfileKind::Network).size(), 1);
+    }
 };
 QTEST_GUILESS_MAIN(TestProfileSectionStore)
 #include "test_profilesectionstore.moc"

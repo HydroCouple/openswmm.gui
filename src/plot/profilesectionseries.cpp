@@ -138,6 +138,43 @@ bool validateDefinition(const Definition &d, QString *error)
 {
     if (error)
         error->clear();
+    if (d.view) {
+        const auto &v = *d.view;
+        const auto ordered = [](double a, double b) {
+            return std::isfinite(a) && std::isfinite(b) && a < b;
+        };
+        if ((!std::isnan(v.markerStation) &&
+             (!std::isfinite(v.markerStation) || v.markerStation < 0)) ||
+            (v.zoom && (!ordered(v.zoom->xMinimum, v.zoom->xMaximum) ||
+                        !ordered(v.zoom->yMinimum, v.zoom->yMaximum))))
+            return fail(error, QStringLiteral("The saved marker station or zoom is invalid."));
+    }
+    if (d.kind == ProfileKind::Network) {
+        const auto validIds = [](const QStringList &ids) {
+            for (const auto &id : ids)
+                if (id.isEmpty() || std::any_of(id.cbegin(), id.cend(),
+                                                [](QChar c) { return c.isSpace(); }))
+                    return false;
+            return true;
+        };
+        if (d.id.trimmed().isEmpty() || d.title.trimmed().isEmpty())
+            return fail(error, QStringLiteral("A network profile needs an identity and a name."));
+        if (d.networkLinks.isEmpty() || d.networkLinks.size() > 100000 ||
+            d.networkNodes.size() != d.networkLinks.size() + 1 || !validIds(d.networkLinks) ||
+            !validIds(d.networkNodes))
+            return fail(error, QStringLiteral("A network profile needs its link IDs and one more "
+                                              "node ID, each without spaces."));
+        if (!d.scenePolyline.isEmpty() || !d.sceneCRS.isEmpty() || !d.primarySourceId.isEmpty() ||
+            !d.sources.isEmpty() || !d.series.isEmpty())
+            return fail(error, QStringLiteral("A network profile has no scene path, coordinate "
+                                              "frame, sources or series."));
+        return true;
+    }
+    if (d.kind != ProfileKind::Section)
+        return fail(error, QStringLiteral("The saved profile kind is unknown."));
+    if (!d.networkLinks.isEmpty() || !d.networkNodes.isEmpty() || !d.trackOptions.isEmpty())
+        return fail(error,
+                    QStringLiteral("A 2D section has no network links, nodes or track options."));
     if (d.id.trimmed().isEmpty() || d.primarySourceId.trimmed().isEmpty() ||
         d.sceneCRS.trimmed().isEmpty() || d.horizontalUnits.trimmed().isEmpty() ||
         !std::isfinite(metresPerUnit(d.elevationUnits)))

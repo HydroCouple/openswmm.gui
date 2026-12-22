@@ -8,6 +8,7 @@
  */
 
 #include "plot/profileplotoptions.h"
+#include "plot/propertyjson.h"
 
 #include "core/preferencesmanager.h"
 
@@ -590,4 +591,14 @@ void ProfilePlotOptions::setReadoutTextColor(const QColor &v)
 void ProfilePlotOptions::setReadoutFont(const QFont &v)
 {
     SET_OBJ(m_readoutFont, v);
+}
+
+QJsonObject ProfilePlotOptions::toJson() const
+{
+    return PropertyJson::toJson(*this);
+}
+
+bool ProfilePlotOptions::fromJson(const QJsonObject &json, QString *error)
+{
+    return PropertyJson::fromJson(*this, json, error);
 }
