@@ -5860,6 +5860,41 @@ target_compile_definitions(test_apply_patch_dialog PRIVATE
     SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/apply_patch_dialog"
     SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
 set_tests_properties(test_apply_patch_dialog PROPERTIES TIMEOUT 300)
+# Scenario management G14: History › Update from Baseline… (screen 05) on real dry runs (every
+# outcome, inclusion, answers across methods), an update and its undo through the engine and the
+# service, and the dialog; light and dark captures go to tests/output/scenario_dialogs.
+add_swmmvis_gui_test(test_update_scenarios_dialog
+    test_update_scenarios_dialog.cpp
+    scenario_fixture.h
+    patch_fixture.h
+    update_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/updatescenariosdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/updatescenariosdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/updateplanmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/updateplanmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenarioservice.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenarioservice.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariolistmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariolistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/engineobjectdescriber.h
+    ${CMAKE_SOURCE_DIR}/src/history/engineobjectdescriber.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_link_libraries(test_update_scenarios_dialog PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_update_scenarios_dialog PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/update_scenarios_dialog"
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
+set_tests_properties(test_update_scenarios_dialog PROPERTIES TIMEOUT 300)
 # Interface modernization V2 — the token-generated chrome stylesheet: parses, holds only token
 # colors, light and dark differ, high contrast widens focus, ThemeManager installs it. Set
 # SWMMVIS_CHROME_GALLERY_OUTPUT to write a control gallery per scheme.

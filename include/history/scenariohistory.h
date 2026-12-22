@@ -237,6 +237,69 @@ struct PatchReport {
     QStringList modelWarnings;
 };
 
+/// One change of a scenario's update, with the three values it is decided between
+/// (swmm_scn_update_change_get). Under a rebase the changes are the scenario's own; under a
+/// merge, or with only some revisions, the source's.
+struct UpdateChange {
+    int index = -1; ///< Its index in the scenario's changes; an answer names the change by it.
+    QString objectKind;
+    QString objectId;
+    QString table;  ///< Empty for a whole object.
+    QString column; ///< Empty for a whole object.
+    QString key;
+    QString ancestor; ///< The value both started from; see hasAncestor.
+    QString source;   ///< The source's value; see hasSource.
+    QString scenario; ///< The scenario's value; see hasScenario.
+    bool hasAncestor = false;
+    bool hasSource = false;
+    bool hasScenario = false;
+    QString status; ///< clean, already, conflict or skip.
+    QString reason;
+    int choice = -1; ///< -1 for no answer; SWMM_SCN_KEEP_SCENARIO, _TAKE_SOURCE or _USE_VALUE.
+    QString value;   ///< The value of a SWMM_SCN_USE_VALUE answer.
+    bool canKeep = false;
+    bool canTake = false;
+    bool canValue = false;
+
+    bool isConflict() const { return status == QLatin1String("conflict"); }
+};
+
+/// One scenario of an update (swmm_scn_update_get).
+struct UpdateScenario {
+    QString name;
+    /// The scenario it is updated onto when that one is in the update too; else the source's
+    /// revision it is built on.
+    QString builtOn;
+    int outcome = 0;    ///< SWMM_SCN_UPDATE_UP_TO_DATE, _CLEAN, _CONFLICT or _COMMIT_FIRST.
+    QString revisionId; ///< Its new head; empty when it did not move or in a dry run.
+    QString reason;     ///< Why it is a conflict or must commit first.
+    QVector<UpdateChange> changes;
+};
+
+/// An answer to one conflict of an update.
+struct UpdateResolution {
+    QString scenario;
+    int change = -1; ///< UpdateChange::index, as a dry run with the same method reports it.
+    int choice = 0;  ///< SWMM_SCN_KEEP_SCENARIO, SWMM_SCN_TAKE_SOURCE or SWMM_SCN_USE_VALUE.
+    QString value;   ///< SWMM_SCN_USE_VALUE: the value as text.
+};
+
+/// How to update (SWMM_ScnUpdateOptions).
+struct UpdateOptions {
+    int method = 0;        ///< SWMM_SCN_UPDATE_REBASE or SWMM_SCN_UPDATE_MERGE.
+    QStringList revisions; ///< Only these revisions of the source; empty for all a scenario lacks.
+    bool includeChildren = false;
+    bool dryRun = false;
+    QString message; ///< Every new revision's message; empty for the engine's.
+    QVector<UpdateResolution> resolutions;
+};
+
+/// What an update did, or in a dry run would do, parents first.
+struct UpdateReport {
+    QVector<UpdateScenario> scenarios;
+    QString batch; ///< `update:<n>` for swmm_scn_update_undo(); empty when nothing moved.
+};
+
 /// What an engine call returned.
 struct Result {
     int code = 0;  ///< SWMM_SCN_OK, SWMM_SCN_NOTHING_TO_COMMIT, or a negative error code.
@@ -297,6 +360,15 @@ Result applyPatch(const QString &path, const QString &patchPath, int mode,
 /// copy) to @p outPath, titled @p title (empty: the newest revision's message) and from @p who.
 Result exportPatch(const QString &path, const QString &fromRef, const QString &toRef,
                    const QString &title, const Actor &who, const QString &outPath);
+/// Update scenarios @p targets (empty: every one built on @p source) with what @p source has
+/// that they lack. SWMM_SCN_ERR_CONFLICT means a scenario keeps a conflict or must commit
+/// first, the others being updated (or, in a dry run, able to be); @p report is filled then
+/// too. The open scenario's working copy follows it when it moves.
+Result updateFrom(const QString &path, const QString &source, const QStringList &targets,
+                  const UpdateOptions &options, const Actor &who, UpdateReport *report);
+/// Move every scenario of update @p batch (empty: the newest not undone) back to the head it
+/// had before. SWMM_SCN_ERR_DIRTY when the open scenario would move with uncommitted changes.
+Result undoUpdate(const QString &path, const QString &batch);
 Result journalAppend(const QString &path, const QString &session, const QString &description,
                      const QString &objectRefsJson, const Actor &who);
 Result journalUndo(const QString &path, const QString &session);

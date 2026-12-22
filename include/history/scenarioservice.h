@@ -42,6 +42,7 @@ class ScenarioService : public QObject
 public:
     using Done = std::function<void(const Result &)>;
     using PatchDone = std::function<void(const Result &, const PatchReport &)>;
+    using UpdateDone = std::function<void(const Result &, const UpdateReport &)>;
 
     explicit ScenarioService(QObject *parent = nullptr);
     ~ScenarioService() override;
@@ -140,6 +141,18 @@ public:
     /// Write the patch between two refs (empty: the base and the working copy) to @p outPath.
     void exportPatch(const QString &fromRef, const QString &toRef, const QString &title,
                      const QString &outPath, Done done = {});
+    /// What updating @p targets (empty: every scenario built on @p source) would do: a dry run,
+    /// nothing is written. SWMM_SCN_ERR_CONFLICT is an answer here, not a failure.
+    void checkUpdate(const QString &source, const QStringList &targets, UpdateOptions options,
+                     UpdateDone done);
+    /// Update @p targets from @p source. SWMM_SCN_ERR_CONFLICT means some scenarios kept a
+    /// conflict while the others moved: it is not reported as a failure. workingCopyReplaced()
+    /// follows when the open scenario moved.
+    void updateFrom(const QString &source, const QStringList &targets, UpdateOptions options,
+                    UpdateDone done);
+    /// Move every scenario of update @p batch back; @p movesOpenScenario when the open scenario
+    /// was one of them, for workingCopyReplaced().
+    void undoUpdate(const QString &batch, bool movesOpenScenario, Done done = {});
     void journalAppend(const QString &description, const QString &objectRefsJson = {});
     /// Flag the newest entry undone; when it is committed, append "Undo <description>".
     void journalUndo(const QString &description);

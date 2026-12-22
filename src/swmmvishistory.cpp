@@ -21,6 +21,7 @@
 #include "history/revisiongraphmodel.h"
 #include "history/scenariolistmodel.h"
 #include "history/scenarioservice.h"
+#include "history/updateplanmodel.h"
 #include "layers/swmmmodellayer.h"
 #include "plot/gpkgrunlayer.h"
 #include "project/modelsnapshot.h"
@@ -36,6 +37,7 @@
 #include "ui/dialogs/modelcheckdialog.h"
 #include "ui/dialogs/newscenariodialog.h"
 #include "ui/dialogs/switchscenariodialog.h"
+#include "ui/dialogs/updatescenariosdialog.h"
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/panels/changedetailspanel.h"
 #include "ui/panels/plotdock.h"
@@ -59,6 +61,8 @@
 #include <QFutureWatcher>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QPointer>
 #include <QStatusBar>
 #include <QTimer>
@@ -122,9 +126,11 @@ const HistoryCommand kHistoryCommands[] = {
 /// Commands that need merging, which comes in a later version (plan, phase 3).
 bool needsMerge(const char *name)
 {
-    return qstrcmp(name, "actionUpdateFromBaseline") == 0 ||
-           qstrcmp(name, "actionCombineInto") == 0;
+    return qstrcmp(name, "actionCombineInto") == 0;
 }
+
+/// The scenario Update from Baseline… takes from (C3-38).
+const QString kUpdateSource = QStringLiteral("Baseline");
 
 /// "Alt A: upsized trunk": the scenario and its description, as the Scenarios dock shows it.
 QString scenarioTitle(const openswmmvis::history::State &state, const QString &scenario)
@@ -261,6 +267,10 @@ void SWMMVis::initializeHistory()
     if (auto *exportPatch = findChild<QAction *>(QStringLiteral("actionExportPatch"))) {
         exportPatch->setProperty("historyWired", true);
         connect(exportPatch, &QAction::triggered, this, &SWMMVis::exportPatch);
+    }
+    if (auto *update = findChild<QAction *>(QStringLiteral("actionUpdateFromBaseline"))) {
+        update->setProperty("historyWired", true);
+        connect(update, &QAction::triggered, this, &SWMMVis::updateFromBaseline);
     }
     if (auto *deltas = findChild<QAction *>(QStringLiteral("actionResultDeltas"))) {
         deltas->setProperty("historyWired", true);
@@ -574,7 +584,19 @@ void SWMMVis::updateHistoryStatus()
         else if (why.isEmpty() && qstrcmp(c.name, "actionNewScenario") == 0 &&
                  service->state().status.baseRevisionId.isEmpty())
             why = tr("Commit a first revision: a scenario starts from one.");
-        else if (!wired && why.isEmpty())
+        else if (why.isEmpty() && qstrcmp(c.name, "actionUpdateFromBaseline") == 0) {
+            const auto &refs = service->state().refs;
+            const auto scenario = [](const openswmmvis::history::ScenarioRef &r) {
+                return r.isScenario();
+            };
+            if (std::none_of(refs.cbegin(), refs.cend(), [](const auto &r) {
+                    return r.isScenario() && r.name == kUpdateSource;
+                }))
+                why = tr("Needs a scenario named %1: the others are updated from it.")
+                          .arg(kUpdateSource);
+            else if (std::count_if(refs.cbegin(), refs.cend(), scenario) < 2)
+                why = tr("Needs another scenario to update from %1.").arg(kUpdateSource);
+        } else if (!wired && why.isEmpty())
             why = tr("Not available yet.");
         act->setEnabled(why.isEmpty());
         registry->setDisabledReason(QLatin1String(c.id), why);
@@ -1115,4 +1137,213 @@ void SWMMVis::exportPatch()
         });
     });
     dialog->open();
+}
+
+void SWMMVis::updateFromBaseline()
+{
+    using namespace openswmmvis::history;
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing() ||
+        !prepareWorkingCopyReplacement(pw))
+        return;
+    // The dry run follows the refresh the save queued, so the state read with it is the saved one.
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    UpdateOptions first; // as the dialog starts: rebase, everything missing, children too
+    first.includeChildren = true;
+    service->checkUpdate(
+        kUpdateSource, {}, first, [this, owner](const Result &r, const UpdateReport &report) {
+            if (!owner || owner->isClosing())
+                return;
+            if (!r.ok() && r.code != SWMM_SCN_ERR_CONFLICT) {
+                statusBar()->showMessage(tr("Could not check the update: %1").arg(r.error), 15000);
+                return;
+            }
+            openUpdateDialog(owner, report);
+        });
+}
+
+void SWMMVis::openUpdateDialog(SWMMVisProjectWindow *pw,
+                               const openswmmvis::history::UpdateReport &report)
+{
+    using namespace openswmmvis::history;
+    using openswmmvis::ui::UpdateScenariosDialog;
+    ScenarioService *service = pw->scenarioService();
+    const State &state = service->state();
+    if (!state.ok())
+        return;
+    const QPointer<SWMMModelLayer> layer(pw->modelLayer());
+    const auto engine = [layer]() -> SWMM_Engine { return layer ? layer->engine() : nullptr; };
+    auto *model = new UpdatePlanModel(this);
+    model->setSource(state, kUpdateSource, engineObjectDescriber(engine),
+                     engineFlowUnits(engine()));
+    model->setReport(report);
+    auto *dialog = new UpdateScenariosDialog(model, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    model->setParent(dialog);
+    const QPointer<UpdateScenariosDialog> card(dialog);
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+
+    // The header: Baseline's head and what it changed.
+    if (const Revision *head = state.revision(model->sourceHead())) {
+        const QString message = head->message;
+        const QString who = head->agentSession.isEmpty()
+                                ? head->author
+                                : tr("%1 for %2").arg(head->agentSession, head->author);
+        const QDateTime at = head->createdAt;
+        dialog->setSourceRevision(message, who, at);
+        if (!head->parents.isEmpty())
+            service->readChanges(head->parents.front(), head->id,
+                                 [card, model, message, who, at](const Result &r,
+                                                                 const QVector<Change> &changes,
+                                                                 const QString &) {
+                                     if (!card || !r.ok())
+                                         return;
+                                     model->setSourceChanges(changes);
+                                     card->setSourceRevision(message, who, at);
+                                 });
+    }
+
+    // Where each scenario's conflicting value came from: the newest revision on its line that
+    // changed the object. Asked once per scenario and object, as dry runs bring new conflicts.
+    auto asked = std::make_shared<QSet<QString>>();
+    const auto askOrigins = [this, card, model, owner, asked] {
+        if (!card || !owner)
+            return;
+        for (const UpdatePlanModel::ConflictRef &at : model->conflicts()) {
+            const UpdateScenario &s = model->scenario(at.row);
+            const UpdateChange &c = s.changes[at.change];
+            const QString key =
+                QStringList{s.name, c.objectKind, c.objectId}.join(QLatin1Char('\n'));
+            QString head;
+            for (const ScenarioRef &ref : model->state().refs)
+                if (ref.isScenario() && ref.name == s.name)
+                    head = ref.revisionId;
+            if (asked->contains(key) || head.isEmpty())
+                continue;
+            asked->insert(key);
+            const QString scenario = s.name, kind = c.objectKind, id = c.objectId;
+            owner->scenarioService()->objectHistory(
+                kind, id, head,
+                [this, card, owner, scenario, kind,
+                 id](const QVector<QPair<QString, QString>> &entries) {
+                    if (!card || !owner || entries.isEmpty())
+                        return;
+                    const State &now = owner->scenarioService()->state();
+                    const Revision *r = now.revision(entries.front().first);
+                    if (!r)
+                        return;
+                    const QString who = r->agentSession.isEmpty()
+                                            ? r->author
+                                            : tr("%1 for %2").arg(r->agentSession, r->author);
+                    card->setOrigin(scenario, kind, id,
+                                    tr("%1 changed it in %2 (%3: %4).")
+                                        .arg(scenario, now.revisionLabel(r->id), who,
+                                             r->message.section(QLatin1Char('\n'), 0, 0)));
+                });
+        }
+    };
+    askOrigins();
+
+    // A new method, what to send or the children: a new dry run; only the newest one counts.
+    auto generation = std::make_shared<int>(0);
+    connect(model, &UpdatePlanModel::checkNeeded, dialog,
+            [this, card, model, owner, generation, askOrigins] {
+                if (!card || !owner)
+                    return;
+                const int mine = ++*generation;
+                card->setChecking(true);
+                owner->scenarioService()->checkUpdate(
+                    model->source(), {}, model->dryRunOptions(),
+                    [this, card, model, generation, mine, askOrigins](const Result &r,
+                                                                      const UpdateReport &again) {
+                        if (!card || mine != *generation)
+                            return;
+                        card->setChecking(false);
+                        if (!r.ok() && r.code != SWMM_SCN_ERR_CONFLICT) {
+                            statusBar()->showMessage(
+                                tr("Could not check the update: %1").arg(r.error), 15000);
+                            return;
+                        }
+                        model->setReport(again);
+                        askOrigins();
+                    });
+            });
+
+    connect(dialog, &QDialog::accepted, this, [this, owner, model] {
+        if (!owner || owner->isClosing())
+            return;
+        const QString path = owner->modelFilePath();
+        const QString open = owner->scenarioService()->state().status.scenario;
+        owner->scenarioService()->updateFrom(
+            model->source(), model->targets(), model->options(),
+            [this, owner, path, open](const Result &r, const UpdateReport &done) {
+                if (!r.ok() && r.code != SWMM_SCN_ERR_CONFLICT)
+                    return; // the service reported the failure
+                QStringList moved, left;
+                for (const UpdateScenario &s : done.scenarios) {
+                    if (!s.revisionId.isEmpty())
+                        moved << s.name;
+                    else if (s.outcome == SWMM_SCN_UPDATE_CONFLICT)
+                        left << s.name;
+                }
+                QString text =
+                    moved.size() == 1
+                        ? tr("Updated 1 scenario from %1: %2.").arg(kUpdateSource, moved.front())
+                        : tr("Updated %1 scenarios from %2: %3.")
+                              .arg(moved.size())
+                              .arg(kUpdateSource, moved.join(QStringLiteral(", ")));
+                if (moved.isEmpty())
+                    text = tr("No scenario was updated from %1.").arg(kUpdateSource);
+                if (!left.isEmpty())
+                    text += QLatin1Char(' ') +
+                            (left.size() == 1 ? tr("%1 kept a conflict and stayed as it was.")
+                                              : tr("%1 kept conflicts and stayed as they were."))
+                                .arg(left.join(QStringLiteral(", ")));
+                if (moved.contains(open) && owner)
+                    reloadProjectWindow(owner);
+                if (done.batch.isEmpty()) {
+                    statusBar()->showMessage(text, 10000);
+                    return;
+                }
+                // The notice, with Undo update (C3-39).
+                auto *notice = new QMessageBox(QMessageBox::Information, tr("Update scenarios"),
+                                               text, QMessageBox::Close, this);
+                notice->setObjectName(QStringLiteral("updateScenariosNotice"));
+                notice->setAttribute(Qt::WA_DeleteOnClose);
+                notice->setWindowModality(Qt::NonModal);
+                auto *undo = notice->addButton(tr("&Undo update"), QMessageBox::ActionRole);
+                undo->setObjectName(QStringLiteral("updateScenariosUndo"));
+                const QString batch = done.batch;
+                connect(undo, &QAbstractButton::clicked, this,
+                        [this, path, batch, moved] { undoScenarioUpdate(path, batch, moved); });
+                notice->show();
+            });
+    });
+    dialog->open();
+}
+
+void SWMMVis::undoScenarioUpdate(const QString &path, const QString &batch,
+                                 const QStringList &moved)
+{
+    // The window may have been opened again since the update: find the project by its file.
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || pw->isClosing() || pw->modelFilePath() != path) {
+        statusBar()->showMessage(tr("Open %1 to undo the update.").arg(path), 10000);
+        return;
+    }
+    if (!prepareWorkingCopyReplacement(pw))
+        return;
+    const bool movesOpen = moved.contains(service->state().status.scenario);
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    service->undoUpdate(
+        batch, movesOpen, [this, owner, movesOpen](const openswmmvis::history::Result &r) {
+            if (!r.ok() || !owner)
+                return; // the service reported the failure
+            statusBar()->showMessage(
+                tr("Undid the update: every scenario is back at its old head."), 8000);
+            if (movesOpen)
+                reloadProjectWindow(owner);
+        });
 }

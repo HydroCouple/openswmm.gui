@@ -24,6 +24,7 @@
 #include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
 #include <memory>
 
 namespace openswmmvis::history
@@ -563,6 +564,75 @@ void ScenarioService::exportPatch(const QString &fromRef, const QString &toRef,
                 if (done)
                     done(r);
             });
+}
+
+void ScenarioService::checkUpdate(const QString &source, const QStringList &targets,
+                                  UpdateOptions options, UpdateDone done)
+{
+    auto report = std::make_shared<UpdateReport>();
+    if (!isAvailable()) {
+        Result r;
+        r.code = -1;
+        r.error = unavailableReason();
+        if (done)
+            done(r, *report);
+        return;
+    }
+    const QString path = mPath;
+    const Actor who = mActor;
+    options.dryRun = true;
+    enqueue(
+        [path, source, targets, options, who, report] {
+            return engine::updateFrom(path, source, targets, options, who, report.get());
+        },
+        [done, report](const Result &r) {
+            if (done)
+                done(r, *report);
+        });
+}
+
+void ScenarioService::updateFrom(const QString &source, const QStringList &targets,
+                                 UpdateOptions options, UpdateDone done)
+{
+    auto report = std::make_shared<UpdateReport>();
+    if (!isAvailable()) {
+        Result r;
+        r.code = -1;
+        r.error = unavailableReason();
+        emit operationFailed(tr("Update scenarios"), r.error);
+        if (done)
+            done(r, *report);
+        return;
+    }
+    const QString path = mPath, open = mState.status.scenario;
+    const Actor who = mActor;
+    options.dryRun = false;
+    enqueue(
+        [path, source, targets, options, who, report] {
+            return engine::updateFrom(path, source, targets, options, who, report.get());
+        },
+        [this, done, report, open](const Result &r) {
+            const bool moved = r.ok() || r.code == SWMM_SCN_ERR_CONFLICT;
+            if (!moved)
+                emit operationFailed(tr("Update scenarios"), r.error);
+            else if (std::any_of(report->scenarios.cbegin(), report->scenarios.cend(),
+                                 [&open](const UpdateScenario &s) {
+                                     return s.name == open && !s.revisionId.isEmpty();
+                                 }))
+                emit workingCopyReplaced();
+            if (done)
+                done(r, *report);
+            if (moved)
+                refresh();
+        });
+}
+
+void ScenarioService::undoUpdate(const QString &batch, bool movesOpenScenario, Done done)
+{
+    const QString path = mPath;
+    write(
+        tr("Undo update"), [path, batch] { return engine::undoUpdate(path, batch); },
+        std::move(done), movesOpenScenario);
 }
 
 void ScenarioService::journalAppend(const QString &description, const QString &objectRefsJson)

@@ -180,6 +180,7 @@ struct Change;
 struct PatchInfo;
 struct PatchReport;
 struct Result;
+struct UpdateReport;
 }
 
 /*!
@@ -462,6 +463,14 @@ private:
                               const openswmmvis::history::PatchReport &merged);
     /// History › Export patch…: pick two states and a title, then a file to write.
     void exportPatch();
+    /// History › Update from Baseline… (screen 05): save the edits, dry-run the update of every
+    /// scenario built on Baseline, ask which to update and how, update them and offer Undo update.
+    void updateFromBaseline();
+    /// @p report is the first dry run's (rebase, everything missing, children included).
+    void openUpdateDialog(SWMMVisProjectWindow *pw,
+                          const openswmmvis::history::UpdateReport &report);
+    /// Undo update @p batch of the project at @p path, which moved the scenarios @p moved.
+    void undoScenarioUpdate(const QString &path, const QString &batch, const QStringList &moved);
     /// Before history replaces @p pw's working copy: settle editors' unapplied changes as for a
     /// close and save the edits. False when the user cancelled or the save did not happen.
     bool prepareWorkingCopyReplacement(SWMMVisProjectWindow *pw);

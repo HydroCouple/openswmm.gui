@@ -795,6 +795,130 @@ Result applyPatch(const QString &path, const QString &patchPath, int mode,
     return r;
 }
 
+namespace
+{
+
+/// The update's scenarios and their changes.
+UpdateReport updateReportOf(SWMM_ScnUpdateReport report)
+{
+    UpdateReport out;
+    const int n = swmm_scn_update_count(report);
+    out.scenarios.reserve(std::max(0, n));
+    for (int i = 0; i < n; ++i) {
+        SWMM_ScnUpdateScenario s{};
+        if (swmm_scn_update_get(report, i, &s) != SWMM_SCN_OK)
+            continue;
+        UpdateScenario us;
+        us.name = text(s.name);
+        us.builtOn = text(s.built_on);
+        us.outcome = s.outcome;
+        us.revisionId = text(s.revision_id);
+        us.reason = text(s.reason);
+        const int m = swmm_scn_update_change_count(report, i);
+        for (int j = 0; j < m; ++j) {
+            SWMM_ScnUpdateChange c{};
+            if (swmm_scn_update_change_get(report, i, j, &c) != SWMM_SCN_OK)
+                continue;
+            UpdateChange uc;
+            uc.index = j;
+            uc.objectKind = text(c.object_kind);
+            uc.objectId = text(c.object_id);
+            uc.table = text(c.table_name);
+            uc.column = text(c.column_name);
+            uc.key = text(c.key);
+            uc.hasAncestor = c.ancestor != nullptr;
+            uc.ancestor = text(c.ancestor);
+            uc.hasSource = c.source != nullptr;
+            uc.source = text(c.source);
+            uc.hasScenario = c.scenario != nullptr;
+            uc.scenario = text(c.scenario);
+            uc.status = text(c.status);
+            uc.reason = text(c.reason);
+            uc.choice = c.choice;
+            uc.value = text(c.value);
+            uc.canKeep = c.can_keep != 0;
+            uc.canTake = c.can_take != 0;
+            uc.canValue = c.can_value != 0;
+            us.changes.push_back(uc);
+        }
+        out.scenarios.push_back(us);
+    }
+    out.batch = text(swmm_scn_update_batch(report));
+    return out;
+}
+
+} // namespace
+
+Result updateFrom(const QString &path, const QString &source, const QStringList &targets,
+                  const UpdateOptions &options, const Actor &who, UpdateReport *report)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    QVector<QByteArray> targetBytes, revisionBytes, answerBytes;
+    QVector<const char *> targetList, revisionList;
+    for (const QString &t : targets)
+        targetBytes.push_back(t.toUtf8());
+    for (const QByteArray &b : targetBytes)
+        targetList.push_back(b.constData());
+    for (const QString &r : options.revisions)
+        revisionBytes.push_back(r.toUtf8());
+    for (const QByteArray &b : revisionBytes)
+        revisionList.push_back(b.constData());
+    for (const UpdateResolution &a : options.resolutions) {
+        answerBytes.push_back(a.scenario.toUtf8());
+        answerBytes.push_back(a.value.toUtf8());
+    }
+    QVector<SWMM_ScnUpdateResolution> answers;
+    for (int i = 0; i < options.resolutions.size(); ++i) {
+        const UpdateResolution &a = options.resolutions[i];
+        answers.push_back(
+            {answerBytes[2 * i].constData(), a.change, a.choice,
+             a.choice == SWMM_SCN_USE_VALUE ? answerBytes[2 * i + 1].constData() : nullptr});
+    }
+    CActor actor(who);
+    const char *msg = nullptr;
+    const QByteArray mb = utf8OrNull(options.message, &msg);
+    SWMM_ScnUpdateOptions o{};
+    o.method = options.method;
+    o.revisions = revisionList.isEmpty() ? nullptr : revisionList.constData();
+    o.revision_count = int(revisionList.size());
+    o.include_children = options.includeChildren ? 1 : 0;
+    o.dry_run = options.dryRun ? 1 : 0;
+    o.actor = &actor.actor;
+    o.batch_message = msg;
+    o.resolutions = answers.isEmpty() ? nullptr : answers.constData();
+    o.resolution_count = int(answers.size());
+    SWMM_ScnUpdateReport out = nullptr;
+    const int rc = swmm_scn_update_from(p.get(), source.toUtf8().constData(),
+                                        targetList.isEmpty() ? nullptr : targetList.constData(),
+                                        int(targetList.size()), &o, &out);
+    Result r;
+    r.code = rc;
+    if (rc < 0)
+        r = p.fail(rc);
+    if (report)
+        *report = updateReportOf(out);
+    r.value = text(swmm_scn_update_batch(out)); // also when a conflict left some unmoved
+    swmm_scn_update_free(out);
+    return r;
+}
+
+Result undoUpdate(const QString &path, const QString &batch)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *b = nullptr;
+    const QByteArray bb = utf8OrNull(batch, &b);
+    const int rc = swmm_scn_update_undo(p.get(), b);
+    if (rc < 0)
+        return p.fail(rc);
+    Result r;
+    r.code = rc;
+    return r;
+}
+
 Result exportPatch(const QString &path, const QString &fromRef, const QString &toRef,
                    const QString &title, const Actor &who, const QString &outPath)
 {

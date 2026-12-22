@@ -233,6 +233,7 @@ set(
         include/history/engineobjectdescriber.h
         include/history/patchapplymodel.h
         include/history/resultdeltamodel.h
+        include/history/updateplanmodel.h
 
         # ── Animation ────────────────────────────────────────────────────────
         include/animation/animationcontroller.h
@@ -1256,6 +1257,7 @@ set(
         src/history/engineobjectdescriber.cpp
         src/history/patchapplymodel.cpp
         src/history/resultdeltamodel.cpp
+        src/history/updateplanmodel.cpp
 
         # Animation
         src/animation/animationcontroller.cpp
@@ -1839,6 +1841,7 @@ set(
         src/ui/dialogs/newscenariodialog.cpp
         src/ui/dialogs/applypatchdialog.cpp
         src/ui/dialogs/exportpatchdialog.cpp
+        src/ui/dialogs/updatescenariosdialog.cpp
         src/ui/widgets/patchpreviewview.cpp
         include/ui/dialogs/modelcheckdialog.h
         include/ui/dialogs/commitrevisiondialog.h
@@ -1847,6 +1850,7 @@ set(
         include/ui/dialogs/newscenariodialog.h
         include/ui/dialogs/applypatchdialog.h
         include/ui/dialogs/exportpatchdialog.h
+        include/ui/dialogs/updatescenariosdialog.h
         include/ui/widgets/patchpreviewview.h
         src/project/modelsnapshot.cpp
         include/project/modelsnapshot.h
