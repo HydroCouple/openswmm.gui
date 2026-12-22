@@ -1005,7 +1005,8 @@ void TestOnlineTerrainRaster::theTerrainTabTakesMapterhorn()
 
 /*! \brief Owner 2026-12-20: the Terrain tab shows for a project whose map is on the Earth, with no
  *  raster, so Mapterhorn can be its first DEM. A new map is nowhere on the Earth and has no Terrain
- *  tab until it gets a real-world coordinate system. Showing it downloads nothing. */
+ *  tab until it gets a real-world coordinate system. Showing it downloads nothing. Mapterhorn
+ *  picked there, in a project never saved, opens the export instead of downloading. */
 void TestOnlineTerrainRaster::theTerrainTabComesWithAPlaceOnTheEarth()
 {
     SWMMVis app(nullptr);
@@ -1030,6 +1031,16 @@ void TestOnlineTerrainRaster::theTerrainTabComesWithAPlaceOnTheEarth()
     QVERIFY(dem);
     QVERIFY(qobject_cast<QStandardItemModel *>(dem->model())->item(dem->count() - 1)->isEnabled());
     QVERIFY(m_server->requests.isEmpty());
+
+    // Never saved, the project has no folder to download beside: the export asks where and what.
+    dem->setCurrentIndex(dem->count() - 1);
+    OnlineTerrainRasterDialog *dialog = nullptr;
+    QTRY_VERIFY((dialog = app.findChild<OnlineTerrainRasterDialog *>()) != nullptr);
+    QVERIFY(dialog->isVisible());
+    QCOMPARE(dem->currentIndex(), 0);
+    QVERIFY(!window->findChild<OnlineTerrainRaster *>(QStringLiteral("onlineDemDownload")));
+    QVERIFY(m_server->requests.isEmpty());
+    dialog->close();
     window->setHasChanges(false); // closes without asking to save
 }
 
