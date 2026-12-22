@@ -59,6 +59,11 @@ public:
 
     /*! \brief Whether the path itself is drawn (the 1D profile draws only the marker). */
     void setDrawLine(bool on) { m_drawLine = on; }
+    /*! \brief Whether the marker (with its label and water-table drop) is drawn, on the map and in
+     *         the 3D view. Hiding it keeps its chainage and leaves the path drawn. The host
+     *         repaints. */
+    void setMarkerVisible(bool on) { m_markerVisible = on; }
+    [[nodiscard]] bool markerVisible() const { return m_markerVisible; }
     /*! \brief The path's color. */
     void setLineColor(const QColor &color) { m_lineColor = color; }
     [[nodiscard]] QColor lineColor() const { return m_lineColor; }
@@ -118,6 +123,7 @@ private:
     double m_total = 0.0;
     double m_arrowChainage = -1.0; ///< <0 hides the marker
     bool m_drawLine = true;
+    bool m_markerVisible = true;
     QColor m_lineColor{0xB3, 0x12, 0x5E};
     QColor m_markerColor{0xD9, 0x58, 0x0D};
     QColor m_waterTableColor{0x0E, 0x7C, 0x66};

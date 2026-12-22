@@ -133,7 +133,7 @@ void MeshProfileOverlay::paint(QPainter &p, const SceneToPixel &toPixel) const
     if (m_drawLine)
         paintLine(p, pathPixels(toPixel, 0));
 
-    if (m_arrowChainage < 0.0 || m_poly.size() < 2)
+    if (!m_markerVisible || m_arrowChainage < 0.0 || m_poly.size() < 2)
         return;
     const QPointF a = toPixel(chainageToScene(m_arrowChainage));
     if (!finite(a))
@@ -168,7 +168,7 @@ void MeshProfileOverlay::paint3D(QPainter &p, const SceneToPixel &toGround,
     if (m_drawLine)
         paintLine(p, pathPixels(toGround, kGroundSamples));
 
-    if (m_arrowChainage < 0.0 || m_poly.size() < 2)
+    if (!m_markerVisible || m_arrowChainage < 0.0 || m_poly.size() < 2)
         return;
     const QPointF scene = chainageToScene(m_arrowChainage);
     const QPointF foot = toGround(scene);

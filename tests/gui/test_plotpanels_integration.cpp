@@ -11,6 +11,7 @@
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "map/mapcanvas.h"
+#include "map/meshprofileoverlay.h"
 #include "map/spatialreferencesystem.h"
 #include "map/tools/maptoolplotpick.h"
 #include "map/tools/maptoolselect.h"
@@ -1362,12 +1363,38 @@ private slots:
         QVERIFY(canvas->meshProfileOverlay() != firstOverlay);
         dock->reveal(first);
         QCOMPARE(canvas->meshProfileOverlay(), firstOverlay);
+        // The marker shows on the map and in 3D from the start without taking the map tool. Its
+        // button hides it (the section line stays); Drag takes the tool, only on request.
         auto *marker = first->findChild<QAction *>("showMapMarker");
-        QVERIFY(marker);
-        marker->setChecked(true);
-        QVERIFY(qobject_cast<MapToolProfileMarker *>(canvas->activeTool()));
+        auto *drag = first->findChild<QAction *>("dragMapMarker");
+        QVERIFY(marker && drag);
+        QVERIFY(marker->isChecked());
+        QVERIFY(firstOverlay->markerVisible());
+        QVERIFY(!qobject_cast<MapToolProfileMarker *>(canvas->activeTool()));
+        QVERIFY(drag->isEnabled());
+        marker->setChecked(false);
+        QVERIFY(!firstOverlay->markerVisible());
+        QCOMPARE(canvas->meshProfileOverlay(), firstOverlay);
+        QVERIFY(!drag->isEnabled());
         dock->reveal(second);
-        QVERIFY(!marker->isChecked());
+        QVERIFY(second->findChild<QAction *>("showMapMarker")->isChecked());
+        QVERIFY(canvas->meshProfileOverlay()->markerVisible());
+        dock->reveal(first);
+        QCOMPARE(canvas->meshProfileOverlay(), firstOverlay);
+        QVERIFY(!marker->isChecked()); // kept across the tab switch
+        QVERIFY(!firstOverlay->markerVisible());
+        marker->setChecked(true);
+        QVERIFY(firstOverlay->markerVisible());
+        drag->setChecked(true);
+        QVERIFY(qobject_cast<MapToolProfileMarker *>(canvas->activeTool()));
+        marker->setChecked(false); // hiding the marker ends the drag
+        QVERIFY(!drag->isChecked());
+        QVERIFY(!qobject_cast<MapToolProfileMarker *>(canvas->activeTool()));
+        marker->setChecked(true);
+        drag->setChecked(true);
+        dock->reveal(second);
+        QVERIFY(!drag->isChecked());
+        QVERIFY(marker->isChecked());
         QVERIFY(!qobject_cast<MapToolProfileMarker *>(canvas->activeTool()));
         auto definition = second->definition();
         definition.title = "Saved section";
@@ -1401,6 +1428,56 @@ private slots:
     }
 
     /** @brief Terrain traces use independent dock tabs and transfer map ownership safely. */
+    /**
+     * @brief A network profile's marker keeps its state across tab switches: it leaves the map
+     * with its tab and comes back (draggable) with it; only its button turns it off.
+     */
+    void networkMarkerKeepsItsStateAcrossTabs()
+    {
+        PlotTestWindow app;
+        app.resize(1200, 850);
+        app.show();
+        auto *project = open(app, "first.inp");
+        QVERIFY(project);
+        QVERIFY(results(project));
+        auto *canvas = project->canvas();
+        auto *one = app.findChild<PlotDock *>("dockWidgetProfiles1D");
+        QVERIFY(one);
+        QVERIFY(profile(app, project));
+        QVERIFY(profile(app, project));
+        QCOMPARE(one->tabs()->count(), 2);
+        QPointer<ProfilePlotDialog> first =
+            qobject_cast<ProfilePlotDialog *>(one->tabs()->widget(0));
+        QPointer<ProfilePlotDialog> second =
+            qobject_cast<ProfilePlotDialog *>(one->tabs()->widget(1));
+        QVERIFY(first && second);
+        one->reveal(first);
+        QTRY_VERIFY(first->isPlotActive());
+        const auto before = canvas->overlays().size();
+        auto *previousTool = canvas->activeTool();
+        auto *marker = first->findChild<QAction *>("showMapMarker");
+        QVERIFY(marker);
+        QVERIFY(!marker->isChecked());
+        marker->setChecked(true);
+        QCOMPARE(canvas->overlays().size(), before + 1);
+        QVERIFY(qobject_cast<MapToolProfileMarker *>(canvas->activeTool()));
+        one->reveal(second);
+        QTRY_VERIFY(!first->isPlotActive());
+        QVERIFY(marker->isChecked());
+        QCOMPARE(canvas->overlays().size(), before);
+        QCOMPARE(canvas->activeTool(), previousTool);
+        one->reveal(first);
+        QTRY_VERIFY(first->isPlotActive());
+        QCOMPARE(canvas->overlays().size(), before + 1);
+        QVERIFY(qobject_cast<MapToolProfileMarker *>(canvas->activeTool()));
+        marker->setChecked(false);
+        QCOMPARE(canvas->overlays().size(), before);
+        QCOMPARE(canvas->activeTool(), previousTool);
+        project->setHasChanges(false);
+        QVERIFY(project->close());
+        QTRY_COMPARE(one->tabs()->count(), 0);
+    }
+
     void terrainTabsTransferOverlayAndKeepViewState()
     {
         PlotTestWindow app;
@@ -1440,8 +1517,17 @@ private slots:
         plot->setCursorChainage(3.0);
         plot->options()->setShowTimeLabel(false);
         const QRectF zoom = plot->visibleDataRange();
-        auto *marker = first->findChild<QAction *>("showMapMarker");
-        QVERIFY(marker);
+        // Shown from the start; its button hides it. "marker" below is the Drag button.
+        auto *shown = first->findChild<QAction *>("showMapMarker");
+        auto *marker = first->findChild<QAction *>("dragMapMarker");
+        QVERIFY(shown && marker);
+        QVERIFY(shown->isChecked());
+        QVERIFY(firstOverlay->markerVisible());
+        shown->setChecked(false);
+        QVERIFY(!firstOverlay->markerVisible());
+        QVERIFY(!marker->isEnabled());
+        shown->setChecked(true);
+        QVERIFY(firstOverlay->markerVisible());
         auto *previousTool = canvas->activeTool();
         marker->setChecked(true);
         QVERIFY(qobject_cast<MapToolProfileMarker *>(canvas->activeTool()));

@@ -303,7 +303,8 @@ private:
     double m_verticalScale = 1.0;
     double m_mapUnitsPerMetre = 1.0;
 
-    QAction *m_markerAction = nullptr;
+    QAction *m_markerAction = nullptr; ///< "Marker on map and 3D": shows or hides the marker
+    QAction *m_dragAction = nullptr;   ///< "Drag": takes the map tool to drag the marker
     QToolButton *m_gwButton = nullptr; ///< "Groundwater ▾"
     QPointer<class GroundwaterDisplayPopup> m_gwPopup;
     QVector<GroundwaterSection::Station> m_gwStations; ///< what the plot draws, axis units

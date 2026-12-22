@@ -171,7 +171,8 @@ private:
     MeshProfilePlotWidget *m_plot = nullptr;
     MeshProfilePlotOptions *m_options = nullptr;
 
-    QAction *m_markerAction = nullptr;
+    QAction *m_markerAction = nullptr; ///< "Marker on map and 3D": shows or hides the marker
+    QAction *m_dragAction = nullptr;   ///< "Drag": takes the map tool to drag the marker
     MeshProfileOverlay *m_overlay = nullptr;      // manually owned; canvas borrows
     MapToolProfileMarker *m_markerTool = nullptr; // parented to panel
     QPointer<OpenSWMMVisMapTool> m_prevTool;      // restore on toggle-off/close

@@ -6553,6 +6553,13 @@ swmmvis_link_full_app_deps(test_maptoolsoverlay)
 target_compile_definitions(test_maptoolsoverlay PRIVATE
     MAP_TOOLS_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/map_tool_wheel_2026-12-02")
 
+# The profile overlay's marker: drawn on the map and in 3D only while shown (profile plan P0).
+add_swmmvis_gui_test(test_meshprofileoverlay
+    test_meshprofileoverlay.cpp
+    ${CMAKE_SOURCE_DIR}/src/map/meshprofileoverlay.cpp
+    ${CMAKE_SOURCE_DIR}/include/map/meshprofileoverlay.h
+    ${CMAKE_SOURCE_DIR}/include/map/mapoverlay.h)
+
 # The map legend box: size, row positions, columns, item tree, ramp bars, undo.
 add_swmmvis_gui_test(test_legendoverlay
     test_legendoverlay.cpp

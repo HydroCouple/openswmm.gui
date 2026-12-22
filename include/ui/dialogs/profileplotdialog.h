@@ -457,6 +457,9 @@ private:
     /*! \brief Show the station cursor and its marker in the views, draggable there (the drag
      *         tool holds the canvas while on), or remove both. */
     void setMapMarkerShown(bool on);
+    /*! \brief Put the marker on the map and in the 3D view and take the drag tool, or take both
+     *         away; the button and the station cursor keep their state (tab switches). */
+    void bindMapMarker(bool on);
     /*! \brief Rebuild the marker's path and its chainage table from the current path. */
     void refreshMapMarkerPath();
     /*! \brief Move the marker to real chainage \p real and label it. */

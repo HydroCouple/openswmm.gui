@@ -204,8 +204,8 @@ SWMMVisProjectWindow *ProfilePlotDialog::projectWindow() const
 
 void ProfilePlotDialog::plotActivationChanged(bool active)
 {
-    if (!active && m_actMapMarker)
-        m_actMapMarker->setChecked(false); // the marker leaves the map with the plot
+    // The marker leaves the map with the plot and comes back with it; its button keeps its state.
+    bindMapMarker(active && m_actMapMarker && m_actMapMarker->isChecked());
     if (active && m_anim)
         onAnimationTimeChanged(m_anim->currentDateTime());
 }
@@ -2042,7 +2042,14 @@ void ProfilePlotDialog::setMapMarkerShown(bool on)
 {
     if (m_plot)
         m_plot->setStationCursorEnabled(on);
+    bindMapMarker(on && isPlotActive());
+}
+
+void ProfilePlotDialog::bindMapMarker(bool on)
+{
     if (!on) {
+        if (!m_markerOverlay)
+            return; // nothing bound (the tool is taken only with the overlay)
         if (m_canvas) {
             if (m_markerTool && m_canvas->activeTool() == m_markerTool)
                 m_canvas->setActiveTool(m_markerPrevTool ? m_markerPrevTool.data() : nullptr);

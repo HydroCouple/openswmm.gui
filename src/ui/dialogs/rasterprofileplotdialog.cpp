@@ -21,6 +21,7 @@
 #include "plot/meshprofileplotoptions.h"
 #include "plot/meshprofileplotwidget.h"
 #include "plot/rasterprofilesampler.h"
+#include "scene/globeview.h"
 #include "swmmvisprojectwindow.h"
 
 #ifdef HAVE_QPROPERTYMODEL
@@ -141,11 +142,20 @@ void RasterProfilePlotDialog::buildLayout()
     toolbar->addSeparator();
     auto *actMapMarker =
         toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileMarker")),
-                           tr("Move marker on map"));
+                           tr("Marker on map and 3D"));
     actMapMarker->setCheckable(true);
+    actMapMarker->setChecked(true); // shown from the start, as the profile's marker always was
     m_markerAction = actMapMarker;
     actMapMarker->setObjectName(QStringLiteral("showMapMarker"));
-    actMapMarker->setToolTip(tr("Drag the position arrow along the profile on the map"));
+    actMapMarker->setToolTip(tr("Show or hide the marker on the map and in the 3D view"));
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(actMapMarker)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    // Dragging takes the map tool, so it is asked for on its own.
+    m_dragAction = toolbar->addAction(tr("Drag"));
+    m_dragAction->setObjectName(QStringLiteral("dragMapMarker"));
+    m_dragAction->setCheckable(true);
+    m_dragAction->setToolTip(tr("Drag the marker along the profile on the map or in the 3D view. "
+                                "While this is on, map clicks away from the profile do nothing."));
     toolbar->addSeparator();
     auto *actOptions =
         toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ChartProperties")),
@@ -172,7 +182,21 @@ void RasterProfilePlotDialog::buildLayout()
     connect(actPan, &QAction::triggered, this,
             [this] { m_plot->setMode(MeshProfilePlotWidget::Mode::Pan); });
     connect(actFit, &QAction::triggered, this, [this] { m_plot->fitToExtent(); });
-    connect(actMapMarker, &QAction::toggled, this, [this](bool on) { setMarkerToolActive(on); });
+    connect(actMapMarker, &QAction::toggled, this, [this](bool on) {
+        if (!on)
+            m_dragAction->setChecked(false); // nothing to drag
+        m_dragAction->setEnabled(on);
+        if (m_overlay)
+            m_overlay->setMarkerVisible(on);
+        // Through the 3D view when there is one: it repaints its overlay and the map.
+        IMapSurface *surface = m_projectWindow ? m_projectWindow->globeView() : nullptr;
+        if (!surface && m_projectWindow)
+            surface = m_projectWindow->canvas();
+        if (surface)
+            surface->invalidate(IMapSurface::Overlay,
+                                QStringLiteral("terrain-profile-marker-shown"));
+    });
+    connect(m_dragAction, &QAction::toggled, this, [this](bool on) { setMarkerToolActive(on); });
     connect(actOptions, &QAction::triggered, this, &RasterProfilePlotDialog::openDisplayOptions);
 }
 
@@ -199,8 +223,9 @@ void RasterProfilePlotDialog::plotActivationChanged(bool active)
 {
     auto *canvas = m_projectWindow ? m_projectWindow->canvas() : nullptr;
     if (!active) {
-        if (m_markerAction)
-            m_markerAction->setChecked(false);
+        // The drag tool goes back with the tab; the marker keeps its shown state.
+        if (m_dragAction)
+            m_dragAction->setChecked(false);
         setMarkerToolActive(false);
         if (canvas && canvas->meshProfileOverlay() == m_overlay)
             canvas->setMeshProfileOverlay(nullptr);
@@ -221,6 +246,7 @@ void RasterProfilePlotDialog::setupMapOverlay()
     // Retain the line/cursor per tab; the canvas borrows only the active overlay.
     m_overlay = new MeshProfileOverlay();
     m_overlay->setPolyline(m_scenePolyline);
+    m_overlay->setMarkerVisible(!m_markerAction || m_markerAction->isChecked());
     if (isPlotActive())
         canvas->setMeshProfileOverlay(m_overlay);
 
