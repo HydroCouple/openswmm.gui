@@ -1428,7 +1428,8 @@ private:
     void repositionCompareBar();
     /** @brief Create the compare bar and bind its overlay, model and selection to this window. */
     void setupScenarioCompare();
-    /** @brief Show the working copy beside the compared revision on two maps, or stop (G15). */
+    /** @brief Show the working copy and the compared revision on two maps, beside each other or
+     * swiped as the compare bar chooses, or stop (G15). */
     void setSideBySide(bool on);
     /** @brief Export the compared revision's model and show it on the right map (G15). */
     void showSideBySideRevision();
@@ -1505,7 +1506,7 @@ private:
     openswmmvis::history::ScenarioService *mScenarioService = nullptr; ///< Owned (Qt parent).
     openswmmvis::ui::ScenarioCompareBar *mCompareBar = nullptr;        ///< A child of mCanvas.
     openswmmvis::ui::ResultDeltasBar *mDeltasBar = nullptr;            ///< A child of mCanvas.
-    QPointer<openswmmvis::ui::SideBySideView> mSideBySide; ///< While side by side (G15).
+    QPointer<openswmmvis::ui::SideBySideView> mSideBySide;             ///< On two maps (G15).
     QString mSideBySideFolder;      ///< The compared revision's exported model, removed after.
     quint64 mSideBySideLoad = 0;    ///< Counts exports: a late one is not shown.
     bool mSideBySideFrom3D = false; ///< The 3D view stepped aside for side by side.

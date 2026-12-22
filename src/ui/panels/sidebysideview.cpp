@@ -1,6 +1,6 @@
 /**
  * @file      sidebysideview.cpp
- * @brief     The working copy beside a revision, on two maps (G15).
+ * @brief     The working copy beside a revision, on two maps (G15), or swiped (screen 15b).
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @license   GPL-3.0-or-later
@@ -16,6 +16,7 @@
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
 #include "map/mapoverlay.h"
+#include "map/scalebarsettings.h"
 #include "map/scenariochangesoverlay.h"
 #include "map/spatialreferencesystem.h"
 #include "map/tools/maptoolpan.h"
@@ -24,6 +25,7 @@
 #include "ui/theme/themehelpers.h"
 #include "ui/theme/thememanager.h"
 
+#include <QAbstractSlider>
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -32,6 +34,8 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScopedValueRollback>
+#include <QSignalBlocker>
+#include <QtMath>
 
 #include <optional>
 
@@ -62,6 +66,102 @@ public:
             p.drawLine(c + d * 4.0, c + d * 14.0);
         p.restore();
     }
+};
+
+namespace
+{
+
+/// How close the swipe divider comes to either edge of the map, in pixels (C4-7).
+constexpr int kSwipeEdge = 40;
+
+} // namespace
+
+/// Swipe's divider (screen 15b, C4-7): a line down the map with a round handle at 80 % of its
+/// height. It is a slider, so the keyboard and screen readers use it as one: its value is the
+/// divider's position in percent; Left and Right move it 5 %, Home and End go to the limits.
+class SideBySideView::SwipeDivider final : public QAbstractSlider
+{
+public:
+    static constexpr int kHandle = 28;         ///< The handle's diameter.
+    static constexpr int kWidth = kHandle + 8; ///< The handle with its focus ring.
+
+    SwipeDivider(SideBySideView *view, QWidget *map) : QAbstractSlider(map), mView(view)
+    {
+        setObjectName(QStringLiteral("swipeDivider"));
+        setAccessibleName(SideBySideView::tr("Swipe position"));
+        setToolTip(SideBySideView::tr("Drag to show more of either side"));
+        setOrientation(Qt::Horizontal);
+        setRange(0, 100);
+        setSingleStep(5);
+        setPageStep(10);
+        setFocusPolicy(Qt::StrongFocus);
+        setCursor(Qt::SplitHCursor);
+        hide();
+    }
+
+    int handleY() const { return qRound(0.8 * height()); }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const ThemeColors &c = ThemeManager::instance()->colors();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const double x = width() / 2.0, r = kHandle / 2.0;
+        p.fillRect(QRectF(x - 1.0, 0.0, 2.0, height()), c.accent);
+        const QPointF centre(x, handleY());
+        if (hasFocus()) {
+            p.setPen(QPen(c.accent, 2.0));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(centre, r + 3.0, r + 3.0);
+        }
+        p.setPen(Qt::NoPen);
+        p.setBrush(c.accent);
+        p.drawEllipse(centre, r, r);
+        QFont glyph = font();
+        glyph.setBold(true);
+        p.setFont(glyph);
+        p.setPen(c.accentText);
+        p.drawText(QRectF(centre - QPointF(r, r), QSizeF(kHandle, kHandle)), Qt::AlignCenter,
+                   QString(QChar(0x21D4)));
+    }
+
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QAbstractSlider::resizeEvent(event);
+        // Only the line and the handle take the mouse: the map beside them pans as before.
+        QRegion area(width() / 2 - 4, 0, 8, height());
+        area += QRegion(0, handleY() - kWidth / 2, kWidth, kWidth);
+        setMask(area);
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::LeftButton) {
+            event->ignore();
+            return;
+        }
+        // Where on the line it was taken, so the divider does not jump to the pointer.
+        mGrab = event->position().x() - width() / 2.0;
+        mDragging = true;
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (mDragging && parentWidget()->width() > 0)
+            mView->setSwipePosition((mapToParent(event->position()).x() - mGrab) /
+                                    parentWidget()->width());
+    }
+
+    void mouseReleaseEvent(QMouseEvent *) override { mDragging = false; }
+
+    /// The wheel zooms the map under the divider, as it does beside it.
+    void wheelEvent(QWheelEvent *event) override { event->ignore(); }
+
+private:
+    SideBySideView *mView;
+    double mGrab = 0.0;
+    bool mDragging = false;
 };
 
 namespace
@@ -177,6 +277,19 @@ SideBySideView::SideBySideView(MapCanvas *left, SelectionManager *selection,
     strip->addWidget(mStripValues, 1);
     strip->addWidget(mStripHint);
 
+    // Swipe: a badge in each top corner and the divider, over both maps.
+    mLeftCorner = new QLabel(left);
+    mLeftCorner->setObjectName(QStringLiteral("swipeLeftBadge"));
+    mRightCorner = new QLabel(left);
+    mRightCorner->setObjectName(QStringLiteral("swipeRightBadge"));
+    for (QLabel *corner : {mLeftCorner.data(), mRightCorner.data()}) {
+        corner->setFont(scaledFont(corner->font(), 12.0 / 13.0));
+        corner->hide();
+    }
+    mDivider = new SwipeDivider(this, left);
+    connect(mDivider, &QAbstractSlider::valueChanged, this,
+            [this](int percent) { setSwipePosition(percent / 100.0); });
+
     left->addOverlay(mLeftMirror.get());
     mRight->addOverlay(mRightMirror.get());
     left->installEventFilter(this);
@@ -186,15 +299,16 @@ SideBySideView::SideBySideView(MapCanvas *left, SelectionManager *selection,
     // the map has fitted its view to the new size, so the right map follows here again.
     connect(left, &MapCanvas::scaleChanged, this, &SideBySideView::linkLeftToRight);
     connect(mRight, &MapCanvas::extentChanged, this, &SideBySideView::linkRightToLeft);
+    // Swiped, the maps are one picture: a mirrored cursor beside the divider would show half a ring.
     connect(left, &MapCanvas::cursorPositionChanged, this, [this](double x, double y) {
-        if (!mLinked)
+        if (!mLinked || mSwipe)
             return;
         mRightMirror->at = QPointF(x, -y);
         mLeftMirror->at.reset();
         mRight->invalidate(IMapSurface::Overlay, QStringLiteral("side-by-side-cursor"));
     });
     connect(mRight, &MapCanvas::cursorPositionChanged, this, [this](double x, double y) {
-        if (!mLinked || !mLeft)
+        if (!mLinked || mSwipe || !mLeft)
             return;
         mLeftMirror->at = QPointF(x, -y);
         mRightMirror->at.reset();
@@ -205,6 +319,9 @@ SideBySideView::SideBySideView(MapCanvas *left, SelectionManager *selection,
             mRight->setCanvasSRS(new SpatialReferenceSystem(*srs), true);
         linkLeftToRight();
     });
+    if (ScaleBarSettings *bar = left->scaleBarSettings())
+        connect(bar, &ScaleBarSettings::changed, this, &SideBySideView::matchScaleBar);
+    connect(left, &MapCanvas::showScaleBarChanged, this, &SideBySideView::matchScaleBar);
     if (selection)
         connect(selection, &SelectionManager::selectionChanged, this, [this] {
             mirrorSelection();
@@ -227,6 +344,7 @@ SideBySideView::SideBySideView(MapCanvas *left, SelectionManager *selection,
         std::make_unique<ScenarioChangesOverlay>(service ? service->changes() : nullptr);
     mRightOverlay->setSide(ScenarioChangesOverlay::Side::Base);
     mRight->addOverlay(mRightOverlay.get());
+    matchScaleBar();
     applyTheme();
     updateHeaders();
     updateStrip();
@@ -244,6 +362,9 @@ SideBySideView::~SideBySideView()
     // the left map was destroyed first.
     delete mLeftHeader.data();
     delete mStrip.data();
+    delete mLeftCorner.data();
+    delete mRightCorner.data();
+    delete mDivider.data();
     delete mPane.data();
     delete mRightModel;
 }
@@ -315,11 +436,76 @@ void SideBySideView::setLinked(bool linked)
     updateStrip();
 }
 
+void SideBySideView::setSwipe(bool swipe)
+{
+    if (mSwipe == swipe)
+        return;
+    mSwipe = swipe;
+    mLeftMirror->at.reset();
+    mRightMirror->at.reset();
+    place(mTop);
+}
+
+void SideBySideView::setSwipePosition(double share)
+{
+    const int w = mLeft ? mLeft->width() : 0;
+    const double edge = w > 2 * kSwipeEdge ? double(kSwipeEdge) / w : 0.5;
+    mSwipeAt = qBound(edge, share, 1.0 - edge);
+    if (mSwipe)
+        place(mTop);
+}
+
+QAbstractSlider *SideBySideView::swipeDivider() const
+{
+    return mDivider;
+}
+
 void SideBySideView::place(int top)
 {
     if (!mLeft)
         return;
+    mTop = top;
     const int w = mLeft->width(), h = mLeft->height();
+    if (mSwipe && w > 0) {
+        // One picture: the right map from the divider to the edge, the badges in the corners
+        // over both maps, and no headers or strip.
+        const int d =
+            qBound(qMin(kSwipeEdge, w / 2), qRound(mSwipeAt * w), qMax(w - kSwipeEdge, w / 2));
+        mPane->setGeometry(d, 0, w - d, h);
+        mRight->setGeometry(0, 0, w - d, h);
+        for (QWidget *widget : {mLeftHeader.data(), mRightHeader, mStrip.data()})
+            widget->hide();
+        const QSize left = mLeftCorner->sizeHint(), right = mRightCorner->sizeHint();
+        mLeftCorner->setGeometry(QRect(QPoint(10, top + 10), left));
+        mRightCorner->setGeometry(QRect(QPoint(w - 10 - right.width(), top + 10), right));
+        // Both maps lay their decorations out over the whole picture, the right one from the
+        // left map's edge: the scale bar is drawn in one place whichever map shows there.
+        const int below = top + 10 + qMax(left.height(), right.height());
+        mLeft->setDecorationMargins(QMargins(0, below, 0, 0));
+        mRight->setDecorationMargins(QMargins(-d, below, 0, 0));
+        mDivider->setGeometry(d - SwipeDivider::kWidth / 2, top, SwipeDivider::kWidth, h - top);
+        {
+            const QSignalBlocker block(mDivider);
+            mDivider->setRange(qCeil(100.0 * kSwipeEdge / w), qFloor(100.0 * (w - kSwipeEdge) / w));
+            mDivider->setValue(qRound(100.0 * d / w));
+        }
+        // Over the map's other children; the window keeps the compare bar over them. The
+        // change legend raises itself as the margins change: it lies over both maps.
+        for (QWidget *widget :
+             {mPane.data(), static_cast<QWidget *>(mLeftCorner.data()),
+              static_cast<QWidget *>(mRightCorner.data()), static_cast<QWidget *>(mDivider.data())})
+            widget->show();
+        mLeftCorner->raise();
+        mRightCorner->raise();
+        mDivider->raise();
+        linkLeftToRight();
+        return;
+    }
+    for (QWidget *widget :
+         {static_cast<QWidget *>(mLeftCorner.data()), static_cast<QWidget *>(mRightCorner.data()),
+          static_cast<QWidget *>(mDivider.data())})
+        widget->hide();
+    mRightHeader->show();
     const int split = w / 2;
     // The right map covers the same height as the left one, so both have one scale; the
     // headers and the strip lie over both.
@@ -357,7 +543,11 @@ void SideBySideView::linkLeftToRight()
     if (!visible.isValid())
         return;
     const QScopedValueRollback<bool> guard(mSyncing, true);
-    mRight->setExtent(visible, false);
+    // Beside it, the right map shows what the left one does; swiped, the part of the left
+    // map's extent that lies under it.
+    const MapExtent e = mLeft->extent();
+    mRight->setExtent(mSwipe ? MapExtent(visible.xMax(), e.yMin(), e.xMax(), e.yMax()) : visible,
+                      false);
 }
 
 void SideBySideView::linkRightToLeft()
@@ -367,9 +557,16 @@ void SideBySideView::linkRightToLeft()
     const MapExtent r = mRight->extent();
     if (!r.isValid())
         return;
+    const QScopedValueRollback<bool> guard(mSyncing, true);
+    if (mSwipe && mRight->width() > 0) {
+        // The left map's extent whose part under the pane is the right map's.
+        const double grow = double(mLeft->width()) / double(mRight->width());
+        mLeft->setExtent(MapExtent(r.xMax() - r.width() * grow, r.yMin(), r.xMax(), r.yMax()),
+                         false);
+        return;
+    }
     // The left map's extent whose part beside the pane is the right map's.
     const double grow = double(mLeft->width()) / double(mPane->x());
-    const QScopedValueRollback<bool> guard(mSyncing, true);
     mLeft->setExtent(MapExtent(r.xMin(), r.yMin(), r.xMin() + r.width() * grow, r.yMax()), false);
 }
 
@@ -463,7 +660,7 @@ bool SideBySideView::eventFilter(QObject *watched, QEvent *event)
         mRightMirror->at.reset();
         mRight->invalidate(IMapSurface::Overlay, QStringLiteral("side-by-side-cursor"));
     } else if (watched == mLeft && event->type() == QEvent::Resize) {
-        place(mLeftHeader->y());
+        place(mTop);
     }
     return QObject::eventFilter(watched, event);
 }
@@ -477,16 +674,26 @@ void SideBySideView::updateHeaders()
     };
     mLeftTitle->setText(title(c.accent, tr("Working copy")));
     mLeftTitle->setAccessibleName(tr("Working copy"));
+    // Swipe's badges (C4-8): "Working copy  Alt A · editable", "R5 · Alt A  read-only".
+    const auto corner = [&c](const QString &name, const QString &detail) {
+        return QStringLiteral("<b>%1</b>&nbsp;&nbsp;<span style=\"color:%2\">%3</span>")
+            .arg(name.toHtmlEscaped(), c.hintText.name(), detail.toHtmlEscaped());
+    };
     if (!mService) {
         mLeftDetail->clear();
         mRightTitle->clear();
         mRightDetail->clear();
+        mLeftCorner->setText(corner(tr("Working copy"), tr("editable")));
+        mRightCorner->clear();
         return;
     }
     const history::State &state = mService->state();
     const QString base = state.revisionLabel(state.status.baseRevisionId);
     const QString scenario =
         state.status.scenario.isEmpty() ? tr("No scenario") : state.status.scenario;
+    mLeftCorner->setText(corner(tr("Working copy"), state.status.scenario.isEmpty()
+                                                        ? tr("editable")
+                                                        : tr("%1 · editable").arg(scenario)));
     const int count = state.changedObjects();
     mLeftDetail->setText(
         !state.status.dirty ? tr("%1 · no uncommitted changes on %2").arg(scenario, base)
@@ -500,6 +707,7 @@ void SideBySideView::updateHeaders()
         name = tr("%1 · %2").arg(name, r->scenarios.join(QStringLiteral(", ")));
     mRightTitle->setText(title(c.hintText, name));
     mRightTitle->setAccessibleName(name);
+    mRightCorner->setText(corner(name, tr("read-only")));
     QStringList detail;
     if (r) {
         const QString message = r->message.section(QLatin1Char('\n'), 0, 0).trimmed();
@@ -613,10 +821,32 @@ void SideBySideView::applyTheme()
         pill.arg(mLeftBadge->objectName(), c.accentSoft.name(), c.accentInk.name()));
     mRightBadge->setStyleSheet(
         pill.arg(mRightBadge->objectName(), c.surfaceSunken.name(), c.hintText.name()));
+    for (QLabel *corner : {mLeftCorner.data(), mRightCorner.data()})
+        corner->setStyleSheet(
+            QStringLiteral("QLabel#%1 { background: %2; color: %3; border: 1px "
+                           "solid %4; border-radius: 4px; padding: 2px 6px; }")
+                .arg(corner->objectName(), c.surfaceRaised.name(), c.text.name(), c.border.name()));
+    mDivider->update();
     for (QLabel *detail : {mLeftDetail, mRightDetail})
         theme::applyHintRole(detail);
     updateHeaders();
     updateStrip();
+}
+
+void SideBySideView::matchScaleBar()
+{
+    ScaleBarSettings *from = mLeft ? mLeft->scaleBarSettings() : nullptr;
+    ScaleBarSettings *to = mRight->scaleBarSettings();
+    if (!from || !to)
+        return;
+    to->setUnits(from->units());
+    to->setPosition(from->position());
+    to->setMaxBarLength(from->maxBarLength());
+    to->setLabelDecimals(from->labelDecimals());
+    to->setCompactNotation(from->compactNotation());
+    to->setPen(from->pen());
+    to->setFont(from->font());
+    mRight->setShowScaleBar(mLeft->showScaleBar());
 }
 
 } // namespace openswmmvis::ui

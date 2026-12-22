@@ -26,6 +26,7 @@
 #include "history/scenarioservice.h"
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
+#include "map/scalebarsettings.h"
 #include "map/spatialreferencesystem.h"
 #include "map/scenariochangesoverlay.h"
 #include "combine_fixture.h"
@@ -47,6 +48,8 @@
 #include "ui/panels/scenariospanel.h"
 #include "ui/panels/sidebysideview.h"
 
+#include <QAbstractSlider>
+#include <QAccessible>
 #include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
@@ -140,6 +143,7 @@ private slots:
     void mapAndChangesShareSelection();
     void zoomFramesAChange();
     void sideBySideKeepsTheMapsInStep();
+    void swipeShowsOnePicture();
     void revertPutsOneObjectBack();
     void newScenarioFromARun();
     void newScenarioFromTheWorkingCopy();
@@ -505,6 +509,189 @@ void TestScenarioAppWiring::sideBySideKeepsTheMapsInStep()
     mPw->showCompareBar();
     QVERIFY(bar->isVisible());
     QVERIFY(bar->overlayButton()->isChecked());
+}
+
+void TestScenarioAppWiring::swipeShowsOnePicture()
+{
+    using openswmmvis::ui::SideBySideView;
+    // Screen 15b: the working copy left of a divider and the compared R1 right of it, as one
+    // picture. Unlinked before, as the user may leave Side by side: Swipe links anyway (C4-6).
+    auto *bar = mPw->compareBar();
+    QVERIFY(bar->isVisible());
+    MapCanvas *left = mPw->canvas();
+    left->zoomToFullExtent(false);
+    bar->linkCheck()->setChecked(false);
+    bar->swipeButton()->click();
+    QVERIFY(bar->isSwipe() && !bar->isSideBySide());
+    QVERIFY(bar->linkCheck()->isVisible());
+    QVERIFY(bar->linkCheck()->isChecked());
+    QVERIFY(!bar->linkCheck()->isEnabled());
+    QVERIFY(!bar->ghostCheck()->isVisible());
+    QVERIFY2(!bar->targetCombo()->isEnabled(), "the left side is the working copy");
+    QTRY_VERIFY_WITH_TIMEOUT(mPw->sideBySideView() && mPw->sideBySideView()->rightModel(), 60000);
+    SideBySideView *view = mPw->sideBySideView();
+    QVERIFY(view->isSwipe());
+    QVERIFY(view->isLinked());
+    QCOMPARE(view->revisionId(), mRevision);
+
+    // The divider in the middle and the right map from it to the edge; badges in the top
+    // corners in place of the headers, and no strip.
+    QAbstractSlider *divider = view->swipeDivider();
+    MapCanvas *right = view->rightCanvas();
+    const QPointer<QWidget> pane(view->rightPane());
+    const int w = left->width();
+    QCOMPARE(divider->value(), 50);
+    QCOMPARE(pane->x(), qRound(0.5 * w));
+    QCOMPARE(right->width(), w - pane->x());
+    QVERIFY(divider->isVisible());
+    QCOMPARE(divider->x() + divider->width() / 2, pane->x());
+    QVERIFY(!view->leftHeader()->isVisible());
+    QVERIFY(!view->strip()->isVisible());
+    auto *leftCorner = left->findChild<QLabel *>(QStringLiteral("swipeLeftBadge"));
+    auto *rightCorner = left->findChild<QLabel *>(QStringLiteral("swipeRightBadge"));
+    QVERIFY(leftCorner && leftCorner->isVisible() && rightCorner && rightCorner->isVisible());
+    QVERIFY2(leftCorner->text().contains(QLatin1String("<b>Working copy</b>")) &&
+                 leftCorner->text().contains(QLatin1String("editable")),
+             qPrintable(leftCorner->text()));
+    QVERIFY2(rightCorner->text().contains(QStringLiteral("<b>R1 · Baseline</b>")) &&
+                 rightCorner->text().contains(QLatin1String("read-only")),
+             qPrintable(rightCorner->text()));
+    QCOMPARE(leftCorner->pos(), QPoint(10, bar->height() + 10));
+    QCOMPARE(rightCorner->geometry().right(), w - 11);
+    // The bar, the badges and the divider stay over the right map.
+    QWidget *onBar = left->childAt(QPoint(w - 8, bar->height() / 2));
+    QVERIFY2(onBar == bar || bar->isAncestorOf(onBar),
+             onBar ? onBar->metaObject()->className() : "nothing");
+    QWidget *onCorner = left->childAt(rightCorner->geometry().center());
+    QVERIFY2(onCorner == rightCorner, onCorner ? onCorner->metaObject()->className() : "nothing");
+
+    // Both maps lay their decorations out over the whole picture, below the badges, with one
+    // scale bar: the change legend lies where Overlay has it, over both maps.
+    QCOMPARE(left->decorationRect(), QRect(0, leftCorner->geometry().bottom() + 1, w,
+                                           left->height() - leftCorner->geometry().bottom() - 1));
+    QCOMPARE(right->decorationRect().translated(pane->x(), 0), left->decorationRect());
+    auto *legend = left->findChild<QWidget *>(QStringLiteral("scenarioChangesLegend"));
+    QVERIFY(legend && legend->isVisible());
+    QVERIFY(left->decorationRect().contains(legend->geometry()));
+    QWidget *onLegend = left->childAt(legend->geometry().center());
+    QVERIFY2(onLegend == legend || legend->isAncestorOf(onLegend),
+             onLegend ? onLegend->metaObject()->className() : "nothing");
+    ScaleBarSettings *leftBar = left->scaleBarSettings();
+    const ScaleBarSettings::Position position = leftBar->position();
+    leftBar->setPosition(ScaleBarSettings::BottomRight);
+    QCOMPARE(right->scaleBarSettings()->position(), ScaleBarSettings::BottomRight);
+    leftBar->setPosition(position);
+    QCOMPARE(right->scaleBarSettings()->position(), position);
+
+    // One picture: the right map's left edge shows what the left map has under the divider, at
+    // the left map's scale.
+    const auto seam = [left, right, pane] {
+        double lx = 0.0, ly = 0.0, rx = 0.0, ry = 0.0;
+        left->toMapCoords(pane->x(), 300, lx, ly);
+        right->toMapCoords(0, 300, rx, ry);
+        const double pixel = left->extent().width() / left->width();
+        const double rightPixel = right->extent().width() / right->width();
+        if (qAbs(lx - rx) <= pixel && qAbs(ly - ry) <= pixel &&
+            qAbs(rightPixel - pixel) <= 1e-3 * pixel &&
+            qAbs(right->extent().xMax() - left->extent().xMax()) <= pixel)
+            return QString();
+        return QStringLiteral("left %1,%2 right %3,%4 pixel %5/%6")
+            .arg(lx)
+            .arg(ly)
+            .arg(rx)
+            .arg(ry)
+            .arg(pixel)
+            .arg(rightPixel);
+    };
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+    left->setExtent(MapExtent(700, 500, 1100, 800), false);
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+    right->setExtent(MapExtent(900, 600, 1000, 750), false);
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+
+    // Dragged, the divider moves the right map and cuts the extent again; it stops 40 px from
+    // the edge.
+    const auto drag = [divider](int toX) {
+        const QPoint from(divider->width() / 2, qRound(0.8 * divider->height()));
+        const QPoint to(toX - divider->x(), from.y());
+        const auto send = [divider](QEvent::Type type, const QPoint &at, Qt::MouseButton button,
+                                    Qt::MouseButtons buttons) {
+            QMouseEvent event(type, QPointF(at), QPointF(divider->mapToGlobal(at)), button, buttons,
+                              Qt::NoModifier);
+            QCoreApplication::sendEvent(divider, &event);
+        };
+        send(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        send(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+    };
+    const MapExtent before = left->extent();
+    drag(w / 4);
+    QCOMPARE(pane->x(), w / 4);
+    QCOMPARE(divider->x() + divider->width() / 2, w / 4);
+    QCOMPARE(divider->value(), qRound(100.0 * (w / 4) / w));
+    QCOMPARE(left->extent(), before);
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+    drag(5);
+    QCOMPARE(pane->x(), 40);
+    QVERIFY2(qFuzzyCompare(view->swipePosition(), 40.0 / w),
+             qPrintable(QString::number(view->swipePosition())));
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+
+    // From the keyboard, as a slider: Right moves it 5 %, End to its limit.
+    QAccessibleInterface *a11y = QAccessible::queryAccessibleInterface(divider);
+    QVERIFY(a11y);
+    QCOMPARE(a11y->role(), QAccessible::Slider);
+    QCOMPARE(a11y->text(QAccessible::Name), QStringLiteral("Swipe position"));
+    QVERIFY(divider->focusPolicy() & Qt::TabFocus);
+    const int start = divider->value();
+    QTest::keyClick(divider, Qt::Key_Right);
+    QCOMPARE(divider->value(), start + 5);
+    QVERIFY(qAbs(pane->x() - qRound((start + 5) / 100.0 * w)) <= 1);
+    QCOMPARE(a11y->valueInterface()->currentValue().toInt(), start + 5);
+    QTest::keyClick(divider, Qt::Key_End);
+    QCOMPARE(divider->value(), divider->maximum());
+    QVERIFY2(w - pane->x() >= 40 && w - pane->x() < 40 + w / 100 + 1,
+             qPrintable(QString::number(pane->x())));
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+    view->setSwipePosition(0.5);
+    QCOMPARE(pane->x(), qRound(0.5 * w));
+
+    // The selection shows on both maps, as side by side.
+    SelectionManager *selection = mPw->selectionManager();
+    selection->select(SWMMObjectRef(SWMMObjectRef::Link, QStringLiteral("C7")));
+    QCOMPARE(view->rightModel()->selectedElementNames(), QStringList{QStringLiteral("C7")});
+    selection->clear();
+
+    // Side by side and back keep the revision's map (C4-10); the link comes back unchecked
+    // there, as the user left it.
+    const QPointer<MapCanvas> kept(right);
+    bar->sideBySideButton()->click();
+    QCOMPARE(mPw->sideBySideView(), view);
+    QCOMPARE(view->rightCanvas(), kept.data());
+    QVERIFY(!view->isSwipe());
+    QVERIFY(bar->linkCheck()->isEnabled());
+    QVERIFY(!bar->linkCheck()->isChecked());
+    QVERIFY(!view->isLinked());
+    QCOMPARE(pane->x(), w / 2);
+    QVERIFY(view->leftHeader()->isVisible() && view->strip()->isVisible());
+    QVERIFY(!divider->isVisible() && !leftCorner->isVisible() && !rightCorner->isVisible());
+    bar->swipeButton()->click();
+    QCOMPARE(view->rightCanvas(), kept.data());
+    QVERIFY(view->isSwipe() && view->isLinked());
+    QVERIFY(bar->linkCheck()->isChecked() && !bar->linkCheck()->isEnabled());
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+
+    // Overlay ends it: one map, every change on it, the link as the user left it.
+    bar->overlayButton()->click();
+    QVERIFY(!mPw->sideBySideView());
+    QTRY_VERIFY(!pane);
+    QCOMPARE(left->decorationMargins(), QMargins());
+    QCOMPARE(bar->overlay()->side(), ScenarioChangesOverlay::Side::Both);
+    QVERIFY(bar->linkCheck()->isEnabled());
+    QVERIFY(!bar->linkCheck()->isChecked());
+    QVERIFY(left->findChild<QLabel *>(QStringLiteral("swipeLeftBadge")) == nullptr);
+    QVERIFY(left->findChild<QAbstractSlider *>(QStringLiteral("swipeDivider")) == nullptr);
+    bar->linkCheck()->setChecked(true);
 }
 
 void TestScenarioAppWiring::revertPutsOneObjectBack()

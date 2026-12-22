@@ -583,13 +583,13 @@ void TestScenarioChangeViews::compareBarWrapsWhenNarrow()
     host.show();
     QVERIFY(QTest::qWaitForWindowExposed(&host));
     QList<QWidget *> controls = {bar->targetCombo(), bar->baseCombo(), bar->overlayButton(),
-                                 bar->sideBySideButton()};
+                                 bar->sideBySideButton(), bar->swipeButton()};
     for (int k = 0; k < kChangeKindCount; ++k)
         controls << bar->chip(ChangeKind(k));
     controls << bar->ghostCheck() << bar->closeButton();
     const auto rect = [bar](QWidget *w) { return QRect(w->mapTo(bar, QPoint()), w->size()); };
     // Down to about 610 px: the second row holds the chips and the ghost box, and no third one.
-    for (const int width : {1600, 1000, 640}) {
+    for (const int width : {1600, 1100, 640}) {
         place(width);
         QCOMPARE(bar->width(), width);
         QStringList sizes;
@@ -628,7 +628,7 @@ void TestScenarioChangeViews::compareBarWrapsWhenNarrow()
     place(1600);
     QCOMPARE(row(bar->ghostCheck()), row(bar->targetCombo()));
     QCOMPARE(row(bar->chip(ChangeKind::Moved)), row(bar->targetCombo()));
-    place(1000);
+    place(1100);
     QCOMPARE(row(bar->chip(ChangeKind::Moved)), row(bar->targetCombo()));
     QVERIFY(row(bar->ghostCheck()) > row(bar->targetCombo()));
     place(640);

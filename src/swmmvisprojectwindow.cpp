@@ -3646,9 +3646,10 @@ void SWMMVisProjectWindow::setupScenarioCompare()
     connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::overlayChanged, this, repaint);
     connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::closeRequested, mCompareBar,
             &QWidget::hide);
-    // Side by side (G15): the compared revision on a second map, kept in step with the compare.
-    connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::sideBySideChanged, this,
-            &SWMMVisProjectWindow::setSideBySide);
+    // Side by side and Swipe (G15): the compared revision on a second map, kept in step with the
+    // compare.
+    connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::viewChanged, this,
+            [this] { setSideBySide(mCompareBar->isTwoMaps()); });
     connect(mCompareBar->linkCheck(), &QCheckBox::toggled, this, [this](bool linked) {
         if (mSideBySide)
             mSideBySide->setLinked(linked);
@@ -3749,8 +3750,12 @@ void SWMMVisProjectWindow::setSideBySide(bool on)
         }
         return;
     }
-    if (mSideBySide)
+    if (mSideBySide) {
+        // Side by side and Swipe share the maps and the revision (C4-10).
+        mSideBySide->setSwipe(mCompareBar->isSwipe());
+        repositionCompareBar();
         return;
+    }
     // Two maps in 2D: the 3D view steps aside while they are shown, and comes back after.
     if (mMapRenderer == MapRenderer::Scene3D) {
         mSideBySideFrom3D = true;
@@ -3760,6 +3765,7 @@ void SWMMVisProjectWindow::setSideBySide(bool on)
     emit mCompareBar->overlayChanged();
     mSideBySide = new SideBySideView(mCanvas, mSelectionManager, mScenarioService, this);
     mSideBySide->setLinked(mCompareBar->linkCheck()->isChecked());
+    mSideBySide->setSwipe(mCompareBar->isSwipe());
     repositionCompareBar();
     showSideBySideRevision();
 }

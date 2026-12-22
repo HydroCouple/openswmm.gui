@@ -9,8 +9,8 @@
  * The fixture of tests/gui/data/scenario_fixture opens in SWMMVis and each mocked screen is brought
  * to the mockup's state through the app's own commands, then grabbed at the mockup's size in the
  * light and the dark theme into tests/verification/scenario_mgmt_2026-12-19 (01 the main window,
- * 02 New scenario from a run, 03 Commit revision, 04 Apply patch; phase 3's 15a Side by side into
- * tests/verification/scenario_mgmt_2026-12-20). The docks and bars the dialogs'
+ * 02 New scenario from a run, 03 Commit revision, 04 Apply patch; phase 3's 15a Side by side and
+ * 15b Swipe into tests/verification/scenario_mgmt_2026-12-20). The docks and bars the dialogs'
  * own tests do not reach take the shared accessibility checks: mnemonics, names on icon-only
  * buttons and every control reachable with Tab. The fixture's projects go to
  * tests/output/scenario_conformance.
@@ -180,6 +180,7 @@ private slots:
     void fixtureHasTheMockupsState();
     void mainWindow();
     void sideBySide();
+    void swipe();
     void newScenarioFromARun();
     void commitRevision();
     void docksAndBarsAreAccessible();
@@ -508,6 +509,57 @@ void TestScenarioConformance::sideBySide()
                             .arg(l.xMin())
                             .arg(l.yMax())
                             .arg(l.width())));
+
+    // As it was for the screens after this one.
+    bar->overlayButton()->click();
+    QVERIFY(!mPw->sideBySideView());
+    PreferencesManager::instance()->setQsgRenderEnabled(true);
+    for (QDockWidget *dock : std::as_const(docks))
+        dock->show();
+    mWin->mChangesDock->raise();
+    mWin->mChangeDetailsDock->raise();
+    mPw->scenarioService()->changes()->setSelectedObject(QStringLiteral("link"),
+                                                         QStringLiteral("C6"));
+    mPw->canvas()->zoomToFullExtent();
+}
+
+void TestScenarioConformance::swipe()
+{
+    // Screen 15b (follow-up F4): the working copy left of the divider and R5 right of it, as one
+    // picture, J4 picked. The divider in the middle: on this fixture's framing it splits the
+    // network between the added conduit (left) and the old spots (right).
+    auto *bar = mPw->compareBar();
+    QVERIFY(bar->isVisible());
+    QList<QDockWidget *> docks;
+    for (QDockWidget *dock : mWin->findChildren<QDockWidget *>())
+        if (dock->isVisible())
+            docks << dock;
+    for (QDockWidget *dock : std::as_const(docks))
+        dock->hide();
+    PreferencesManager::instance()->setQsgRenderEnabled(false);
+    bar->swipeButton()->click();
+    QVERIFY(
+        waitFor([this] { return mPw->sideBySideView() && mPw->sideBySideView()->rightModel(); }));
+    openswmmvis::ui::SideBySideView *view = mPw->sideBySideView();
+    assertA11y(bar);
+    QTest::qWait(200); // the map settles at its new size
+    MapCanvas *left = mPw->canvas();
+    left->setExtent(left->layerExtentInCanvasCRS(mPw->modelLayer()).scaled(1.3), false);
+    view->setSwipePosition(0.5);
+    mPw->selectionManager()->select(SWMMObjectRef(SWMMObjectRef::Node, QStringLiteral("J4")));
+    QTest::qWait(200);
+
+    capture(mWin, QStringLiteral("15b-swipe-compare"), {}, kPhase3Captures);
+    // The theme changes laid the window out again: still one picture at the divider.
+    MapCanvas *right = view->rightCanvas();
+    const int d = view->rightPane()->x();
+    QCOMPARE(d, qRound(0.5 * left->width()));
+    double lx = 0.0, ly = 0.0, rx = 0.0, ry = 0.0;
+    left->toMapCoords(d, 300, lx, ly);
+    right->toMapCoords(0, 300, rx, ry);
+    const double pixel = left->extent().width() / left->width();
+    QVERIFY2(qAbs(lx - rx) <= pixel && qAbs(ly - ry) <= pixel,
+             qPrintable(QStringLiteral("%1,%2 / %3,%4").arg(lx).arg(ly).arg(rx).arg(ry)));
 
     // As it was for the screens after this one.
     bar->overlayButton()->click();
