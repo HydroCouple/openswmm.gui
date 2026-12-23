@@ -477,8 +477,11 @@ void TwoDPage::buildUi()
     auto *amrScheduleForm = new QFormLayout(amrScheduleGroup);
     m_amrIntervalSpin = new QSpinBox(amrScheduleGroup);
     m_amrIntervalSpin->setRange(1, 1000000);
-    m_amrIntervalSpin->setSuffix(tr(" steps"));
-    m_amrIntervalSpin->setToolTip(tr("2D steps between adapt checks (AMR_INTERVAL, default 1)."));
+    m_amrIntervalSpin->setSuffix(tr(" batches"));
+    m_amrIntervalSpin->setToolTip(
+        tr("Coupling batches (one per routing step) between adapt checks; the "
+           "halo ahead of the front widens with the interval (AMR_INTERVAL, "
+           "default 1)."));
     amrScheduleForm->addRow(tr("Adapt every:"), m_amrIntervalSpin);
     m_amrMinLevelSpin = new QSpinBox(amrScheduleGroup);
     m_amrMinLevelSpin->setRange(0, 0);
