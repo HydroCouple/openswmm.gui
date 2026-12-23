@@ -31,6 +31,7 @@
  */
 
 #include "layers/swmm2dresultslayer.h"
+#include "map/spatialreferencesystem.h"
 #include "plot/meshprofilesampler.h"
 #include "plot/meshprofileplotwidget.h"
 #include "plot/meshprofileplotoptions.h"
@@ -672,6 +673,17 @@ public:
     }
 };
 
+// 3D 10M open (2026-12-22): a small saved run of the 3D view's fixtures (6 frames, EPSG:25832).
+std::unique_ptr<HDF5Mesh2DSource> openSavedRun(const QString &folder)
+{
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    const QString path = QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+                             .filePath(folder + QStringLiteral("/mesh2d.2d.h5"));
+    if (!file->open(path))
+        return nullptr;
+    return file;
+}
+
 } // namespace
 
 class Test2DResultsVizFixes : public QObject
@@ -863,6 +875,11 @@ private slots:
     void theWireframeIsFiledInCellOrderByTheFirstWriter();
     // Scalability S5b (2026-12-12): a worker reading the geometry holds it
     void aGeometryChangeWaitsForAHeldReader();
+    // 3D 10M open (2026-12-22): a saved run's scene is built off the GUI thread
+    void aSavedRunOpensOffTheGuiThreadAsTheSyncOpenDoes();
+    void aFrameAskedForWhileTheSceneBuildsIsTheOneShown();
+    void aBuildOvertakenWhileItRunsIsDropped();
+    void aCrsChangeWhileTheSceneBuildsRebuildsInTheNewCrs();
     /**
      * @brief Verify seeking a live source to an earlier timestamp clears follow-live and
      * subsequent time-range refresh preserves the user-selected frame.
@@ -4238,6 +4255,143 @@ void Test2DResultsVizFixes::aGeometryChangeWaitsForAHeldReader()
     }
     QVERIFY2(done, "the layer was destroyed while a held reader still read its geometry");
     reader.waitForFinished();
+}
+
+void Test2DResultsVizFixes::aSavedRunOpensOffTheGuiThreadAsTheSyncOpenDoes()
+{
+    SWMM2DResultsLayer sync; // the open as it was: the scene built inside setSource
+    sync.setAsyncSurface(true);
+    sync.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    QCOMPARE(sync.cellCount(), 800);
+    QTRY_VERIFY_WITH_TIMEOUT(!sync.surfaceBusy(), 30000);
+
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true); // as the application opens a saved run
+    QSignalSpy changed(&layer, &SWMM2DResultsLayer::sourceChanged);
+    auto file = openSavedRun(QStringLiteral("globe3d_mesh"));
+    QVERIFY(file);
+    const IMesh2DSource *raw = file.get();
+    layer.setSource(std::move(file));
+    // setSource returned before the scene was built: the source is held, the layer is loading.
+    QCOMPARE(layer.source(), raw);
+    QVERIFY(layer.sourceLoading());
+    QCOMPARE(layer.cellCount(), 0);
+    QVERIFY(layer.m_sceneTris.isEmpty());
+    QCOMPARE(changed.count(), 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QCOMPARE(changed.count(), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+
+    // The same scene, and the same first frame on it, as the synchronous open.
+    QVERIFY(layer.extent() == sync.extent());
+    QCOMPARE(layer.m_sceneBBox, sync.m_sceneBBox);
+    QCOMPARE(layer.m_sceneVerts, sync.m_sceneVerts);
+    QCOMPARE(layer.cellVertexIndices(), sync.cellVertexIndices());
+    QCOMPARE(layer.triVertexIndices(), sync.triVertexIndices());
+    QCOMPARE(layer.triCellMap(), sync.triCellMap());
+    QCOMPARE(layer.cellTriRange(), sync.cellTriRange());
+    const auto same = [](float x, float y) { return x == y || (std::isnan(x) && std::isnan(y)); };
+    QCOMPARE(layer.m_sceneTris.size(), sync.m_sceneTris.size());
+    for (qsizetype i = 0; i < layer.m_sceneTris.size(); ++i) {
+        const auto &got = layer.m_sceneTris[i], &want = sync.m_sceneTris[i];
+        QVERIFY(got.a == want.a && got.b == want.b && got.c == want.c &&
+                got.centroid == want.centroid);
+        // The fitted frame reads the topology and the neighbors built with the scene.
+        QVERIFY(same(got.depth, want.depth) && same(got.dv0, want.dv0) && same(got.dv1, want.dv1) &&
+                same(got.dv2, want.dv2));
+    }
+    QCOMPARE(layer.m_sceneEdges.size(), sync.m_sceneEdges.size());
+    for (qsizetype i = 0; i < layer.m_sceneEdges.size(); ++i) {
+        const auto &got = layer.m_sceneEdges[i], &want = sync.m_sceneEdges[i];
+        QVERIFY(got.a == want.a && got.b == want.b && got.slope == want.slope);
+    }
+    QCOMPARE(layer.m_maxEdgeSlope, sync.m_maxEdgeSlope);
+    // The pick grid and the cell centroids.
+    for (const auto &t : sync.m_sceneTris)
+        QCOMPARE(layer.pickCellAt(t.centroid), sync.pickCellAt(t.centroid));
+    const QRectF half(sync.m_sceneBBox.topLeft(), sync.m_sceneBBox.size() / 2);
+    QCOMPARE(layer.pickCellsInRect(half), sync.pickCellsInRect(half));
+    QCOMPARE(layer.currentTimeIndex(), sync.currentTimeIndex()); // the last frame, as before
+    QCOMPARE(layer.maxDepth(), sync.maxDepth());                 // the seed ran
+    QCOMPARE(layer.hasEdgeFluxData(), sync.hasEdgeFluxData());   // the flux probe
+    // Built by the worker too: the surface neighbors (regional fits, flow
+    // particles) and the edge geometry (velocity from the edge flux).
+    QVERIFY(!sync.surfaceNeighbors_.empty());
+    QVERIFY(layer.surfaceNeighbors_ == sync.surfaceNeighbors_);
+    QVERIFY(sync.have_edge_geom_);
+    QCOMPARE(layer.have_edge_geom_, sync.have_edge_geom_);
+    QVERIFY(layer.edge_length_ == sync.edge_length_ && layer.edge_nx_ == sync.edge_nx_ &&
+            layer.edge_ny_ == sync.edge_ny_);
+}
+
+void Test2DResultsVizFixes::aFrameAskedForWhileTheSceneBuildsIsTheOneShown()
+{
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    QVERIFY(layer.sourceLoading());
+    // What the application sets right after the open: the ramp top and the peak frame.
+    layer.setMaxDepth(0.25);
+    layer.setCurrentTimeIndex(2);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+    QCOMPARE(layer.currentTimeIndex(), 2); // not the last frame (5)
+    QCOMPARE(layer.maxDepth(), 0.25);      // the seed does not overwrite it
+}
+
+void Test2DResultsVizFixes::aBuildOvertakenWhileItRunsIsDropped()
+{
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    QSignalSpy changed(&layer, &SWMM2DResultsLayer::sourceChanged);
+    // A second run opened while the first one's scene builds: only the second is adopted.
+    layer.setSource(openSavedRun(QStringLiteral("globe3d_mesh_regional"))); // 7,200 cells
+    auto second = openSavedRun(QStringLiteral("globe3d_mesh"));             // 800 cells
+    QVERIFY(second);
+    const IMesh2DSource *raw = second.get();
+    layer.setSource(std::move(second));
+    QVERIFY(QThreadPool::globalInstance()->waitForDone(30000)); // both builds have ended
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QCoreApplication::processEvents(); // the first build's finish, if still queued
+    QCOMPARE(layer.source(), raw);
+    QCOMPARE(layer.cellCount(), 800);
+    QCOMPARE(changed.count(), 1);
+
+    // Closed while it builds: nothing is adopted after the close.
+    layer.setSource(openSavedRun(QStringLiteral("globe3d_mesh_regional")));
+    layer.closeSource();
+    QVERIFY(QThreadPool::globalInstance()->waitForDone(30000));
+    QCoreApplication::processEvents();
+    QVERIFY(!layer.source());
+    QVERIFY(!layer.sourceLoading());
+    QCOMPARE(layer.cellCount(), 0);
+    QCOMPARE(changed.count(), 2); // the second run's adoption and the close
+}
+
+void Test2DResultsVizFixes::aCrsChangeWhileTheSceneBuildsRebuildsInTheNewCrs()
+{
+    // The fixture's model CRS (EPSG:25832) on a canvas one UTM zone east.
+    SpatialReferenceSystem model(QStringLiteral("EPSG"), 25832);
+    SpatialReferenceSystem canvas(QStringLiteral("EPSG"), 32633);
+    SWMM2DResultsLayer sync;
+    sync.setAsyncSurface(true);
+    sync.setSRS(new SpatialReferenceSystem(model, &sync), true);
+    sync.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    sync.onCanvasCRSChanged(&canvas);
+
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setSRS(new SpatialReferenceSystem(model, &layer), true);
+    layer.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    QVERIFY(layer.sourceLoading());
+    layer.onCanvasCRSChanged(&canvas); // while the scene builds
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QCOMPARE(layer.m_sceneBBox, sync.m_sceneBBox);
+    QCOMPARE(layer.m_sceneVerts, sync.m_sceneVerts);
 }
 
 // Issue 2 — scrubbing a live source to an earlier frame clears follow-live, so

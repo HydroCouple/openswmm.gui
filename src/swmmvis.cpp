@@ -8320,6 +8320,7 @@ void SWMMVis::load2DResultsForAttempt(SWMMVisProjectWindow *window, const QStrin
             const auto alive = [&] { return valid() && result; };
             resLayer->setAsyncSurface(true); // fit frames off the GUI thread
             if (!alive()) return;
+            resLayer->setAsyncOpen(true); // 3D 10M open: build the scene off the GUI thread
             // Tag with the backing .h5 so a later live run REUSES this
             // layer instead of stacking a duplicate (one results layer
             // per file — see the twoDInitialized handler).

@@ -2276,6 +2276,17 @@ public:
      */
     void setAsyncSurface(bool on);
     /*!
+     * \brief 3D 10M open (2026-12-22): setSource builds a saved run's scene off the GUI thread.
+     *        Off by default: setSource builds the scene itself. On, a non-live source with a
+     *        sourcePath() is held while a worker reads that file and builds the scene; the layer
+     *        is empty and sourceLoading() true until the scene is adopted on the GUI thread, then
+     *        the time range, the first frame and sourceChanged() follow as from a synchronous
+     *        open. A frame asked for meanwhile is the one shown. The application turns it on for
+     *        a saved run's open.
+     * @param[in] on Whether later saved-run opens build their scene on a worker.
+     */
+    void setAsyncOpen(bool on) noexcept { async_open_ = on; }
+    /*!
      * \brief Scalability S5b (2026-12-12): \p reader reads this layer's geometry on a worker
      *        (its scene vertices, beds, display triangles and cells as the accessors give them):
      *        every change of the geometry, and the layer's destruction, wait for it first, as
@@ -2710,6 +2721,26 @@ private:
      */
     void
     rebuildSceneGeometry_(); ///< Recompute scene-space triangle vertices + centroids; refresh cached edge geometry.
+    // 3D 10M open (2026-12-22): the scene build, on the GUI thread or a worker (setAsyncOpen).
+    struct SceneBuild; ///< One build's inputs, the worker's reads and the products (in the .cpp).
+    /// rebuildSceneGeometry_'s clearing: fits waited for, products cleared, revision bumped.
+    void clearSceneGeometry_();
+    /// The scene from \p build's inputs, from their checks to the pick grids. Any thread.
+    static void buildScene_(SceneBuild &build);
+    /// The saved run's vertices, cells and edge geometry by a reader of its own. Any thread.
+    static void readScene_(SceneBuild &build);
+    /// \p build's products moved into the layer, the extent set. GUI thread.
+    void installScene_(SceneBuild &build);
+    /// The layer emptied and the held source's scene built on a worker.
+    void startSceneBuild_();
+    /// A worker's scene adopted, unless a newer launch, source or close came first.
+    void adoptSceneBuild_(const std::shared_ptr<SceneBuild> &build, quint64 generation);
+    /// A scene still building dropped; returns once every worker's file is closed.
+    void dropSceneBuild_();
+    /// setSource's tail after the scene: time range, velocity and depth seeds, first frame.
+    void finishSource_(quint64 generation, bool envelopeRead, bool haveEnvelope);
+    /// The run's velocity envelope seeds the arrow floor and range; false without one.
+    bool seedVelocityFromEnvelope_(size_t cellCount);
     /**
      * @param[in] scenePt Scene-map point located against current display geometry.
      * @param[out] outVx SI interpolated velocity X, zero initialized.
@@ -3125,6 +3156,13 @@ private:
     QThreadPool surface_pool_;
     QFuture<void> surface_future_;
     std::vector<QFuture<void>> geometry_readers_; ///< S5b: holdGeometryFor()'s, waited for.
+    // 3D 10M open (2026-12-22): a saved run's scene built on a worker (setAsyncOpen).
+    bool async_open_ = false;
+    bool scene_build_pending_ = false;   ///< setSource returned; the scene is not adopted yet.
+    bool scene_build_envelope_ = false;  ///< The velocity envelope seeded at setSource.
+    int scene_build_frame_ = -1;         ///< The frame asked for while the scene builds.
+    quint64 scene_build_generation_ = 0; ///< Each launch; an older result is dropped.
+    std::vector<QFuture<std::shared_ptr<SceneBuild>>> scene_build_reads_; ///< Open files.
 
     // V1 (Issue 5) — per-vertex velocity field, reconstructed each frame in
     // applyCurrentFlux_ as the depth-weighted average of incident cell vectors.
@@ -3274,6 +3312,7 @@ private:
     OpenSWMM::Render::FlowStreakSublayer *m_flowStreakSublayer = nullptr;
     friend class OpenSWMM::Render::FlowParticleLayerController;
     friend class TestExtensionResultsReader; ///< R3: compares the displayed frame with the cursor.
+    friend class Test2DResultsVizFixes; ///< 3D 10M open: the worker's neighbors and edge geometry
     OpenSWMM::Render::FlowParticleLayerController *m_particleController = nullptr;
     double m_velocityFloorSI = 0;
     bool m_edgeFluxAvailable = false;

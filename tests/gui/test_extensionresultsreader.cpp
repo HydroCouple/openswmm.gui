@@ -543,6 +543,15 @@ private slots:
             mApp->attachResultsFile(sessionId, generation, artifacts.surfaceOutputPath, &error),
             twoD);
         QCOMPARE(mProject->canvas()->layers().size(), layers);
+        // A saved run's 2D scene is built off the GUI thread: Loading until the layer adopts it.
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                for (const auto &state : viewResults())
+                    if (state.layerSessionId == twoD)
+                        return state.availability != ResultAvailability::Loading;
+                return false;
+            },
+            20000));
         ResultsViewState state1D, state2D;
         for (const auto &state : viewResults()) {
             if (state.layerSessionId == oneD)

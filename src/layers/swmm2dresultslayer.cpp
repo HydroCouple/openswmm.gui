@@ -51,6 +51,7 @@
 
 #include <QScopedValueRollback>
 #include <QtConcurrent>
+#include <QFutureWatcher>
 #include <QDateTime>
 #include <QGraphicsItem>
 #include <QGraphicsScene>
@@ -2571,6 +2572,7 @@ SWMM2DResultsLayer::SWMM2DResultsLayer(const QString &name, OpenSWMMVisWorkspace
 
 SWMM2DResultsLayer::~SWMM2DResultsLayer()
 {
+    dropSceneBuild_();    // 3D 10M open: a scene still building closes its file first
     cancelSurfaceJobs_(); // the worker reads this layer's geometry
     OGRCoordinateTransformation::DestroyCT(m_transform);
     m_transform = nullptr;
@@ -2700,6 +2702,7 @@ void SWMM2DResultsLayer::setStaleReason(const QString &reason)
 void SWMM2DResultsLayer::setSource(std::unique_ptr<IMesh2DSource> source)
 {
     const QPointer<SWMM2DResultsLayer> owner(this);
+    dropSceneBuild_(); // 3D 10M open: a scene still building for the previous source
     const auto generation = ++source_revision_;
     source_adopting_ = true;
     m_scalarGeometryCache.clear();
@@ -2716,21 +2719,29 @@ void SWMM2DResultsLayer::setSource(std::unique_ptr<IMesh2DSource> source)
     edge_flux_probe_ = 0; // re-probe edge-flux availability for the new source
     m_velocityFloorSI = 0;
     m_edgeFluxAvailable = false;
+    if (async_open_ && source_ && !source_->isLive() && !source_->sourcePath().isEmpty()) {
+        // 3D 10M open (2026-12-22): the scene is built on a worker and adopted later
+        // (adoptSceneBuild_); the layer is empty and loading until then. The velocity envelope
+        // needs only the file's cell count, and the open's log line reads what it seeds.
+        scene_build_pending_ = true;
+        rebuildSceneGeometry_();
+        scene_build_envelope_ = seedVelocityFromEnvelope_(size_t(source_->triangleCount()));
+        return;
+    }
     rebuildSceneGeometry_();
     if (!owner || generation != source_revision_)
         return;
+    finishSource_(generation, false, false);
+}
 
-    const int n = source_ ? source_->timeCount() : 0;
-    emit timeRangeChanged(0, std::max(0, n - 1));
-    if (!owner || generation != source_revision_)
-        return;
-
+bool SWMM2DResultsLayer::seedVelocityFromEnvelope_(size_t cellCount)
+{
     // Prefer the run's velocity envelope. A whole-series scan is retained
     // only for small legacy outputs; large files grow the arrow range lazily.
     std::vector<float> velocityEnvelope;
     const bool haveEnvelope =
         source_ && source_->readFaceEnvelope("Mesh2_face_max_velocity", velocityEnvelope) &&
-        velocityEnvelope.size() == cells_.size();
+        velocityEnvelope.size() == cellCount;
     if (haveEnvelope) {
         double peak = 0;
         for (float v : velocityEnvelope)
@@ -2741,6 +2752,20 @@ void SWMM2DResultsLayer::setSource(std::unique_ptr<IMesh2DSource> source)
         if (peak > 0 && !max_velocity_user_set_)
             max_velocity_ = peak;
     }
+    return haveEnvelope;
+}
+
+// setSource's tail once the scene is built (in setSource, or at a worker build's adoption).
+void SWMM2DResultsLayer::finishSource_(quint64 generation, bool envelopeRead, bool haveEnvelope)
+{
+    const QPointer<SWMM2DResultsLayer> owner(this);
+    const int n = source_ ? source_->timeCount() : 0;
+    emit timeRangeChanged(0, std::max(0, n - 1));
+    if (!owner || generation != source_revision_)
+        return;
+
+    if (!envelopeRead)
+        haveEnvelope = seedVelocityFromEnvelope_(cells_.size());
     // Auto-seed max_velocity_ from stored velocities or a bounded RT0 scan so the color
     // ramp + arrow-length log scaling are anchored to the run's peak speed.
     // The layer's per-frame applyCurrentFlux_() only auto-GROWS max_velocity_;
@@ -2829,8 +2854,10 @@ void SWMM2DResultsLayer::setSource(std::unique_ptr<IMesh2DSource> source)
     // Show a frame immediately if any are available. A live source shows its
     // first frame (playback stays user-driven); a completed source shows the
     // latest.
+    // A frame asked for while the scene was built (3D 10M open) is shown instead.
+    const int asked = std::exchange(scene_build_frame_, -1);
     if (n > 0)
-        setCurrentTimeIndex(source_->isLive() ? 0 : (n - 1));
+        setCurrentTimeIndex(asked >= 0 ? asked : source_->isLive() ? 0 : (n - 1));
     else {
         if (graphics_item_)
             graphics_item_->geometryChanged();
@@ -2994,6 +3021,10 @@ bool SWMM2DResultsLayer::loadFrame_(int t)
     if (n == 0)
         return false;
     t = std::clamp(t, 0, n - 1);
+    if (scene_build_pending_) { // 3D 10M open: shown once the scene is adopted (finishSource_)
+        scene_build_frame_ = t;
+        return false;
+    }
     // A rewind (including Stop) supersedes every forward frame already being
     // fitted. Cache those completions, but never move the cursor forward again.
     if (t < current_time_idx_ || t < requested_time_idx_)
@@ -3753,6 +3784,7 @@ void SWMM2DResultsLayer::refreshTimeRange()
 void SWMM2DResultsLayer::closeSource()
 {
     const QPointer<SWMM2DResultsLayer> owner(this);
+    dropSceneBuild_(); // 3D 10M open: a scene still building is dropped, its file closed
     const auto generation = ++source_revision_;
     source_adopting_ = true;
     cancelSurfaceJobs_();
@@ -4950,7 +4982,43 @@ void SWMM2DResultsLayer::clearHighlights()
 // Scene plumbing
 // ---------------------------------------------------------------------------
 
-void SWMM2DResultsLayer::rebuildSceneGeometry_()
+// 3D 10M open (2026-12-22): one scene build, on the GUI thread (rebuildSceneGeometry_) or a worker
+// (startSceneBuild_): its inputs, what the worker reads, and the products installScene_ moves in.
+struct SWMM2DResultsLayer::SceneBuild {
+    QString path;          ///< Worker: the saved run, read by a reader of its own.
+    double invScale = 1.0; ///< resolveCoordinateScale_() at the launch.
+    OGRCoordinateTransformation *transform = nullptr; ///< Model to canvas CRS; null passes through.
+    bool ownsTransform = false;      ///< The worker's clone, destroyed with the build.
+    bool hydraulicNeighbors = false; ///< source_->supportsHydraulicCells().
+    bool readOk = false, haveEdgeGeom = false, built = false;
+    std::vector<double> vx, vy, vz;
+    std::vector<std::array<int, 4>> cells;
+    std::vector<float> edgeLength, edgeNx, edgeNy;
+    QRectF sceneBBox;
+    MapExtent extent;
+    QVector<QPointF> sceneVerts;
+    std::vector<std::array<int, 3>> tris;
+    std::vector<int> triCell, cellTri0;
+    std::vector<VertexDepthReconstruct::CellSplit> cellSplit;
+    CellWaterGeometry::SmoothTopology topology;
+    std::vector<std::array<int, 4>> neighbors;
+    QVector<SceneTri> sceneTris;
+    std::vector<QPointF> centroids;
+    QVector<SceneEdge> sceneEdges;
+    float maxEdgeSlope = 0.0f;
+    MeshSpatialGrid triGrid, pickGrid;
+
+    SceneBuild() = default;
+    SceneBuild(const SceneBuild &) = delete;
+    SceneBuild &operator=(const SceneBuild &) = delete;
+    ~SceneBuild()
+    {
+        if (ownsTransform)
+            OGRCoordinateTransformation::DestroyCT(transform);
+    }
+};
+
+void SWMM2DResultsLayer::clearSceneGeometry_()
 {
     cancelSurfaceJobs_(); // the worker reads the geometry rebuilt below
     surface_region_.reset();
@@ -4986,9 +5054,17 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     // including the early-return "now empty" outcomes below: the renderer
     // must notice the geometry went away too.
     ++m_geomRevision;
+}
 
+void SWMM2DResultsLayer::rebuildSceneGeometry_()
+{
+    clearSceneGeometry_();
     if (!source_)
         return;
+    if (scene_build_pending_) { // 3D 10M open: a saved run's scene, (re)built on a worker
+        startSceneBuild_();
+        return;
+    }
 
     // Cells first (per-face values live on them); the display fan is derived
     // below once the vertex ids are validated.
@@ -4997,21 +5073,62 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     }
     if (cells_.empty())
         return;
-    if (vx_.empty() || vy_.size() != vx_.size() || vz_.size() != vx_.size()) {
+    // 3D 10M open (2026-12-22): one build for this path and the worker's (buildScene_); the inputs
+    // go in and come back validated, or cleared, as the build leaves them.
+    SceneBuild build;
+    build.invScale = resolveCoordinateScale_();
+    build.transform = m_transform;
+    build.hydraulicNeighbors = source_->supportsHydraulicCells();
+    const auto swapInputs = [&] {
+        vx_.swap(build.vx);
+        vy_.swap(build.vy);
+        vz_.swap(build.vz);
+        cells_.swap(build.cells);
+    };
+    swapInputs();
+    buildScene_(build);
+    swapInputs();
+    if (!build.built)
+        return;
+    installScene_(build);
+
+    // Pull time-invariant edge geometry once per source swap. When the source
+    // can't provide it (older engine without the bulk API, .h5 file without
+    // the geometry datasets), the velocity overlay simply stays empty.
+    edge_length_.clear();
+    edge_nx_.clear();
+    edge_ny_.clear();
+    have_edge_geom_ = false;
+    if (source_) {
+        have_edge_geom_ = source_->readEdgeGeometry(edge_length_, edge_nx_, edge_ny_);
+        if (!have_edge_geom_) {
+            edge_length_.clear();
+            edge_nx_.clear();
+            edge_ny_.clear();
+        }
+    }
+}
+
+void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
+{
+    if (build.cells.empty())
+        return;
+    if (build.vx.empty() || build.vy.size() != build.vx.size() ||
+        build.vz.size() != build.vx.size()) {
         qWarning("[2D-render] invalid mesh geometry vector sizes "
                  "(x=%llu y=%llu z=%llu)",
-                 static_cast<unsigned long long>(vx_.size()),
-                 static_cast<unsigned long long>(vy_.size()),
-                 static_cast<unsigned long long>(vz_.size()));
-        vx_.clear();
-        vy_.clear();
-        vz_.clear();
-        cells_.clear();
+                 static_cast<unsigned long long>(build.vx.size()),
+                 static_cast<unsigned long long>(build.vy.size()),
+                 static_cast<unsigned long long>(build.vz.size()));
+        build.vx.clear();
+        build.vy.clear();
+        build.vz.clear();
+        build.cells.clear();
         return;
     }
 
-    const int nVerts = static_cast<int>(vx_.size());
-    const int normalizedStartIndex = normalizeOneBasedConnectivity(cells_, nVerts);
+    const int nVerts = static_cast<int>(build.vx.size());
+    const int normalizedStartIndex = normalizeOneBasedConnectivity(build.cells, nVerts);
     if (normalizedStartIndex != 0) {
         qWarning("[2D-render] normalized 1-based 2D cell connectivity "
                  "to zero-based vertex ids");
@@ -5031,7 +5148,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     //
     // Non-finite vertices are excluded from both bounds and pinned to (0,0),
     // but still occupy a slot so triangle indices stay valid.
-    const double invScale = resolveCoordinateScale_();
+    const double invScale = build.invScale;
 
     QVector<QPointF> scenePts;
     scenePts.reserve(nVerts);
@@ -5056,7 +5173,8 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     std::vector<double> bx(static_cast<size_t>(nVerts));
     std::vector<double> by(static_cast<size_t>(nVerts));
     for (int i = 0; i < nVerts; ++i) {
-        if (!std::isfinite(vx_[i]) || !std::isfinite(vy_[i]) || !std::isfinite(vz_[i])) {
+        if (!std::isfinite(build.vx[i]) || !std::isfinite(build.vy[i]) ||
+            !std::isfinite(build.vz[i])) {
             validVerts[size_t(i)] = 0;
             ++badVerts;
             // Reprojecting garbage can throw OGR errors, so feed the transform
@@ -5065,8 +5183,8 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
             by[size_t(i)] = 0.0;
             continue;
         }
-        const double mx = vx_[i] * invScale;
-        const double my = vy_[i] * invScale;
+        const double mx = build.vx[i] * invScale;
+        const double my = build.vy[i] * invScale;
         bx[size_t(i)] = mx;
         by[size_t(i)] = my;
         if (mx < lMinX)
@@ -5078,7 +5196,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
         if (my > lMaxY)
             lMaxY = my;
     }
-    CRSReproject::transformPointsInPlace(m_transform, bx.data(), by.data(), nVerts);
+    CRSReproject::transformPointsInPlace(build.transform, bx.data(), by.data(), nVerts);
 
     for (int i = 0; i < nVerts; ++i) {
         double sx = bx[size_t(i)];
@@ -5101,26 +5219,26 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     if (!haveValidVertex) {
         qWarning("[2D-render] 2D mesh has no finite vertices; results layer "
                  "geometry was not built");
-        vx_.clear();
-        vy_.clear();
-        vz_.clear();
-        cells_.clear();
+        build.vx.clear();
+        build.vy.clear();
+        build.vz.clear();
+        build.cells.clear();
         return;
     }
     if (badVerts > 0) {
         qWarning("[2D-render] ignored %d non-finite 2D mesh vertex/vertices", badVerts);
     }
-    m_sceneBBox = QRectF(QPointF(minX, minY), QPointF(maxX, maxY));
-    setExtent(MapExtent(lMinX, lMinY, lMaxX, lMaxY)); // layer CRS, not scene
+    build.sceneBBox = QRectF(QPointF(minX, minY), QPointF(maxX, maxY));
+    build.extent = MapExtent(lMinX, lMinY, lMaxX, lMaxY); // layer CRS, not scene
     // QSG-2D-1M — shared-vertex cache for the renderer. If any source
     // vertex was non-finite, leave this empty so indexed fill/unique-marker
     // paths fall back to the validated per-triangle buffers below.
-    m_sceneVerts = (badVerts == 0) ? scenePts : QVector<QPointF>();
+    build.sceneVerts = (badVerts == 0) ? scenePts : QVector<QPointF>();
 
     // Invalidate cells that touch a non-finite vertex before the split so
     // cellGeom never orders NaN elevations; their fan slots become {-1,-1,-1}.
     {
-        for (auto &cell : cells_) {
+        for (auto &cell : build.cells) {
             const int nv = cellVertexCount(cell);
             bool ok = cellIndicesInRange(cell, nVerts);
             for (int k = 0; ok && k < nv; ++k)
@@ -5135,35 +5253,32 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     // engine's VFR diagonal) + fan→cell / cell→fan maps + the per-cell split
     // the vertex reconstruction consumes. Mixed meshes render, hit-test and
     // contour on this fan; every per-face value is looked up through triCell_.
-    buildDisplayFan(vx_, vy_, vz_, cells_, tris_, triCell_, cellTri0_, &cellSplit_);
-    surfaceTopology_ = CellWaterGeometry::smoothTopology(cellSplit_);
-    if (source_->supportsHydraulicCells()) {
-        surfaceNeighbors_.assign(cells_.size(), std::array<int, 4>{-1, -1, -1, -1});
-        for (const auto &edge : surfaceTopology_.edges) {
+    buildDisplayFan(build.vx, build.vy, build.vz, build.cells, build.tris, build.triCell,
+                    build.cellTri0, &build.cellSplit);
+    build.topology = CellWaterGeometry::smoothTopology(build.cellSplit);
+    if (build.hydraulicNeighbors) {
+        build.neighbors.assign(build.cells.size(), std::array<int, 4>{-1, -1, -1, -1});
+        for (const auto &edge : build.topology.edges) {
             auto connect = [&](int a, int b, int other) {
-                const int cell = a / 4, nv = cellSplit_[size_t(cell)].vertexCount();
+                const int cell = a / 4, nv = build.cellSplit[size_t(cell)].vertexCount();
                 const int start = (a % 4 + 1) % nv == b % 4 ? a % 4 : b % 4;
-                surfaceNeighbors_[size_t(cell)][start] = other / 4;
+                build.neighbors[size_t(cell)][start] = other / 4;
             };
             connect(edge.a0, edge.b0, edge.a1);
             connect(edge.a1, edge.b1, edge.a0);
         }
     }
-    cellFlowDepths_.clear();
-    cellFlowMaxDepths_.clear();
-    cellFlowFlags_.clear();
 
-    m_sceneTris.resize(static_cast<int>(tris_.size()));
-    scene_velocity_zero_ = false;
+    build.sceneTris.resize(static_cast<int>(build.tris.size()));
     int badTris = 0;
-    for (int i = 0; i < static_cast<int>(tris_.size()); ++i) {
-        SceneTri &st = m_sceneTris[i];
+    for (int i = 0; i < static_cast<int>(build.tris.size()); ++i) {
+        SceneTri &st = build.sceneTris[i];
         st.depth = 0.0f;
         st.vx = st.vy = st.vmag = 0.0f;
 
-        const auto &tri = tris_[i];
+        const auto &tri = build.tris[i];
         if (!triIndicesInRange(tri, nVerts)) {
-            tris_[i] = {-1, -1, -1};
+            build.tris[i] = {-1, -1, -1};
             st.a = st.b = st.c = st.centroid = QPointF();
             ++badTris;
             continue;
@@ -5173,7 +5288,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
         st.b = scenePts[tri[1]];
         st.c = scenePts[tri[2]];
         if (!(std::abs(twiceSignedArea(st.a, st.b, st.c)) > 1e-18)) {
-            tris_[i] = {-1, -1, -1};
+            build.tris[i] = {-1, -1, -1};
             st.a = st.b = st.c = st.centroid = QPointF();
             ++badTris;
             continue;
@@ -5191,13 +5306,13 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     // Per-CELL scene centroid (area centroid of the fan — for a triangle the
     // vertex mean, for a quad the area-weighted mean of its two sub-triangles)
     // for the rect/lasso picks, which answer in cell indices.
-    cellCentroidScene_.assign(cells_.size(), QPointF());
-    for (size_t c = 0; c < cells_.size(); ++c) {
-        const int t0 = cellTri0_[c], t1 = cellTri0_[c + 1];
+    build.centroids.assign(build.cells.size(), QPointF());
+    for (size_t c = 0; c < build.cells.size(); ++c) {
+        const int t0 = build.cellTri0[c], t1 = build.cellTri0[c + 1];
         double sx = 0.0, sy = 0.0, sa = 0.0;
         for (int t = t0; t < t1; ++t) {
-            const SceneTri &st = m_sceneTris[t];
-            if (!triIndicesInRange(tris_[size_t(t)], nVerts))
+            const SceneTri &st = build.sceneTris[t];
+            if (!triIndicesInRange(build.tris[size_t(t)], nVerts))
                 continue;
             const double a = std::abs(twiceSignedArea(st.a, st.b, st.c));
             sx += a * st.centroid.x();
@@ -5205,9 +5320,9 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
             sa += a;
         }
         if (t1 - t0 == 1)
-            cellCentroidScene_[c] = m_sceneTris[t0].centroid;
+            build.centroids[c] = build.sceneTris[t0].centroid;
         else if (sa > 0.0)
-            cellCentroidScene_[c] = QPointF(sx / sa, sy / sa);
+            build.centroids[c] = QPointF(sx / sa, sy / sa);
     }
 
     // Issue 3 — deduplicated wireframe edge set (each undirected edge stored
@@ -5215,7 +5330,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     // results wireframe matches the mesh layer and no shared edge is stroked
     // twice; double-stroking the translucent edge color darkened the overlay.
     {
-        m_sceneEdges.reserve(static_cast<int>(tris_.size()) * 3);
+        build.sceneEdges.reserve(static_cast<int>(build.tris.size()) * 3);
         // 3D 10M open (2026-12-22): filed by the 3D view's walk (scene/edgewalk.h), two passes
         // over the same sides, not a hash of the edges (3.75 s of a 10M scene build). The rule
         // is unchanged: each edge once, kept by its first writer in that writer's direction.
@@ -5223,7 +5338,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
         // Walk the CELL boundary (true quad outline — the VFR diagonal is a
         // storage-model artifact, not a mesh edge, so it is never stroked).
         const auto forEachSide = [&](const auto &side) {
-            for (const auto &cell : cells_) {
+            for (const auto &cell : build.cells) {
                 const int nv = cellVertexCount(cell);
                 for (int k = 0; k < nv; ++k) {
                     const int a = cell[k];
@@ -5235,28 +5350,28 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
         };
         forEachSide([&](int a, int b) { walk.count(a, b); });
         forEachSide([&](int a, int b) {
-            if (!walk.add(a, b, quint32(m_sceneEdges.size())))
+            if (!walk.add(a, b, quint32(build.sceneEdges.size())))
                 return;
-            const double dx = vx_[a] - vx_[b];
-            const double dy = vy_[a] - vy_[b];
+            const double dx = build.vx[a] - build.vx[b];
+            const double dy = build.vy[a] - build.vy[b];
             const double dist = std::sqrt(dx * dx + dy * dy);
-            const double dz = std::abs(vz_[a] - vz_[b]);
+            const double dz = std::abs(build.vz[a] - build.vz[b]);
             SceneEdge e;
             e.a = scenePts[a];
             e.b = scenePts[b];
             e.slope = (dist > 1e-9) ? float(dz / dist) : 0.0f;
-            m_maxEdgeSlope = std::max(m_maxEdgeSlope, e.slope);
-            m_sceneEdges.append(e);
+            build.maxEdgeSlope = std::max(build.maxEdgeSlope, e.slope);
+            build.sceneEdges.append(e);
         });
     }
 
     // Build the point-location index over the triangle bboxes (parallel to
     // m_sceneTris) so pickCellAt — and the profile depth sampling that rides on
     // it — is O(cell) instead of O(n).
-    QVector<QRectF> triBBoxes(m_sceneTris.size());
-    for (int i = 0; i < m_sceneTris.size(); ++i) {
-        const SceneTri &t = m_sceneTris[i];
-        if (!triIndicesInRange(tris_[size_t(i)], nVerts) ||
+    QVector<QRectF> triBBoxes(build.sceneTris.size());
+    for (int i = 0; i < build.sceneTris.size(); ++i) {
+        const SceneTri &t = build.sceneTris[i];
+        if (!triIndicesInRange(build.tris[size_t(i)], nVerts) ||
             !(std::abs(twiceSignedArea(t.a, t.b, t.c)) > 1e-18)) {
             triBBoxes[i] = QRectF();
             continue;
@@ -5267,26 +5382,136 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
         const double bMaxY = std::max({t.a.y(), t.b.y(), t.c.y()});
         triBBoxes[i] = QRectF(QPointF(bMinX, bMinY), QPointF(bMaxX, bMaxY));
     }
-    m_triGrid.rebuild(triBBoxes);
-    m_pickGrid.rebuild(triBBoxes, 2.0); // point picks: a few dozen candidates a query
+    build.triGrid.rebuild(triBBoxes);
+    build.pickGrid.rebuild(triBBoxes, 2.0); // point picks: a few dozen candidates a query
+    build.built = true;
+}
 
+void SWMM2DResultsLayer::installScene_(SceneBuild &build)
+{
+    m_sceneBBox = build.sceneBBox;
+    setExtent(build.extent); // layer CRS, not scene
+    m_sceneVerts = std::move(build.sceneVerts);
+    tris_ = std::move(build.tris);
+    triCell_ = std::move(build.triCell);
+    cellTri0_ = std::move(build.cellTri0);
+    cellSplit_ = std::move(build.cellSplit);
+    surfaceTopology_ = std::move(build.topology);
+    surfaceNeighbors_ = std::move(build.neighbors);
+    cellFlowDepths_.clear();
+    cellFlowMaxDepths_.clear();
+    cellFlowFlags_.clear();
+    m_sceneTris = std::move(build.sceneTris);
+    scene_velocity_zero_ = false;
+    cellCentroidScene_ = std::move(build.centroids);
+    m_sceneEdges = std::move(build.sceneEdges);
+    m_maxEdgeSlope = build.maxEdgeSlope;
+    m_triGrid = std::move(build.triGrid);
+    m_pickGrid = std::move(build.pickGrid);
     cellSurfaces_.resize(cells_.size());
+}
 
-    // Pull time-invariant edge geometry once per source swap. When the source
-    // can't provide it (older engine without the bulk API, .h5 file without
-    // the geometry datasets), the velocity overlay simply stays empty.
+void SWMM2DResultsLayer::readScene_(SceneBuild &build)
+{
+    // A reader of its own, as the surface fits read by path: the file is closed when this returns.
+    openswmmvis::io::Mesh2DH5Reader reader;
+    build.readOk = reader.open(build.path) &&
+                   reader.readMeshGeometry(build.vx, build.vy, build.vz) &&
+                   reader.readCells(build.cells);
+    if (!build.readOk)
+        return;
+    build.haveEdgeGeom = reader.readEdgeGeometry(build.edgeLength, build.edgeNx, build.edgeNy);
+    if (!build.haveEdgeGeom) {
+        build.edgeLength.clear();
+        build.edgeNx.clear();
+        build.edgeNy.clear();
+    }
+}
+
+void SWMM2DResultsLayer::startSceneBuild_()
+{
+    // Empty until the adoption, as after a source whose cells cannot be read.
+    vx_.clear();
+    vy_.clear();
+    vz_.clear();
+    cells_.clear();
     edge_length_.clear();
     edge_nx_.clear();
     edge_ny_.clear();
     have_edge_geom_ = false;
-    if (source_) {
-        have_edge_geom_ = source_->readEdgeGeometry(edge_length_, edge_nx_, edge_ny_);
-        if (!have_edge_geom_) {
-            edge_length_.clear();
-            edge_nx_.clear();
-            edge_ny_.clear();
+    const quint64 generation = ++scene_build_generation_;
+    auto build = std::make_shared<SceneBuild>();
+    build->path = source_->sourcePath();
+    build->invScale = resolveCoordinateScale_();
+    build->transform = m_transform ? m_transform->Clone() : nullptr; // the worker's own
+    build->ownsTransform = true;
+    build->hydraulicNeighbors = source_->supportsHydraulicCells();
+    std::erase_if(scene_build_reads_, [](const auto &read) { return read.isFinished(); });
+    auto read = QtConcurrent::run([build] {
+        readScene_(*build);
+        return build;
+    });
+    scene_build_reads_.push_back(read);
+    auto *watcher = new QFutureWatcher<std::shared_ptr<SceneBuild>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, generation] {
+        // result() rethrows what the worker threw (std::bad_alloc on a huge mesh).
+        std::shared_ptr<SceneBuild> built;
+        try {
+            built = watcher->result();
+        } catch (const std::exception &e) {
+            qWarning("[2D-render] the 2D results scene build failed (%s)", e.what());
+        }
+        watcher->deleteLater();
+        adoptSceneBuild_(built, generation);
+    });
+    watcher->setFuture(read.then(QtFuture::Launch::Async, [](std::shared_ptr<SceneBuild> b) {
+        if (b->readOk)
+            buildScene_(*b);
+        return b;
+    }));
+}
+
+void SWMM2DResultsLayer::adoptSceneBuild_(const std::shared_ptr<SceneBuild> &build,
+                                          quint64 generation)
+{
+    if (!scene_build_pending_ || generation != scene_build_generation_)
+        return; // a newer launch, a new source or a close came first
+    scene_build_pending_ = false;
+    std::erase_if(scene_build_reads_, [](const auto &read) { return read.isFinished(); });
+    cancelSurfaceJobs_(); // a reader held on the empty layer ends before the scene arrives
+    if (build && build->readOk) {
+        vx_ = std::move(build->vx);
+        vy_ = std::move(build->vy);
+        vz_ = std::move(build->vz);
+        cells_ = std::move(build->cells);
+        if (build->built) {
+            installScene_(*build);
+            edge_length_ = std::move(build->edgeLength);
+            edge_nx_ = std::move(build->edgeNx);
+            edge_ny_ = std::move(build->edgeNy);
+            have_edge_geom_ = build->haveEdgeGeom;
         }
     }
+    ++m_geomRevision; // from the empty layer to the scene: renderers rebuild
+    m_scalarGeometryCache.clear();
+    if (graphics_item_)
+        graphics_item_->geometryChanged();
+    if (arrows_item_)
+        arrows_item_->geometryChanged();
+    finishSource_(source_revision_, true, scene_build_envelope_);
+}
+
+void SWMM2DResultsLayer::dropSceneBuild_()
+{
+    // A scene still building is dropped; every worker's file is closed before the caller goes on.
+    if (scene_build_pending_) {
+        scene_build_pending_ = false;
+        ++scene_build_generation_;
+        scene_build_frame_ = -1;
+    }
+    for (auto &read : scene_build_reads_)
+        read.waitForFinished();
+    scene_build_reads_.clear();
 }
 
 // The one reconstruction used by the synchronous path, the worker and the
