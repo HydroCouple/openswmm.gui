@@ -28,11 +28,18 @@ using OpenSWMM::Render::ResultScalarSublayer;
 using OpenSWMM::Render::ResultVectorSublayer;
 using openswmmvis::io::Mesh2DResultVector;
 
+void HDF5Mesh2DSource::readVariables_()
+{
+    variables_ = reader_->faceVariables(&variable_warnings_);
+    variables_ += openswmmvis::io::derivedResultVariables(variables_, &variable_warnings_);
+}
+
 QVector<Mesh2DResultVariable> HDF5Mesh2DSource::faceVariables(QStringList *warnings) const
 {
-    auto variables = reader_->faceVariables(warnings);
-    variables += openswmmvis::io::derivedResultVariables(variables, warnings);
-    return variables;
+    // 3D 10M open (2026-12-23): read by open(), so it never waits for a worker's HDF5 read.
+    if (warnings)
+        *warnings = variable_warnings_;
+    return variables_;
 }
 bool HDF5Mesh2DSource::readFaceVariableAt(const Mesh2DResultVariable &v, int t,
                                           std::vector<float> &values,

@@ -52,8 +52,10 @@
 #include <QVector>
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <limits>
+#include <optional>
 #include <vector>
 
 class QGraphicsScene;
@@ -357,6 +359,13 @@ public:
         (void)flux;
         return false;
     }
+
+    /*!
+     * \brief 3D 10M open (2026-12-23): whether the source holds per-edge fluxes, when it can tell
+     *        without reading a frame (a saved run, from its file's layout).
+     * @return Empty by default: only a readEdgeFluxAt() probe can tell.
+     */
+    virtual std::optional<bool> edgeFluxPresent() const { return std::nullopt; }
 
     /*!
      * \brief Fetch time-invariant edge geometry (length + outward unit normal).
@@ -1177,6 +1186,11 @@ public:
      */
     bool readEdgeFluxAt(int timeIdx, std::vector<float> &flux) override;
     /**
+     * @return Whether /Mesh2_edge_flux is laid out as readEdgeFluxAt() reads it, as open() found;
+     *   no HDF5 call.
+     */
+    std::optional<bool> edgeFluxPresent() const override;
+    /**
      * @param[out] length Padded cell-edge lengths in meters.
      * @param[out] nx Corresponding outward unit-normal X components, dimensionless.
      * @param[out] ny Corresponding outward unit-normal Y components, dimensionless.
@@ -1250,6 +1264,8 @@ public:
     void setSimulationStart(QDateTime t) { sim_start_ = t; }
 
 private:
+    /// open(): the result catalog (reader list + derived variables) and its warnings.
+    void readVariables_();
     int open_generation_ = 0;
     int lid_nodes_read_ = -1; ///< open_generation_ the lid node names were read for
     QStringList lid_nodes_;   ///< `coupling_node_lid_state` columns; empty when absent
@@ -1258,6 +1274,12 @@ private:
     std::unique_ptr<openswmmvis::io::Mesh2DH5Reader> reader_;
     QDateTime sim_start_;
     std::vector<float> depth_buf_; ///< per-frame scratch (signed vertex depths)
+
+    // 3D 10M open (2026-12-23): read by open(), before any worker can hold the HDF5 lock.
+    /// The result catalog: the reader's list and the derived variables.
+    QVector<openswmmvis::io::Mesh2DResultVariable> variables_;
+    QStringList variable_warnings_;  ///< The catalog's warnings.
+    bool edge_flux_present_ = false; ///< Mesh2DH5Reader::hasEdgeFlux().
 };
 
 // ---------------------------------------------------------------------------
@@ -2287,6 +2309,17 @@ public:
      */
     void setAsyncOpen(bool on) noexcept { async_open_ = on; }
     /*!
+     * \brief 3D 10M open (2026-12-23): the next open to complete is shown at its peak frame,
+     *        with the depth ramp's top at the wet depths' 98th percentile (never above the peak),
+     *        both found by a scan of every frame: by the scene build's worker for a worker open
+     *        (setAsyncOpen), in setSource otherwise. A maximum depth or a frame set before the
+     *        scan is applied wins. Off by default and off again once that open completes, so a
+     *        later live run or reload in the same layer is not tuned; the application turns it
+     *        on for a saved run's open.
+     * @param[in] on Whether the next open tunes itself to its peak.
+     */
+    void setTuneToPeakOnOpen(bool on) noexcept { tune_to_peak_ = on; }
+    /*!
      * \brief Scalability S5b (2026-12-12): \p reader reads this layer's geometry on a worker
      *        (its scene vertices, beds, display triangles and cells as the accessors give them):
      *        every change of the geometry, and the layer's destruction, wait for it first, as
@@ -2642,6 +2675,14 @@ signals:
      * @details Query sourceRevision/source/currentTimeIndex on the GUI thread. An adopted
      * source can have zero periods and no displayed frame; this does not imply a run finished. */
     void sourceChanged();
+    /**
+     * @brief 3D 10M open (2026-12-23): the open's peak scan (setTuneToPeakOnOpen) was applied,
+     *   once the first frame was asked for and before sourceChanged().
+     * @param frameCount The frames scanned.
+     * @param peakFrame The first frame holding the deepest cell.
+     * @param peakDepth That cell's depth (m); 0 when no frame holds water.
+     */
+    void tunedToPeak(int frameCount, int peakFrame, double peakDepth);
     /** @brief setStaleReason() changed the reason. */
     void staleReasonChanged();
     void waterDisplayPolicyChanged();
@@ -2727,8 +2768,24 @@ private:
     void clearSceneGeometry_();
     /// The scene from \p build's inputs, from their checks to the pick grids. Any thread.
     static void buildScene_(SceneBuild &build);
-    /// The saved run's vertices, cells and edge geometry by a reader of its own. Any thread.
-    static void readScene_(SceneBuild &build);
+    /// The saved run's vertices, cells and edge geometry, read by \p reader. Any thread.
+    static void readScene_(SceneBuild &build, openswmmvis::io::Mesh2DH5Reader &reader);
+    /// 3D 10M open (2026-12-23): what the open's scan of every frame found (setTuneToPeakOnOpen).
+    struct PeakTune {
+        int frames = 0;         ///< The frames scanned.
+        int peakFrame = 0;      ///< The first frame holding the deepest cell.
+        float peakDepth = 0.0f; ///< That cell's depth (m); 0 when no frame holds water.
+        float rampMax = 0.0f;   ///< The wet depths' 98th percentile, at most peakDepth (m).
+    };
+    /**
+     * @brief The open's scan (from SWMMVis::load2DResultsForAttempt, 2026-12-23). Any thread.
+     * @param[in] frames The frames to scan, 0 to frames - 1.
+     * @param[in] readDepths Reads one frame's cell depths; a frame it fails on is skipped.
+     * @return The deepest cell's frame and depth, and the ramp top: the wet (> 0.1 mm) depths'
+     *   98th percentile over every frame, in 10,000 bins to 100 m, at most the peak.
+     */
+    static PeakTune scanPeak_(int frames,
+                              const std::function<bool(int, std::vector<float> &)> &readDepths);
     /// \p build's products moved into the layer, the extent set. GUI thread.
     void installScene_(SceneBuild &build);
     /// The layer emptied and the held source's scene built on a worker.
@@ -3161,8 +3218,11 @@ private:
     bool scene_build_pending_ = false;   ///< setSource returned; the scene is not adopted yet.
     bool scene_build_envelope_ = false;  ///< The velocity envelope seeded at setSource.
     int scene_build_frame_ = -1;         ///< The frame asked for while the scene builds.
+    bool tune_to_peak_ = false;          ///< setTuneToPeakOnOpen(); off once an open completes.
+    std::optional<PeakTune> open_tune_;  ///< The open's scan, applied by finishSource_.
     quint64 scene_build_generation_ = 0; ///< Each launch; an older result is dropped.
-    std::vector<QFuture<std::shared_ptr<SceneBuild>>> scene_build_reads_; ///< Open files.
+    std::vector<QFuture<void>> scene_build_reads_; ///< Open files.
+    bool first_frame_on_worker_ = false; ///< The adoption's first frame is fitted by the worker.
 
     // V1 (Issue 5) — per-vertex velocity field, reconstructed each frame in
     // applyCurrentFlux_ as the depth-weighted average of incident cell vectors.
