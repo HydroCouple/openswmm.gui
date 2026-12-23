@@ -17,6 +17,7 @@
  */
 
 #include <QtTest/QtTest>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QDir>
 #include <QJsonDocument>
@@ -25,14 +26,19 @@
 
 #include <hdf5.h>
 
+#include "io/hdf5lock.h"
 #include "io/mesh2dh5reader.h"
 #include "mesh/meshcellgeom.h"
 
 #include <openswmm/engine/openswmm_engine.h>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <mutex>
+#include <thread>
 
 using openswmmvis::io::Mesh2DH5Reader;
 
@@ -1541,6 +1547,35 @@ private slots:
         QCOMPARE(r.vertexCount(), 4);
         QCOMPARE(r.triangleCount(), 2);
         QCOMPARE(r.timeCount(), 3);
+    }
+
+    /**
+     * @brief Verify that the time count never waits for another thread's HDF5 call.
+     * @note D4d (2026-12-23): the GUI thread asks for the count on every results-state refresh,
+     * while a worker's mesh or frame read holds hdf5Mutex() for up to a second at 10M cells. The
+     * count read at open is returned while another thread holds the lock; the holder keeps it for
+     * 3 s, so a call that waits for it takes about 3 s.
+     */
+    void timeCountDoesNotWaitForAnotherThreadsRead()
+    {
+        Mesh2DH5Reader r;
+        QVERIFY2(r.open(fixturePath_), qPrintable(r.lastError()));
+        std::atomic<bool> held{false};
+        std::thread holder([&held] {
+            const std::lock_guard<std::recursive_mutex> lock(openswmmvis::io::hdf5Mutex());
+            held = true;
+            std::this_thread::sleep_for(std::chrono::seconds(3));
+        });
+        while (!held)
+            std::this_thread::yield();
+        QElapsedTimer clock;
+        clock.start();
+        const int whileHeld = r.timeCount();
+        const qint64 waited = clock.elapsed();
+        holder.join(); // before any check: a failed check must not leave the thread joinable
+        QCOMPARE(whileHeld, 3);
+        QVERIFY2(waited < 1000, qPrintable(QStringLiteral("waited %1 ms").arg(waited)));
+        QCOMPARE(r.timeCount(), 3); // the lock is free again: re-read
     }
 
     /**

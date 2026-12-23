@@ -2251,7 +2251,19 @@ bool HDF5Mesh2DSource::open(const QString &path)
     ++open_generation_;
     cached_times_.clear();
     path_ = path;
-    return reader_->open(path);
+    const bool opened = reader_->open(path);
+    // 3D 10M open (2026-12-23): what the GUI asks while a worker reads the mesh (the time axis,
+    // the result catalog, whether edge fluxes were written, the coupling nodes with lid states),
+    // read now, before any worker exists.
+    if (!opened || !reader_->readTimes(cached_times_))
+        cached_times_.clear();
+    readVariables_();
+    edge_flux_present_ = opened && reader_->hasEdgeFlux();
+    lid_nodes_read_ = open_generation_;
+    int lidFrames = 0;
+    if (!opened || !reader_->readCouplingNodeLidNodes(lid_nodes_, lidFrames))
+        lid_nodes_.clear();
+    return opened;
 }
 
 int HDF5Mesh2DSource::vertexCount() const
@@ -2328,6 +2340,11 @@ HDF5Mesh2DSource::readHydraulicCellsAt(int time, const std::vector<int> &ids)
 bool HDF5Mesh2DSource::readEdgeFluxAt(int timeIdx, std::vector<float> &flux)
 {
     return reader_->readEdgeFluxAt(timeIdx, flux);
+}
+
+std::optional<bool> HDF5Mesh2DSource::edgeFluxPresent() const
+{
+    return edge_flux_present_;
 }
 
 bool HDF5Mesh2DSource::hasFaceField(const char *dataset) const
@@ -2684,6 +2701,12 @@ bool SWMM2DResultsLayer::hasEdgeFluxData() const
     const int nTri = source_->triangleCount();
     if (nTri <= 0 || source_->timeCount() <= 0)
         return false; // not yet knowable (e.g. live source with no frames); don't cache
+    // 3D 10M open (2026-12-23): a source that knows from its file's layout answers without the
+    // frame read (a whole frame's edge fluxes at 10M cells: about a second).
+    if (const std::optional<bool> present = source_->edgeFluxPresent()) {
+        edge_flux_probe_ = *present ? 1 : -1;
+        return *present;
+    }
     std::vector<float> probe;
     const bool ok = source_->readEdgeFluxAt(0, probe) &&
                     probe.size() == static_cast<std::size_t>(mesh::edgeSlotCount(nTri));
@@ -2732,6 +2755,11 @@ void SWMM2DResultsLayer::setSource(std::unique_ptr<IMesh2DSource> source)
     rebuildSceneGeometry_();
     if (!owner || generation != source_revision_)
         return;
+    // 3D 10M open (2026-12-23): the open's peak scan, here for an open without a worker.
+    if (tune_to_peak_ && !cells_.empty())
+        open_tune_ = scanPeak_(source_->timeCount(), [this](int t, std::vector<float> &depths) {
+            return source_->readDepthsAt(t, depths);
+        });
     finishSource_(generation, false, false);
 }
 
@@ -2837,6 +2865,17 @@ void SWMM2DResultsLayer::finishSource_(quint64 generation, bool envelopeRead, bo
         }
     }
 
+    // 3D 10M open (2026-12-23): the open's tune (setTuneToPeakOnOpen) sets the ramp's top and the
+    // frame shown, unless a maximum depth or a frame was set while the scene was built.
+    const std::optional<PeakTune> tune = std::exchange(open_tune_, std::nullopt);
+    tune_to_peak_ = false; // this open only: a later live run or reload is not tuned
+    if (tune && tune->peakDepth > 0.0f) {
+        if (!max_depth_user_set_)
+            setMaxDepth(tune->rampMax);
+        if (scene_build_frame_ < 0)
+            scene_build_frame_ = tune->peakFrame;
+    }
+
     // A cell's temporal peak mean depth bounds its VFR stage. The maximum
     // stage above that cell's lowest corner also bounds any wet-fan average.
     // Seed this bound before playback: scanning mean depths alone lets the
@@ -2867,6 +2906,11 @@ void SWMM2DResultsLayer::finishSource_(quint64 generation, bool envelopeRead, bo
     }
     if (!owner || generation != source_revision_)
         return;
+    if (tune) {
+        emit tunedToPeak(tune->frames, tune->peakFrame, double(tune->peakDepth));
+        if (!owner || generation != source_revision_)
+            return;
+    }
     source_adopting_ = false;
     emit sourceChanged();
 }
@@ -4992,6 +5036,8 @@ struct SWMM2DResultsLayer::SceneBuild {
     OGRCoordinateTransformation *transform = nullptr; ///< Model to canvas CRS; null passes through.
     bool ownsTransform = false;      ///< The worker's clone, destroyed with the build.
     bool hydraulicNeighbors = false; ///< source_->supportsHydraulicCells().
+    bool tunePeak = false;           ///< setTuneToPeakOnOpen() at the launch.
+    std::optional<PeakTune> tune;    ///< The worker's peak scan, after the mesh read.
     bool readOk = false, haveEdgeGeom = false, built = false;
     std::vector<double> vx, vy, vz;
     std::vector<std::array<int, 4>> cells;
@@ -5413,10 +5459,8 @@ void SWMM2DResultsLayer::installScene_(SceneBuild &build)
     cellSurfaces_.resize(cells_.size());
 }
 
-void SWMM2DResultsLayer::readScene_(SceneBuild &build)
+void SWMM2DResultsLayer::readScene_(SceneBuild &build, openswmmvis::io::Mesh2DH5Reader &reader)
 {
-    // A reader of its own, as the surface fits read by path: the file is closed when this returns.
-    openswmmvis::io::Mesh2DH5Reader reader;
     build.readOk = reader.open(build.path) &&
                    reader.readMeshGeometry(build.vx, build.vy, build.vz) &&
                    reader.readCells(build.cells);
@@ -5428,6 +5472,68 @@ void SWMM2DResultsLayer::readScene_(SceneBuild &build)
         build.edgeNx.clear();
         build.edgeNy.clear();
     }
+}
+
+SWMM2DResultsLayer::PeakTune
+SWMM2DResultsLayer::scanPeak_(int frames,
+                              const std::function<bool(int, std::vector<float> &)> &readDepths)
+{
+    // Scan all frames to find (a) the peak-inundation frame to seek to and (b) the actual depth
+    // range so the ramp can be tuned. setSource() defaults to the LAST frame, which for many
+    // runs is fully drained.
+    PeakTune tune;
+    tune.frames = frames;
+    // Histogram of WET cell depths over every frame, so the color
+    // ramp can be anchored to a high percentile rather than the
+    // absolute peak. Anchoring to the peak lets a few very deep
+    // cells (a coupling spill, a pit, a pond) stretch the ramp so
+    // far that the bulk of the inundation lands in the bottom few
+    // percent of the palette and reads as dry ground. Fixed bins
+    // keep this a single pass over the frames.
+    constexpr int kBins = 10000;
+    constexpr double kBinCap = 100.0; // depth units; deeper saturates
+    std::vector<quint64> hist(kBins, 0);
+    quint64 wetSamples = 0;
+    std::vector<float> probe;
+    for (int t = 0; t < frames; ++t) {
+        if (!readDepths(t, probe))
+            continue;
+        if (probe.empty())
+            continue;
+        const float m = *std::max_element(probe.begin(), probe.end());
+        if (m > tune.peakDepth) {
+            tune.peakDepth = m;
+            tune.peakFrame = t;
+        }
+        for (float d : probe) {
+            if (!std::isfinite(d) || !(d > 1e-4f))
+                continue;
+            int b = int(double(d) / kBinCap * kBins);
+            b = std::clamp(b, 0, kBins - 1);
+            ++hist[size_t(b)];
+            ++wetSamples;
+        }
+    }
+    // 98th percentile of the wet distribution — trims the extreme
+    // tail only, so genuinely deep water still reads deep. Never
+    // exceeds the true peak, and falls back to it when the sample
+    // is too small to be meaningful.
+    tune.rampMax = tune.peakDepth;
+    if (wetSamples > 0) {
+        const quint64 target = quint64(double(wetSamples) * 0.98);
+        quint64 cum = 0;
+        for (int b = 0; b < kBins; ++b) {
+            cum += hist[size_t(b)];
+            if (cum >= target) {
+                tune.rampMax = float(double(b + 1) * (kBinCap / kBins));
+                break;
+            }
+        }
+        tune.rampMax = std::min(tune.rampMax, tune.peakDepth);
+        if (!(tune.rampMax > 0.0f))
+            tune.rampMax = tune.peakDepth;
+    }
+    return tune;
 }
 
 void SWMM2DResultsLayer::startSceneBuild_()
@@ -5448,12 +5554,29 @@ void SWMM2DResultsLayer::startSceneBuild_()
     build->transform = m_transform ? m_transform->Clone() : nullptr; // the worker's own
     build->ownsTransform = true;
     build->hydraulicNeighbors = source_->supportsHydraulicCells();
+    build->tunePeak = tune_to_peak_;
     std::erase_if(scene_build_reads_, [](const auto &read) { return read.isFinished(); });
+    // 3D 10M open (2026-12-23): after the mesh read the scene builds (no file reads) while the
+    // reader scans the frames for the peak, as the GUI thread's scan once ran beside the build.
+    // The read's future covers the scan, so a drop still waits for every file handle.
     auto read = QtConcurrent::run([build] {
-        readScene_(*build);
-        return build;
+        // A reader of its own (the surface fits read by path too): closed when this returns.
+        openswmmvis::io::Mesh2DH5Reader reader;
+        readScene_(*build, reader);
+        if (!build->readOk)
+            return QtFuture::makeReadyValueFuture(build);
+        auto built = QtConcurrent::run([build] {
+            buildScene_(*build);
+            return build;
+        });
+        if (build->tunePeak)
+            build->tune =
+                scanPeak_(reader.timeCount(), [&reader](int t, std::vector<float> &depths) {
+                    return reader.readDepthsAt(t, depths);
+                });
+        return built;
     });
-    scene_build_reads_.push_back(read);
+    scene_build_reads_.push_back(QFuture<void>(read));
     auto *watcher = new QFutureWatcher<std::shared_ptr<SceneBuild>>(this);
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, generation] {
         // result() rethrows what the worker threw (std::bad_alloc on a huge mesh).
@@ -5466,11 +5589,7 @@ void SWMM2DResultsLayer::startSceneBuild_()
         watcher->deleteLater();
         adoptSceneBuild_(built, generation);
     });
-    watcher->setFuture(read.then(QtFuture::Launch::Async, [](std::shared_ptr<SceneBuild> b) {
-        if (b->readOk)
-            buildScene_(*b);
-        return b;
-    }));
+    watcher->setFuture(read.unwrap()); // the build, once the read and its scan are done
 }
 
 void SWMM2DResultsLayer::adoptSceneBuild_(const std::shared_ptr<SceneBuild> &build,
@@ -5486,6 +5605,7 @@ void SWMM2DResultsLayer::adoptSceneBuild_(const std::shared_ptr<SceneBuild> &bui
         vy_ = std::move(build->vy);
         vz_ = std::move(build->vz);
         cells_ = std::move(build->cells);
+        open_tune_ = build->tune; // applied by finishSource_ below
         if (build->built) {
             installScene_(*build);
             edge_length_ = std::move(build->edgeLength);

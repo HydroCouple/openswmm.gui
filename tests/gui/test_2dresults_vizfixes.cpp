@@ -68,11 +68,17 @@
 #include <atomic>
 #include <QThreadPool>
 
+#include "io/hdf5lock.h"
+#include <hdf5.h>
+
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <thread>
 #include <vector>
 
 namespace
@@ -684,6 +690,66 @@ std::unique_ptr<HDF5Mesh2DSource> openSavedRun(const QString &folder)
     return file;
 }
 
+// 3D 10M open (2026-12-23): globe3d_mesh_regional with its last frame's depths set to 0, so its
+// peak (frame 4) is not the frame an untuned open shows (the last, 5). Written to tests/output.
+QString peakBeforeTheLastRun()
+{
+    const QDir dir(QFileInfo(QString::fromUtf8(__FILE__))
+                       .absoluteDir()
+                       .absoluteFilePath(QStringLiteral("../output/2dresults_peak_tune")));
+    if (!dir.mkpath(QStringLiteral(".")))
+        return {};
+    const QString path = dir.filePath(QStringLiteral("mesh2d.2d.h5"));
+    QFile::remove(path);
+    if (!QFile::copy(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+                         .filePath(QStringLiteral("globe3d_mesh_regional/mesh2d.2d.h5")),
+                     path))
+        return {};
+    const openswmmvis::io::Hdf5Lock lock(openswmmvis::io::hdf5Mutex());
+    bool ok = false;
+    const hid_t file = H5Fopen(path.toUtf8().constData(), H5F_ACC_RDWR, H5P_DEFAULT);
+    if (file >= 0) {
+        const hid_t depth = H5Dopen2(file, "Mesh2_face_depth", H5P_DEFAULT);
+        if (depth >= 0) {
+            const hid_t space = H5Dget_space(depth);
+            hsize_t dims[2] = {0, 0};
+            if (space >= 0 && H5Sget_simple_extent_ndims(space) == 2 &&
+                H5Sget_simple_extent_dims(space, dims, nullptr) == 2 && dims[0] == 6) {
+                const hsize_t start[2] = {5, 0}, count[2] = {1, dims[1]};
+                const hid_t row = H5Screate_simple(1, &dims[1], nullptr);
+                const std::vector<float> zeros(dims[1], 0.0f);
+                ok = H5Sselect_hyperslab(space, H5S_SELECT_SET, start, nullptr, count, nullptr) >=
+                         0 &&
+                     H5Dwrite(depth, H5T_NATIVE_FLOAT, row, space, H5P_DEFAULT, zeros.data()) >= 0;
+                H5Sclose(row);
+            }
+            if (space >= 0)
+                H5Sclose(space);
+            H5Dclose(depth);
+        }
+        ok = H5Fclose(file) >= 0 && ok;
+    }
+    return ok ? path : QString();
+}
+
+// Counts the frame reads made through the layer's own source, on the GUI thread. The scene build
+// and the surface fits read the file with readers of their own.
+class CountedSavedRun : public HDF5Mesh2DSource
+{
+public:
+    int depthReads = 0, fluxReads = 0;
+    bool readDepthsAt(int t, std::vector<float> &depths) override
+    {
+        ++depthReads;
+        return HDF5Mesh2DSource::readDepthsAt(t, depths);
+    }
+    bool readEdgeFluxAt(int t, std::vector<float> &flux) override
+    {
+        ++fluxReads;
+        return HDF5Mesh2DSource::readEdgeFluxAt(t, flux);
+    }
+};
+
 } // namespace
 
 class Test2DResultsVizFixes : public QObject
@@ -881,6 +947,13 @@ private slots:
     void aBuildOvertakenWhileItRunsIsDropped();
     void aCrsChangeWhileTheSceneBuildsRebuildsInTheNewCrs();
     void aWorkerOpenFitsItsFirstFrameOnTheWorker();
+    // 3D 10M open (2026-12-23): the open's peak tune is found by the scene build, and the open's
+    // questions are answered without waiting for a worker's HDF5 read
+    void anOpenTunesToItsPeakOnTheWorkerAsTheSyncOpenDoes();
+    void aMaxDepthSetWhileTheSceneBuildsBeatsThePeakTune();
+    void aFrameAskedWhileTheSceneBuildsBeatsThePeakFrame();
+    void aSavedRunAnswersTheOpenWithoutWaitingForAWorker();
+    void aTuneIsForOneOpenOnly();
     /**
      * @brief Verify seeking a live source to an earlier timestamp clears follow-live and
      * subsequent time-range refresh preserves the user-selected frame.
@@ -4333,7 +4406,7 @@ void Test2DResultsVizFixes::aFrameAskedForWhileTheSceneBuildsIsTheOneShown()
     layer.setAsyncOpen(true);
     layer.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
     QVERIFY(layer.sourceLoading());
-    // What the application sets right after the open: the ramp top and the peak frame.
+    // Set while the scene builds: a ramp top (a project's saved style) and a frame (a step).
     layer.setMaxDepth(0.25);
     layer.setCurrentTimeIndex(2);
     QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
@@ -4422,6 +4495,170 @@ void Test2DResultsVizFixes::aWorkerOpenFitsItsFirstFrameOnTheWorker()
     // Then shown (aSavedRunOpensOffTheGuiThreadAsTheSyncOpenDoes compares the fitted frame).
     QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
     QCOMPARE(layer.published_key_.frame, 5);
+}
+
+void Test2DResultsVizFixes::anOpenTunesToItsPeakOnTheWorkerAsTheSyncOpenDoes()
+{
+    const QString path = peakBeforeTheLastRun();
+    QVERIFY2(!path.isEmpty(), "the fixture was not written");
+
+    // The synchronous open tunes inside setSource: the peak frame (4, not the last) and the ramp's
+    // top at the wet depths' 98th percentile (0.11 m, under the peak of 0.110069 m).
+    SWMM2DResultsLayer sync;
+    sync.setAsyncSurface(true);
+    sync.setTuneToPeakOnOpen(true);
+    QSignalSpy syncTuned(&sync, &SWMM2DResultsLayer::tunedToPeak);
+    auto syncFile = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(syncFile->open(path));
+    sync.setSource(std::move(syncFile));
+    QCOMPARE(syncTuned.count(), 1);
+    QCOMPARE(syncTuned.at(0).at(0).toInt(), 6); // frames
+    QCOMPARE(syncTuned.at(0).at(1).toInt(), 4); // the peak frame
+    QVERIFY(std::abs(syncTuned.at(0).at(2).toDouble() - 0.110069) < 1e-6);
+    QCOMPARE(sync.currentTimeIndex(), 4);
+    QCOMPARE(sync.maxDepth(), double(0.11f));
+
+    // The worker open reads no frame on the GUI thread, before or at the adoption. The layer tree
+    // asks for the edge fluxes while the scene builds. A maximum velocity set first keeps the
+    // velocity seed (a GUI scan of small runs, not this step's) out of the count.
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTuneToPeakOnOpen(true);
+    layer.setMaxVelocity(0.5);
+    QSignalSpy tuned(&layer, &SWMM2DResultsLayer::tunedToPeak);
+    auto file = std::make_unique<CountedSavedRun>();
+    QVERIFY(file->open(path));
+    const CountedSavedRun *counted = file.get();
+    layer.setSource(std::move(file));
+    QVERIFY(layer.sourceLoading());
+    QVERIFY(layer.hasEdgeFluxData());
+    QCOMPARE(tuned.count(), 0);
+    int frameAtAdoption = -1, depthReadsAtAdoption = -1, fluxReadsAtAdoption = -1;
+    double maxDepthAtAdoption = 0;
+    QObject::connect(&layer, &SWMM2DResultsLayer::sourceChanged, &layer, [&] {
+        frameAtAdoption = layer.requestedTimeIndex(); // published later, by the worker (D4c)
+        maxDepthAtAdoption = layer.maxDepth();
+        depthReadsAtAdoption = counted->depthReads;
+        fluxReadsAtAdoption = counted->fluxReads;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QCOMPARE(frameAtAdoption, 4);
+    QCOMPARE(maxDepthAtAdoption, sync.maxDepth());
+    QCOMPARE(depthReadsAtAdoption, 0);
+    QCOMPARE(fluxReadsAtAdoption, 0);
+    QCOMPARE(tuned.count(), 1);
+    QCOMPARE(tuned.at(0), syncTuned.at(0));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+    QCOMPARE(layer.published_key_.frame, 4);
+}
+
+void Test2DResultsVizFixes::aMaxDepthSetWhileTheSceneBuildsBeatsThePeakTune()
+{
+    const QString path = peakBeforeTheLastRun();
+    QVERIFY2(!path.isEmpty(), "the fixture was not written");
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTuneToPeakOnOpen(true);
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(path));
+    layer.setSource(std::move(file));
+    QVERIFY(layer.sourceLoading());
+    layer.setMaxDepth(0.42); // as the project's saved style does while the scene builds
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    // the first frame is published by the worker (D4c)
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+    QCOMPARE(layer.maxDepth(), 0.42);
+    QCOMPARE(layer.currentTimeIndex(), 4); // still the peak frame
+}
+
+void Test2DResultsVizFixes::aFrameAskedWhileTheSceneBuildsBeatsThePeakFrame()
+{
+    const QString path = peakBeforeTheLastRun();
+    QVERIFY2(!path.isEmpty(), "the fixture was not written");
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTuneToPeakOnOpen(true);
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(path));
+    layer.setSource(std::move(file));
+    QVERIFY(layer.sourceLoading());
+    layer.setCurrentTimeIndex(2); // the user's step while the scene builds
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    // the first frame is published by the worker (D4c)
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+    QCOMPARE(layer.currentTimeIndex(), 2);
+    QCOMPARE(layer.maxDepth(), double(0.11f)); // the ramp is still tuned
+}
+
+void Test2DResultsVizFixes::aSavedRunAnswersTheOpenWithoutWaitingForAWorker()
+{
+    // While the scene build reads the mesh (it holds the HDF5 lock for up to a second at 10M
+    // cells), the GUI thread asks the open source for its result catalog, its time axis, whether
+    // it holds edge fluxes and which coupling nodes report lid states. Asked first while the lock
+    // is held: open() read them.
+    auto file = openSavedRun(QStringLiteral("globe3d_mesh"));
+    QVERIFY(file);
+    std::atomic<bool> held{false};
+    std::thread holder([&] {
+        const openswmmvis::io::Hdf5Lock lock(openswmmvis::io::hdf5Mutex());
+        held = true;
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+    });
+    while (!held)
+        std::this_thread::yield();
+    QElapsedTimer clock;
+    clock.start();
+    QStringList warnings;
+    const auto variables = file->faceVariables(&warnings);
+    const QDateTime last = file->simTimeAt(5);
+    const std::optional<bool> edgeFlux = file->edgeFluxPresent();
+    QStringList blown{QStringLiteral("stale")};
+    const bool lids = file->readBlownOutLidsAt(-1, blown); // asked before a frame is shown
+    const qint64 waited = clock.elapsed();
+    holder.join(); // before any check: a failed one returns, and the thread must not outlive it
+    QVERIFY2(waited < 1000, qPrintable(QStringLiteral("waited %1 ms").arg(waited)));
+
+    // The same answers as a source opened now, with the lock free.
+    auto fresh = openSavedRun(QStringLiteral("globe3d_mesh"));
+    QVERIFY(fresh);
+    QStringList freshWarnings;
+    const auto freshVariables = fresh->faceVariables(&freshWarnings);
+    QVERIFY(!freshVariables.isEmpty());
+    QCOMPARE(variables.size(), freshVariables.size());
+    for (qsizetype i = 0; i < variables.size(); ++i)
+        QCOMPARE(variables[i].key(), freshVariables[i].key());
+    QCOMPARE(warnings, freshWarnings);
+    QVERIFY(last.isValid());
+    QCOMPARE(last, fresh->simTimeAt(5));
+    QVERIFY(edgeFlux.has_value() && *edgeFlux);
+    QVERIFY(!lids); // this run has no sealed lids
+    QVERIFY(blown.isEmpty());
+}
+
+void Test2DResultsVizFixes::aTuneIsForOneOpenOnly()
+{
+    // The tune is for the open it was asked for. A later open in the same layer (a live run, or
+    // the run-finished reload of its .h5) shows its last frame, untuned, as before.
+    const QString path = peakBeforeTheLastRun();
+    QVERIFY2(!path.isEmpty(), "the fixture was not written");
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setTuneToPeakOnOpen(true);
+    QSignalSpy tuned(&layer, &SWMM2DResultsLayer::tunedToPeak);
+    auto first = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(first->open(path));
+    layer.setSource(std::move(first));
+    QCOMPARE(tuned.count(), 1);
+    QCOMPARE(layer.currentTimeIndex(), 4); // the peak frame
+
+    auto second = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(second->open(path));
+    layer.setSource(std::move(second));
+    QCOMPARE(tuned.count(), 1);            // not tuned again
+    QCOMPARE(layer.currentTimeIndex(), 5); // the last frame, as an untuned open shows
 }
 
 // Issue 2 — scrubbing a live source to an earlier frame clears follow-live, so

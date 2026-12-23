@@ -1035,6 +1035,13 @@ bool Mesh2DH5Reader::open(const QString &path)
         return setError_(QStringLiteral("H5Fopen failed: %1").arg(path));
     }
     file_id_ = static_cast<int64_t>(fid);
+    // Read once here, under the lock already held, so timeCount() never has to wait for
+    // another thread's HDF5 call.
+    if (H5Lexists(fid, "time", H5P_DEFAULT) > 0) {
+        int n = 0;
+        if (readDim_("time", 0, n))
+            cached_time_count_ = n;
+    }
     return true;
 }
 
@@ -1047,6 +1054,7 @@ void Mesh2DH5Reader::close()
     }
     path_.clear();
     cached_has_face_field_.clear();
+    cached_time_count_ = -1;
 }
 
 bool Mesh2DH5Reader::setError_(const QString &msg) const
@@ -1414,10 +1422,18 @@ bool Mesh2DH5Reader::readTriangles(std::vector<std::array<int, 3>> &tris) const
 
 int Mesh2DH5Reader::timeCount() const
 {
-    const Hdf5Lock lock(hdf5Mutex());
-    // Re-read every call so live-tail works as engine appends.
+    // Re-read whenever the lock is free, so a file still being written is followed. While
+    // another thread holds it (a worker's mesh or frame read: up to a second at 10M cells),
+    // the last count read is returned instead of waiting.
+    std::unique_lock<std::recursive_mutex> lock(hdf5Mutex(), std::try_to_lock);
+    if (!lock.owns_lock()) {
+        if (cached_time_count_ >= 0)
+            return cached_time_count_;
+        lock.lock();
+    }
     int n = 0;
     readDim_("time", 0, n);
+    cached_time_count_ = n;
     return n;
 }
 
@@ -1910,6 +1926,29 @@ bool Mesh2DH5Reader::readEdgeFluxAt(int timeIdx, std::vector<float> &flux) const
         for (int e = 0; e < w; ++e)
             flux[static_cast<size_t>(c) * kEdgeStride + e] = packed[static_cast<size_t>(c) * w + e];
     return true;
+}
+
+bool Mesh2DH5Reader::hasEdgeFlux() const
+{
+    // What readEdgeFluxAt() checks before it reads a frame.
+    const Hdf5Lock lock(hdf5Mutex());
+    if (file_id_ < 0 ||
+        H5Lexists(static_cast<hid_t>(file_id_), "Mesh2_edge_flux", H5P_DEFAULT) <= 0)
+        return false;
+    hid_t ds = H5Dopen2(static_cast<hid_t>(file_id_), "Mesh2_edge_flux", H5P_DEFAULT);
+    if (ds < 0)
+        return false;
+    DataSetGuard g(ds);
+    hid_t fsp = H5Dget_space(ds);
+    if (fsp < 0)
+        return false;
+    DataSpaceGuard fg(fsp);
+    hsize_t fdims[3] = {0, 0, 0};
+    if (H5Sget_simple_extent_ndims(fsp) != 3)
+        return false;
+    H5Sget_simple_extent_dims(fsp, fdims, nullptr);
+    return fdims[0] > 0 && static_cast<int>(fdims[1]) == triangleCount() &&
+           (fdims[2] == 3 || fdims[2] == 4);
 }
 
 bool Mesh2DH5Reader::readEdgeGeometry(std::vector<float> &length, std::vector<float> &nx,

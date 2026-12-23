@@ -275,8 +275,9 @@ public:
     /*!
      * \brief Current number of time steps written to \c /time.
      *
-     * Re-reads the dataspace dims on every call so live-tailing works: as the
-     * engine appends, subsequent calls return the new count.
+     * Re-reads the dataspace dims whenever the HDF5 lock is free, so a file still being
+     * written is followed. While another thread holds the lock, returns the last count
+     * read (open() reads it) instead of waiting.
      * @return Current time dimension narrowed to int, or zero on a dimension-read failure.
      */
     int timeCount() const;
@@ -424,6 +425,13 @@ public:
      *          does not carry the dataset.
      */
     bool readEdgeFluxAt(int timeIdx, std::vector<float> &flux) const;
+
+    /*!
+     * \brief 3D 10M open (2026-12-23): whether /Mesh2_edge_flux is laid out as readEdgeFluxAt()
+     *        reads it, [nTime > 0, nFace, 3|4], from its dimensions alone (no frame is read).
+     * \returns false when the file is not open or the dataset is absent or laid out otherwise.
+     */
+    bool hasEdgeFlux() const;
 
     /*!
      * \brief Read time-invariant edge length + outward unit normal.
@@ -594,6 +602,7 @@ private:
     mutable int cached_has_edge_flux_ =
         -1; ///< -1 unknown, 0 absent, 1 present (REPORT_2D_VARIABLES may drop EDGE_FLUX)
     mutable std::map<std::string, bool> cached_has_face_field_; ///< per-dataset presence
+    mutable int cached_time_count_ = -1; ///< /time's length at the last read; -1 unknown
     mutable QString last_error_;
     // Connectivity, loaded once by loadCells_(): the file's cells, the
     // display sub-triangle fan and its display-triangle → cell map.
