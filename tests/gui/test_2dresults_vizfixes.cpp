@@ -880,6 +880,7 @@ private slots:
     void aFrameAskedForWhileTheSceneBuildsIsTheOneShown();
     void aBuildOvertakenWhileItRunsIsDropped();
     void aCrsChangeWhileTheSceneBuildsRebuildsInTheNewCrs();
+    void aWorkerOpenFitsItsFirstFrameOnTheWorker();
     /**
      * @brief Verify seeking a live source to an earlier timestamp clears follow-live and
      * subsequent time-range refresh preserves the user-selected frame.
@@ -4392,6 +4393,35 @@ void Test2DResultsVizFixes::aCrsChangeWhileTheSceneBuildsRebuildsInTheNewCrs()
     QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
     QCOMPARE(layer.m_sceneBBox, sync.m_sceneBBox);
     QCOMPARE(layer.m_sceneVerts, sync.m_sceneVerts);
+}
+
+void Test2DResultsVizFixes::aWorkerOpenFitsItsFirstFrameOnTheWorker()
+{
+    // The synchronous open still fits its first frame at once, so its map never starts empty.
+    SWMM2DResultsLayer sync;
+    sync.setAsyncSurface(true);
+    sync.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    QCOMPARE(sync.published_key_.frame, 5); // the last of the fixture's 6 frames
+
+    // After the worker open the map was empty while the scene built: at the adoption
+    // (sourceChanged) the first frame is on the surface worker, not fitted on the GUI thread.
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    bool adopted = false, shownAtAdoption = true, busyAtAdoption = false;
+    QObject::connect(&layer, &SWMM2DResultsLayer::sourceChanged, &layer, [&] {
+        adopted = true;
+        shownAtAdoption = layer.published_key_.frame >= 0;
+        busyAtAdoption = layer.surfaceBusy();
+    });
+    layer.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    QTRY_VERIFY_WITH_TIMEOUT(adopted, 30000);
+    QVERIFY(!shownAtAdoption);
+    QVERIFY(busyAtAdoption);
+    QCOMPARE(layer.currentTimeIndex(), 5); // asked for: the last frame, as before
+    // Then shown (aSavedRunOpensOffTheGuiThreadAsTheSyncOpenDoes compares the fitted frame).
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+    QCOMPARE(layer.published_key_.frame, 5);
 }
 
 // Issue 2 — scrubbing a live source to an earlier frame clears follow-live, so

@@ -3163,6 +3163,7 @@ private:
     int scene_build_frame_ = -1;         ///< The frame asked for while the scene builds.
     quint64 scene_build_generation_ = 0; ///< Each launch; an older result is dropped.
     std::vector<QFuture<std::shared_ptr<SceneBuild>>> scene_build_reads_; ///< Open files.
+    bool first_frame_on_worker_ = false; ///< The adoption's first frame is fitted by the worker.
 
     // V1 (Issue 5) — per-vertex velocity field, reconstructed each frame in
     // applyCurrentFlux_ as the depth-weighted average of incident cell vectors.

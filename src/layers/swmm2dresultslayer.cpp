@@ -2724,8 +2724,9 @@ void SWMM2DResultsLayer::setSource(std::unique_ptr<IMesh2DSource> source)
         // (adoptSceneBuild_); the layer is empty and loading until then. The velocity envelope
         // needs only the file's cell count, and the open's log line reads what it seeds.
         scene_build_pending_ = true;
-        rebuildSceneGeometry_();
+        // Before the launch: the worker's read would hold hdf5Mutex() while this one waits.
         scene_build_envelope_ = seedVelocityFromEnvelope_(size_t(source_->triangleCount()));
+        rebuildSceneGeometry_();
         return;
     }
     rebuildSceneGeometry_();
@@ -3066,8 +3067,9 @@ bool SWMM2DResultsLayer::loadFrame_(int t)
             readSurfaceJob_(*job);
             // Nothing is displayed yet for this source and geometry: fit the
             // first frame here so the map never starts empty. Every later
-            // frame is fitted by the worker.
-            if (published_key_.frame >= 0) {
+            // frame is fitted by the worker, and so is the first one after a
+            // worker open (the map was empty while its scene was built).
+            if (published_key_.frame >= 0 || first_frame_on_worker_) {
                 pending_surface_ = std::move(job);
                 scheduleFit_();
                 return true;
@@ -5498,7 +5500,11 @@ void SWMM2DResultsLayer::adoptSceneBuild_(const std::shared_ptr<SceneBuild> &bui
         graphics_item_->geometryChanged();
     if (arrows_item_)
         arrows_item_->geometryChanged();
+    const QPointer<SWMM2DResultsLayer> owner(this);
+    first_frame_on_worker_ = true;
     finishSource_(source_revision_, true, scene_build_envelope_);
+    if (owner)
+        first_frame_on_worker_ = false;
 }
 
 void SWMM2DResultsLayer::dropSceneBuild_()
