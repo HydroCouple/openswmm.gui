@@ -1073,6 +1073,27 @@ jobs:
           print(f"Bundled Data extension: {plugins[0]}")
           PY
 
+      # One Mentor module with its LICENSE when SWMMVIS_BUNDLE_MENTOR_PLUGIN is
+      # ON, and no module when it is OFF (the default).
+      - name: Verify bundled OpenSWMM Mentor
+        shell: bash
+        run: |
+          python - "dist/${{ matrix.build_subdir }}" "build/${{ matrix.build_subdir }}/CMakeCache.txt" <<'PY'
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          cache = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8", errors="replace")
+          bundled = "SWMMVIS_BUNDLE_MENTOR_PLUGIN:BOOL=ON" in cache
+          apps = list(root.glob("*.app"))
+          executable_dir = apps[0] / "Contents/MacOS" if apps else root / "bin"
+          plugins = [p for p in (executable_dir / "plugins/gui").glob("*openswmm_mentor*")
+                     if p.suffix in (".dll", ".so", ".dylib")]
+          assert len(plugins) == int(bundled), f"Mentor bundled: {bundled}, modules: {plugins}"
+          notices = (apps[0] / "Contents/Resources/licenses/openswmm-mentor" if apps
+                     else root / "share/licenses/openswmm-mentor")
+          assert (notices / "LICENSE").is_file() == bundled, f"Mentor bundled: {bundled}, LICENSE in {notices}"
+          print(f"Bundled OpenSWMM Mentor: {plugins[0] if plugins else 'no (option is OFF)'}")
+          PY
+
       # The module, its Python runtime with the external-engine openswmm wheel
       # and the swmmvis package installed, and its license notices. On macOS the
       # runtime is in Contents/Resources (see the root CMakeLists.txt).

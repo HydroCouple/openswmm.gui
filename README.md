@@ -46,6 +46,7 @@ The matching development engine supports qualified standalone CPU RK2 groundwate
 | [openswmm.engine](https://github.com/HydroCouple/openswmm.engine) | branch `swmm6_rel` | Engine — expected at `../openswmm.engine` |
 | [QPropertyModel](https://github.com/cbuahin/QPropertyModel) | branch `dev` | Property editor — expected at `../QPropertyModel` |
 | [Data Sources](https://github.com/HydroCouple/hydrocouple.gui.data) | pinned CMake revision | Built and bundled automatically; a sibling `../openswmm.gui.data` checkout takes precedence |
+| [OpenSWMM Mentor](https://github.com/HydroCouple/openswmm-mentor) | pinned CMake revision | Optional: built and bundled with `-DSWMMVIS_BUNDLE_MENTOR_PLUGIN=ON`; a sibling `../openswmm-mentor` checkout takes precedence |
 | [vcpkg](https://github.com/microsoft/vcpkg) | `2025.03.19` | Package manager |
 | CMake | 3.21+ | Build system |
 
