@@ -131,6 +131,38 @@ private slots:
         QCOMPARE(get(reopened.e, "REPORT_2D_STEP").toDouble(), .4);
         QCOMPARE(get(reopened.e, "INFIL_STEP").toDouble(), .125);
     }
+    void fluxPrecisionRoundTrips()
+    {
+        Engine engine;
+        QCOMPARE(engine.open(), 0);
+        if (get(engine.e, "FLUX_PRECISION").isEmpty())
+            QSKIP("the engine predates FLUX_PRECISION");
+        QCOMPARE(swmm_options_set_ext(engine.e, "MOMENTUM_EQUATION", "FULL_SWE"), 0);
+        SimOptionsContext context(engine.e, nullptr, nullptr, {});
+        TwoDPage page(context);
+        page.read();
+        auto *combo = page.findChild<QComboBox *>("fluxPrecisionCombo");
+        QVERIFY(combo);
+        QCOMPARE(combo->currentData().toString(), "DOUBLE");
+        auto *order = option<QSpinBox>(page, "RECONSTRUCTION_ORDER");
+        QVERIFY(order);
+        order->setValue(2);
+        QVERIFY(!combo->isEnabled());
+        order->setValue(1);
+        QVERIFY(combo->isEnabled());
+        combo->setCurrentIndex(combo->findData("SINGLE"));
+        page.write();
+        QCOMPARE(get(engine.e, "FLUX_PRECISION"), "SINGLE");
+        const auto file = QDir(outputDir()).filePath("flux-precision.inp");
+        QCOMPARE(swmm_model_write(engine.e, file.toUtf8().constData()), 0);
+        Engine reopened;
+        QCOMPARE(reopened.open(file), 0);
+        SimOptionsContext again(reopened.e, nullptr, nullptr, {});
+        TwoDPage second(again);
+        second.read();
+        QCOMPARE(second.findChild<QComboBox *>("fluxPrecisionCombo")->currentData().toString(),
+                 "SINGLE");
+    }
     void defaultsAndCancel()
     {
         Engine engine;

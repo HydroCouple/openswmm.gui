@@ -239,7 +239,25 @@ void TwoDPage::buildUi()
            "conservative Godunov/HLLC with the convective term — transcritical "
            "flow, hydraulic jumps and dam breaks; 2–3× the cost. Diffusive "
            "wave: Manning quasi-steady flux, no inertia (Δx²-bound steps)."));
-    marchForm->addRow(tr("Momentum equation:"), m_momentum2DCombo);
+    // FLUX_PRECISION shares the momentum row, as the page must not scroll at 1280x800.
+    m_fluxPrecisionCombo = new QComboBox(m_marcherGroup);
+    m_fluxPrecisionCombo->setObjectName(QStringLiteral("fluxPrecisionCombo"));
+    m_fluxPrecisionCombo->addItem(tr("Double; default"), QStringLiteral("DOUBLE"));
+    m_fluxPrecisionCombo->addItem(tr("Single"), QStringLiteral("SINGLE"));
+    m_fluxPrecisionCombo->setToolTip(
+        tr("Arithmetic of the face fluxes (FLUX_PRECISION), for full shallow-water at order 1 on "
+           "the OpenMP and GPU backends. Single is meant for graphics cards that are slow in "
+           "double precision, such as GeForce, and changes results slightly. Water volumes stay "
+           "in double precision. The CPU solver ignores it."));
+    auto *momentumRow = new QWidget(m_marcherGroup);
+    auto *momentumLay = new QHBoxLayout(momentumRow);
+    momentumLay->setContentsMargins(0, 0, 0, 0);
+    m_fluxPrecisionLabel = new QLabel(tr("Flux precision:"), momentumRow);
+    m_fluxPrecisionLabel->setBuddy(m_fluxPrecisionCombo);
+    momentumLay->addWidget(m_momentum2DCombo, 1);
+    momentumLay->addWidget(m_fluxPrecisionLabel);
+    momentumLay->addWidget(m_fluxPrecisionCombo);
+    marchForm->addRow(tr("Momentum equation:"), momentumRow);
 
     m_reconOrder2DSpin = new QSpinBox(m_marcherGroup);
     m_reconOrder2DSpin->setRange(1, 2);
@@ -1368,6 +1386,7 @@ void TwoDPage::tagWidgets()
     tagOption(m_mixingLengthCoefficient, "MIXING_LENGTH_COEFFICIENT");
     tagOption(m_reconOrder2DSpin, "RECONSTRUCTION_ORDER");
     tagOption(m_order2SchemeCombo, "ORDER2_TIME_SCHEME");
+    tagOption(m_fluxPrecisionCombo, "FLUX_PRECISION");
     tagOption(m_advection2DBox, "ADVECTION");
     tagOption(m_backend2DCombo, "BACKEND");
     tagOption(m_couplingAreaAutoBox, "COUPLING_AREA");
@@ -1509,6 +1528,8 @@ void TwoDPage::refreshGates()
     m_order2SchemeCombo->setEnabled(m_order2SchemeCombo->property("engineSupported").toBool() &&
                                     momentum == QLatin1String("FULL_SWE") &&
                                     m_reconOrder2DSpin->value() == 2);
+    m_fluxPrecisionCombo->setEnabled(momentum == QLatin1String("FULL_SWE") &&
+                                     m_reconOrder2DSpin->value() == 1);
 
     // Adaptive Mesh: list what the engine would refuse; change nothing (D3).
     if (m_amrConflictsLabel) {
@@ -1974,6 +1995,13 @@ void TwoDPage::read()
     m_order2SchemeCombo->setVisible(!order2Scheme.isEmpty());
     selectComboByData(m_order2SchemeCombo,
                       order2Scheme.isEmpty() ? QStringLiteral("RK2") : order2Scheme.toUpper());
+    // The same for FLUX_PRECISION.
+    const QString fluxPrecision = getExt("FLUX_PRECISION", QString());
+    m_fluxPrecisionCombo->setProperty("engineSupported", !fluxPrecision.isEmpty());
+    m_fluxPrecisionLabel->setVisible(!fluxPrecision.isEmpty());
+    m_fluxPrecisionCombo->setVisible(!fluxPrecision.isEmpty());
+    selectComboByData(m_fluxPrecisionCombo, fluxPrecision.isEmpty() ? QStringLiteral("DOUBLE")
+                                                                    : fluxPrecision.toUpper());
     const QString coriolis = getExt("CORIOLIS", QString());
     const bool momentumPhysicsSupported = !coriolis.isEmpty() &&
                                          !getExt("TURBULENCE_MODEL", QString()).isEmpty();
@@ -2267,6 +2295,8 @@ int TwoDPage::write()
     writeIfChanged("RECONSTRUCTION_ORDER", QString::number(m_reconOrder2DSpin->value()));
     if (m_order2SchemeCombo->property("engineSupported").toBool())
         writeIfChanged("ORDER2_TIME_SCHEME", m_order2SchemeCombo->currentData().toString());
+    if (m_fluxPrecisionCombo->property("engineSupported").toBool())
+        writeIfChanged("FLUX_PRECISION", m_fluxPrecisionCombo->currentData().toString());
     if (m_amrModeCombo->property("engineSupported").toBool()) {
         writeIfChanged("AMR", m_amrModeCombo->currentData().toString());
         writeIfChanged("AMR_TERRAIN_TOL", QString::number(m_amrTerrainTolSpin->value(), 'g', 17));

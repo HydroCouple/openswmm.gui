@@ -350,6 +350,8 @@ private:
     QSpinBox *m_reconOrder2DSpin = nullptr; ///< RECONSTRUCTION_ORDER
     QComboBox *m_order2SchemeCombo = nullptr; ///< ORDER2_TIME_SCHEME: RK2 | HANCOCK
     QLabel *m_order2SchemeLabel = nullptr;    ///< its label, on the reconstruction-order row
+    QComboBox *m_fluxPrecisionCombo = nullptr; ///< FLUX_PRECISION: DOUBLE | SINGLE
+    QLabel *m_fluxPrecisionLabel = nullptr;    ///< its label, on the momentum-equation row
     QCheckBox *m_advection2DBox = nullptr;
     QLabel *m_advection2DStatusLabel = nullptr;
     QComboBox *m_backend2DCombo = nullptr; ///< BACKEND
