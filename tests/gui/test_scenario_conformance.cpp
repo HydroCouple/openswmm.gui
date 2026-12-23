@@ -9,21 +9,26 @@
  * The fixture of tests/gui/data/scenario_fixture opens in SWMMVis and each mocked screen is brought
  * to the mockup's state through the app's own commands, then grabbed at the mockup's size in the
  * light and the dark theme into tests/verification/scenario_mgmt_2026-12-19 (01 the main window,
- * 02 New scenario from a run, 03 Commit revision, 04 Apply patch). The docks and bars the dialogs'
+ * 02 New scenario from a run, 03 Commit revision, 04 Apply patch; phase 3's 15a Side by side and
+ * 15b Swipe into tests/verification/scenario_mgmt_2026-12-20). The docks and bars the dialogs'
  * own tests do not reach take the shared accessibility checks: mnemonics, names on icon-only
  * buttons and every control reachable with Tab. The fixture's projects go to
  * tests/output/scenario_conformance.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "core/preferencesmanager.h"
 #include "data/scenario_fixture/mockup_fixture.h"
 #include "dialog_a11y_checks.h"
 #include "history/changesetmodel.h"
 #include "history/revisiongraphmodel.h"
 #include "history/scenarioservice.h"
+#include "layers/modellabelslayer.h"
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
+#include "map/openswmmvisscene.h"
 #include "project/projectserializer.h"
+#include "selection/selectionmanager.h"
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/applypatchdialog.h"
@@ -35,6 +40,7 @@
 #include "ui/panels/scenariochangespanel.h"
 #include "ui/panels/scenariocomparebar.h"
 #include "ui/panels/scenariospanel.h"
+#include "ui/panels/sidebysideview.h"
 #include "ui/theme/chromestyle.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
@@ -80,6 +86,7 @@ namespace
 
 const QString kOutput = QStringLiteral(SCENARIO_CONFORMANCE_OUTPUT);
 const QString kCaptures = QStringLiteral(SCENARIO_CONFORMANCE_CAPTURES);
+const QString kPhase3Captures = QStringLiteral(SCENARIO_PHASE3_CAPTURES);
 
 QString revisionLabel(const State &state, const QString &id)
 {
@@ -172,6 +179,8 @@ private slots:
     void initTestCase();
     void fixtureHasTheMockupsState();
     void mainWindow();
+    void sideBySide();
+    void swipe();
     void newScenarioFromARun();
     void commitRevision();
     void docksAndBarsAreAccessible();
@@ -183,9 +192,11 @@ private slots:
 private:
     SWMMVisProjectWindow *windowFor(const QString &path) const;
     /// Grab @p widget in the light and the dark theme as <screen>-built.png and
-    /// <screen>-built-dark.png; @p paint draws on each grab (a menu open over the window).
+    /// <screen>-built-dark.png in @p folder; @p paint draws on each grab (a menu open over the
+    /// window).
     void capture(QWidget *widget, const QString &screen,
-                 const std::function<void(QPixmap &)> &paint = {});
+                 const std::function<void(QPixmap &)> &paint = {},
+                 const QString &folder = kCaptures);
     QString runOn(const QString &revisionLabel) const;
 
     mockup_fixture::Fixture mFixture;
@@ -250,7 +261,8 @@ QString TestScenarioConformance::runOn(const QString &label) const
 }
 
 void TestScenarioConformance::capture(QWidget *widget, const QString &screen,
-                                      const std::function<void(QPixmap &)> &paint)
+                                      const std::function<void(QPixmap &)> &paint,
+                                      const QString &folder)
 {
     for (const auto mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
         ThemeManager::instance()->setMode(mode);
@@ -261,7 +273,7 @@ void TestScenarioConformance::capture(QWidget *widget, const QString &screen,
         const QString name =
             screen + (mode == ThemeManager::Mode::Light ? QStringLiteral("-built.png")
                                                         : QStringLiteral("-built-dark.png"));
-        QVERIFY2(image.save(QDir(kCaptures).filePath(name)), qPrintable(name));
+        QVERIFY2(image.save(QDir(folder).filePath(name)), qPrintable(name));
         qInfo().noquote() << "captured" << name << image.size();
     }
     ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
@@ -423,6 +435,143 @@ void TestScenarioConformance::mainWindow()
     QCOMPARE(fields->item(0, 1)->foreground().color(), dark.changeRemovedChipText);
     QCOMPARE(fields->item(0, 2)->foreground().color(), dark.changeAddedChipText);
     ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
+}
+
+void TestScenarioConformance::sideBySide()
+{
+    // Screen 15a (phase 3, S8): the working copy beside its base, read-only; J4 picked on both
+    // maps and the cursor mirrored. The mockup draws the maps without the docks.
+    auto *bar = mPw->compareBar();
+    QVERIFY(bar->isVisible());
+    QVERIFY(QDir().mkpath(kPhase3Captures));
+    QList<QDockWidget *> docks;
+    for (QDockWidget *dock : mWin->findChildren<QDockWidget *>())
+        if (dock->isVisible())
+            docks << dock;
+    for (QDockWidget *dock : std::as_const(docks))
+        dock->hide();
+    // Offscreen, the GPU path draws nothing: the maps are drawn on the CPU, as the app draws
+    // them with GPU drawing off.
+    PreferencesManager::instance()->setQsgRenderEnabled(false);
+    bar->sideBySideButton()->click();
+    QVERIFY(
+        waitFor([this] { return mPw->sideBySideView() && mPw->sideBySideView()->rightModel(); }));
+    openswmmvis::ui::SideBySideView *view = mPw->sideBySideView();
+    assertA11y(bar);
+    qInfo().noquote() << "side by side:" << bar->targetCombo()->currentText() << "beside"
+                      << bar->baseCombo()->currentText();
+
+    // The whole model on each half, clear of the headers and the strip: the right map framed,
+    // the left one follows.
+    QTest::qWait(200); // the left map settles at its new size
+    MapCanvas *right = view->rightCanvas();
+    right->setExtent(right->layerExtentInCanvasCRS(view->rightModel()).scaled(1.3), false);
+    mPw->selectionManager()->select(SWMMObjectRef(SWMMObjectRef::Node, QStringLiteral("J4")));
+    auto *values = view->strip()->findChild<QLabel *>(QStringLiteral("sideBySideStripValues"));
+    QVERIFY(values);
+    qInfo().noquote() << "strip:" << values->text();
+    QVERIFY2(values->text().contains(QLatin1String("Working copy <b>")),
+             qPrintable(values->text()));
+    // The cursor below J4 on the left map, mirrored on the right one.
+    const MapExtent shown = view->leftVisibleExtent();
+    Q_EMIT mPw->canvas()->cursorPositionChanged(shown.xMin() + 0.45 * shown.width(),
+                                                shown.yMin() + 0.38 * shown.height());
+    QTest::qWait(200);
+
+    // The right map draws the revision's model, not only its changes, with its map labels.
+    QVERIFY(openswmmvis::layers::findModelLabelsLayer(mPw->canvas()->layers()));
+    QVERIFY(openswmmvis::layers::findModelLabelsLayer(right->layers()));
+    QImage drawn(right->size(), QImage::Format_ARGB32_Premultiplied);
+    drawn.fill(Qt::transparent);
+    {
+        QPainter p(&drawn);
+        const MapExtent e = right->extent();
+        right->mapScene()->render(&p, QRectF(QPointF(), right->size()),
+                                  QRectF(e.xMin(), -e.yMax(), e.width(), e.height()),
+                                  Qt::IgnoreAspectRatio);
+    }
+    int painted = 0;
+    for (int y = 0; y < drawn.height(); y += 2)
+        for (int x = 0; x < drawn.width(); x += 2)
+            painted += qAlpha(drawn.pixel(x, y)) > 0 ? 1 : 0;
+    QVERIFY2(painted > drawn.width() * drawn.height() / 40, qPrintable(QString::number(painted)));
+
+    capture(mWin, QStringLiteral("15a-side-by-side-compare"), {}, kPhase3Captures);
+    // The theme changes laid the window out again: the maps are still in step.
+    const MapExtent r = right->extent(), l = view->leftVisibleExtent();
+    QVERIFY2(qAbs(r.width() - l.width()) < 0.02 * l.width() &&
+                 qAbs(r.xMin() - l.xMin()) < 0.02 * l.width() &&
+                 qAbs(r.yMax() - l.yMax()) < 0.02 * l.width(),
+             qPrintable(QStringLiteral("%1 %2 %3 / %4 %5 %6")
+                            .arg(r.xMin())
+                            .arg(r.yMax())
+                            .arg(r.width())
+                            .arg(l.xMin())
+                            .arg(l.yMax())
+                            .arg(l.width())));
+
+    // As it was for the screens after this one.
+    bar->overlayButton()->click();
+    QVERIFY(!mPw->sideBySideView());
+    PreferencesManager::instance()->setQsgRenderEnabled(true);
+    for (QDockWidget *dock : std::as_const(docks))
+        dock->show();
+    mWin->mChangesDock->raise();
+    mWin->mChangeDetailsDock->raise();
+    mPw->scenarioService()->changes()->setSelectedObject(QStringLiteral("link"),
+                                                         QStringLiteral("C6"));
+    mPw->canvas()->zoomToFullExtent();
+}
+
+void TestScenarioConformance::swipe()
+{
+    // Screen 15b (follow-up F4): the working copy left of the divider and R5 right of it, as one
+    // picture, J4 picked. The divider in the middle: on this fixture's framing it splits the
+    // network between the added conduit (left) and the old spots (right).
+    auto *bar = mPw->compareBar();
+    QVERIFY(bar->isVisible());
+    QList<QDockWidget *> docks;
+    for (QDockWidget *dock : mWin->findChildren<QDockWidget *>())
+        if (dock->isVisible())
+            docks << dock;
+    for (QDockWidget *dock : std::as_const(docks))
+        dock->hide();
+    PreferencesManager::instance()->setQsgRenderEnabled(false);
+    bar->swipeButton()->click();
+    QVERIFY(
+        waitFor([this] { return mPw->sideBySideView() && mPw->sideBySideView()->rightModel(); }));
+    openswmmvis::ui::SideBySideView *view = mPw->sideBySideView();
+    assertA11y(bar);
+    QTest::qWait(200); // the map settles at its new size
+    MapCanvas *left = mPw->canvas();
+    left->setExtent(left->layerExtentInCanvasCRS(mPw->modelLayer()).scaled(1.3), false);
+    view->setSwipePosition(0.5);
+    mPw->selectionManager()->select(SWMMObjectRef(SWMMObjectRef::Node, QStringLiteral("J4")));
+    QTest::qWait(200);
+
+    capture(mWin, QStringLiteral("15b-swipe-compare"), {}, kPhase3Captures);
+    // The theme changes laid the window out again: still one picture at the divider.
+    MapCanvas *right = view->rightCanvas();
+    const int d = view->rightPane()->x();
+    QCOMPARE(d, qRound(0.5 * left->width()));
+    double lx = 0.0, ly = 0.0, rx = 0.0, ry = 0.0;
+    left->toMapCoords(d, 300, lx, ly);
+    right->toMapCoords(0, 300, rx, ry);
+    const double pixel = left->extent().width() / left->width();
+    QVERIFY2(qAbs(lx - rx) <= pixel && qAbs(ly - ry) <= pixel,
+             qPrintable(QStringLiteral("%1,%2 / %3,%4").arg(lx).arg(ly).arg(rx).arg(ry)));
+
+    // As it was for the screens after this one.
+    bar->overlayButton()->click();
+    QVERIFY(!mPw->sideBySideView());
+    PreferencesManager::instance()->setQsgRenderEnabled(true);
+    for (QDockWidget *dock : std::as_const(docks))
+        dock->show();
+    mWin->mChangesDock->raise();
+    mWin->mChangeDetailsDock->raise();
+    mPw->scenarioService()->changes()->setSelectedObject(QStringLiteral("link"),
+                                                         QStringLiteral("C6"));
+    mPw->canvas()->zoomToFullExtent();
 }
 
 void TestScenarioConformance::newScenarioFromARun()

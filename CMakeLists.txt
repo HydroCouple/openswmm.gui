@@ -234,6 +234,8 @@ set(
         include/history/patchapplymodel.h
         include/history/resultdeltamodel.h
         include/history/updateplanmodel.h
+        include/history/combineplanmodel.h
+        include/history/savedview.h
 
         # ── Animation ────────────────────────────────────────────────────────
         include/animation/animationcontroller.h
@@ -887,6 +889,7 @@ set(
         include/ui/panels/scenariochangespanel.h
         include/ui/panels/changedetailspanel.h
         include/ui/panels/scenariocomparebar.h
+        include/ui/panels/sidebysideview.h
         include/map/scenariochangesoverlay.h
         include/ui/panels/resultdeltasbar.h
         include/map/resultdeltasoverlay.h
@@ -1264,6 +1267,8 @@ set(
         src/history/patchapplymodel.cpp
         src/history/resultdeltamodel.cpp
         src/history/updateplanmodel.cpp
+        src/history/combineplanmodel.cpp
+        src/history/savedview.cpp
 
         # Animation
         src/animation/animationcontroller.cpp
@@ -1852,6 +1857,7 @@ set(
         src/ui/dialogs/applypatchdialog.cpp
         src/ui/dialogs/exportpatchdialog.cpp
         src/ui/dialogs/updatescenariosdialog.cpp
+        src/ui/dialogs/combineintodialog.cpp
         src/ui/widgets/patchpreviewview.cpp
         include/ui/dialogs/modelcheckdialog.h
         include/ui/dialogs/commitrevisiondialog.h
@@ -1861,6 +1867,7 @@ set(
         include/ui/dialogs/applypatchdialog.h
         include/ui/dialogs/exportpatchdialog.h
         include/ui/dialogs/updatescenariosdialog.h
+        include/ui/dialogs/combineintodialog.h
         include/ui/widgets/patchpreviewview.h
         src/project/modelsnapshot.cpp
         include/project/modelsnapshot.h
@@ -1939,6 +1946,7 @@ set(
         src/ui/panels/scenariochangespanel.cpp
         src/ui/panels/changedetailspanel.cpp
         src/ui/panels/scenariocomparebar.cpp
+        src/ui/panels/sidebysideview.cpp
         src/map/scenariochangesoverlay.cpp
         src/ui/panels/resultdeltasbar.cpp
         src/map/resultdeltasoverlay.cpp

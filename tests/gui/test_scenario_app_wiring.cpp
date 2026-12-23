@@ -9,11 +9,14 @@
  * removed) opens in SWMMVis; the engine also reports C6 moved (it ends at J7) and the TAGS section
  * (C3's tag). History › Compare with… shows the compare bar over the map, its
  * overlay and the Changes dock; the map's selection and the changes' selection follow each other;
- * Zoom to frames a change; Revert this change puts one object back and reloads the window.
+ * Zoom to frames a change; Side by side (G15) shows the compared revision on a second map that
+ * pans, zooms and selects with the first; Revert this change puts one object back and reloads
+ * the window.
  * New scenario from this run… (G9) creates a scenario at the run's revision and switches to it;
  * a run older than the history is given a revision first. Run (G11) keeps the run in the history
  * of a project whose model names no writers; Result deltas compares it with the run before it and
- * Plot vs baseline plots the selection from both runs.
+ * Plot vs baseline plots the selection from both runs. A commit that keeps the map view (G16)
+ * offers it back when the scenario is switched to again, and the reopened window shows it.
  * Work files and the app's settings go to tests/output/scenario_app_wiring.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
@@ -23,33 +26,46 @@
 #include "history/scenarioservice.h"
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
+#include "map/scalebarsettings.h"
 #include "map/spatialreferencesystem.h"
 #include "map/scenariochangesoverlay.h"
+#include "combine_fixture.h"
 #include "patch_fixture.h"
 #include "plot/comparisonplotmodel.h"
+#include "project/projectserializer.h"
 #include "scenario_fixture.h"
 #include "selection/selectionmanager.h"
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/applypatchdialog.h"
+#include "ui/dialogs/combineintodialog.h"
+#include "ui/dialogs/commitrevisiondialog.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/newscenariodialog.h"
+#include "ui/dialogs/switchscenariodialog.h"
 #include "ui/panels/resultdeltasbar.h"
 #include "ui/panels/scenariocomparebar.h"
 #include "ui/panels/scenariospanel.h"
+#include "ui/panels/sidebysideview.h"
 
+#include <QAbstractSlider>
+#include <QAccessible>
 #include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSettings>
 #include <QTimer>
 #include <QToolButton>
@@ -126,12 +142,17 @@ private slots:
     void compareShowsBarOverlayAndDock();
     void mapAndChangesShareSelection();
     void zoomFramesAChange();
+    void sideBySideKeepsTheMapsInStep();
+    void swipeShowsOnePicture();
     void revertPutsOneObjectBack();
     void newScenarioFromARun();
     void newScenarioFromTheWorkingCopy();
     void newScenarioFromARunOlderThanTheHistory();
     void applyPatchFromTheHistoryMenu();
+    void combineIntoFromTheHistoryMenu();
     void aRunIsKeptAndComparedWithTheRunBefore();
+    void aViewSavedWithARevisionIsRestored();
+    void aSwitchKeepsTheCurrentView();
     void cleanupTestCase();
 
 private:
@@ -308,6 +329,369 @@ void TestScenarioAppWiring::zoomFramesAChange()
     // it, so model and canvas coordinates agree.
     QVERIFY(framed.xMin() < j7.first().x() && j7.first().x() < framed.xMax());
     QVERIFY(framed.yMin() < j7.first().y() && j7.first().y() < framed.yMax());
+}
+
+void TestScenarioAppWiring::sideBySideKeepsTheMapsInStep()
+{
+    using openswmmvis::ui::SideBySideView;
+    // G15: the working copy on the window's map, the compared R1 beside it on a read-only one.
+    auto *bar = mPw->compareBar();
+    QVERIFY(bar->isVisible());
+    MapCanvas *left = mPw->canvas();
+    left->zoomToFullExtent(false);
+    bar->sideBySideButton()->click();
+    QVERIFY(bar->isSideBySide());
+    QVERIFY(bar->linkCheck()->isVisible());
+    QVERIFY(!bar->ghostCheck()->isVisible());
+    QVERIFY2(!bar->targetCombo()->isEnabled(), "the left map is the working copy");
+    QTRY_VERIFY_WITH_TIMEOUT(mPw->sideBySideView() && mPw->sideBySideView()->rightModel(), 60000);
+    SideBySideView *view = mPw->sideBySideView();
+    QCOMPARE(view->revisionId(), mRevision);
+    const QString folder = QFileInfo(mProject).absolutePath() +
+                           QStringLiteral("/.swmmvis/compare/") + mRevision.left(12);
+    QVERIFY(QFileInfo::exists(folder + QStringLiteral("/model.inp")));
+
+    // The right half of the map, under the bar; the revision still has C3, which the working
+    // copy removed.
+    const QPointer<QWidget> pane(view->rightPane());
+    QCOMPARE(pane->parentWidget(), static_cast<QWidget *>(left));
+    QCOMPARE(pane->x(), left->width() / 2);
+    QCOMPARE(pane->height(), left->height());
+    QVERIFY(pane->isVisible());
+    QCOMPARE(view->leftHeader()->y(), bar->height());
+    // The bar stays over the right map, and each map's scale bar and legends keep to its own
+    // half, above the strip of values.
+    QWidget *onBar = left->childAt(QPoint(left->width() - 8, bar->height() / 2));
+    QVERIFY2(onBar == bar || bar->isAncestorOf(onBar),
+             onBar ? onBar->metaObject()->className() : "nothing");
+    const QRect leftRoom = left->decorationRect();
+    QVERIFY(leftRoom.right() < pane->x());
+    QVERIFY(leftRoom.bottom() < view->strip()->y());
+    QVERIFY(view->rightCanvas()->decorationRect().bottom() < view->strip()->y());
+    auto *legend = left->findChild<QWidget *>(QStringLiteral("scenarioChangesLegend"));
+    QVERIFY(legend && legend->isVisible());
+    QVERIFY2(leftRoom.contains(legend->geometry()), qPrintable(QStringLiteral("%1,%2 %3x%4")
+                                                                   .arg(legend->x())
+                                                                   .arg(legend->y())
+                                                                   .arg(legend->width())
+                                                                   .arg(legend->height())));
+    QVERIFY(view->rightModel()->linkIndex(QStringLiteral("C3")) >= 0);
+    QVERIFY(mPw->modelLayer()->linkIndex(QStringLiteral("C3")) < 0);
+    QVERIFY2(view->leftHeader()
+                 ->findChild<QLabel *>(QStringLiteral("sideBySideLeftDetail"))
+                 ->text()
+                 .endsWith(QStringLiteral("uncommitted changes on R1")),
+             qPrintable(view->leftHeader()
+                            ->findChild<QLabel *>(QStringLiteral("sideBySideLeftDetail"))
+                            ->text()));
+    QCOMPARE(view->rightPane()
+                 ->findChild<QLabel *>(QStringLiteral("sideBySideRightDetail"))
+                 ->text()
+                 .section(QStringLiteral(" · "), 0, 0),
+             QStringLiteral("Imported site_drainage_model.inp"));
+
+    // Each map draws its own side: the removed conduit on the right only, J7's old spot there.
+    const auto shapesOf = [](const ScenarioChangesOverlay *overlay) {
+        QStringList out;
+        for (const auto &s : overlay->shapes())
+            out << s.objectId;
+        out.sort();
+        return out.join(QLatin1Char(' '));
+    };
+    QCOMPARE(shapesOf(bar->overlay()), QStringLiteral("C6 C7 J7"));
+    QCOMPARE(shapesOf(view->rightOverlay()), QStringLiteral("C3 C6 C7 J7"));
+    for (const auto &s : view->rightOverlay()->shapes())
+        if (s.objectId == QLatin1String("J7"))
+            QCOMPARE(s.label, QStringLiteral("J7 before the move"));
+
+    // The two maps stay in step: the right one shows the part of the left one beside it, and
+    // the left one follows the right one.
+    const auto inStep = [](const MapExtent &a, const MapExtent &b) {
+        const double tolerance = 0.02 * a.width();
+        return qAbs((a.xMin() + a.xMax()) - (b.xMin() + b.xMax())) / 2 < tolerance &&
+               qAbs((a.yMin() + a.yMax()) - (b.yMin() + b.yMax())) / 2 < tolerance &&
+               qAbs(a.width() - b.width()) < tolerance;
+    };
+    const auto print = [](const MapExtent &e) {
+        return QStringLiteral("%1 %2 %3 %4")
+            .arg(e.xMin())
+            .arg(e.yMin())
+            .arg(e.xMax())
+            .arg(e.yMax());
+    };
+    MapCanvas *right = view->rightCanvas();
+    QVERIFY2(inStep(right->extent(), view->leftVisibleExtent()),
+             qPrintable(print(right->extent()) + QStringLiteral(" / ") +
+                        print(view->leftVisibleExtent())));
+    left->setExtent(MapExtent(700, 500, 1100, 800), false);
+    QVERIFY2(inStep(right->extent(), view->leftVisibleExtent()),
+             qPrintable(print(right->extent()) + QStringLiteral(" / ") +
+                        print(view->leftVisibleExtent())));
+    right->setExtent(MapExtent(800, 600, 1000, 750), false);
+    QVERIFY2(inStep(view->leftVisibleExtent(), right->extent()),
+             qPrintable(print(view->leftVisibleExtent()) + QStringLiteral(" / ") +
+                        print(right->extent())));
+    // Resized while hidden, as a theme change lays the window out again: the resize reaches
+    // the view as the map is shown, before the bar is visible and before the map has fitted
+    // its view to the new size. They stay in step, under the bar.
+    const QSize size = left->size();
+    left->hide();
+    left->resize(size.width(), size.height() / 2);
+    left->show();
+    QVERIFY2(inStep(right->extent(), view->leftVisibleExtent()),
+             qPrintable(print(right->extent()) + QStringLiteral(" / ") +
+                        print(view->leftVisibleExtent())));
+    onBar = left->childAt(QPoint(left->width() - 8, bar->height() / 2));
+    QVERIFY2(onBar == bar || bar->isAncestorOf(onBar),
+             onBar ? onBar->metaObject()->className() : "nothing");
+    left->resize(size);
+
+    // Selection: one object on both maps, and its values on both sides in the strip.
+    SelectionManager *selection = mPw->selectionManager();
+    ChangeSetModel *changes = mPw->scenarioService()->changes();
+    auto *values = view->strip()->findChild<QLabel *>(QStringLiteral("sideBySideStripValues"));
+    auto *kind = view->strip()->findChild<QLabel *>(QStringLiteral("sideBySideStripKind"));
+    selection->select(SWMMObjectRef(SWMMObjectRef::Link, QStringLiteral("C7")));
+    QCOMPARE(view->rightModel()->selectedElementNames(), QStringList{QStringLiteral("C7")});
+    QVERIFY(kind->isVisibleTo(view->strip()));
+    QCOMPARE(kind->text(), QStringLiteral("Modified"));
+    QVERIFY2(values->text().contains(QLatin1String("Working copy <b>0.013</b>")) &&
+                 values->text().contains(QLatin1String("R1 <b>0.016</b>")),
+             qPrintable(values->text()));
+    selection->select(SWMMObjectRef(SWMMObjectRef::Node, QStringLiteral("J4")));
+    QCOMPARE(view->rightModel()->selectedElementNames(), QStringList{QStringLiteral("J4")});
+    QCOMPARE(values->text(), QStringLiteral("The same on both sides."));
+
+    // A click on the right map: C3 is only there, so the changes select it and the left map
+    // selects nothing.
+    right->zoomToFullExtent(false);
+    QPolygonF c3;
+    for (const auto &s : view->rightOverlay()->shapes())
+        if (s.objectId == QLatin1String("C3"))
+            c3 = s.old;
+    QCOMPARE(c3.size(), 2);
+    const QPointF middle = (c3[0] + c3[1]) / 2.0; // scene: x, -y
+    int px = 0, py = 0;
+    right->toPixelCoords(middle.x(), -middle.y(), px, py);
+    QTest::mouseClick(right, Qt::LeftButton, {}, QPoint(px, py));
+    QCOMPARE(changes->selectedId(), QStringLiteral("C3"));
+    QVERIFY(selection->selection().isEmpty());
+    QCOMPARE(view->rightModel()->selectedElementNames(), QStringList{QStringLiteral("C3")});
+    QCOMPARE(kind->text(), QStringLiteral("Removed"));
+
+    // Unlinked, each map pans on its own.
+    bar->linkCheck()->setChecked(false);
+    const MapExtent before = right->extent();
+    left->setExtent(MapExtent(600, 400, 1300, 900), false);
+    QCOMPARE(print(right->extent()), print(before));
+    QCOMPARE(view->strip()->findChild<QLabel *>(QStringLiteral("sideBySideStripHint"))->text(),
+             QStringLiteral("Pan, zoom and selection are not linked."));
+    bar->linkCheck()->setChecked(true);
+    QVERIFY(inStep(right->extent(), view->leftVisibleExtent()));
+
+    // Overlay again: one map, every change on it, and the exported model is gone.
+    bar->overlayButton()->click();
+    QVERIFY(!mPw->sideBySideView());
+    QTRY_VERIFY(!pane);
+    QCOMPARE(bar->overlay()->side(), ScenarioChangesOverlay::Side::Both);
+    QCOMPARE(left->decorationMargins(), QMargins());
+    QCOMPARE(shapesOf(bar->overlay()), QStringLiteral("C3 C6 C7 J7"));
+    QVERIFY(!QFileInfo::exists(folder));
+    QVERIFY(bar->targetCombo()->isEnabled());
+
+    // Closing the bar ends side by side too; the compare opens again as an overlay.
+    bar->sideBySideButton()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(mPw->sideBySideView() && mPw->sideBySideView()->rightModel(), 60000);
+    emit bar->closeRequested();
+    QVERIFY(!mPw->sideBySideView());
+    QVERIFY(!bar->isSideBySide());
+    QVERIFY(!QFileInfo::exists(folder));
+    mPw->showCompareBar();
+    QVERIFY(bar->isVisible());
+    QVERIFY(bar->overlayButton()->isChecked());
+}
+
+void TestScenarioAppWiring::swipeShowsOnePicture()
+{
+    using openswmmvis::ui::SideBySideView;
+    // Screen 15b: the working copy left of a divider and the compared R1 right of it, as one
+    // picture. Unlinked before, as the user may leave Side by side: Swipe links anyway (C4-6).
+    auto *bar = mPw->compareBar();
+    QVERIFY(bar->isVisible());
+    MapCanvas *left = mPw->canvas();
+    left->zoomToFullExtent(false);
+    bar->linkCheck()->setChecked(false);
+    bar->swipeButton()->click();
+    QVERIFY(bar->isSwipe() && !bar->isSideBySide());
+    QVERIFY(bar->linkCheck()->isVisible());
+    QVERIFY(bar->linkCheck()->isChecked());
+    QVERIFY(!bar->linkCheck()->isEnabled());
+    QVERIFY(!bar->ghostCheck()->isVisible());
+    QVERIFY2(!bar->targetCombo()->isEnabled(), "the left side is the working copy");
+    QTRY_VERIFY_WITH_TIMEOUT(mPw->sideBySideView() && mPw->sideBySideView()->rightModel(), 60000);
+    SideBySideView *view = mPw->sideBySideView();
+    QVERIFY(view->isSwipe());
+    QVERIFY(view->isLinked());
+    QCOMPARE(view->revisionId(), mRevision);
+
+    // The divider in the middle and the right map from it to the edge; badges in the top
+    // corners in place of the headers, and no strip.
+    QAbstractSlider *divider = view->swipeDivider();
+    MapCanvas *right = view->rightCanvas();
+    const QPointer<QWidget> pane(view->rightPane());
+    const int w = left->width();
+    QCOMPARE(divider->value(), 50);
+    QCOMPARE(pane->x(), qRound(0.5 * w));
+    QCOMPARE(right->width(), w - pane->x());
+    QVERIFY(divider->isVisible());
+    QCOMPARE(divider->x() + divider->width() / 2, pane->x());
+    QVERIFY(!view->leftHeader()->isVisible());
+    QVERIFY(!view->strip()->isVisible());
+    auto *leftCorner = left->findChild<QLabel *>(QStringLiteral("swipeLeftBadge"));
+    auto *rightCorner = left->findChild<QLabel *>(QStringLiteral("swipeRightBadge"));
+    QVERIFY(leftCorner && leftCorner->isVisible() && rightCorner && rightCorner->isVisible());
+    QVERIFY2(leftCorner->text().contains(QLatin1String("<b>Working copy</b>")) &&
+                 leftCorner->text().contains(QLatin1String("editable")),
+             qPrintable(leftCorner->text()));
+    QVERIFY2(rightCorner->text().contains(QStringLiteral("<b>R1 · Baseline</b>")) &&
+                 rightCorner->text().contains(QLatin1String("read-only")),
+             qPrintable(rightCorner->text()));
+    QCOMPARE(leftCorner->pos(), QPoint(10, bar->height() + 10));
+    QCOMPARE(rightCorner->geometry().right(), w - 11);
+    // The bar, the badges and the divider stay over the right map.
+    QWidget *onBar = left->childAt(QPoint(w - 8, bar->height() / 2));
+    QVERIFY2(onBar == bar || bar->isAncestorOf(onBar),
+             onBar ? onBar->metaObject()->className() : "nothing");
+    QWidget *onCorner = left->childAt(rightCorner->geometry().center());
+    QVERIFY2(onCorner == rightCorner, onCorner ? onCorner->metaObject()->className() : "nothing");
+
+    // Both maps lay their decorations out over the whole picture, below the badges, with one
+    // scale bar: the change legend lies where Overlay has it, over both maps.
+    QCOMPARE(left->decorationRect(), QRect(0, leftCorner->geometry().bottom() + 1, w,
+                                           left->height() - leftCorner->geometry().bottom() - 1));
+    QCOMPARE(right->decorationRect().translated(pane->x(), 0), left->decorationRect());
+    auto *legend = left->findChild<QWidget *>(QStringLiteral("scenarioChangesLegend"));
+    QVERIFY(legend && legend->isVisible());
+    QVERIFY(left->decorationRect().contains(legend->geometry()));
+    QWidget *onLegend = left->childAt(legend->geometry().center());
+    QVERIFY2(onLegend == legend || legend->isAncestorOf(onLegend),
+             onLegend ? onLegend->metaObject()->className() : "nothing");
+    ScaleBarSettings *leftBar = left->scaleBarSettings();
+    const ScaleBarSettings::Position position = leftBar->position();
+    leftBar->setPosition(ScaleBarSettings::BottomRight);
+    QCOMPARE(right->scaleBarSettings()->position(), ScaleBarSettings::BottomRight);
+    leftBar->setPosition(position);
+    QCOMPARE(right->scaleBarSettings()->position(), position);
+
+    // One picture: the right map's left edge shows what the left map has under the divider, at
+    // the left map's scale.
+    const auto seam = [left, right, pane] {
+        double lx = 0.0, ly = 0.0, rx = 0.0, ry = 0.0;
+        left->toMapCoords(pane->x(), 300, lx, ly);
+        right->toMapCoords(0, 300, rx, ry);
+        const double pixel = left->extent().width() / left->width();
+        const double rightPixel = right->extent().width() / right->width();
+        if (qAbs(lx - rx) <= pixel && qAbs(ly - ry) <= pixel &&
+            qAbs(rightPixel - pixel) <= 1e-3 * pixel &&
+            qAbs(right->extent().xMax() - left->extent().xMax()) <= pixel)
+            return QString();
+        return QStringLiteral("left %1,%2 right %3,%4 pixel %5/%6")
+            .arg(lx)
+            .arg(ly)
+            .arg(rx)
+            .arg(ry)
+            .arg(pixel)
+            .arg(rightPixel);
+    };
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+    left->setExtent(MapExtent(700, 500, 1100, 800), false);
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+    right->setExtent(MapExtent(900, 600, 1000, 750), false);
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+
+    // Dragged, the divider moves the right map and cuts the extent again; it stops 40 px from
+    // the edge.
+    const auto drag = [divider](int toX) {
+        const QPoint from(divider->width() / 2, qRound(0.8 * divider->height()));
+        const QPoint to(toX - divider->x(), from.y());
+        const auto send = [divider](QEvent::Type type, const QPoint &at, Qt::MouseButton button,
+                                    Qt::MouseButtons buttons) {
+            QMouseEvent event(type, QPointF(at), QPointF(divider->mapToGlobal(at)), button, buttons,
+                              Qt::NoModifier);
+            QCoreApplication::sendEvent(divider, &event);
+        };
+        send(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        send(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+    };
+    const MapExtent before = left->extent();
+    drag(w / 4);
+    QCOMPARE(pane->x(), w / 4);
+    QCOMPARE(divider->x() + divider->width() / 2, w / 4);
+    QCOMPARE(divider->value(), qRound(100.0 * (w / 4) / w));
+    QCOMPARE(left->extent(), before);
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+    drag(5);
+    QCOMPARE(pane->x(), 40);
+    QVERIFY2(qFuzzyCompare(view->swipePosition(), 40.0 / w),
+             qPrintable(QString::number(view->swipePosition())));
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+
+    // From the keyboard, as a slider: Right moves it 5 %, End to its limit.
+    QAccessibleInterface *a11y = QAccessible::queryAccessibleInterface(divider);
+    QVERIFY(a11y);
+    QCOMPARE(a11y->role(), QAccessible::Slider);
+    QCOMPARE(a11y->text(QAccessible::Name), QStringLiteral("Swipe position"));
+    QVERIFY(divider->focusPolicy() & Qt::TabFocus);
+    const int start = divider->value();
+    QTest::keyClick(divider, Qt::Key_Right);
+    QCOMPARE(divider->value(), start + 5);
+    QVERIFY(qAbs(pane->x() - qRound((start + 5) / 100.0 * w)) <= 1);
+    QCOMPARE(a11y->valueInterface()->currentValue().toInt(), start + 5);
+    QTest::keyClick(divider, Qt::Key_End);
+    QCOMPARE(divider->value(), divider->maximum());
+    QVERIFY2(w - pane->x() >= 40 && w - pane->x() < 40 + w / 100 + 1,
+             qPrintable(QString::number(pane->x())));
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+    view->setSwipePosition(0.5);
+    QCOMPARE(pane->x(), qRound(0.5 * w));
+
+    // The selection shows on both maps, as side by side.
+    SelectionManager *selection = mPw->selectionManager();
+    selection->select(SWMMObjectRef(SWMMObjectRef::Link, QStringLiteral("C7")));
+    QCOMPARE(view->rightModel()->selectedElementNames(), QStringList{QStringLiteral("C7")});
+    selection->clear();
+
+    // Side by side and back keep the revision's map (C4-10); the link comes back unchecked
+    // there, as the user left it.
+    const QPointer<MapCanvas> kept(right);
+    bar->sideBySideButton()->click();
+    QCOMPARE(mPw->sideBySideView(), view);
+    QCOMPARE(view->rightCanvas(), kept.data());
+    QVERIFY(!view->isSwipe());
+    QVERIFY(bar->linkCheck()->isEnabled());
+    QVERIFY(!bar->linkCheck()->isChecked());
+    QVERIFY(!view->isLinked());
+    QCOMPARE(pane->x(), w / 2);
+    QVERIFY(view->leftHeader()->isVisible() && view->strip()->isVisible());
+    QVERIFY(!divider->isVisible() && !leftCorner->isVisible() && !rightCorner->isVisible());
+    bar->swipeButton()->click();
+    QCOMPARE(view->rightCanvas(), kept.data());
+    QVERIFY(view->isSwipe() && view->isLinked());
+    QVERIFY(bar->linkCheck()->isChecked() && !bar->linkCheck()->isEnabled());
+    QVERIFY2(seam().isEmpty(), qPrintable(seam()));
+
+    // Overlay ends it: one map, every change on it, the link as the user left it.
+    bar->overlayButton()->click();
+    QVERIFY(!mPw->sideBySideView());
+    QTRY_VERIFY(!pane);
+    QCOMPARE(left->decorationMargins(), QMargins());
+    QCOMPARE(bar->overlay()->side(), ScenarioChangesOverlay::Side::Both);
+    QVERIFY(bar->linkCheck()->isEnabled());
+    QVERIFY(!bar->linkCheck()->isChecked());
+    QVERIFY(left->findChild<QLabel *>(QStringLiteral("swipeLeftBadge")) == nullptr);
+    QVERIFY(left->findChild<QAbstractSlider *>(QStringLiteral("swipeDivider")) == nullptr);
+    bar->linkCheck()->setChecked(true);
 }
 
 void TestScenarioAppWiring::revertPutsOneObjectBack()
@@ -708,6 +1092,321 @@ void TestScenarioAppWiring::aRunIsKeptAndComparedWithTheRunBefore()
     const int flow = int(openswmmvis::plot::PlotAttribute::LinkFlow);
     QCOMPARE(plotted, QStringList({QStringLiteral("A C7 %1").arg(flow),
                                    QStringLiteral("B C7 %1").arg(flow)}));
+}
+
+void TestScenarioAppWiring::combineIntoFromTheHistoryMenu()
+{
+    using openswmmvis::ui::CombineIntoDialog;
+    // The combine fixture: Alt A is open, and combining it into Baseline conflicts at C4.
+    const combine_fixture::Fixture f = combine_fixture::build(kOutput + QStringLiteral("/combine"),
+                                                              QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(f.ok(), qPrintable(f.error));
+    const QString path = QFileInfo(f.project).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto windowOn = [this, path](const QString &scenario,
+                                       int revisions) -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path) {
+                ScenarioService *s = pw->scenarioService();
+                if (s->isAvailable() && !s->isBusy() && s->state().revisions.size() == revisions &&
+                    s->state().status.scenario == scenario)
+                    return pw;
+            }
+        return nullptr;
+    };
+    const QString altA = QStringLiteral("Alt A"), baseline = QStringLiteral("Baseline");
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(altA, 5), 60000);
+    mPw = windowOn(altA, 5);
+    auto *combine = mWin->findChild<QAction *>(QStringLiteral("actionCombineInto"));
+    QVERIFY(combine);
+    QTRY_VERIFY(combine->isEnabled());
+
+    // The dialog switches to Baseline and combines Alt A into it; C4 waits for an answer.
+    const auto planned = [this]() -> CombineIntoDialog * {
+        auto *d = mWin->findChild<CombineIntoDialog *>();
+        return d && d->isVisible() && d->findChild<QFrame *>(QStringLiteral("combineConflict"))
+                   ? d
+                   : nullptr;
+    };
+    combine->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(planned(), 60000);
+    CombineIntoDialog *dialog = planned();
+    QCOMPARE(dialog->findChild<QLabel *>(QStringLiteral("combineTitle"))->text(),
+             QStringLiteral("Combine Alt A into Baseline"));
+    QCOMPARE(dialog->selectedObject(), QStringLiteral("C4"));
+    QVERIFY(!dialog->combineButton()->isEnabled());
+    auto *origin = dialog->findChild<QLabel *>(QStringLiteral("combineOrigin"));
+    QTRY_VERIFY_WITH_TIMEOUT(origin->text().contains(QLatin1String("Alt A changed it in R3")),
+                             30000);
+    QCOMPARE(origin->text(),
+             QStringLiteral("Baseline changed it in R2 (Ada Modeler: Calibrate roughness). Alt A "
+                            "changed it in R3 (Ada Modeler: Upsize C4 and C9)."));
+    QCOMPARE(openswmmvis::history::engine::readState(path).status.scenario, baseline);
+
+    // Cancel goes back to Alt A, discarding the merge; nothing was committed.
+    dialog->reject();
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(altA, 5), 60000);
+    mPw = windowOn(altA, 5);
+    QCOMPARE(openswmmvis::history::engine::merge(path, {}, nullptr).code,
+             int(SWMM_SCN_ERR_NOT_FOUND));
+
+    // Again, taking Alt A's roughness: Baseline gains a merge revision and the window loads it.
+    QTRY_VERIFY(combine->isEnabled());
+    combine->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(planned(), 60000);
+    dialog = planned();
+    dialog->findChild<QFrame *>(QStringLiteral("combineConflict"))
+        ->findChild<QRadioButton *>(QStringLiteral("combineTake"))
+        ->click();
+    QVERIFY(dialog->combineButton()->isEnabled());
+    dialog->combineButton()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(baseline, 6), 60000);
+    mPw = windowOn(baseline, 6);
+    const State &state = mPw->scenarioService()->state();
+    const openswmmvis::history::Revision *merge = state.revision(state.status.baseRevisionId);
+    QVERIFY(merge);
+    QCOMPARE(merge->kind, QStringLiteral("merge"));
+    QCOMPARE(merge->parents, (QStringList{f.revisions[4], f.revisions[5]}));
+    QVERIFY(!state.status.dirty);
+}
+
+void TestScenarioAppWiring::aViewSavedWithARevisionIsRestored()
+{
+    using openswmmvis::history::Attachment;
+    using openswmmvis::ui::CommitRevisionDialog;
+    using openswmmvis::ui::SwitchScenarioDialog;
+    // G16: Alt A, from Baseline's R1, with C7's roughness changed and not committed.
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/view"),
+                                QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(b.ok(), qPrintable(b.error()));
+    QVERIFY2(b.save(patch_fixture::pinnedDepths()), qPrintable(b.error()));
+    const QString r1 = b.commit(QStringLiteral("Imported site_drainage_model.inp"));
+    QVERIFY2(!r1.isEmpty(), qPrintable(b.error()));
+    QVERIFY2(b.createScenario(QStringLiteral("Alt A"), r1, QStringLiteral("upsized trunk")) &&
+                 b.switchTo(QStringLiteral("Alt A"), b.text()),
+             qPrintable(b.error()));
+    QVERIFY2(b.save({combine_fixture::roughness("C7\\s+J6\\s+J8\\s+95\\.00", "0\\.016", "0.013")}),
+             qPrintable(b.error()));
+    const QString path = QFileInfo(b.project()).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto windowOn = [this, path](const QString &scenario,
+                                       int revisions) -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path) {
+                ScenarioService *s = pw->scenarioService();
+                if (s->isAvailable() && !s->isBusy() && s->state().revisions.size() == revisions &&
+                    s->state().status.scenario == scenario)
+                    return pw;
+            }
+        return nullptr;
+    };
+    const QString altA = QStringLiteral("Alt A"), baseline = QStringLiteral("Baseline");
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(altA, 1), 60000);
+    mPw = windowOn(altA, 1);
+    QVERIFY(mPw->scenarioService()->state().status.dirty);
+
+    // The map shows part of the network; that is the view the commit keeps.
+    mPw->canvas()->setExtent(MapExtent(900, 560, 1100, 700), false);
+    const MapExtent kept = mPw->canvas()->extent();
+    QVERIFY(kept.isValid());
+
+    auto *commitAction = mWin->findChild<QAction *>(QStringLiteral("actionCommitRevision"));
+    QVERIFY(commitAction);
+    QTRY_VERIFY(commitAction->isEnabled());
+    commitAction->trigger();
+    const auto commitDialog = [this]() -> CommitRevisionDialog * {
+        for (auto *d : mWin->findChildren<CommitRevisionDialog *>())
+            if (d->isVisible())
+                return d;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(commitDialog(), 60000);
+    CommitRevisionDialog *commit = commitDialog();
+    auto *save = commit->findChild<QCheckBox *>(QStringLiteral("commitSaveView"));
+    QVERIFY(save->isVisibleTo(commit));
+    QVERIFY2(!save->isChecked(), "unchecked the first time");
+    QVERIFY2(commit->findChild<QLabel *>(QStringLiteral("commitViewHint"))
+                 ->text()
+                 .contains(QLatin1String("and the map extent")),
+             qPrintable(commit->findChild<QLabel *>(QStringLiteral("commitViewHint"))->text()));
+    save->setChecked(true);
+    commit->findChild<QLineEdit *>(QStringLiteral("commitSummary"))
+        ->setText(QStringLiteral("Smoother C7"));
+    commit->commitButton()->click();
+
+    // R2 keeps the view; the next commit dialog starts checked.
+    QTRY_VERIFY_WITH_TIMEOUT(
+        windowOn(altA, 2) && !windowOn(altA, 2)->scenarioService()->state().status.dirty, 60000);
+    const QString r2 = mPw->scenarioService()->state().status.baseRevisionId;
+    const auto viewsOf = [path](const QString &revision) {
+        QVector<Attachment> found;
+        openswmmvis::history::engine::attachments(path, revision, QStringLiteral("view"), &found);
+        return found;
+    };
+    QTRY_COMPARE_WITH_TIMEOUT(viewsOf(r2).size(), 1, 30000);
+    const QVector<Attachment> attachments = viewsOf(r2);
+    const QJsonObject saved =
+        QJsonDocument::fromJson(attachments.front().content.toUtf8()).object();
+    const QJsonArray savedExtent =
+        saved.value(QStringLiteral("canvas")).toObject().value(QStringLiteral("extent")).toArray();
+    QCOMPARE(savedExtent.size(), 4);
+    QCOMPARE(savedExtent.at(0).toDouble(), kept.xMin());
+    QCOMPARE(savedExtent.at(3).toDouble(), kept.yMax());
+    QCOMPARE(attachments.front().actor, mPw->scenarioService()->state().revision(r2)->author);
+    QVERIFY(QSettings().value(QStringLiteral("SWMMVis::History/SaveViewWithRevision")).toBool());
+
+    // Baseline's R1 gets a view too, framing the other end of the network.
+    QJsonObject other = saved;
+    QJsonObject otherCanvas = other.value(QStringLiteral("canvas")).toObject();
+    otherCanvas.insert(QStringLiteral("extent"), QJsonArray{1200, 400, 1400, 520});
+    other.insert(QStringLiteral("canvas"), otherCanvas);
+    QVERIFY(openswmmvis::history::engine::attach(
+                path, r1, QStringLiteral("view"),
+                QString::fromUtf8(QJsonDocument(other).toJson(QJsonDocument::Compact)),
+                {QStringLiteral("Grace Hydro"), {}, QStringLiteral("test_scenario_app_wiring")})
+                .ok());
+
+    const auto switchDialog = [this]() -> SwitchScenarioDialog * {
+        for (auto *d : mWin->findChildren<SwitchScenarioDialog *>())
+            if (d->isVisible())
+                return d;
+        return nullptr;
+    };
+    const auto shows = [](const MapExtent &a, const MapExtent &b) {
+        return qAbs(a.xMin() - b.xMin()) < 1e-6 && qAbs(a.yMin() - b.yMin()) < 1e-6 &&
+               qAbs(a.xMax() - b.xMax()) < 1e-6 && qAbs(a.yMax() - b.yMax()) < 1e-6;
+    };
+    const auto print = [](const MapExtent &e) {
+        return QStringLiteral("%1 %2 %3 %4")
+            .arg(e.xMin())
+            .arg(e.yMin())
+            .arg(e.xMax())
+            .arg(e.yMax());
+    };
+    auto *switchAction = mWin->findChild<QAction *>(QStringLiteral("actionSwitchScenario"));
+    QVERIFY(switchAction);
+
+    // Saved, then panned: a pan is no unsaved change, so the switch saves nothing itself. Switch
+    // to Baseline and leave its view unchecked: the map stays where it is (the project settings
+    // still hold the committed view).
+    mWin->findChild<QAction *>(QStringLiteral("actionSave"))->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(!mPw->hasChanges(), 30000);
+    mPw->canvas()->setExtent(MapExtent(950, 600, 1050, 680), false);
+    QVERIFY(!mPw->hasChanges());
+    const MapExtent current = mPw->canvas()->extent();
+    QVERIFY(!shows(current, kept));
+    QTRY_VERIFY(switchAction->isEnabled());
+    switchAction->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(switchDialog(), 60000);
+    SwitchScenarioDialog *dialog = switchDialog();
+    dialog->setScenario(baseline);
+    auto *restore = dialog->findChild<QCheckBox *>(QStringLiteral("switchRestoreView"));
+    QTRY_VERIFY_WITH_TIMEOUT(restore->isVisibleTo(dialog), 30000);
+    QCOMPARE(restore->text(), QStringLiteral("&Restore the view saved with R1"));
+    const QString detail = dialog->findChild<QLabel *>(QStringLiteral("switchViewDetail"))->text();
+    QVERIFY2(detail.startsWith(QLatin1String("Saved by Grace Hydro, ")), qPrintable(detail));
+    restore->setChecked(false);
+    dialog->switchButton()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(baseline, 2), 60000);
+    mPw = windowOn(baseline, 2);
+    QVERIFY2(shows(mPw->canvas()->extent(), current),
+             qPrintable(QStringLiteral("current %1, shown %2")
+                            .arg(print(current), print(mPw->canvas()->extent()))));
+
+    // Back to Alt A: R2's view is offered checked, and the reopened window shows it.
+    QTRY_VERIFY(switchAction->isEnabled());
+    switchAction->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(switchDialog(), 60000);
+    dialog = switchDialog();
+    dialog->setScenario(altA);
+    restore = dialog->findChild<QCheckBox *>(QStringLiteral("switchRestoreView"));
+    QTRY_VERIFY_WITH_TIMEOUT(restore->isVisibleTo(dialog), 30000);
+    QCOMPARE(restore->text(), QStringLiteral("&Restore the view saved with R2"));
+    QVERIFY(dialog->restoreView());
+    QVERIFY2(dialog->findChild<QLabel *>(QStringLiteral("switchViewDetail"))
+                 ->text()
+                 .startsWith(QStringLiteral("Saved by %1, ").arg(attachments.front().actor)),
+             "the committing author");
+    dialog->switchButton()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(altA, 2), 60000);
+    mPw = windowOn(altA, 2);
+    QVERIFY2(
+        shows(mPw->canvas()->extent(), kept),
+        qPrintable(
+            QStringLiteral("kept %1, shown %2").arg(print(kept), print(mPw->canvas()->extent()))));
+}
+
+// Every reload of the working copy keeps the current view, held in memory (the owner,
+// 2026-12-22): a switch with no saved view to offer leaves the map where it was panned to, and
+// the project settings file is not written.
+void TestScenarioAppWiring::aSwitchKeepsTheCurrentView()
+{
+    using openswmmvis::ui::SwitchScenarioDialog;
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/keep_view"),
+                                QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(b.ok(), qPrintable(b.error()));
+    QVERIFY2(b.save(patch_fixture::pinnedDepths()), qPrintable(b.error()));
+    const QString r1 = b.commit(QStringLiteral("Imported site_drainage_model.inp"));
+    QVERIFY2(!r1.isEmpty(), qPrintable(b.error()));
+    QVERIFY2(b.createScenario(QStringLiteral("Alt A"), r1, QStringLiteral("upsized trunk")),
+             qPrintable(b.error()));
+    const QString path = QFileInfo(b.project()).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto windowOn = [this, path](const QString &scenario) -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path) {
+                ScenarioService *s = pw->scenarioService();
+                if (s->isAvailable() && !s->isBusy() && s->state().status.scenario == scenario)
+                    return pw;
+            }
+        return nullptr;
+    };
+    const QString baseline = QStringLiteral("Baseline"), altA = QStringLiteral("Alt A");
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(baseline), 60000);
+    mPw = windowOn(baseline);
+
+    // Saved, so the settings file holds the full extent; then panned, which is no change.
+    mWin->findChild<QAction *>(QStringLiteral("actionSave"))->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(!mPw->hasChanges(), 30000);
+    QFile settings(ProjectSerializer::sidecarPathFor(path));
+    QVERIFY2(settings.open(QIODevice::ReadOnly), qPrintable(settings.fileName()));
+    const QByteArray saved = settings.readAll();
+    settings.close();
+    mPw->canvas()->setExtent(MapExtent(950, 600, 1050, 680), false);
+    QVERIFY(!mPw->hasChanges());
+    const MapExtent panned = mPw->canvas()->extent();
+
+    auto *switchAction = mWin->findChild<QAction *>(QStringLiteral("actionSwitchScenario"));
+    QVERIFY(switchAction);
+    QTRY_VERIFY(switchAction->isEnabled());
+    switchAction->trigger();
+    const auto switchDialog = [this]() -> SwitchScenarioDialog * {
+        for (auto *d : mWin->findChildren<SwitchScenarioDialog *>())
+            if (d->isVisible())
+                return d;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(switchDialog(), 60000);
+    SwitchScenarioDialog *dialog = switchDialog();
+    dialog->setScenario(altA);
+    QVERIFY(!dialog->restoreView()); // Alt A's head has no saved view
+    QTRY_VERIFY(dialog->switchButton()->isEnabled());
+    dialog->switchButton()->click();
+    QTRY_VERIFY_WITH_TIMEOUT(windowOn(altA), 60000);
+    mPw = windowOn(altA);
+    const MapExtent shown = mPw->canvas()->extent();
+    QVERIFY2(qAbs(shown.xMin() - panned.xMin()) < 1e-6 && qAbs(shown.yMax() - panned.yMax()) < 1e-6,
+             qPrintable(QStringLiteral("panned %1 %2, shown %3 %4")
+                            .arg(panned.xMin())
+                            .arg(panned.yMax())
+                            .arg(shown.xMin())
+                            .arg(shown.yMax())));
+    QVERIFY(!mPw->hasChanges());
+    QVERIFY(settings.open(QIODevice::ReadOnly));
+    QVERIFY2(settings.readAll() == saved, "the switch wrote the project settings");
 }
 
 void TestScenarioAppWiring::cleanupTestCase()

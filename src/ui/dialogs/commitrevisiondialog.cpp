@@ -273,6 +273,31 @@ CommitRevisionDialog::CommitRevisionDialog(QWidget *parent) : QDialog(parent)
     root->addLayout(bannerRow);
     mBanner->hide();
 
+    // The view (G16): offered when the caller can describe it, unchecked unless asked.
+    mView = new QWidget(this);
+    auto *view = new QVBoxLayout(mView);
+    view->setContentsMargins(20, 14, 20, 0);
+    view->setSpacing(6);
+    mViewBox = new QFrame(mView);
+    mViewBox->setObjectName(QStringLiteral("commitViewBox"));
+    auto *viewBox = new QHBoxLayout(mViewBox);
+    viewBox->setContentsMargins(12, 8, 12, 8);
+    mSaveView = new QCheckBox(tr("Save the current &view with this revision"), mViewBox);
+    mSaveView->setObjectName(QStringLiteral("commitSaveView"));
+    QFont strong = mSaveView->font();
+    strong.setWeight(QFont::DemiBold);
+    mSaveView->setFont(strong);
+    viewBox->addWidget(mSaveView, 1);
+    view->addWidget(mViewBox);
+    mViewHint = new QLabel(mView);
+    mViewHint->setObjectName(QStringLiteral("commitViewHint"));
+    mViewHint->setWordWrap(true);
+    mViewHint->setContentsMargins(36, 0, 0, 0);
+    theme::applyHintRole(mViewHint);
+    view->addWidget(mViewHint);
+    root->addWidget(mView);
+    mView->hide();
+
     // Options.
     mOptions = new QWidget(this);
     auto *options = new QHBoxLayout(mOptions);
@@ -326,7 +351,8 @@ CommitRevisionDialog::CommitRevisionDialog(QWidget *parent) : QDialog(parent)
 
     setTabOrder(mSummary, mDetails);
     setTabOrder(mDetails, mChanges);
-    setTabOrder(mChanges, mRunAfter);
+    setTabOrder(mChanges, mSaveView);
+    setTabOrder(mSaveView, mRunAfter);
     setTabOrder(mRunAfter, mMilestone);
     setTabOrder(mMilestone, mMilestoneName);
     setTabOrder(mMilestoneName, cancel);
@@ -393,8 +419,26 @@ void CommitRevisionDialog::setUndo(const QString &revision, const QString &summa
     mRunAfter->setChecked(false);
     mMilestone->setChecked(false);
     mOptions->hide();
+    mView->hide();
     updateHeader();
     updateCommitButton();
+}
+
+void CommitRevisionDialog::setViewSummary(const QString &summary)
+{
+    mViewHint->setText(
+        tr("%1. Switching to this revision later offers to restore them.").arg(summary));
+    mView->setVisible(!summary.isEmpty() && mUndoRevision.isEmpty());
+}
+
+void CommitRevisionDialog::setSaveView(bool save)
+{
+    mSaveView->setChecked(save);
+}
+
+bool CommitRevisionDialog::saveView() const
+{
+    return mSaveView->isChecked() && mView->isVisibleTo(this);
 }
 
 void CommitRevisionDialog::setActor(const history::Actor &actor)
@@ -478,6 +522,10 @@ void CommitRevisionDialog::applyTheme()
         QStringLiteral("QListView#commitChanges { background-color: %1; border: 1px solid %2;"
                        " border-radius: 8px; }")
             .arg(c.surfaceRaised.name(), c.border.name()));
+    mViewBox->setStyleSheet(
+        QStringLiteral("QFrame#commitViewBox { background-color: %1; border: 1px solid %2;"
+                       " border-radius: 8px; }")
+            .arg(mixed(c.surfaceRaised, c.accent, 0.08).name(), c.accent.name()));
     for (auto *line : findChildren<QFrame *>(QStringLiteral("commitRule")))
         line->setStyleSheet(QStringLiteral("color: %1;").arg(c.border.name()));
 }

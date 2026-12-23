@@ -17,6 +17,7 @@
 #include "ui/theme/themetokens.h"
 
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <QFrame>
 #include <QGroupBox>
@@ -194,6 +195,26 @@ SwitchScenarioDialog::SwitchScenarioDialog(QAbstractItemModel *scenarios, QWidge
     mChanges->hide();
     body->addSpacing(6);
 
+    // The view saved with the scenario's head (G16): offered when there is one.
+    mViewBox = new QFrame(this);
+    mViewBox->setObjectName(QStringLiteral("switchViewBox"));
+    auto *viewBox = new QVBoxLayout(mViewBox);
+    viewBox->setContentsMargins(14, 10, 14, 10);
+    viewBox->setSpacing(2);
+    mRestoreView = new QCheckBox(tr("&Restore the saved view"), mViewBox);
+    mRestoreView->setObjectName(QStringLiteral("switchRestoreView"));
+    mRestoreView->setFont(scaled(mRestoreView->font(), 1.0, QFont::DemiBold));
+    mViewDetail = new QLabel(mViewBox);
+    mViewDetail->setObjectName(QStringLiteral("switchViewDetail"));
+    mViewDetail->setWordWrap(true);
+    mViewDetail->setContentsMargins(24, 0, 0, 0);
+    theme::applyHintRole(mViewDetail);
+    viewBox->addWidget(mRestoreView);
+    viewBox->addWidget(mViewDetail);
+    body->addWidget(mViewBox);
+    mViewBox->hide();
+    body->addSpacing(6);
+
     auto *note = new QLabel(
         tr("Switching loads the scenario from the project file and clears Undo history."), this);
     note->setObjectName(QStringLiteral("switchNote"));
@@ -239,7 +260,8 @@ SwitchScenarioDialog::SwitchScenarioDialog(QAbstractItemModel *scenarios, QWidge
     setTabOrder(mCommit, mMessage);
     setTabOrder(mMessage, park);
     setTabOrder(park, discard);
-    setTabOrder(discard, cancel);
+    setTabOrder(discard, mRestoreView);
+    setTabOrder(mRestoreView, cancel);
     setTabOrder(cancel, mSwitch);
 
     applyTheme();
@@ -275,6 +297,18 @@ void SwitchScenarioDialog::setUncommitted(int count, const QString &scenario,
     validate();
 }
 
+void SwitchScenarioDialog::setViewOffers(const QHash<QString, ViewOffer> &offers)
+{
+    mOffers = offers;
+    mOfferedHead.clear();
+    validate();
+}
+
+bool SwitchScenarioDialog::restoreView() const
+{
+    return mViewBox->isVisibleTo(this) && mRestoreView->isChecked();
+}
+
 QString SwitchScenarioDialog::scenario() const
 {
     const QModelIndex index = mList->currentIndex();
@@ -297,8 +331,17 @@ void SwitchScenarioDialog::validate()
 {
     const QString head = mList->currentIndex().data(ScenarioListModel::HeadRevisionRole).toString();
     const bool ask = mUncommitted > 0 && !scenario().isEmpty() && head != mBaseRevision;
-    if (ask != mChanges->isVisibleTo(this)) {
+    const QString offered = scenario().isEmpty() || !mOffers.contains(head) ? QString() : head;
+    if (offered != mOfferedHead) {
+        mOfferedHead = offered;
+        const ViewOffer offer = mOffers.value(offered);
+        mRestoreView->setText(tr("&Restore the view saved with %1").arg(offer.revision));
+        mRestoreView->setChecked(true);
+        mViewDetail->setText(tr("%1 Unchecked, the current view stays.").arg(offer.detail));
+    }
+    if (ask != mChanges->isVisibleTo(this) || offered.isEmpty() == mViewBox->isVisibleTo(this)) {
         mChanges->setVisible(ask);
+        mViewBox->setVisible(!offered.isEmpty());
         resize(width(), sizeHint().height());
     }
     const bool needsMessage = uncommitted() == Uncommitted::Commit;
@@ -315,6 +358,10 @@ void SwitchScenarioDialog::applyTheme()
                        " left: 12px; padding: 0 4px; font-weight: 600; }")
             .arg(mixed(c.surfaceRaised, c.warning, 0.08).name(),
                  mixed(c.surfaceRaised, c.warning, 0.45).name()));
+    mViewBox->setStyleSheet(
+        QStringLiteral("QFrame#switchViewBox { background-color: %1; border: 1px solid %2;"
+                       " border-radius: 8px; }")
+            .arg(mixed(c.surfaceRaised, c.accent, 0.08).name(), c.accent.name()));
     mList->setStyleSheet(
         QStringLiteral("QListView#switchScenarios { background-color: %1; border: 1px solid %2;"
                        " border-radius: 8px; }")

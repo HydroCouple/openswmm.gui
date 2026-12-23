@@ -11,6 +11,7 @@
 
 #include "history/revisiongraphmodel.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace openswmmvis::history
@@ -20,22 +21,32 @@ ScenarioListModel::ScenarioListModel(QObject *parent) : QAbstractListModel(paren
 
 void ScenarioListModel::setState(const State &state)
 {
-    beginResetModel();
-    mState = state;
-    mRows.clear();
-    const QHash<QString, int> lanes = revisionLanes(mState);
-    const QVector<ScenarioRef> scenarios = scenariosInLaneOrder(mState);
+    QVector<Row> rows;
+    const QHash<QString, int> lanes = revisionLanes(state);
+    const QVector<ScenarioRef> scenarios = scenariosInLaneOrder(state);
     for (int lane = 0; lane < scenarios.size(); ++lane) {
         Row row;
         row.ref = scenarios[lane];
         row.lane = lane;
         // Runs are oldest first: the last one on this lane is the latest.
-        for (const Run &run : std::as_const(mState.runs))
+        for (const Run &run : std::as_const(state.runs))
             if (!run.revisionId.isEmpty() && lanes.value(run.revisionId, -1) == lane)
                 row.latestRun = run.id;
-        mRows.push_back(row);
+        rows.push_back(row);
     }
-    endResetModel();
+    // The same scenarios in the same order (a run kept, a commit, an edit): the cards change in
+    // place, so views keep their current card. Otherwise the list is built again.
+    const bool same =
+        std::equal(rows.cbegin(), rows.cend(), mRows.cbegin(), mRows.cend(),
+                   [](const Row &a, const Row &b) { return a.ref.name == b.ref.name; });
+    if (!same)
+        beginResetModel();
+    mState = state;
+    mRows = rows;
+    if (!same)
+        endResetModel();
+    else if (!mRows.isEmpty())
+        emit dataChanged(index(0), index(int(mRows.size()) - 1));
 }
 
 int ScenarioListModel::rowOf(const QString &name) const
