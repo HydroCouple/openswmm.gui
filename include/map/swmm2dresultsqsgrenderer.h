@@ -317,9 +317,13 @@ private:
     quint64 m_lastRenderedFrame = ~quint64(0);
     bool m_waitingForParticles = false;
 
-    /*! Render chunk index over tri/edge bboxes, keyed by geomRevision. */
+    /*! Render chunk index over tri bboxes, keyed by geomRevision. */
     OpenSWMM::Render::MeshRenderChunkIndex m_chunks;
     quint64 m_chunksRev = ~quint64(0);
+    /*! C-6 D1 (2026-12-24): the wireframe's chunk index over edge bboxes, built on its first draw
+     *  (the layer files its edges then), keyed by geomRevision. */
+    OpenSWMM::Render::MeshRenderChunkIndex m_edgeChunks;
+    quint64 m_edgeChunksRev = ~quint64(0);
 
     /*! Smooth depth fill of the layer's fast surface, whose corners are shared vertex
      *  values: display triangles grouped (in render-chunk order) into upload chunks of at

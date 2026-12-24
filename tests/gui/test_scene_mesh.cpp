@@ -4978,15 +4978,15 @@ void TestSceneMesh::edgesIndexTheWireframe()
     QVERIFY(results);
     // 6 east-west, 6 north-south, 4 diagonals, the quad's 3 own edges.
     QCOMPARE(results->edgeSlopes.size(), std::size_t(19));
-    QCOMPARE(layer.m_sceneEdges.size(), 19);
-    QVERIFY(layer.m_maxEdgeSlope > 0.0f);
+    QCOMPARE(layer.sceneEdges().size(), 19);
+    QVERIFY(layer.maxEdgeSlope() > 0.0f);
     for (int e = 0; e < 19; ++e)
         QVERIFY2(qAbs(results->edgeSlopes[std::size_t(e)] -
-                      layer.m_sceneEdges[e].slope / layer.m_maxEdgeSlope) < 1e-4,
+                      layer.sceneEdges()[e].slope / layer.maxEdgeSlope()) < 1e-4,
                  qPrintable(QStringLiteral("edge %1: %2, 2D %3")
                                 .arg(e)
                                 .arg(results->edgeSlopes[std::size_t(e)])
-                                .arg(layer.m_sceneEdges[e].slope / layer.m_maxEdgeSlope)));
+                                .arg(layer.sceneEdges()[e].slope / layer.maxEdgeSlope())));
     // Cell 0 is {0, 1, 4}: its edges file first as (0, 1) east-west, (1, 4) north-south, (4, 0)
     // the diagonal; corner k names the edge opposite it.
     const double steepest = 1.5 / std::hypot(10.0, 10.0); // the diagonal's slope
@@ -5591,11 +5591,11 @@ void TestSceneMesh::meshTopologyIsTheWireframe()
     QVERIFY(results.cellTriangle0 == layer.cellTriRange());
     QCOMPARE(results.cellCount, layer.cellCount());
     QCOMPARE(results.geomRevision, layer.geomRevision());
-    QCOMPARE(int(results.edges.size()), layer.m_sceneEdges.size());
-    for (int e = 0; e < layer.m_sceneEdges.size(); ++e) {
+    const auto &edges = layer.sceneEdges();
+    QCOMPARE(int(results.edges.size()), edges.size());
+    for (int e = 0; e < edges.size(); ++e) {
         const std::array<int, 2> &edge = results.edges[std::size_t(e)];
-        QVERIFY2(sameEnds(results.scene[edge[0]], results.scene[edge[1]], layer.m_sceneEdges[e].a,
-                          layer.m_sceneEdges[e].b),
+        QVERIFY2(sameEnds(results.scene[edge[0]], results.scene[edge[1]], edges[e].a, edges[e].b),
                  qPrintable(QStringLiteral("results edge %1").arg(e)));
     }
     const auto resultsSnapshot = buildMeshSnapshot(layer, frame, nullptr);

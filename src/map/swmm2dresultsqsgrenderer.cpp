@@ -1077,6 +1077,8 @@ void SWMM2DResultsQSGRenderer::setLayer(SWMM2DResultsLayer *layer)
     // Per-layer derived state is invalid for the new layer.
     m_chunksRev = ~quint64(0);
     m_chunks.clear();
+    m_edgeChunksRev = ~quint64(0);
+    m_edgeChunks.clear();
     m_lastGeomRev = ~quint64(0);
     m_lastHighlight.clear();
     forceRebuild();
@@ -1732,14 +1734,7 @@ QSGNode *SWMM2DResultsQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaint
                 const double maxY = std::max({t.a.y(), t.b.y(), t.c.y()});
                 triBB[i] = QRectF(QPointF(minX, minY), QPointF(maxX, maxY));
             }
-            const auto &edges = m_layer->m_sceneEdges;
-            QVector<QRectF> edgeBB(edges.size());
-            for (int i = 0; i < edges.size(); ++i) {
-                const auto &e = edges[i];
-                edgeBB[i] = QRectF(QPointF(std::min(e.a.x(), e.b.x()), std::min(e.a.y(), e.b.y())),
-                                   QPointF(std::max(e.a.x(), e.b.x()), std::max(e.a.y(), e.b.y())));
-            }
-            m_chunks.build(triBB, edgeBB);
+            m_chunks.build(triBB, {}); // C-6 D1: the edges have their own (m_edgeChunks)
             m_chunksRev = m_layer->geomRevision();
         }
 
@@ -3267,7 +3262,7 @@ QSGNode *SWMM2DResultsQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaint
 
         // ---- Pass 3c: mesh wireframe overlay (MeshEdgeSublayer) ----------
         // GPU mirror of the CPU pass over the DEDUPLICATED edge set
-        // (m_layer->m_sceneEdges). LOD-gated: no dense wireframe at Far;
+        // (m_layer->sceneEdges()). LOD-gated: no dense wireframe at Far;
         // chunk-batched culling at Mid/Near (fully-visible chunks skip the
         // per-edge bbox test). Static across time — Data rebuilds skip it.
         if (rebuildEdges) {
@@ -3284,7 +3279,7 @@ QSGNode *SWMM2DResultsQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaint
                 const float dashUnit = float(std::max(1.0, w)) * invView;
                 // Slope emphasis (as on the mesh layer): edges steeper than the slope break,
                 // as a fraction of the steepest edge, take the wide width and color.
-                const float maxSlope = m_layer->m_maxEdgeSlope;
+                const float maxSlope = m_layer->maxEdgeSlope();
                 const bool slopeOn = es && es->useSlopeDrivenWidth() && maxSlope > 0.f;
                 const float splitSlope = slopeOn ? float(es->slopeBreak()) * maxSlope : 0.f;
                 const double wideW = es ? std::max(0.1, es->wideWidthPx()) : w;
@@ -3293,7 +3288,19 @@ QSGNode *SWMM2DResultsQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaint
                 QColor wideCol = es ? es->wideColor() : col;
                 wideCol.setAlpha(int(qBound(0.0, wideCol.alpha() * op, 255.0)));
 
-                const auto &edges = m_layer->m_sceneEdges;
+                const auto &edges = m_layer->sceneEdges(); // C-6 D1: filed at the first draw
+                if (m_edgeChunksRev != m_layer->geomRevision() || m_edgeChunks.isEmpty()) {
+                    QVector<QRectF> edgeBB(edges.size());
+                    for (int i = 0; i < edges.size(); ++i) {
+                        const auto &e = edges[i];
+                        edgeBB[i] =
+                            QRectF(QPointF(std::min(e.a.x(), e.b.x()), std::min(e.a.y(), e.b.y())),
+                                   QPointF(std::max(e.a.x(), e.b.x()), std::max(e.a.y(), e.b.y())));
+                    }
+                    m_edgeChunks.build({}, edgeBB);
+                    m_edgeChunksRev = m_layer->geomRevision();
+                }
+                const MeshRenderChunkIndex::QueryResult edgeQ = m_edgeChunks.query(cullRect);
                 std::vector<QSGGeometry::Point2D> edgeSegs, wideSegs;
                 qint64 visEdgeCount = 0;
                 auto emitEdge = [&](int i) {
@@ -3307,11 +3314,11 @@ QSGNode *SWMM2DResultsQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaint
                                          wide ? wideUnit : dashUnit);
                     ++visEdgeCount;
                 };
-                for (int cid : chunkQ.fullyInside)
-                    for (int i : m_chunks.chunks()[cid].edgeIds)
+                for (int cid : edgeQ.fullyInside)
+                    for (int i : m_edgeChunks.chunks()[cid].edgeIds)
                         emitEdge(i);
-                for (int cid : chunkQ.boundary) {
-                    for (int i : m_chunks.chunks()[cid].edgeIds) {
+                for (int cid : edgeQ.boundary) {
+                    for (int i : m_edgeChunks.chunks()[cid].edgeIds) {
                         const auto &e = edges[i];
                         const double minX = std::min(e.a.x(), e.b.x());
                         const double maxX = std::max(e.a.x(), e.b.x());

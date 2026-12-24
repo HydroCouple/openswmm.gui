@@ -430,6 +430,71 @@ double twiceSignedArea(const QPointF &a, const QPointF &b, const QPointF &c)
     return (b.x() - a.x()) * (c.y() - a.y()) - (b.y() - a.y()) * (c.x() - a.x());
 }
 
+/**
+ * C-6 D1 (2026-12-24): the wireframe's edges at the size they hold. 3D 10M open (2026-12-22):
+ * filed by the 3D view's walk (scene/edgewalk.h), not a hash of the edges (3.75 s of a 10M scene
+ * build): each edge once, kept by its first writer in that writer's direction. The walk goes
+ * round each CELL's boundary (the true quad outline: the VFR diagonal is a storage-model
+ * artifact, not a mesh edge, so it is never stroked).
+ * @param[in] cells Per-cell vertex ids, v3 = -1 for a triangle.
+ * @param[in] points Scene position of every vertex; ids at or past its size file no side.
+ * @param[in] vx,vy,vz Vertex coordinates and beds in model units, for the slopes.
+ * @param[out] edges The edges, exactly sized.
+ * @param[out] maxSlope The steepest of their slopes.
+ */
+void fileWireframe(const std::vector<std::array<int, 4>> &cells, const QVector<QPointF> &points,
+                   const std::vector<double> &vx, const std::vector<double> &vy,
+                   const std::vector<double> &vz, QVector<SWMM2DResultsLayer::SceneEdge> &edges,
+                   float &maxSlope)
+{
+    const int nVerts = static_cast<int>(points.size());
+    const auto forEachSide = [&](const auto &side) {
+        for (const auto &cell : cells) {
+            const int nv = cellVertexCount(cell);
+            for (int k = 0; k < nv; ++k) {
+                const int a = cell[k];
+                const int b = cell[(k + 1) % nv];
+                if (a >= 0 && b >= 0 && a < nVerts && b < nVerts)
+                    side(a, b);
+            }
+        }
+    };
+    openswmmvis::scene::EdgeWalk walk(nVerts);
+    std::size_t sides = 0;
+    forEachSide([&](int a, int b) {
+        walk.count(a, b);
+        ++sides;
+    });
+    std::vector<bool> firstWriter(sides); // the count first, so the edges take what they hold
+    std::size_t side = 0;
+    quint32 filed = 0;
+    forEachSide([&](int a, int b) {
+        if (walk.add(a, b, filed)) {
+            firstWriter[side] = true;
+            ++filed;
+        }
+        ++side;
+    });
+    edges.clear();
+    edges.reserve(qsizetype(filed));
+    maxSlope = 0.0f;
+    side = 0;
+    forEachSide([&](int a, int b) {
+        if (!firstWriter[side++])
+            return;
+        const double dx = vx[size_t(a)] - vx[size_t(b)];
+        const double dy = vy[size_t(a)] - vy[size_t(b)];
+        const double dist = std::sqrt(dx * dx + dy * dy);
+        const double dz = std::abs(vz[size_t(a)] - vz[size_t(b)]);
+        SWMM2DResultsLayer::SceneEdge e;
+        e.a = points[a];
+        e.b = points[b];
+        e.slope = (dist > 1e-9) ? float(dz / dist) : 0.0f;
+        maxSlope = std::max(maxSlope, e.slope);
+        edges.append(e);
+    });
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -870,7 +935,7 @@ public:
                     pen.setStyle(es->dashPattern());
                 // Slope emphasis (as on the mesh layer): edges steeper than the slope break,
                 // as a fraction of the steepest edge, take the wide width and color.
-                const float maxSlope = layer_->m_maxEdgeSlope;
+                const float maxSlope = layer_->maxEdgeSlope();
                 const bool slopeOn = es && es->useSlopeDrivenWidth() && maxSlope > 0.f;
                 const float splitSlope = slopeOn ? float(es->slopeBreak()) * maxSlope : 0.f;
                 QPen widePen(pen);
@@ -882,7 +947,7 @@ public:
                 p->setOpacity(p->opacity() * subOp);
                 p->setPen(pen);
                 p->setBrush(Qt::NoBrush);
-                for (const auto &e : layer_->m_sceneEdges) {
+                for (const auto &e : layer_->sceneEdges()) {
                     const double minX = std::min(e.a.x(), e.b.x());
                     const double maxX = std::max(e.a.x(), e.b.x());
                     const double minY = std::min(e.a.y(), e.b.y());
@@ -3988,6 +4053,7 @@ void SWMM2DResultsLayer::closeSource()
     scene_velocity_zero_ = false;
     m_sceneEdges.clear(); // Issue 3 — drop the wireframe with the source
     m_maxEdgeSlope = 0.0f;
+    m_sceneEdgesFiled = true; // C-6 D1: none to file until a scene is installed
     vvx_.clear();         // V1 — drop the per-vertex velocity field
     vvy_.clear();
     velocity_scratch_ = {};
@@ -5183,6 +5249,7 @@ struct SWMM2DResultsLayer::SceneBuild {
     std::vector<QPointF> centroids;
     QVector<SceneEdge> sceneEdges;
     float maxEdgeSlope = 0.0f;
+    bool edgesFiled = false; // C-6 D1: sceneEdges filed (else the layer files them when asked)
     MeshSpatialGrid triGrid, pickGrid;
 
     SceneBuild() = default;
@@ -5224,6 +5291,7 @@ void SWMM2DResultsLayer::clearSceneGeometry_()
     cell_velocities_.reset(); // S5e
     m_sceneEdges.clear();
     m_maxEdgeSlope = 0.0f;
+    m_sceneEdgesFiled = true; // C-6 D1: none to file until a scene is installed
     m_sceneVerts.clear();
     m_sceneBBox = QRectF();
 
@@ -5459,6 +5527,8 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
     // once). Mirrors SWMM2DMeshLayer::rebuildSceneGeometry's pushEdge so the
     // results wireframe matches the mesh layer and no shared edge is stroked
     // twice; double-stroking the translucent edge color darkened the overlay.
+    // C-6 D1 (2026-12-24): the layer files them when first asked (sceneEdges()), from its scene
+    // vertices; only a scene without them (a vertex not finite) has them filed here.
     // D5-O1 (2026-12-23): asked, the same walk files the 3D view's edges and their index (as
     // scene::meshTopology() files them from the adopted layer), for the hand-over below.
     // D5-O3: one walk (its order is the rule), beside the scene triangles.
@@ -5466,13 +5536,17 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
     std::vector<std::array<int, 2>> handOverEdges;
     openswmmvis::scene::MeshEdgeIndex handOverIndex;
     SideTask edges(build.parallel, [&] {
-        build.sceneEdges.reserve(static_cast<int>(build.tris.size()) * 3);
-        // 3D 10M open (2026-12-22): filed by the 3D view's walk (scene/edgewalk.h), two passes
-        // over the same sides, not a hash of the edges (3.75 s of a 10M scene build). The rule
-        // is unchanged: each edge once, kept by its first writer in that writer's direction.
+        if (badVerts > 0) {
+            fileWireframe(build.cells, points, build.vx, build.vy, build.vz, build.sceneEdges,
+                          build.maxEdgeSlope);
+            build.edgesFiled = true;
+            return;
+        }
+        if (!handingOver)
+            return;
+        // The walk's rule (fileWireframe()): each edge once, kept by its first writer in that
+        // writer's direction, round each cell's boundary.
         openswmmvis::scene::EdgeWalk walk(nVerts);
-        // Walk the CELL boundary (true quad outline — the VFR diagonal is a
-        // storage-model artifact, not a mesh edge, so it is never stroked).
         const auto forEachSide = [&](const auto &side) {
             for (const auto &cell : build.cells) {
                 const int nv = cellVertexCount(cell);
@@ -5486,25 +5560,11 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
         };
         forEachSide([&](int a, int b) { walk.count(a, b); });
         forEachSide([&](int a, int b) {
-            if (!walk.add(a, b, quint32(build.sceneEdges.size())))
-                return;
-            if (handingOver)
+            if (walk.add(a, b, quint32(handOverEdges.size())))
                 handOverEdges.push_back({a, b});
-            const double dx = build.vx[a] - build.vx[b];
-            const double dy = build.vy[a] - build.vy[b];
-            const double dist = std::sqrt(dx * dx + dy * dy);
-            const double dz = std::abs(build.vz[a] - build.vz[b]);
-            SceneEdge e;
-            e.a = points[a];
-            e.b = points[b];
-            e.slope = (dist > 1e-9) ? float(dz / dist) : 0.0f;
-            build.maxEdgeSlope = std::max(build.maxEdgeSlope, e.slope);
-            build.sceneEdges.append(e);
         });
-        if (handingOver) {
-            handOverEdges.shrink_to_fit(); // C-6 M1: the 3D view keeps it; a grown one is up to 2x
-            handOverIndex = walk.finish();
-        }
+        handOverEdges.shrink_to_fit(); // C-6 M1: the 3D view keeps it; a grown one is up to 2x
+        handOverIndex = walk.finish();
     });
 
     // C-6 M1 (2026-12-24): reserved first, a resize of an empty QVector rounds up to a power of two.
@@ -5645,9 +5705,25 @@ void SWMM2DResultsLayer::installScene_(SceneBuild &build)
     cellCentroidScene_ = std::move(build.centroids);
     m_sceneEdges = std::move(build.sceneEdges);
     m_maxEdgeSlope = build.maxEdgeSlope;
+    m_sceneEdgesFiled = build.edgesFiled;
     m_triGrid = std::move(build.triGrid);
     m_pickGrid = std::move(build.pickGrid);
     cellSurfaces_.resize(cells_.size());
+}
+
+const QVector<SWMM2DResultsLayer::SceneEdge> &SWMM2DResultsLayer::sceneEdges() const
+{
+    if (!m_sceneEdgesFiled) { // C-6 D1: from the installed scene, as its build would have
+        fileWireframe(cells_, m_sceneVerts, vx_, vy_, vz_, m_sceneEdges, m_maxEdgeSlope);
+        m_sceneEdgesFiled = true;
+    }
+    return m_sceneEdges;
+}
+
+float SWMM2DResultsLayer::maxEdgeSlope() const
+{
+    sceneEdges();
+    return m_maxEdgeSlope;
 }
 
 void SWMM2DResultsLayer::readScene_(SceneBuild &build, openswmmvis::io::Mesh2DH5Reader &reader)

@@ -2629,15 +2629,23 @@ public:
      *  wireframe overlay no longer strokes shared edges twice. Double-stroking
      *  the translucent edge color composited it to a dark wash ("dark
      *  artifact"). `slope` (|Δz|/length of the edge's bed) lets the renderer
-     *  honor MeshEdgeStyle's slope-driven thin/wide width. Built in
-     *  rebuildSceneGeometry_. */
+     *  honor MeshEdgeStyle's slope-driven thin/wide width. Filed when
+     *  first asked (sceneEdges(), C-6 D1). */
     struct SceneEdge {
         QPointF a, b;
         float slope = 0.0f;
     };
-    QVector<SceneEdge> m_sceneEdges;
+    /// C-6 D1 (2026-12-24): empty until sceneEdges() files it (763 MB at 10M cells).
+    mutable QVector<SceneEdge> m_sceneEdges;
     /// Steepest edge slope of m_sceneEdges: slope emphasis splits edges at a fraction of it.
-    float m_maxEdgeSlope = 0.0f;
+    mutable float m_maxEdgeSlope = 0.0f;
+    /// C-6 D1: m_sceneEdges holds the scene's edges (false: sceneEdges() files them first).
+    mutable bool m_sceneEdgesFiled = true;
+    /*! \brief The wireframe's edges, each once, in the walk's order, filed at the first ask
+     *         (C-6 D1, 2026-12-24): only a wireframe that draws pays for them. GUI thread. */
+    [[nodiscard]] const QVector<SceneEdge> &sceneEdges() const;
+    /// Steepest slope of sceneEdges(), filing them first (C-6 D1).
+    [[nodiscard]] float maxEdgeSlope() const;
 
     /*! QSG-2D-1M — shared scene-space vertex positions (parallel to the
      *  source vertex arrays). Built in rebuildSceneGeometry_; lets the QSG

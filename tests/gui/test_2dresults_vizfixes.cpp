@@ -1148,6 +1148,13 @@ private slots:
     void aSourceReplacedWhileItBuildsHandsOverOnlyTheNewOnes();
     // C-6 M1 (2026-12-24): a built scene is allocated at the size it holds
     void aBuiltSceneTakesTheMemoryItUses();
+    // C-6 D1 (2026-12-24): the wireframe's edges are filed when first asked
+    void aBuiltSceneFilesNoWireframeUntilAsked_data();
+    void aBuiltSceneFilesNoWireframeUntilAsked();
+    void aMapDrawFilesTheWireframeOnlyWhenItShows();
+    // C-6 D1b (2026-12-24): a new scene rekeys the wireframe; a closed source keeps none
+    void aWireframeRedrawnOverANewSceneDrawsItsEdges();
+    void aClosedSourceKeepsNoWireframe();
     // D5-O3 (2026-12-24): the scene build spread over the pool builds what the serial build built
     void aSavedRunsSceneIsTheOneTheSerialBuildMade_data();
     void aSavedRunsSceneIsTheOneTheSerialBuildMade();
@@ -4396,7 +4403,7 @@ void Test2DResultsVizFixes::mixedMeshQuadRendersAsFanOfItsCell()
     QVERIFY(layer.cellHasSurface(1));
 
     // Wireframe: 4 quad edges + 3 triangle edges − 1 shared = 6, no diagonal.
-    QCOMPARE(layer.m_sceneEdges.size(), 6);
+    QCOMPARE(layer.sceneEdges().size(), 6);
 
     // The wet shared edge has one smooth stage from the two cell supports.
     // Stored cell means above remain unchanged.
@@ -4476,7 +4483,7 @@ void Test2DResultsVizFixes::edgesAreDeduplicated()
 {
     SWMM2DResultsLayer layer;
     layer.setSource(std::make_unique<FakeSource>(false, std::vector<float>{0.5f}));
-    QCOMPARE(layer.m_sceneEdges.size(), 5);
+    QCOMPARE(layer.sceneEdges().size(), 5);
 }
 
 // 3D 10M open (2026-12-22): the wireframe's edges, each once, in
@@ -4493,10 +4500,10 @@ void Test2DResultsVizFixes::theWireframeIsFiledInCellOrderByTheFirstWriter()
     const std::vector<std::pair<QPointF, QPointF>> expected{
         {{0, 0}, {1, 0}},  {{1, 0}, {1, -1}},   {{1, -1}, {0, -1}},
         {{0, -1}, {0, 0}}, {{1, 0}, {2, -0.5}}, {{2, -0.5}, {1, -1}}};
-    QCOMPARE(layer.m_sceneEdges.size(), int(expected.size()));
-    for (int e = 0; e < layer.m_sceneEdges.size(); ++e) {
-        QCOMPARE(layer.m_sceneEdges[e].a, expected[size_t(e)].first);
-        QCOMPARE(layer.m_sceneEdges[e].b, expected[size_t(e)].second);
+    QCOMPARE(layer.sceneEdges().size(), int(expected.size()));
+    for (int e = 0; e < layer.sceneEdges().size(); ++e) {
+        QCOMPARE(layer.sceneEdges()[e].a, expected[size_t(e)].first);
+        QCOMPARE(layer.sceneEdges()[e].b, expected[size_t(e)].second);
     }
 }
 
@@ -4580,9 +4587,9 @@ void Test2DResultsVizFixes::aSavedRunOpensOffTheGuiThreadAsTheSyncOpenDoes()
         QVERIFY(same(got.depth, want.depth) && same(got.dv0, want.dv0) && same(got.dv1, want.dv1) &&
                 same(got.dv2, want.dv2));
     }
-    QCOMPARE(layer.m_sceneEdges.size(), sync.m_sceneEdges.size());
-    for (qsizetype i = 0; i < layer.m_sceneEdges.size(); ++i) {
-        const auto &got = layer.m_sceneEdges[i], &want = sync.m_sceneEdges[i];
+    QCOMPARE(layer.sceneEdges().size(), sync.sceneEdges().size());
+    for (qsizetype i = 0; i < layer.sceneEdges().size(); ++i) {
+        const auto &got = layer.sceneEdges()[i], &want = sync.sceneEdges()[i];
         QVERIFY(got.a == want.a && got.b == want.b && got.slope == want.slope);
     }
     QCOMPARE(layer.m_maxEdgeSlope, sync.m_maxEdgeSlope);
@@ -5066,14 +5073,14 @@ QMap<QString, QString> Test2DResultsVizFixes::sceneDigests(const SWMM2DResultsLa
             d.add(p);
     });
     digest("sceneEdges", [&](ProductDigest &d) {
-        d.add(int(layer.m_sceneEdges.size()));
-        for (const auto &e : layer.m_sceneEdges) {
+        d.add(int(layer.sceneEdges().size()));
+        for (const auto &e : layer.sceneEdges()) {
             d.add(e.a);
             d.add(e.b);
             d.add(e.slope);
         }
     });
-    digest("maxEdgeSlope", [&](ProductDigest &d) { d.add(layer.m_maxEdgeSlope); });
+    digest("maxEdgeSlope", [&](ProductDigest &d) { d.add(layer.maxEdgeSlope()); });
     digest("triGrid", [&](ProductDigest &d) { grid(d, layer.m_triGrid); });
     digest("pickGrid", [&](ProductDigest &d) { grid(d, layer.m_pickGrid); });
     return out;
@@ -5107,6 +5114,138 @@ void Test2DResultsVizFixes::aBuiltSceneTakesTheMemoryItUses()
     QCOMPARE(layer.m_triGrid.cellIndices.capacity(), layer.m_triGrid.cellIndices.size());
     QCOMPARE(layer.m_pickGrid.cellIndices.capacity(), layer.m_pickGrid.cellIndices.size());
     QCOMPARE(handed->edges.capacity(), handed->edges.size());
+}
+
+void Test2DResultsVizFixes::aBuiltSceneFilesNoWireframeUntilAsked_data()
+{
+    QTest::addColumn<int>("run");
+    QTest::addColumn<bool>("async");
+    for (const bool async : {false, true}) {
+        const char *mode = async ? "worker" : "setSource";
+        QTest::addRow("triangles, %s", mode) << int(HandOverRun::Triangles) << async;
+        QTest::addRow("quads, %s", mode) << int(HandOverRun::Quads) << async;
+    }
+}
+
+void Test2DResultsVizFixes::aBuiltSceneFilesNoWireframeUntilAsked()
+{
+    // C-6 D1 (2026-12-24): the build files no wireframe
+    // edges (763 MB at 10M cells); the first ask files
+    // them as the 3D view's walk does, exactly sized.
+    QFETCH(int, run);
+    QFETCH(bool, async);
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(async);
+    layer.setAsyncOpen(async);
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(handOverRun(HandOverRun(run))));
+    layer.setSource(std::move(file));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QVERIFY(!layer.m_sceneVerts.isEmpty());
+    QVERIFY(layer.m_sceneEdges.isEmpty()); // none filed
+    const auto &edges = layer.sceneEdges();
+    const auto walk = openswmmvis::scene::meshTopology(layer);
+    QCOMPARE(size_t(edges.size()), walk.edges.size());
+    QCOMPARE(edges.capacity(), edges.size());
+    for (qsizetype e = 0; e < edges.size(); ++e) {
+        QCOMPARE(edges[e].a, layer.m_sceneVerts[walk.edges[e][0]]);
+        QCOMPARE(edges[e].b, layer.m_sceneVerts[walk.edges[e][1]]);
+    }
+    QVERIFY(&layer.sceneEdges() == &edges); // filed once
+}
+
+void Test2DResultsVizFixes::aMapDrawFilesTheWireframeOnlyWhenItShows()
+{
+    // C-6 D1b: a 2D map draw without the wireframe
+    // files no edges; the first with it files them.
+    class Renderer : public SWMM2DResultsQSGRenderer
+    {
+    public:
+        QSGNode *sync(QSGNode *old = nullptr) { return updatePaintNode(old, nullptr); }
+    };
+    SWMM2DResultsLayer layer;
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(handOverRun(HandOverRun::Quads)));
+    layer.setSource(std::move(file));
+    layer.setVisible(true);
+    for (auto *s : layer.sublayers())
+        s->setVisible(false);
+    layer.cellDepthFillSublayer()->setVisible(true);
+    Renderer renderer;
+    renderer.setWidth(400);
+    renderer.setHeight(400);
+    renderer.setMapExtent(layer.extent());
+    renderer.setLayer(&layer);
+    std::unique_ptr<QSGNode> root(renderer.sync());
+    QVERIFY(layer.m_sceneEdges.isEmpty()); // fills only
+    layer.meshEdgeSublayer()->setVisible(true);
+    root.reset(renderer.sync(root.release()));
+    QCOMPARE(layer.m_sceneEdges.size(), qsizetype(12 * 11 + 10 * 13)); // 262 sides
+}
+
+void Test2DResultsVizFixes::aWireframeRedrawnOverANewSceneDrawsItsEdges()
+{
+    // C-6 D1b: the wireframe's chunk index is rebuilt
+    // with the scene: a renderer that drew one mesh's
+    // wireframe draws the next mesh's, as a new one does.
+    class Renderer : public SWMM2DResultsQSGRenderer
+    {
+    public:
+        QSGNode *sync(QSGNode *old = nullptr) { return updatePaintNode(old, nullptr); }
+    };
+    auto vertices = [](QSGNode *root) { // all geometry
+        qint64 n = 0;
+        QVector<QSGNode *> todo{root};
+        for (qsizetype i = 0; i < todo.size(); ++i) {
+            for (auto *c = todo[i]->firstChild(); c; c = c->nextSibling())
+                todo.append(c);
+            if (todo[i]->type() == QSGNode::GeometryNodeType)
+                n += static_cast<QSGGeometryNode *>(todo[i])->geometry()->vertexCount();
+        }
+        return n;
+    };
+    SWMM2DResultsLayer layer;
+    auto quads = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(quads->open(handOverRun(HandOverRun::Quads)));
+    layer.setSource(std::move(quads));
+    layer.setVisible(true);
+    for (auto *s : layer.sublayers())
+        s->setVisible(false);
+    layer.meshEdgeSublayer()->setVisible(true);
+    Renderer drawn;
+    drawn.setWidth(400);
+    drawn.setHeight(400);
+    drawn.setMapExtent(layer.extent());
+    drawn.setLayer(&layer);
+    std::unique_ptr<QSGNode> root(drawn.sync());
+    QVERIFY(vertices(root.get()) > 0);
+    auto tris = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(tris->open(handOverRun(HandOverRun::Triangles)));
+    layer.setSource(std::move(tris)); // elsewhere
+    drawn.setMapExtent(layer.extent());
+    root.reset(drawn.sync(root.release()));
+    Renderer fresh;
+    fresh.setWidth(400);
+    fresh.setHeight(400);
+    fresh.setMapExtent(layer.extent());
+    fresh.setLayer(&layer);
+    std::unique_ptr<QSGNode> freshRoot(fresh.sync());
+    QVERIFY(vertices(freshRoot.get()) > 0);
+    QCOMPARE(vertices(root.get()), vertices(freshRoot.get()));
+}
+
+void Test2DResultsVizFixes::aClosedSourceKeepsNoWireframe()
+{
+    // C-6 D1b: closing the source drops its wireframe
+    // (filed or not), as before the edges were lazy.
+    SWMM2DResultsLayer layer;
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(handOverRun(HandOverRun::Quads)));
+    layer.setSource(std::move(file));
+    QVERIFY(!layer.m_sceneVerts.isEmpty());
+    layer.closeSource();
+    QVERIFY(layer.sceneEdges().isEmpty());
+    QCOMPARE(layer.maxEdgeSlope(), 0.0f);
 }
 
 void Test2DResultsVizFixes::aSavedRunsSceneIsTheOneTheSerialBuildMade_data()
