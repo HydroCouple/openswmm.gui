@@ -920,11 +920,75 @@ void ComparisonPlotDialog::wireXAxisSync(int rowIndex)
                     openswmmvis::plot::UtcTimeAxis *ax = m_rowWidgets[r].xAxis;
                     if (!ax)
                         continue;
-                    QSignalBlocker block(ax);
+                    // Signals stay on: the chart redraws the labels on the axis's
+                    // categoriesChanged. m_syncingX stops the echo.
                     ax->setRange(lo, hi);
                 }
                 m_syncingX = false;
             });
+}
+
+void ComparisonPlotDialog::setSharedXRange(qint64 minMs, qint64 maxMs)
+{
+    if (minMs >= maxMs)
+        return;
+    const QDateTime lo = QDateTime::fromMSecsSinceEpoch(minMs, Qt::UTC);
+    const QDateTime hi = QDateTime::fromMSecsSinceEpoch(maxMs, Qt::UTC);
+    for (RowWidgets &rw : m_rowWidgets)
+        if (rw.xAxis)
+            rw.xAxis->setRange(lo, hi);
+}
+
+void ComparisonPlotDialog::schedulePlotAreaAlignment()
+{
+    if (m_alignScheduled)
+        return;
+    m_alignScheduled = true;
+    QTimer::singleShot(0, this, [this]() {
+        m_alignScheduled = false;
+        alignPlotAreas();
+    });
+}
+
+void ComparisonPlotDialog::alignPlotAreas()
+{
+    // What each chart needs beside its plot area, without the margin added here.
+    struct Inset {
+        double left, right;
+    };
+    const auto insetOf = [](const RowWidgets &rw) {
+        const QRectF plot = rw.chart->plotArea();
+        const QMargins margins = rw.chart->margins();
+        return Inset{plot.left() - margins.left(),
+                     rw.chart->size().width() - plot.right() - margins.right()};
+    };
+    // Rows with a 1v1 chart beside them are narrower by design, so right sides are only
+    // matched between rows of the same kind.
+    double left = 0.0;
+    double right[2] = {0.0, 0.0};
+    for (const RowWidgets &rw : std::as_const(m_rowWidgets)) {
+        if (!rw.chart || !rw.chart->plotArea().isValid())
+            continue;
+        const Inset inset = insetOf(rw);
+        left = std::max(left, inset.left);
+        double &side = right[rw.scatterView ? 1 : 0];
+        side = std::max(side, inset.right);
+    }
+    for (const RowWidgets &rw : std::as_const(m_rowWidgets)) {
+        if (!rw.chart || !rw.chart->plotArea().isValid())
+            continue;
+        const double widest = right[rw.scatterView ? 1 : 0];
+        // Too narrow to spare the room: leave the chart as Qt lays it out.
+        const bool fits = left + widest < 0.6 * rw.chart->size().width();
+        const Inset inset = insetOf(rw);
+        QMargins margins = rw.baseMargins;
+        if (fits) {
+            margins.setLeft(margins.left() + qRound(left - inset.left));
+            margins.setRight(margins.right() + qRound(widest - inset.right));
+        }
+        if (margins != rw.chart->margins())
+            rw.chart->setMargins(margins);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1779,6 +1843,12 @@ void ComparisonPlotDialog::appendChartTails()
     }
     const QVector<SeriesData> tails = m_model->resolveAllSeries(firstPeriods);
 
+    // One time range for all rows, applied once after the loop: a row that sets
+    // its own would push it onto the others.
+    qint64 xMinMs = std::numeric_limits<qint64>::max();
+    qint64 xMaxMs = std::numeric_limits<qint64>::min();
+    bool anyGrew = false;
+
     for (int r = 0; r < rows.size(); ++r) {
         const AttributeRow &row = rows.at(r);
         RowWidgets &rw = m_rowWidgets[r];
@@ -1794,10 +1864,10 @@ void ComparisonPlotDialog::appendChartTails()
                                            [](QLineSeries *s) { return s && s->count() > 0; });
         double yMin = hadPoints ? rw.yAxis->min() : std::numeric_limits<double>::infinity();
         double yMax = hadPoints ? rw.yAxis->max() : -std::numeric_limits<double>::infinity();
-        qint64 xMinMs =
-            hadPoints ? rw.xAxis->min().toMSecsSinceEpoch() : std::numeric_limits<qint64>::max();
-        qint64 xMaxMs =
-            hadPoints ? rw.xAxis->max().toMSecsSinceEpoch() : std::numeric_limits<qint64>::min();
+        if (hadPoints) {
+            xMinMs = std::min(xMinMs, rw.xAxis->min().toMSecsSinceEpoch());
+            xMaxMs = std::max(xMaxMs, rw.xAxis->max().toMSecsSinceEpoch());
+        }
         bool grew = false;
 
         for (int k = 0; k < row.seriesIndices.size(); ++k) {
@@ -1855,6 +1925,7 @@ void ComparisonPlotDialog::appendChartTails()
         }
         if (!grew)
             continue;
+        anyGrew = true;
 
         // Extend outward only (yMin/yMax already include the old range when
         // the row had points).
@@ -1863,10 +1934,9 @@ void ComparisonPlotDialog::appendChartTails()
             rw.yAxis->setRange(std::min(yMin - pad, hadPoints ? rw.yAxis->min() : yMin - pad),
                                std::max(yMax + pad, hadPoints ? rw.yAxis->max() : yMax + pad));
         }
-        if (xMinMs < xMaxMs)
-            rw.xAxis->setRange(QDateTime::fromMSecsSinceEpoch(xMinMs, Qt::UTC),
-                               QDateTime::fromMSecsSinceEpoch(xMaxMs, Qt::UTC));
     }
+    if (anyGrew)
+        setSharedXRange(xMinMs, xMaxMs);
     applyAnimationCursorToCharts();
 }
 
@@ -1895,6 +1965,10 @@ void ComparisonPlotDialog::rebuildCharts()
         show1v1 && (m_model->runSourceCount() >= 2 || !m_model->pairs().isEmpty());
     const int baselineIdx = m_model->baselineRunIndex();
 
+    // Time extent of the data in all rows; every row opens on it.
+    qint64 xMinMs = std::numeric_limits<qint64>::max();
+    qint64 xMaxMs = std::numeric_limits<qint64>::min();
+
     // Build one chart per row.
     const QVector<AttributeRow> &rows = m_model->rows();
     for (int r = 0; r < rows.size(); ++r) {
@@ -1902,6 +1976,7 @@ void ComparisonPlotDialog::rebuildCharts()
 
         RowWidgets rw;
         rw.chart = new QChart;
+        rw.baseMargins = rw.chart->margins();
         const ResultDescriptor rowDesc = row.descriptor();
         rw.descriptor = rowDesc;
         const QString rowUnits =
@@ -1930,11 +2005,9 @@ void ComparisonPlotDialog::rebuildCharts()
         openswmmvis::plot::followRoundTicks(rw.yAxis);
         rw.chart->addAxis(rw.yAxis, Qt::AlignLeft);
 
-        // Aggregate y range across all child series; track X range too.
+        // Aggregate y range across all child series; extend the shared X range too.
         double yMin = std::numeric_limits<double>::infinity();
         double yMax = -std::numeric_limits<double>::infinity();
-        qint64 xMinMs = std::numeric_limits<qint64>::max();
-        qint64 xMaxMs = std::numeric_limits<qint64>::min();
 
         for (int sIdx : row.seriesIndices) {
             const SeriesSpec &spec = m_model->spec(sIdx);
@@ -2020,16 +2093,12 @@ void ComparisonPlotDialog::rebuildCharts()
             if (m)
                 m->setVisible(m_showCursor);
 
-        // Axis ranges
+        // Y range; X is set for all rows together after the loop.
         if (std::isfinite(yMin) && std::isfinite(yMax) && yMax > yMin) {
             const double pad = 0.05 * (yMax - yMin);
             rw.yAxis->setRange(yMin - pad, yMax + pad);
         } else {
             rw.yAxis->setRange(0, 1);
-        }
-        if (xMinMs < xMaxMs) {
-            rw.xAxis->setRange(QDateTime::fromMSecsSinceEpoch(xMinMs, Qt::UTC),
-                               QDateTime::fromMSecsSinceEpoch(xMaxMs, Qt::UTC));
         }
 
         // Slice AT.2 — InteractiveChartView replaces plain QChartView so the
@@ -2350,7 +2419,11 @@ void ComparisonPlotDialog::rebuildCharts()
         // X-axis link sync — added AFTER push_back so the lambda's
         // `rowIndex` matches m_rowWidgets[rowIndex].
         wireXAxisSync(m_rowWidgets.size() - 1);
+        connect(rw.chart, &QChart::plotAreaChanged, this,
+                &ComparisonPlotDialog::schedulePlotAreaAlignment);
     }
+    setSharedXRange(xMinMs, xMaxMs);
+    schedulePlotAreaAlignment();
 
     // Equal stretch on add — handles drag to taste from there.
     equaliseChartSplitterSizes();

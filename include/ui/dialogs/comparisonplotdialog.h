@@ -26,6 +26,7 @@
 #include <QDateTime>
 #include "ui/panels/plotpanelview.h"
 #include <QHash>
+#include <QMargins>
 #include <QPointer>
 #include <QString>
 
@@ -535,6 +536,19 @@ private:
      * after insertion so captured index remains valid until chart replacement.
      */
     void wireXAxisSync(int rowIndex);
+    /**
+     * @brief Put every row on one UTC time range; an empty range changes nothing.
+     * @param[in] minMs Range start, milliseconds since the epoch.
+     * @param[in] maxMs Range end, milliseconds since the epoch.
+     */
+    void setSharedXRange(qint64 minMs, qint64 maxMs);
+    /** @brief Run alignPlotAreas() once, after the current layout pass. */
+    void schedulePlotAreaAlignment();
+    /**
+     * @brief Line up the rows' plot areas through the chart margins, so one time sits at one
+     * horizontal position whatever the width of each row's y labels.
+     */
+    void alignPlotAreas();
     /*! \brief Prompt for a CSV / SWMM .dat path and write the given series
      *  (model indices). Shared by the toolbar Export Data action, the chart
      *  row context menu, and the series-tree context menu. */
@@ -612,6 +626,7 @@ private:
         // Column 0 — time series.
         InteractiveChartView *view = nullptr;
         QChart *chart = nullptr;
+        QMargins baseMargins; ///< Chart margins before alignPlotAreas() widens them.
         openswmmvis::plot::UtcTimeAxis *xAxis = nullptr;
         QValueAxis *yAxis = nullptr;
         QLineSeries *cursorLine = nullptr;
@@ -633,6 +648,7 @@ private:
 
     QDateTime m_curAnimTime;  ///< Cached for cursor updates on row rebuilds.
     bool m_syncingX = false;  ///< Re-entry guard for linked X-axis sync.
+    bool m_alignScheduled = false; ///< alignPlotAreas() is queued.
     bool m_showCursor = true; ///< Animation-cursor master toggle.
 
     // Slice AT.3 — full X-range of all loaded data, captured at rebuildCharts;

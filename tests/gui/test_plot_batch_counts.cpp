@@ -26,20 +26,26 @@
 #include "layers/swmm2dresultslayer.h"
 #include "plot/comparisonplotmodel.h"
 #include "plot/mesh2drunlayer.h"
+#include "plot/utctimeaxis.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 
 #include <hdf5.h>
 
+#include <QChart>
+#include <QChartView>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QPushButton>
 #include <QFileInfo>
+#include <QGraphicsTextItem>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QObject>
+#include <QSplitter>
 #include <QTest>
+#include <QTextDocument>
 #include <QTimeZone>
 #include <QTimer>
 
@@ -123,6 +129,81 @@ public:
 
     int periods = 3;
 };
+
+// One row per attribute with its own time extent and y-label width: depth covers periods
+// 20..59 with values below one, HGL covers all of 0..59 with six-digit values.
+class UnevenRunLayer : public CountingRunLayer
+{
+public:
+    UnevenRunLayer() { periods = 60; }
+    /**
+     * @brief Append minute samples from the attribute's own first period.
+     * @param ref Unused object reference.
+     * @param attribute Depth starts at depthStart; any other attribute starts at zero.
+     * @param out Series appended from the later of its cursor and the attribute's start.
+     */
+    void getSeriesAt(const ObjectRef &, PlotAttribute attribute, SeriesData &out) const override
+    {
+        const bool depth = attribute == PlotAttribute::Mesh2DDepth;
+        out.ok = true;
+        out.periodCount = periods;
+        for (int i = std::max(out.firstPeriod, depth ? depthStart : 0); i < periods; ++i) {
+            out.timesJulian.push_back(startDateJulian() + i / 1440.0);
+            out.values.push_back(depth ? i / 100.0 : 123456.0 + i);
+        }
+    }
+    int depthStart = 20;
+};
+
+/**
+ * @brief List the dialog's current time-series charts, top row first.
+ * @param dlg Live dialog; charts replaced by a rebuild are deleted first.
+ * @return Borrowed charts, valid until the next rebuild.
+ */
+QVector<QChart *> timeCharts(ComparisonPlotDialog &dlg)
+{
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVector<QChart *> charts;
+    auto *rows = dlg.findChild<QSplitter *>(QStringLiteral("charts"));
+    for (int r = 0; rows && r < rows->count(); ++r)
+        for (auto *view : rows->widget(r)->findChildren<QChartView *>())
+            for (auto *axis : view->chart()->axes(Qt::Horizontal))
+                if (qobject_cast<UtcTimeAxis *>(axis))
+                    charts.append(view->chart());
+    return charts;
+}
+
+/** @brief The UTC time axis of a chart from timeCharts(). */
+UtcTimeAxis *timeAxis(QChart *chart)
+{
+    return qobject_cast<UtcTimeAxis *>(chart->axes(Qt::Horizontal).first());
+}
+
+/** @brief The time-axis labels that are not drawn on the chart; empty when all are. */
+QStringList undrawnLabels(QChart *chart)
+{
+    QStringList drawn;
+    for (auto *item : chart->scene()->items())
+        if (auto *text = qgraphicsitem_cast<QGraphicsTextItem *>(item); text && text->isVisible())
+            drawn.append(text->toPlainText());
+    QStringList missing;
+    for (const QString &label : timeAxis(chart)->categoriesLabels()) {
+        QTextDocument plain;
+        plain.setHtml(label);
+        if (!drawn.contains(plain.toPlainText()))
+            missing.append(label);
+    }
+    return missing;
+}
+
+/** @brief Add one depth row and one HGL row for cell 0 of @p layer. */
+void addUnevenRows(ComparisonPlotDialog &dlg, const std::shared_ptr<UnevenRunLayer> &layer)
+{
+    RunSource rs;
+    rs.layer = layer;
+    const int run = dlg.model()->addRunSource(std::move(rs));
+    dlg.addCellSeries(run, {0}, {PlotAttribute::Mesh2DDepth, PlotAttribute::Mesh2DHGL});
+}
 
 // Unit square split into two triangles; flat bed at z = 1. Five 1-minute
 // frames. Depth differs per cell and frame; rainfall is present, the
@@ -438,6 +519,14 @@ private slots:
      *
      */
     void dialogLiveTailResolvesEachSeriesOnce();
+    /** @brief Require rows with different data extents to open on one common time range. */
+    void rowsOpenOnOneTimeRange();
+    /** @brief Require a live tail to keep one range when a row receives its first points. */
+    void liveTailKeepsRowsOnOneTimeRange();
+    /** @brief Require a zoom on any row to redraw every other row's time labels. */
+    void zoomOnOneRowRedrawsLabelsOnOthers();
+    /** @brief Require the plot areas of all rows to line up despite unequal y labels. */
+    void rowsLineUpDespiteYLabelWidth();
     /**
      *
      * @brief Require depth/HGL/rainfall for two cells to reuse five depth/rain reads each and
@@ -563,6 +652,77 @@ void TestPlotBatchCounts::dialogLiveTailResolvesEachSeriesOnce()
     layer->periods = 5; // the run grew two frames
     QVERIFY(QMetaObject::invokeMethod(&dlg, "appendChartTails", Qt::DirectConnection));
     QCOMPARE(layer->calls, 4);
+}
+
+void TestPlotBatchCounts::rowsOpenOnOneTimeRange()
+{
+    ComparisonPlotDialog dlg;
+    auto layer = std::make_shared<UnevenRunLayer>();
+    addUnevenRows(dlg, layer);
+    const auto charts = timeCharts(dlg);
+    QCOMPARE(charts.size(), 2);
+    const QDateTime start(QDate(2026, 1, 1), QTime(0, 0), QTimeZone::UTC);
+    for (auto *chart : charts) {
+        QCOMPARE(timeAxis(chart)->min(), start);
+        QCOMPARE(timeAxis(chart)->max(), start.addSecs(59 * 60));
+    }
+}
+
+void TestPlotBatchCounts::liveTailKeepsRowsOnOneTimeRange()
+{
+    ComparisonPlotDialog dlg;
+    auto layer = std::make_shared<UnevenRunLayer>();
+    layer->depthStart = 60; // the depth row has no points yet
+    addUnevenRows(dlg, layer);
+    layer->periods = 70;
+    QVERIFY(QMetaObject::invokeMethod(&dlg, "appendChartTails", Qt::DirectConnection));
+    const auto charts = timeCharts(dlg);
+    QCOMPARE(charts.size(), 2);
+    const QDateTime start(QDate(2026, 1, 1), QTime(0, 0), QTimeZone::UTC);
+    for (auto *chart : charts) {
+        QCOMPARE(timeAxis(chart)->min(), start);
+        QCOMPARE(timeAxis(chart)->max(), start.addSecs(69 * 60));
+    }
+}
+
+void TestPlotBatchCounts::zoomOnOneRowRedrawsLabelsOnOthers()
+{
+    ComparisonPlotDialog dlg;
+    addUnevenRows(dlg, std::make_shared<UnevenRunLayer>());
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    QTest::qWait(100);
+    const auto charts = timeCharts(dlg);
+    QCOMPARE(charts.size(), 2);
+    const QDateTime start(QDate(2026, 1, 1), QTime(0, 0), QTimeZone::UTC);
+    for (int source : {1, 0}) {
+        const QDateTime lo = start.addSecs((25 + 5 * source) * 60);
+        timeAxis(charts[source])->setRange(lo, lo.addSecs(12 * 60));
+        QTest::qWait(50);
+        for (auto *chart : charts) {
+            QCOMPARE(timeAxis(chart)->min(), lo);
+            QVERIFY(!timeAxis(chart)->categoriesLabels().isEmpty());
+            QCOMPARE(undrawnLabels(chart), QStringList());
+        }
+    }
+}
+
+void TestPlotBatchCounts::rowsLineUpDespiteYLabelWidth()
+{
+    ComparisonPlotDialog dlg;
+    addUnevenRows(dlg, std::make_shared<UnevenRunLayer>());
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    for (int width : {1100, 1400, 900}) {
+        dlg.resize(width, 720);
+        QTest::qWait(150);
+        const auto charts = timeCharts(dlg);
+        QCOMPARE(charts.size(), 2);
+        const QRectF a = charts[0]->plotArea(), b = charts[1]->plotArea();
+        QVERIFY2(std::abs(a.left() - b.left()) <= 1.0 && std::abs(a.right() - b.right()) <= 1.0,
+                 qPrintable(QStringLiteral("%1..%2 against %3..%4")
+                                .arg(a.left()).arg(a.right()).arg(b.left()).arg(b.right())));
+    }
 }
 
 void TestPlotBatchCounts::meshBatchReadsEachFrameOnce()
