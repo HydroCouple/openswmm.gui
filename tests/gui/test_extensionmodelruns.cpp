@@ -512,7 +512,7 @@ private slots:
                         QStringLiteral(SDK_MODEL_RUNS_2D_FIXTURE_PATH));
         QVERIFY(!projected.isEmpty());
         const auto longer = fixtureCopy("fixture/longer.inp", "END_TIME             0:00:06",
-                                        "END_TIME             0:05:00", projected);
+                                        "END_TIME             0:02:00", projected);
         QVERIFY(!longer.isEmpty());
         QVERIFY(openModel(longer));
 
