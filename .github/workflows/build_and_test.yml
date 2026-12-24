@@ -125,7 +125,7 @@ jobs:
           [
             {"os": "windows-latest", "cmake_preset": "Windows", "cuda_preset": "Windows-cuda", "build_subdir": "windows",
              "vcpkg_triplet": "x64-windows", "shell_ext": ".bat", "qt_arch": "win64_msvc2022_64",
-             "cmake_osx_arch": "", "artifact_glob": "packages/*.exe"},
+             "cmake_osx_arch": "", "artifact_glob": "packages/*.exe\npackages/*.zip\n"},
             {"os": "ubuntu-latest", "cmake_preset": "Linux", "cuda_preset": "Linux-cuda", "build_subdir": "linux",
              "vcpkg_triplet": "x64-linux", "shell_ext": ".sh", "qt_arch": "linux_gcc_64",
              "appimage_arch": "x86_64", "cmake_osx_arch": "",
@@ -1627,6 +1627,21 @@ jobs:
             cp "$OUT"/*.exe packages/
           fi
           echo "=== packages/ contents ==="
+          find packages -maxdepth 1 -type f -print
+
+      # The same install tree as a .zip, for a tester who cannot run an installer. No top
+      # folder inside it: the Windows extractor adds one named after the file, and SWMMVis
+      # Automation's paths are long. Never blocks the installer: a failure here only means
+      # the leg uploads no .zip, and the step shows it.
+      - name: Package a .zip (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          cpack --config build/${{ matrix.build_subdir }}/CPackConfig.cmake \
+                -G ZIP -D CPACK_INCLUDE_TOPLEVEL_DIRECTORY=OFF -B C:/z
+          cp C:/z/*.zip packages/
           find packages -maxdepth 1 -type f -print
 
       # makensis writes its reason to NSISOutput.log, and CPack only names the file
