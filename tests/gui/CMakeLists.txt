@@ -5115,9 +5115,10 @@ add_swmmvis_gui_test(test_profile_lid_model
     ${SWMMVIS_TEST_EXTRA_SOURCES}
     ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc)
 swmmvis_link_full_app_deps(test_profile_lid_model)
-# The live simulation case permits 120 seconds for the run itself.
+# The live simulation case permits 600 seconds for the run itself.
 set_property(TEST test_profile_lid_model APPEND PROPERTY ENVIRONMENT_MODIFICATION
-    "QTEST_FUNCTION_TIMEOUT=set:180000")
+    "QTEST_FUNCTION_TIMEOUT=set:660000")
+set_tests_properties(test_profile_lid_model PROPERTIES TIMEOUT 900)
 
 
 # Stale-render invalidation — vertex-Z edits must invalidate the renderer's

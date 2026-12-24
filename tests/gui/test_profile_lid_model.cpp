@@ -409,7 +409,8 @@ private slots:
             return false;
         };
         runner.start();
-        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 120000);
+        // The run takes about 100 s alone on an M-series Mac, and 151 s beside three other tests.
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 600000);
         QVERIFY2(finished[0][1].toBool(), qPrintable(finished[0][3].toString()));
         QVERIFY2(!live.nodes.isEmpty(), "A live progress tick must expose recorded LID states");
         results.refreshLive();
