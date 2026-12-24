@@ -941,7 +941,10 @@ jobs:
       - name: Build and Package
         id: gui_build
         timeout-minutes: 110
-        run: cmake --build --preset=${{ matrix.cmake_preset }}
+        # The preset's target is `package`, so this step runs cpack too. On macOS that cpack's
+        # hdiutil fails now and then with "Resource busy" and nothing here retries it, so macOS
+        # builds `all` and leaves the disk image to the Package step, which does retry.
+        run: cmake --build --preset=${{ matrix.cmake_preset }} ${{ runner.os == 'macOS' && '--target all' || '' }}
 
       # Keep a small regression gate active while the broad GUI suite below
       # is disabled. Reuse the configured dependencies and build only these
@@ -967,21 +970,21 @@ jobs:
             --timeout 120 -R '^(test_flowparticles|test_contourjob|test_cellwatergeometry|test_flowparticle_rendering|test_typeconversionflow)$'
 
       # A fast slice of the GUI suite: the tests named in tests/ci_fast_gui_tests.txt.
-      # They are small (three app sources at most) and run in seconds. Windows is
-      # left out until its test hangs are diagnosed. macOS gates the build; the
-      # list was checked on macOS only, so Linux reports without failing the job
-      # until a run there has been seen to pass.
+      # They are small (three app sources at most) and run in seconds. macOS and
+      # Linux gate the build (Linux passed all 105 on 2026-12-23). The list has
+      # never run on Windows, so Windows reports without failing the job until a
+      # run there has been seen to pass. `tr -d '\r'`: a Windows checkout may give
+      # the list CRLF line ends.
       - name: Build fast GUI tests
-        if: runner.os != 'Windows'
+        continue-on-error: ${{ runner.os == 'Windows' }}
         timeout-minutes: 30
         shell: bash
         run: |
           cmake --build build/${{ matrix.build_subdir }} --config Release --parallel 4 \
-            --target $(grep -v '^#' tests/ci_fast_gui_tests.txt | tr '\n' ' ')
+            --target $(grep -v '^#' tests/ci_fast_gui_tests.txt | tr -d '\r' | tr '\n' ' ')
 
       - name: Test fast GUI tests
-        if: runner.os != 'Windows'
-        continue-on-error: ${{ runner.os == 'Linux' }}
+        continue-on-error: ${{ runner.os == 'Windows' }}
         timeout-minutes: 10
         shell: bash
         env:
@@ -989,7 +992,7 @@ jobs:
         run: |
           ctest --test-dir build/${{ matrix.build_subdir }} -C Release --output-on-failure \
             --timeout 120 --parallel 2 \
-            -R "^($(grep -v '^#' tests/ci_fast_gui_tests.txt | paste -sd'|' -))\$"
+            -R "^($(grep -v '^#' tests/ci_fast_gui_tests.txt | tr -d '\r' | paste -sd'|' -))\$"
 
       # ── Test ─────────────────────────────────────────────────────────────────
       # A batch of Windows-only GUI tests hangs (never returns — not slow) for a
