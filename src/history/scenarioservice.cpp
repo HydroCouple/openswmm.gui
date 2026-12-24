@@ -369,6 +369,47 @@ void ScenarioService::tagMilestone(const QString &name, const QString &ref, cons
         std::move(done));
 }
 
+void ScenarioService::attach(const QString &revisionId, const QString &kind, const QString &content,
+                             Done done)
+{
+    const QString path = mPath;
+    const Actor who = mActor;
+    write(
+        tr("Saving the view"),
+        [path, revisionId, kind, content, who] {
+            return engine::attach(path, revisionId, kind, content, who);
+        },
+        std::move(done));
+}
+
+void ScenarioService::attachmentsOf(const QStringList &revisions, const QString &kind,
+                                    std::function<void(const QHash<QString, Attachment> &)> done)
+{
+    if (!isAvailable() || revisions.isEmpty()) {
+        if (done)
+            done({});
+        return;
+    }
+    const QString path = mPath;
+    auto out = std::make_shared<QHash<QString, Attachment>>();
+    enqueue(
+        [path, revisions, kind, out] {
+            for (const QString &revision : revisions) {
+                QVector<Attachment> found;
+                const Result r = engine::attachments(path, revision, kind, &found);
+                if (!r.ok())
+                    return r;
+                if (!found.isEmpty())
+                    out->insert(revision, found.first());
+            }
+            return Result{};
+        },
+        [out, done](const Result &) {
+            if (done)
+                done(*out);
+        });
+}
+
 void ScenarioService::compare(const QString &fromRef, const QString &toRef, Done done)
 {
     mCompareFrom = fromRef;
@@ -635,6 +676,79 @@ void ScenarioService::undoUpdate(const QString &batch, bool movesOpenScenario, D
         std::move(done), movesOpenScenario);
 }
 
+void ScenarioService::startCombine(const QString &source, const QString &target, int onDirty,
+                                   CombineDone done)
+{
+    auto plan = std::make_shared<CombinePlan>();
+    if (!isAvailable()) {
+        Result r;
+        r.code = -1;
+        r.error = unavailableReason();
+        if (done)
+            done(r, *plan);
+        return;
+    }
+    const QString path = mPath;
+    const Actor who = mActor;
+    enqueue(
+        [path, source, target, onDirty, who, plan] {
+            Result r = engine::switchTo(path, target, onDirty, who);
+            if (!r.ok())
+                return r;
+            plan->switched = true;
+            r = engine::merge(path, source, &plan->merge);
+            const MergeState &m = plan->merge;
+            if (!m.ancestor.isEmpty()) {
+                engine::compare(path, m.ancestor, m.theirs, &plan->theirs);
+                engine::compare(path, m.ancestor, m.ours, &plan->ours);
+            }
+            plan->state = engine::readState(path);
+            return r;
+        },
+        [done, plan](const Result &r) {
+            if (done)
+                done(r, *plan);
+        });
+}
+
+void ScenarioService::finishCombine(const QVector<MergeAnswer> &answers, CombineDone done)
+{
+    auto plan = std::make_shared<CombinePlan>();
+    if (!isAvailable()) {
+        Result r;
+        r.code = -1;
+        r.error = unavailableReason();
+        if (done)
+            done(r, *plan);
+        return;
+    }
+    const QString path = mPath;
+    const Actor who = mActor;
+    enqueue(
+        [path, answers, who, plan] {
+            for (const MergeAnswer &a : answers) {
+                const Result r = engine::resolve(path, a.seq, a.choice, a.value);
+                if (!r.ok() && r.code != SWMM_SCN_ERR_CONFLICT && r.code != SWMM_SCN_ERR_MODEL)
+                    return r;
+            }
+            // Checked again; written once every conflict has an answer.
+            Result r = engine::merge(path, {}, &plan->merge);
+            if (r.code != SWMM_SCN_OK)
+                return r;
+            r = engine::commit(path, {}, who); // "Combine <theirs> into <scenario>"
+            plan->revisionId = r.value;
+            return r;
+        },
+        [this, done, plan](const Result &r) {
+            if (r.ok())
+                emit workingCopyReplaced();
+            if (done)
+                done(r, *plan);
+            if (r.ok())
+                refresh();
+        });
+}
+
 void ScenarioService::journalAppend(const QString &description, const QString &objectRefsJson)
 {
     if (!isAvailable() || mActor.author.isEmpty())
@@ -689,6 +803,18 @@ void ScenarioService::journalRedo(const QString &description)
             if (!r.ok())
                 emit operationFailed(tr("Journal"), r.error);
         });
+}
+
+void ScenarioService::exportModel(const QString &revisionId, const QString &inpPath, Done done)
+{
+    if (!isAvailable()) {
+        if (done)
+            done({SWMM_SCN_ERR_NOT_FOUND, {}, tr("The project has no history.")});
+        return;
+    }
+    const QString path = mPath;
+    enqueue([path, revisionId, inpPath] { return engine::exportInp(path, revisionId, inpPath); },
+            std::move(done));
 }
 
 void ScenarioService::journalDraft(Done done)

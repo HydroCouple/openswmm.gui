@@ -107,6 +107,7 @@ class QDateTimeEdit;
 class QProgressBar;
 class QTimer; // 2026-07-19 — mScrubCoalesceTimer (scrub coalescing)
 class QStandardItemModel;
+class QJsonObject;
 class QDragEnterEvent;
 class QDragMoveEvent;
 class QDropEvent;
@@ -477,11 +478,26 @@ private:
                           const openswmmvis::history::UpdateReport &report);
     /// Undo update @p batch of the project at @p path, which moved the scenarios @p moved.
     void undoScenarioUpdate(const QString &path, const QString &batch, const QStringList &moved);
+    /// History › Combine into… (screen 13): save the edits, then combine one scenario into
+    /// another in the dialog, which switches the working copy to the target (C3-42).
+    void combineInto();
+    /// @p draft is the journal's draft, for committing uncommitted changes first.
+    void openCombineDialog(SWMMVisProjectWindow *pw, const QString &draft);
     /// Before history replaces @p pw's working copy: settle editors' unapplied changes as for a
     /// close and save the edits. False when the user cancelled or the save did not happen.
     bool prepareWorkingCopyReplacement(SWMMVisProjectWindow *pw);
     /// Close @p pw and open its file again, after history replaced the working copy.
     void reloadProjectWindow(SWMMVisProjectWindow *pw);
+    /// Reload, restoring @p view, a map view saved with a revision (G16), when it is not empty.
+    /// Otherwise the current view comes back, held in memory: the project settings file keeps
+    /// what was last saved.
+    void reloadProjectWindow(SWMMVisProjectWindow *pw, const QJsonObject &view);
+    /// Apply the project settings at @p oswp (none when it does not exist) with @p view in place
+    /// of their own view, in memory: how the reopen of such a reload applies its settings.
+    /// Arguments and result as ProjectSerializer::applyFromFile().
+    bool applySettingsWithView(SWMMVisProjectWindow *window, const QString &oswp,
+                               const QJsonObject &view, QString *error, QStringList *warnings,
+                               int sessionIndex);
     /// History › Compare with…: show the active project's compare bar, change overlay and
     /// Changes table (screen 01).
     void compareWith();
@@ -2263,6 +2279,9 @@ private:
     QHash<int, QUuid> mLatestRunAttempts; ///< Current attempt epoch for each reusable status row.
     QHash<QUuid, QPointer<SWMMVisProjectWindow>> mRunAttemptOwners; ///< Counted run/preparation reservations.
     QHash<QString, QUuid> mPreparingRunAttempts; ///< Session/engine preparations, before runner creation.
+    /// The view a reloading model file comes back with (reloadProjectWindow), until its open
+    /// takes it.
+    QHash<QString, QJsonObject> mHeldViews;
     QHash<QUuid, QUuid> mLastAcceptedRunAttempts; ///< Last accepted UUID per session, including preparation failure.
     /// IRunParticipants registrations per open session; native runs copy their session's list.
     QHash<QUuid, openswmmvis::simulation::RunParticipantSlots> mRunParticipants;

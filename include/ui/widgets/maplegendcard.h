@@ -17,6 +17,7 @@
 #define MAPLEGENDCARD_H
 
 #include <QPointF>
+#include <QRect>
 #include <QWidget>
 
 #include <functional>
@@ -41,6 +42,9 @@ public:
     /// Whether the map's scale bar is in the bottom-left corner: the card then starts in the
     /// bottom-right one (the design has the legend at the left and the scale at the right).
     void setScaleBarAtLeft(std::function<bool()> atLeft) { mScaleBarAtLeft = std::move(atLeft); }
+    /// The part of the map the card keeps to, in the map's coordinates: all of it when unset or
+    /// empty. Call refresh() when it changes.
+    void setArea(std::function<QRect()> area) { mArea = std::move(area); }
 
     /// Where the user dropped the card: its top-left corner as a fraction of the room the map
     /// leaves it each way (0 at the left or top edge, 1 at the right or bottom one), so a card
@@ -68,10 +72,13 @@ protected:
 private:
     /// Move to the placement, or to the corner, inside the map.
     void place();
+    /// The part of the map the card keeps to.
+    QRect area() const;
 
     Measure mMeasure;
     Paint mPaint;
     std::function<bool()> mScaleBarAtLeft;
+    std::function<QRect()> mArea;
     std::optional<QPointF> mPlacement;
     std::optional<QPoint> mGrab; ///< Where the card was taken, while it is dragged.
 };

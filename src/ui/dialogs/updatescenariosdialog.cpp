@@ -542,6 +542,7 @@ QFrame *UpdateScenariosDialog::conflictCard(int row, int change, bool first)
     auto *name = new QLabel(tr("%1 %2").arg(mModel->objectTypeOf(row, change), c.objectId), card);
     name->setFont(scaled(name->font(), 1.0, QFont::DemiBold));
     auto *field = new QLabel(mModel->fieldOf(row, change), card);
+    field->setObjectName(QStringLiteral("updateConflictField"));
     auto *status = new QLabel(card);
     status->setObjectName(QStringLiteral("updateConflictStatus"));
     status->setFont(scaled(status->font(), 12.0 / 13.0, QFont::DemiBold));
@@ -599,15 +600,27 @@ QFrame *UpdateScenariosDialog::conflictCard(int row, int change, bool first)
     };
     const QString mine = withUnits(mModel->scenarioText(row, change), units);
     const QString theirs = withUnits(mModel->sourceText(row, change), units);
-    auto *keep = new QRadioButton(whole ? keyed(tr("&Keep this scenario’s version"))
-                                        : keyed(tr("&Keep this scenario’s %1")).arg(literal(mine)),
-                                  answers);
+    // An object deleted on one side and changed on the other, in the design's words (screen 05).
+    QString keepText, takeText;
+    if (!whole) {
+        keepText = keyed(tr("&Keep this scenario’s %1")).arg(literal(mine));
+        takeText = keyed(tr("&Take %1’s %2")).arg(literal(source), literal(theirs));
+    } else if (!c.hasScenario) {
+        keepText = keyed(tr("&Keep it deleted; %1’s change does not apply to %2"))
+                       .arg(literal(source), literal(s.name));
+        takeText =
+            keyed(tr("Res&tore %1 with %2’s change")).arg(literal(c.objectId), literal(source));
+    } else if (!c.hasSource) {
+        keepText = keyed(tr("&Keep %1 with this scenario’s changes")).arg(literal(c.objectId));
+        takeText = keyed(tr("Delete i&t, as %1 did")).arg(literal(source));
+    } else {
+        keepText = keyed(tr("&Keep this scenario’s version"));
+        takeText = keyed(tr("&Take %1’s version")).arg(literal(source));
+    }
+    auto *keep = new QRadioButton(keepText, answers);
     keep->setObjectName(QStringLiteral("updateKeep"));
     keep->setEnabled(c.canKeep);
-    auto *take =
-        new QRadioButton(whole ? keyed(tr("&Take %1’s version")).arg(literal(source))
-                               : keyed(tr("&Take %1’s %2")).arg(literal(source), literal(theirs)),
-                         answers);
+    auto *take = new QRadioButton(takeText, answers);
     take->setObjectName(QStringLiteral("updateTake"));
     take->setEnabled(c.canTake);
     auto *group = new QButtonGroup(card);

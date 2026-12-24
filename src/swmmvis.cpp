@@ -7463,6 +7463,8 @@ void SWMMVis::openSingleINP(const QString &filePath, const QString &projectPath,
     // (QFileInfo("") == QFileInfo("") is true).
     if (filePath.isEmpty())
         return;
+    // A reload of the working copy comes back with the view it had (reloadProjectWindow).
+    const QJsonObject heldView = mHeldViews.take(filePath);
 
     // Prevent duplicate windows — if this .inp is already open, just focus it.
     const QFileInfo inpFi(filePath);
@@ -7517,6 +7519,8 @@ void SWMMVis::openSingleINP(const QString &filePath, const QString &projectPath,
     auto *window = createProjectWindow(filePath, instanceId, restorationPath);
     window->setProperty("extensionRestorePath", restorationPath);
     window->setProperty("extensionRestoreSessionIndex", restorationIndex);
+    if (!heldView.isEmpty())
+        window->setProperty("heldView", heldView);
     window->beginExtensionOpen();
 
     // Non-blocking load: the engine open (full .inp parse — the dominant
@@ -7630,13 +7634,20 @@ void SWMMVis::finalizeSingleINPOpen(SWMMVisProjectWindow *window, const QString 
         const QString oswp =
             chosenProject.isEmpty() ? ProjectSerializer::sidecarPathFor(filePath) : chosenProject;
         const int sessionIndex = window->property("extensionRestoreSessionIndex").toInt();
-        if (!oswp.isEmpty() && QFile::exists(oswp)) {
+        // A reload that keeps the current view applies it over the settings in memory; the
+        // file is not written.
+        const QJsonObject heldView = window->property("heldView").toJsonObject();
+        window->setProperty("heldView", QVariant());
+        if (!oswp.isEmpty() && (QFile::exists(oswp) || !heldView.isEmpty())) {
             QElapsedTimer sidecarTimer;
             sidecarTimer.start();
             QString sidecarErr;
             QStringList sidecarWarnings;
-            const bool sidecarOk = ProjectSerializer::applyFromFile(oswp, window, &sidecarErr,
-                                                                    &sidecarWarnings, sessionIndex);
+            const bool sidecarOk =
+                heldView.isEmpty() ? ProjectSerializer::applyFromFile(
+                                         oswp, window, &sidecarErr, &sidecarWarnings, sessionIndex)
+                                   : applySettingsWithView(window, oswp, heldView, &sidecarErr,
+                                                           &sidecarWarnings, sessionIndex);
             if (!owner || owner->isClosing()) {
                 if (progress)
                     progress->finishAll();

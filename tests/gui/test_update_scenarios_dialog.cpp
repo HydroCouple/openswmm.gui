@@ -86,6 +86,7 @@ private slots:
     void updateWritesTheAnswersAndUndoPutsHeadsBack();
     void serviceKeepsConflictsWithoutFailing();
     void dialogShowsThePlanAndTakesAnswers();
+    void aDeletedObjectUsesTheDesignWords();
     void accessibilityAndCapture();
 
 private:
@@ -522,6 +523,69 @@ void TestUpdateScenariosDialog::dialogShowsThePlanAndTakesAnswers()
     QVERIFY(update->isEnabled());
     QCOMPARE(dialog.selectedScenario(), QStringLiteral("Alt F")); // kept across the dry run
     QCOMPARE(child<QLabel>(dialog, "updateMethodTitle")->text(), QStringLiteral("Merge"));
+}
+
+// A conflict on a whole object, deleted on one side and changed on the other, in the design's
+// words (screen 05; the owner, 2026-12-22). The dry run's Alt C conflict is made one, both ways.
+void TestUpdateScenariosDialog::aDeletedObjectUsesTheDesignWords()
+{
+    for (const bool deletedHere : {true, false}) {
+        UpdateReport report = mReport;
+        UpdateChange *c = nullptr;
+        for (UpdateScenario &s : report.scenarios)
+            if (s.name == QLatin1String("Alt C"))
+                for (UpdateChange &change : s.changes)
+                    if (change.isConflict() && !c)
+                        c = &change;
+        QVERIFY(c);
+        c->table.clear();
+        c->column.clear();
+        c->key.clear();
+        c->hasAncestor = true;
+        c->hasScenario = !deletedHere;
+        c->hasSource = deletedHere;
+        c->canKeep = c->canTake = true;
+        c->canValue = false;
+        const QString id = c->objectId;
+
+        QObject owner;
+        auto *model = new UpdatePlanModel(&owner);
+        SWMM_Engine e = mEngine;
+        model->setSource(mState, kBaseline, engineObjectDescriber([e] { return e; }),
+                         engineFlowUnits(e));
+        model->setReport(report);
+        UpdateScenariosDialog dialog(model);
+        dialog.selectScenario(QStringLiteral("Alt C"));
+        auto *card = dialog.findChild<QFrame *>(QStringLiteral("updateConflict"));
+        QVERIFY(card);
+        auto *field = child<QLabel>(*card, "updateConflictField");
+        auto *keep = child<QRadioButton>(*card, "updateKeep");
+        auto *take = child<QRadioButton>(*card, "updateTake");
+        if (deletedHere) {
+            QCOMPARE(field->text(), QStringLiteral("Deleted here, changed in Baseline"));
+            QCOMPARE(keep->text(),
+                     QStringLiteral("&Keep it deleted; Baseline’s change does not apply to Alt C"));
+            QCOMPARE(take->text(), QStringLiteral("Res&tore %1 with Baseline’s change").arg(id));
+        } else {
+            QCOMPARE(field->text(), QStringLiteral("Changed here, deleted in Baseline"));
+            QCOMPARE(keep->text(), QStringLiteral("&Keep %1 with this scenario’s changes").arg(id));
+            QCOMPARE(take->text(), QStringLiteral("Delete i&t, as Baseline did"));
+        }
+        QVERIFY(!card->findChild<QLineEdit *>(QStringLiteral("updateValue")));
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        QVERIFY(QDir().mkpath(kDialogs));
+        QVERIFY(dialog.grab().save(
+            kDialogs + (deletedHere
+                            ? QStringLiteral("/update-scenarios-deleted-here-built.png")
+                            : QStringLiteral("/update-scenarios-deleted-there-built.png"))));
+        take->click();
+        QCOMPARE(model
+                     ->answer(model->rowOf(QStringLiteral("Alt C")),
+                              model->conflictsOf(model->rowOf(QStringLiteral("Alt C"))).front())
+                     ->choice,
+                 int(SWMM_SCN_TAKE_SOURCE));
+    }
 }
 
 void TestUpdateScenariosDialog::accessibilityAndCapture()

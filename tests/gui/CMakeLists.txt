@@ -5895,6 +5895,49 @@ target_compile_definitions(test_update_scenarios_dialog PRIVATE
     SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/update_scenarios_dialog"
     SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
 set_tests_properties(test_update_scenarios_dialog PROPERTIES TIMEOUT 300)
+# Scenario provenance phase 3, G13: History › Combine into… — the merge the engine makes of the
+# fixture's two scenarios, the plan the model makes of it (results, answers), a combine answered
+# and committed and one given up through the engine and the service, and the dialog; light and
+# dark captures go to tests/output/scenario_dialogs.
+add_swmmvis_gui_test(test_combine_into_dialog
+    test_combine_into_dialog.cpp
+    scenario_fixture.h
+    patch_fixture.h
+    combine_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/combineintodialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/combineintodialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/combineplanmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/combineplanmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenarioservice.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenarioservice.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariolistmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariolistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/engineobjectdescriber.h
+    ${CMAKE_SOURCE_DIR}/src/history/engineobjectdescriber.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_link_libraries(test_combine_into_dialog PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_combine_into_dialog PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/combine_into_dialog"
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
+set_tests_properties(test_combine_into_dialog PROPERTIES TIMEOUT 300)
+# Scenario provenance phase 3, G16: the map view a revision keeps: what it takes of the project
+# settings, what restoring it replaces and keeps, and its summary.
+add_swmmvis_gui_test(test_saved_view
+    test_saved_view.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/savedview.h
+    ${CMAKE_SOURCE_DIR}/src/history/savedview.cpp
+)
 # Interface modernization V2 — the token-generated chrome stylesheet: parses, holds only token
 # colors, light and dark differ, high contrast widens focus, ThemeManager installs it. Set
 # SWMMVIS_CHROME_GALLERY_OUTPUT to write a control gallery per scheme.
@@ -7220,6 +7263,7 @@ add_swmmvis_gui_test(test_scenario_app_wiring
     test_scenario_app_wiring.cpp
     scenario_fixture.h
     patch_fixture.h
+    combine_fixture.h
     ${SWMMVIS_TEST_SOURCES}
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
@@ -7246,8 +7290,9 @@ set_tests_properties(test_tool_scenarios PROPERTIES TIMEOUT 300)
 
 # Scenario management S10: the mockups' screens built from the fixture scripted in
 # tests/gui/data/scenario_fixture and captured, light and dark, into
-# tests/verification/scenario_mgmt_2026-12-19 beside the design's images; the docks and bars take the
-# shared accessibility checks. The fixture's projects go to tests/output/scenario_conformance.
+# tests/verification/scenario_mgmt_2026-12-19 beside the design's images (phase 3's screens into
+# tests/verification/scenario_mgmt_2026-12-20); the docks and bars take the shared accessibility
+# checks. The fixture's projects go to tests/output/scenario_conformance.
 add_swmmvis_gui_test(test_scenario_conformance
     test_scenario_conformance.cpp
     scenario_fixture.h
@@ -7261,7 +7306,8 @@ swmmvis_link_full_app_deps(test_scenario_conformance)
 target_compile_definitions(test_scenario_conformance PRIVATE
     SCENARIO_CONFORMANCE_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
     SCENARIO_CONFORMANCE_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_conformance"
-    SCENARIO_CONFORMANCE_CAPTURES="${CMAKE_SOURCE_DIR}/tests/verification/scenario_mgmt_2026-12-19")
+    SCENARIO_CONFORMANCE_CAPTURES="${CMAKE_SOURCE_DIR}/tests/verification/scenario_mgmt_2026-12-19"
+    SCENARIO_PHASE3_CAPTURES="${CMAKE_SOURCE_DIR}/tests/verification/scenario_mgmt_2026-12-20")
 set_tests_properties(test_scenario_conformance PROPERTIES TIMEOUT 300)
 
 # 3D globe viewer P2.4 (owner's answer to R1): documents open in the 3D Scene, so every gui test

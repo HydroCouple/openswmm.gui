@@ -51,10 +51,16 @@ public:
     void setActor(const history::Actor &actor);
     /// What the model check found; the banner shows when it found anything.
     void setModelCheck(int errors, int warnings, const QString &firstMessage);
+    /// Offer "Save the current view with this revision", which holds @p summary ("6 layers with
+    /// their styles and labels, and the map extent"); an empty @p summary hides the offer.
+    void setViewSummary(const QString &summary);
+    void setSaveView(bool save);
 
     /// Summary, then Details after a blank line when there are any.
     QString message() const;
     bool runAfterCommit() const;
+    /// Save the current view with the revision: checked, and offered.
+    bool saveView() const;
     /// The milestone to tag the revision with; empty unless Mark as a milestone is checked.
     QString milestoneName() const;
     QPushButton *commitButton() const { return mCommit; }
@@ -83,6 +89,10 @@ private:
     QFrame *mBanner = nullptr;
     QLabel *mBannerIcon = nullptr;
     QLabel *mBannerText = nullptr;
+    QWidget *mView = nullptr;
+    QFrame *mViewBox = nullptr;
+    QCheckBox *mSaveView = nullptr;
+    QLabel *mViewHint = nullptr;
     QWidget *mOptions = nullptr;
     QCheckBox *mRunAfter = nullptr;
     QCheckBox *mMilestone = nullptr;

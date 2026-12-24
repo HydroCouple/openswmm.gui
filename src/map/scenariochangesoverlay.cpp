@@ -165,6 +165,12 @@ void ScenarioChangesOverlay::setModelToScene(std::function<QPointF(const QPointF
     rebuild();
 }
 
+void ScenarioChangesOverlay::setSide(Side side)
+{
+    mSide = side;
+    rebuild();
+}
+
 void ScenarioChangesOverlay::rebuild()
 {
     mShapes.clear();
@@ -228,11 +234,19 @@ void ScenarioChangesOverlay::rebuild()
             }
             break;
         }
+        // Beside each other, each map draws what its own model holds.
+        if ((mSide == Side::Target && s.kind == ChangeKind::Removed) ||
+            (mSide == Side::Base && s.kind == ChangeKind::Added))
+            continue;
+        if (mSide == Side::Base && s.kind == ChangeKind::Moved)
+            now.clear();
         if (now.isEmpty() && old.isEmpty())
             continue; // options, sections, curves: no place on the map
         s.area = s.objectKind == QLatin1String("subcatchment");
         s.label = s.objectId;
-        if (s.kind == ChangeKind::Moved && now.size() == 1 && old.size() == 1) {
+        if (s.kind == ChangeKind::Moved && mSide == Side::Base) {
+            s.label = tr("%1 before the move").arg(s.objectId);
+        } else if (s.kind == ChangeKind::Moved && now.size() == 1 && old.size() == 1) {
             const double d = std::hypot(now[0].x() - old[0].x(), now[0].y() - old[0].y());
             const QString amount = QString::number(d, 'f', d < 10.0 ? 1 : 0);
             const QString units = mModel->mapUnits();
@@ -312,7 +326,8 @@ void ScenarioChangesOverlay::paintShape(QPainter &p, const Shape &s,
         break;
     }
     case ChangeKind::Moved:
-        if (mGhost && !old.isEmpty()) {
+        // The base map shows the old spot itself, ghost or not.
+        if ((mGhost || mSide == Side::Base) && !old.isEmpty()) {
             p.setPen(dashedPen(k.stroke, 1.5, 3.0, 2.0));
             if (old.size() == 1) {
                 p.drawEllipse(old.first(), 7.0, 7.0);

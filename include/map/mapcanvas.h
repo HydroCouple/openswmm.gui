@@ -20,6 +20,7 @@
 #include <QImage>
 #include <QFuture>
 #include <QList>
+#include <QMargins>
 #include <QPointer>
 #include <QRect>
 #include <QRectF>
@@ -695,6 +696,23 @@ public:
      */
     [[nodiscard]] ScaleBarSettings *scaleBarSettings() const;
 
+    /**
+     * @return Margins of the widget that its scale bar, coordinates and legend cards keep out
+     * of: none, unless something floats over an edge (side by side: the other map and the strip
+     * of values).
+     */
+    [[nodiscard]] QMargins decorationMargins() const { return m_decorationMargins; }
+    /**
+     * @param[in] margins Margins the decorations keep out of.
+     * @note Emits decorationMarginsChanged and schedules update on change only.
+     */
+    void setDecorationMargins(const QMargins &margins);
+    /// @return The part of the widget its decorations go in.
+    [[nodiscard]] QRect decorationRect() const
+    {
+        return rect().marginsRemoved(m_decorationMargins);
+    }
+
     // ----- Coordinate conversion -----------------------------------------
 
     /**
@@ -902,6 +920,8 @@ signals:
      * @note Emitted on setter transition only.
      */
     void showScaleBarChanged(bool show);
+    /// Emitted when decorationMargins changes.
+    void decorationMarginsChanged();
     /**
      * @param[in] show New stored visibility.
      * @note Emitted on setter transition only.
@@ -1290,6 +1310,7 @@ private:
     // ----- Decorations ----------------------------------------------------
     bool m_showScaleBar = true;
     bool m_showCoords = false;
+    QMargins m_decorationMargins;
     std::optional<double> m_terrainZ; // set by TerrainToolbar sampling
     QString m_terrainUnit;            // "ft" or "m" from UnitSystem
     QColor m_bgColor = Qt::white;

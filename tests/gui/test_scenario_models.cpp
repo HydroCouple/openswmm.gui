@@ -125,6 +125,7 @@ private slots:
     void revisionsTakeTheirScenariosLanes();
     void revisionGraphRows();
     void scenarioCards();
+    void aRefreshKeepsTheCards();
     void changeTableRowsAndValues();
     void engineDescriberReadsTheWorkingCopy();
     void patchDigestReadsBlocks();
@@ -375,6 +376,33 @@ void TestScenarioModels::scenarioCards()
     QCOMPARE(a.data(ScenarioListModel::DescriptionRole).toString(),
              QStringLiteral("upsized trunk"));
     QVERIFY(base.data(ScenarioListModel::DescriptionRole).toString().isEmpty());
+}
+
+void TestScenarioModels::aRefreshKeepsTheCards()
+{
+    // The same scenarios read again (a run kept, a commit, an edit) change the cards in place, so
+    // views keep the card they had. A scenario added or removed builds the list again.
+    ScenarioListModel model;
+    model.setState(mState);
+    const QPersistentModelIndex b(model.index(model.rowOf(QStringLiteral("Alt B"))));
+    QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
+    QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+
+    State again = mState;
+    again.status.scenario = QStringLiteral("Alt B");
+    model.setState(again);
+    QCOMPARE(resets.count(), 0);
+    QCOMPARE(changed.count(), 1);
+    QVERIFY(b.isValid());
+    QCOMPARE(b.data(ScenarioListModel::NameRole).toString(), QStringLiteral("Alt B"));
+    QVERIFY(b.data(ScenarioListModel::CurrentRole).toBool());
+
+    State fewer = again;
+    fewer.refs.removeIf([](const ScenarioRef &r) { return r.name == QLatin1String("Alt B"); });
+    model.setState(fewer);
+    QCOMPARE(resets.count(), 1);
+    QCOMPARE(model.rowCount(), 2);
+    QVERIFY(!b.isValid());
 }
 
 void TestScenarioModels::changeTableRowsAndValues()
