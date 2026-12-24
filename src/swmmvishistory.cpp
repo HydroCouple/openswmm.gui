@@ -48,6 +48,7 @@
 #include "ui/dialogs/updatescenariosdialog.h"
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/panels/changedetailspanel.h"
+#include "ui/panels/follownotice.h"
 #include "ui/panels/plotdock.h"
 #include "ui/panels/propertiespanel.h"
 #include "ui/panels/resultdeltasbar.h"
@@ -83,14 +84,17 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QSettings>
+#include <QSizeGrip>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 using openswmmvis::history::ScenarioService;
 
@@ -127,6 +131,10 @@ const HistoryCommand kHistoryCommands[] = {
     {"history.updateFromBaseline", "actionUpdateFromBaseline",
      QT_TRANSLATE_NOOP("SWMMVis", "Update from Baseline…"),
      QT_TRANSLATE_NOOP("SWMMVis", "Bring Baseline's newer revisions into other scenarios")},
+    {"history.followBaseline", "actionFollowBaseline",
+     QT_TRANSLATE_NOOP("SWMMVis", "Follow Baseline"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Update this scenario each time Baseline gets a new revision; a "
+                                  "conflict is never resolved on its own")},
     {nullptr, nullptr, nullptr, nullptr},
     {"history.commit", "actionCommitRevision", QT_TRANSLATE_NOOP("SWMMVis", "Commit…"),
      QT_TRANSLATE_NOOP("SWMMVis", "Record the saved working copy as a revision of its scenario")},
@@ -152,7 +160,7 @@ const HistoryCommand kHistoryCommands[] = {
 };
 
 /// The scenario Update from Baseline… takes from (C3-38).
-const QString kUpdateSource = QStringLiteral("Baseline");
+const QString &kUpdateSource = openswmmvis::history::kBaselineScenario;
 
 /// "Alt A: upsized trunk": the scenario and its description, as the Scenarios dock shows it.
 QString scenarioTitle(const openswmmvis::history::State &state, const QString &scenario)
@@ -236,6 +244,12 @@ bool writeViewInto(const QString &path, const QJsonObject &view, QString *error)
 
 } // namespace
 
+struct SWMMVis::PendingFollow {
+    QString path; ///< The project's file: a reload opens it in another window.
+    openswmmvis::history::UpdateReport report;
+    QHash<QString, QString> previousHeads;
+};
+
 void SWMMVis::initializeHistory()
 {
     mToolBarHistory = new QToolBar(tr("Scenario Manager"), this);
@@ -287,6 +301,18 @@ void SWMMVis::initializeHistory()
             &SWMMVis::newScenarioFromRun);
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::saveAsGeoPackageRequested, this,
             [this] { ui->actionSaveAs->trigger(); });
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::followRequested, this,
+            &SWMMVis::setScenarioFollow);
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::reviewFollowRequested, this,
+            [this](const QString &scenario, const QString &source) {
+                updateFromBaseline(source, {scenario});
+            });
+    // An edit made in QGIS or by a script while the user was away shows when they come back.
+    connect(qApp, &QGuiApplication::applicationStateChanged, this,
+            [this](Qt::ApplicationState state) {
+                if (state == Qt::ApplicationActive)
+                    checkProjectFile();
+            });
 
     // Changes (G7) sits with the Attribute Table at the bottom, Change details (G8) with
     // Properties; both show the active project's compare and start hidden.
@@ -372,7 +398,16 @@ void SWMMVis::initializeHistory()
     }
     if (auto *update = findChild<QAction *>(QStringLiteral("actionUpdateFromBaseline"))) {
         update->setProperty("historyWired", true);
-        connect(update, &QAction::triggered, this, &SWMMVis::updateFromBaseline);
+        connect(update, &QAction::triggered, this, [this] { updateFromBaseline(); });
+    }
+    if (auto *follow = findChild<QAction *>(QStringLiteral("actionFollowBaseline"))) {
+        follow->setProperty("historyWired", true);
+        follow->setCheckable(true);
+        // triggered: updateHistoryStatus() also checks it, to show the current scenario's setting.
+        connect(follow, &QAction::triggered, this, [this](bool on) {
+            if (ScenarioService *service = activeScenarioService())
+                setScenarioFollow(service->state().status.scenario, on ? kUpdateSource : QString());
+        });
     }
     if (auto *combine = findChild<QAction *>(QStringLiteral("actionCombineInto"))) {
         combine->setProperty("historyWired", true);
@@ -531,7 +566,23 @@ void SWMMVis::bindHistory(SWMMVisProjectWindow *pw)
                         statusBar()->showMessage(tr("%1 failed: %2").arg(operation, message),
                                                  10000);
                     });
+            connect(service, &ScenarioService::followed, this,
+                    [this, service](const openswmmvis::history::UpdateReport &report,
+                                    const QHash<QString, QString> &heads) {
+                        mPendingFollow = std::make_shared<PendingFollow>(
+                            PendingFollow{service->projectPath(), report, heads});
+                    });
+            connect(service, &ScenarioService::changedOutside, this, [this, service] {
+                const int n = service->changedOutsideCount();
+                statusBar()->showMessage(
+                    (n == 1 ? tr("The project was changed outside SWMMVis (1 object).")
+                            : tr("The project was changed outside SWMMVis (%1 objects).").arg(n)) +
+                        QLatin1Char(' ') +
+                        tr("Reload loads the changes; saving here writes over them."),
+                    30000);
+            });
         }
+        checkProjectFile();
     }
     if (mScenariosPanel)
         mScenariosPanel->setService(service);
@@ -540,6 +591,99 @@ void SWMMVis::bindHistory(SWMMVisProjectWindow *pw)
     if (mChangeDetailsPanel)
         mChangeDetailsPanel->setService(service);
     updateHistoryStatus();
+}
+
+void SWMMVis::checkProjectFile()
+{
+    // A run writes its results into the project: its end refreshes the history.
+    if (ScenarioService *service = activeScenarioService(); service && mActiveRunners.isEmpty())
+        service->checkFile();
+}
+
+void SWMMVis::reloadChangedProject()
+{
+    auto *pw = activeProjectWindow();
+    if (!pw || pw->isClosing() ||
+        !openswmmvis::ui::resolveUnappliedChanges(pw->modelLayer(),
+                                                  openswmmvis::ui::UnappliedAction::Close, this))
+        return;
+    if (!pw->hasChanges()) {
+        reloadProjectWindow(pw);
+        return;
+    }
+    // Closing offers to save, which would write over the changes to load.
+    auto *ask = new QMessageBox(QMessageBox::Warning, tr("Reload the project?"),
+                                tr("This project has edits that are not saved. Reloading discards "
+                                   "them and loads the changes made outside SWMMVis."),
+                                QMessageBox::Cancel, this);
+    ask->setObjectName(QStringLiteral("reloadChangedProject"));
+    ask->setAttribute(Qt::WA_DeleteOnClose);
+    auto *reload = ask->addButton(tr("&Discard edits and reload"), QMessageBox::DestructiveRole);
+    reload->setObjectName(QStringLiteral("reloadDiscard"));
+    ask->setDefaultButton(QMessageBox::Cancel);
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    connect(reload, &QAbstractButton::clicked, this, [this, owner] {
+        if (!owner || owner->isClosing())
+            return;
+        owner->setHasChanges(false);
+        reloadProjectWindow(owner);
+    });
+    ask->open();
+}
+
+void SWMMVis::setScenarioFollow(const QString &scenario, const QString &source)
+{
+    ScenarioService *service = activeScenarioService();
+    if (!service || scenario.isEmpty())
+        return;
+    service->setFollow(
+        scenario, source, [this, scenario, source](const openswmmvis::history::Result &r) {
+            if (!r.ok()) {
+                updateHistoryStatus(); // the button shows the setting again
+                return;                // the service reported the failure
+            }
+            statusBar()->showMessage(
+                source.isEmpty()
+                    ? tr("%1 follows no scenario.").arg(scenario)
+                    : tr("%1 follows %2 from its next revision on.").arg(scenario, source),
+                8000);
+        });
+}
+
+void SWMMVis::showPendingFollow()
+{
+    using namespace openswmmvis::history;
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!mPendingFollow || !service || pw->isClosing() ||
+        mPendingFollow->report.scenarios.isEmpty() ||
+        service->projectPath() != mPendingFollow->path)
+        return;
+    // Wait for a state read after the follow: the followed scenario has its new head there.
+    const State &state = service->state();
+    const ScenarioRef *first = state.scenario(mPendingFollow->report.scenarios.first().name);
+    const ScenarioRef *source = first ? state.scenario(first->follows) : nullptr;
+    if (!source || source->revisionId == mPendingFollow->previousHeads.value(source->name))
+        return;
+    const auto follow = std::exchange(mPendingFollow, nullptr);
+    const QPointer<SWMMModelLayer> layer(pw->modelLayer());
+    const auto engine = [layer]() -> SWMM_Engine { return layer ? layer->engine() : nullptr; };
+    UpdatePlanModel plan;
+    plan.setSource(state, source->name, engineObjectDescriber(engine), engineFlowUnits(engine()));
+    plan.setReport(follow->report);
+    openswmmvis::ui::FollowNotice *notice = pw->followNotice();
+    notice->setFollow(plan, follow->previousHeads);
+    disconnect(notice, nullptr, this, nullptr);
+    connect(notice, &openswmmvis::ui::FollowNotice::reviewRequested, this,
+            [this](const QStringList &scenarios, const QString &from) {
+                updateFromBaseline(from, scenarios);
+            });
+    const QString path = follow->path;
+    connect(notice, &openswmmvis::ui::FollowNotice::undoRequested, this,
+            [this, path](const QString &batch, const QStringList &moved) {
+                undoScenarioUpdate(path, batch, moved);
+            });
+    pw->showFollowNotice();
 }
 
 void SWMMVis::compareWith()
@@ -701,9 +845,35 @@ void SWMMVis::updateHistoryStatus()
     const bool available = service && service->isAvailable();
     if (available && !service->state().revisions.isEmpty())
         arrangeScenarioDocksOnce();
+    showPendingFollow();
     const QString text = available ? service->statusText() : QString();
     if (mScenarioStatusLabel) {
         mScenarioStatusLabel->setText(text);
+        mScenarioStatusLabel->setToolTip(
+            available && service->isChangedOutside()
+                ? tr("Something else changed the project's file while it was open here. Reload "
+                     "loads the changes; saving here writes over them.")
+                : QString());
+        if (!mScenarioReload) {
+            // Right after the label: its place among the status bar's widgets, which are its
+            // children in the order they were added (the size grip is not one of them).
+            int place = 0;
+            for (QWidget *w :
+                 statusBar()->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
+                place += qobject_cast<QSizeGrip *>(w) ? 0 : 1;
+                if (w == mScenarioStatusLabel)
+                    break;
+            }
+            mScenarioReload = new QToolButton(this);
+            mScenarioReload->setText(tr("Reload"));
+            mScenarioReload->setObjectName(QStringLiteral("statusBarScenarioReload"));
+            mScenarioReload->setAccessibleName(tr("Reload the project"));
+            mScenarioReload->setToolTip(
+                tr("Open the project again with the changes made outside SWMMVis"));
+            statusBar()->insertPermanentWidget(place, mScenarioReload);
+            connect(mScenarioReload, &QToolButton::clicked, this, &SWMMVis::reloadChangedProject);
+        }
+        mScenarioReload->setVisible(available && service->isChangedOutside());
         for (QWidget *w : {static_cast<QWidget *>(mScenarioStatusCaption),
                            static_cast<QWidget *>(mScenarioStatusLabel),
                            static_cast<QWidget *>(mScenarioStatusSeparator)})
@@ -739,6 +909,18 @@ void SWMMVis::updateHistoryStatus()
                           .arg(kUpdateSource);
             else if (std::count_if(refs.cbegin(), refs.cend(), scenario) < 2)
                 why = tr("Needs another scenario to update from %1.").arg(kUpdateSource);
+        } else if (qstrcmp(c.name, "actionFollowBaseline") == 0) {
+            const openswmmvis::history::State *state = available ? &service->state() : nullptr;
+            const auto *ref = state ? state->scenario(state->status.scenario) : nullptr;
+            act->setChecked(ref && ref->follows == kUpdateSource);
+            if (!why.isEmpty()) {
+                // No project with history.
+            } else if (!state->scenario(kUpdateSource))
+                why = tr("Needs a scenario named %1 to follow.").arg(kUpdateSource);
+            else if (!ref)
+                why = tr("Needs a current scenario: switch to one.");
+            else if (ref->name == kUpdateSource)
+                why = tr("%1 is the scenario the others follow.").arg(kUpdateSource);
         } else if (why.isEmpty() && qstrcmp(c.name, "actionCombineInto") == 0) {
             const auto &refs = service->state().refs;
             if (std::count_if(refs.cbegin(), refs.cend(),
@@ -747,7 +929,7 @@ void SWMMVis::updateHistoryStatus()
         } else if (!wired && why.isEmpty())
             why = tr("Not available yet.");
         // The panes can be closed whatever the project.
-        if (act->isCheckable() && act->isChecked())
+        if (qstrcmp(c.name, "actionScenarioManager") == 0 && act->isChecked())
             why.clear();
         act->setEnabled(why.isEmpty());
         registry->setDisabledReason(QLatin1String(c.id), why);
@@ -1629,7 +1811,7 @@ void SWMMVis::exportPatch()
     dialog->open();
 }
 
-void SWMMVis::updateFromBaseline()
+void SWMMVis::updateFromBaseline(const QString &from, const QStringList &only)
 {
     using namespace openswmmvis::history;
     auto *pw = activeProjectWindow();
@@ -1641,20 +1823,23 @@ void SWMMVis::updateFromBaseline()
     const QPointer<SWMMVisProjectWindow> owner(pw);
     UpdateOptions first; // as the dialog starts: rebase, everything missing, children too
     first.includeChildren = true;
-    service->checkUpdate(
-        kUpdateSource, {}, first, [this, owner](const Result &r, const UpdateReport &report) {
-            if (!owner || owner->isClosing())
-                return;
-            if (!r.ok() && r.code != SWMM_SCN_ERR_CONFLICT) {
-                statusBar()->showMessage(tr("Could not check the update: %1").arg(r.error), 15000);
-                return;
-            }
-            openUpdateDialog(owner, report);
-        });
+    const QString source = from.isEmpty() ? kUpdateSource : from;
+    service->checkUpdate(source, {}, first,
+                         [this, owner, source, only](const Result &r, const UpdateReport &report) {
+                             if (!owner || owner->isClosing())
+                                 return;
+                             if (!r.ok() && r.code != SWMM_SCN_ERR_CONFLICT) {
+                                 statusBar()->showMessage(
+                                     tr("Could not check the update: %1").arg(r.error), 15000);
+                                 return;
+                             }
+                             openUpdateDialog(owner, report, source, only);
+                         });
 }
 
 void SWMMVis::openUpdateDialog(SWMMVisProjectWindow *pw,
-                               const openswmmvis::history::UpdateReport &report)
+                               const openswmmvis::history::UpdateReport &report,
+                               const QString &source, const QStringList &only)
 {
     using namespace openswmmvis::history;
     using openswmmvis::ui::UpdateScenariosDialog;
@@ -1665,12 +1850,23 @@ void SWMMVis::openUpdateDialog(SWMMVisProjectWindow *pw,
     const QPointer<SWMMModelLayer> layer(pw->modelLayer());
     const auto engine = [layer]() -> SWMM_Engine { return layer ? layer->engine() : nullptr; };
     auto *model = new UpdatePlanModel(this);
-    model->setSource(state, kUpdateSource, engineObjectDescriber(engine),
-                     engineFlowUnits(engine()));
+    model->setSource(state, source, engineObjectDescriber(engine), engineFlowUnits(engine()));
     model->setReport(report);
+    if (!only.isEmpty()) {
+        // The scenarios to review and those they are built on, which they need updated first.
+        QSet<int> keep;
+        for (const QString &name : only)
+            for (int row = model->rowOf(name); row >= 0 && !keep.contains(row);
+                 row = model->parentRow(row))
+                keep.insert(row);
+        for (int row = 0; row < model->rowCount(); ++row)
+            model->setIncluded(row, keep.contains(row));
+    }
     auto *dialog = new UpdateScenariosDialog(model, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     model->setParent(dialog);
+    if (!only.isEmpty())
+        dialog->selectScenario(only.first());
     const QPointer<UpdateScenariosDialog> card(dialog);
     const QPointer<SWMMVisProjectWindow> owner(pw);
 
@@ -1760,14 +1956,14 @@ void SWMMVis::openUpdateDialog(SWMMVisProjectWindow *pw,
                     });
             });
 
-    connect(dialog, &QDialog::accepted, this, [this, owner, model] {
+    connect(dialog, &QDialog::accepted, this, [this, owner, model, source] {
         if (!owner || owner->isClosing())
             return;
         const QString path = owner->modelFilePath();
         const QString open = owner->scenarioService()->state().status.scenario;
         owner->scenarioService()->updateFrom(
             model->source(), model->targets(), model->options(),
-            [this, owner, path, open](const Result &r, const UpdateReport &done) {
+            [this, owner, path, open, source](const Result &r, const UpdateReport &done) {
                 if (!r.ok() && r.code != SWMM_SCN_ERR_CONFLICT)
                     return; // the service reported the failure
                 QStringList moved, left;
@@ -1779,18 +1975,25 @@ void SWMMVis::openUpdateDialog(SWMMVisProjectWindow *pw,
                 }
                 QString text =
                     moved.size() == 1
-                        ? tr("Updated 1 scenario from %1: %2.").arg(kUpdateSource, moved.front())
+                        ? tr("Updated 1 scenario from %1: %2.").arg(source, moved.front())
                         : tr("Updated %1 scenarios from %2: %3.")
                               .arg(moved.size())
-                              .arg(kUpdateSource, moved.join(QStringLiteral(", ")));
+                              .arg(source, moved.join(QStringLiteral(", ")));
                 if (moved.isEmpty())
-                    text = tr("No scenario was updated from %1.").arg(kUpdateSource);
+                    text = tr("No scenario was updated from %1.").arg(source);
                 if (!left.isEmpty())
                     text += QLatin1Char(' ') +
                             (left.size() == 1 ? tr("%1 kept a conflict and stayed as it was.")
                                               : tr("%1 kept conflicts and stayed as they were."))
                                 .arg(left.join(QStringLiteral(", ")));
-                if (moved.contains(open) && owner)
+                // The notice of an earlier follow no longer says where they are.
+                if (!moved.isEmpty() && owner)
+                    owner->followNotice()->hide();
+                bool reload = moved.contains(open);
+                if (r.follow) // the open scenario may have followed an updated one
+                    for (const UpdateScenario &s : r.follow->scenarios)
+                        reload = reload || (s.name == open && !s.revisionId.isEmpty());
+                if (reload && owner)
                     reloadProjectWindow(owner);
                 if (done.batch.isEmpty()) {
                     statusBar()->showMessage(text, 10000);
@@ -1828,11 +2031,13 @@ void SWMMVis::undoScenarioUpdate(const QString &path, const QString &batch,
     const bool movesOpen = moved.contains(service->state().status.scenario);
     const QPointer<SWMMVisProjectWindow> owner(pw);
     service->undoUpdate(
-        batch, movesOpen, [this, owner, movesOpen](const openswmmvis::history::Result &r) {
+        batch, movesOpen, [this, owner, movesOpen, batch](const openswmmvis::history::Result &r) {
             if (!r.ok() || !owner)
                 return; // the service reported the failure
             statusBar()->showMessage(
                 tr("Undid the update: every scenario is back at its old head."), 8000);
+            if (owner->followNotice()->batch() == batch)
+                owner->followNotice()->hide();
             if (movesOpen)
                 reloadProjectWindow(owner);
         });

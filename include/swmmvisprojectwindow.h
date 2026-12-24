@@ -72,6 +72,7 @@ struct Result;
 }
 namespace openswmmvis::ui
 {
+class FollowNotice;
 class ResultDeltasBar;
 class ScenarioCompareBar;
 class SideBySideView;
@@ -209,6 +210,13 @@ public:
      *   deltas, G11); hidden until shown. It owns the map's deltas overlay.
      */
     openswmmvis::ui::ResultDeltasBar *resultDeltasBar() const { return mDeltasBar; }
+    /**
+     * @return Borrowed Follow Baseline notice over the map (G20, screen 19), made on the first
+     *   call; hidden until shown and after it is closed.
+     */
+    openswmmvis::ui::FollowNotice *followNotice();
+    /** @brief Show the follow notice over the map, under a bar shown there. */
+    void showFollowNotice();
     /**
      * @brief Show the result deltas bar and its overlay over the map, on the newest run against
      *   its baseline; it takes the compare bar's place.
@@ -1435,6 +1443,8 @@ private:
     void showSideBySideRevision();
     /** @brief The result deltas bar across the top of the map, at its preferred height, raised. */
     void repositionDeltasBar();
+    /** @brief The follow notice across the top of the map, under a bar shown there, raised. */
+    void repositionFollowNotice();
     /** @brief Create the result deltas bar and bind its overlay and model to this window. */
     void setupResultDeltas();
     /** @brief Model coordinates to the canvas CRS, through the model layer's transform. */
@@ -1506,6 +1516,7 @@ private:
     openswmmvis::history::ScenarioService *mScenarioService = nullptr; ///< Owned (Qt parent).
     openswmmvis::ui::ScenarioCompareBar *mCompareBar = nullptr;        ///< A child of mCanvas.
     openswmmvis::ui::ResultDeltasBar *mDeltasBar = nullptr;            ///< A child of mCanvas.
+    QPointer<openswmmvis::ui::FollowNotice> mFollowNotice;             ///< A child of mCanvas.
     QPointer<openswmmvis::ui::SideBySideView> mSideBySide;             ///< On two maps (G15).
     QString mSideBySideFolder;      ///< The compared revision's exported model, removed after.
     quint64 mSideBySideLoad = 0;    ///< Counts exports: a late one is not shown.

@@ -139,6 +139,8 @@ private slots:
     void serviceRevertsOneObject();
     void serviceJournal();
     void serviceParksAsItsAuthor();
+    void serviceFollowsBaseline();
+    void serviceNoticesEditsMadeOutside();
     void serviceNeedsAGeoPackage();
 
 private:
@@ -1139,6 +1141,163 @@ void TestScenarioModels::serviceParksAsItsAuthor()
     QVERIFY(found >= 0);
     QCOMPARE(QString::fromUtf8(author), QStringLiteral("Ada Modeler"));
     QCOMPARE(QString::fromUtf8(actor), QStringLiteral("Ben Reviewer"));
+}
+
+void TestScenarioModels::serviceFollowsBaseline()
+{
+    // Alt A changed C4's depth and Alt B C7's roughness; both follow Baseline, which then changes
+    // C7's roughness: Alt A moves, Alt B stays with a conflict.
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/follow"),
+                                QStringLiteral(SCENARIO_TEST_MODEL));
+    const QString baseline = QStringLiteral("Baseline"), altA = QStringLiteral("Alt A"),
+                  altB = QStringLiteral("Alt B");
+    const auto roughness = [](const char *value) {
+        return Edit{QStringLiteral("^(C7\\s+J6\\s+J8\\s+95\\.00\\s+)[0-9.]+"),
+                    QStringLiteral("\\1%1").arg(QLatin1String(value))};
+    };
+    QVERIFY2(b.save(pinnedDepths()), qPrintable(b.error()));
+    const QString r1 = b.commit(QStringLiteral("Imported"));
+    const QString text = b.text();
+    QVERIFY2(b.createScenario(altA, r1) && b.switchTo(altA, text), qPrintable(b.error()));
+    QVERIFY2(
+        b.save({{QStringLiteral("^(C4\\s+TRAPEZOIDAL\\s+)3(\\s)"), QStringLiteral("\\14\\2")}}),
+        qPrintable(b.error()));
+    const QString a1 = b.commit(QStringLiteral("Deepen C4"));
+    QVERIFY2(b.createScenario(altB, r1) && b.switchTo(altB, text), qPrintable(b.error()));
+    QVERIFY2(b.save({roughness("0.011")}), qPrintable(b.error()));
+    const QString b1 = b.commit(QStringLiteral("Line C7"));
+    QVERIFY2(b.switchTo(baseline, text), qPrintable(b.error()));
+
+    ScenarioService service;
+    service.setActor({QStringLiteral("Ada Modeler"), {}, QStringLiteral("test_scenario_models")});
+    QSignalSpy failed(&service, &ScenarioService::operationFailed);
+    QVector<UpdateReport> follows;
+    QHash<QString, QString> heads;
+    connect(&service, &ScenarioService::followed, this,
+            [&](const UpdateReport &report, const QHash<QString, QString> &previous) {
+                follows << report;
+                heads = previous;
+            });
+    service.setProjectPath(b.project());
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+    const auto card = [&service](const QString &name, int role) {
+        return service.scenarios()->index(service.scenarios()->rowOf(name)).data(role);
+    };
+    QVERIFY(card(altA, ScenarioListModel::FollowsRole).toString().isEmpty());
+
+    // Setting it moves nothing, and a scenario on Baseline's head is not behind.
+    service.setFollow(altA, baseline);
+    service.setFollow(altB, baseline);
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+    QCOMPARE(card(altA, ScenarioListModel::FollowsRole).toString(), baseline);
+    QVERIFY(!card(altA, ScenarioListModel::BehindRole).toBool());
+    QCOMPARE(service.state().scenario(altA)->revisionId, a1);
+    QCOMPARE(follows.size(), 0);
+
+    // A scenario cannot follow the one that follows it: the engine says why.
+    service.setFollow(baseline, altA);
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+    QCOMPARE(failed.count(), 1);
+    QVERIFY(service.state().scenario(baseline)->follows.isEmpty());
+
+    QVERIFY2(b.save({roughness("0.013")}), qPrintable(b.error()));
+    scenario_fixture::nextSecond();
+    Result committed;
+    service.commit(QStringLiteral("Calibrate C7"),
+                   [&committed](const Result &r) { committed = r; });
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+    QVERIFY2(committed.ok(), qPrintable(committed.error));
+    QCOMPARE(follows.size(), 1);
+    QCOMPARE(heads.value(altA), a1);
+    QCOMPARE(heads.value(baseline), r1);
+    const UpdateReport report = follows.first();
+    QCOMPARE(report.scenarios.size(), 2);
+    QVERIFY(report.batch.startsWith(QLatin1String("follow:")));
+    const State &state = service.state();
+    const Revision *moved = state.revision(state.scenario(altA)->revisionId);
+    QVERIFY(moved);
+    QCOMPARE(moved->parents, QStringList({committed.value}));
+    QCOMPARE(moved->rebasedFrom, a1);
+    QCOMPARE(state.scenario(altB)->revisionId, b1);
+    QVERIFY(!card(altA, ScenarioListModel::BehindRole).toBool());
+    QVERIFY(card(altB, ScenarioListModel::BehindRole).toBool());
+    QCOMPARE(card(altB, ScenarioListModel::DetailRole).toString(),
+             QStringLiteral("Head %1 · did not follow: 1 conflict with %2")
+                 .arg(state.revisionLabel(b1), state.revisionLabel(committed.value)));
+
+    // Undo update takes the follower back; it is behind then, with no conflict to name.
+    Result undone;
+    service.undoUpdate(report.batch, false, [&undone](const Result &r) { undone = r; });
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+    QVERIFY2(undone.ok(), qPrintable(undone.error));
+    QCOMPARE(service.state().scenario(altA)->revisionId, a1);
+    QCOMPARE(card(altA, ScenarioListModel::DetailRole).toString(),
+             QStringLiteral("Head %1 · behind Baseline %2")
+                 .arg(service.state().revisionLabel(a1),
+                      service.state().revisionLabel(committed.value)));
+
+    // Off: no badge, nothing behind.
+    service.setFollow(altB, {});
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+    QVERIFY(card(altB, ScenarioListModel::FollowsRole).toString().isEmpty());
+    QVERIFY(!card(altB, ScenarioListModel::BehindRole).toBool());
+    QCOMPARE(failed.count(), 1);
+}
+
+void TestScenarioModels::serviceNoticesEditsMadeOutside()
+{
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/outside"),
+                                QStringLiteral(SCENARIO_TEST_MODEL));
+    QVERIFY2(b.save(pinnedDepths()), qPrintable(b.error()));
+    QVERIFY2(!b.commit(QStringLiteral("Imported")).isEmpty(), qPrintable(b.error()));
+
+    ScenarioService service;
+    QSignalSpy changed(&service, &ScenarioService::stateChanged);
+    QSignalSpy outside(&service, &ScenarioService::changedOutside);
+    service.setProjectPath(b.project());
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+
+    // Nothing changed: the history is not read again.
+    const int reads = changed.count();
+    service.checkFile();
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+    QCOMPARE(changed.count(), reads);
+
+    // Something else writes the file (the fixture's own engine): the count is live again, and
+    // the object is marked.
+    const auto depth = [](const char *value) {
+        return Edit{QStringLiteral("^(C4\\s+TRAPEZOIDAL\\s+)[0-9.]+(\\s)"),
+                    QStringLiteral("\\1%1\\2").arg(QLatin1String(value))};
+    };
+    QVERIFY2(b.save({depth("4")}), qPrintable(b.error()));
+    service.checkFile();
+    QTRY_COMPARE_WITH_TIMEOUT(outside.count(), 1, 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+    QCOMPARE(service.changedOutsideCount(), 1);
+    QVERIFY(service.isChangedOutside(QStringLiteral("link"), QStringLiteral("C4")));
+    QVERIFY(!service.isChangedOutside(QStringLiteral("link"), QStringLiteral("C5")));
+    QCOMPARE(service.statusText(),
+             QStringLiteral("Baseline · 1 uncommitted change · base R1 · changed outside SWMMVis"));
+
+    // The same object changed again counts once; put back, nothing is uncommitted.
+    QVERIFY2(b.save({depth("5")}), qPrintable(b.error()));
+    service.checkFile();
+    QTRY_COMPARE_WITH_TIMEOUT(outside.count(), 2, 20000);
+    QCOMPARE(service.changedOutsideCount(), 1);
+
+    // A new scenario made outside is read, and is no change of the working copy.
+    QVERIFY2(b.createScenario(QStringLiteral("Alt A"), QStringLiteral("Baseline")),
+             qPrintable(b.error()));
+    service.checkFile();
+    QTRY_COMPARE_WITH_TIMEOUT(service.scenarios()->rowCount(), 2, 20000);
+    QCOMPARE(outside.count(), 2);
+
+    // A save from this window writes its model over the file.
+    service.refreshAfterSave();
+    QTRY_VERIFY_WITH_TIMEOUT(!service.isBusy(), 20000);
+    QVERIFY(!service.isChangedOutside());
+    QCOMPARE(service.changedOutsideCount(), 0);
+    QCOMPARE(service.statusText(), QStringLiteral("Baseline · 1 uncommitted change · base R1"));
 }
 
 void TestScenarioModels::serviceNeedsAGeoPackage()

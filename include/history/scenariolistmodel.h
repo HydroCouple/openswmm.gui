@@ -35,6 +35,8 @@ public:
         LatestRunIdRole,    ///< Empty when no revision of the lane was run.
         LatestRunLabelRole, ///< "Run C"
         DescriptionRole,
+        FollowsRole, ///< The scenario it follows; empty for none.
+        BehindRole,  ///< bool: it is not built on the head of the scenario it follows.
     };
 
     explicit ScenarioListModel(QObject *parent = nullptr);
@@ -52,6 +54,7 @@ private:
     struct Row {
         ScenarioRef ref;
         int lane = 0;
+        bool behind = false;
         QString latestRun;
     };
 

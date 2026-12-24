@@ -891,6 +891,7 @@ set(
         include/ui/panels/scenariochangespanel.h
         include/ui/panels/changedetailspanel.h
         include/ui/panels/scenariocomparebar.h
+        include/ui/panels/follownotice.h
         include/ui/panels/sidebysideview.h
         include/map/scenariochangesoverlay.h
         include/ui/panels/resultdeltasbar.h
@@ -1951,6 +1952,7 @@ set(
         src/ui/panels/scenariochangespanel.cpp
         src/ui/panels/changedetailspanel.cpp
         src/ui/panels/scenariocomparebar.cpp
+        src/ui/panels/follownotice.cpp
         src/ui/panels/sidebysideview.cpp
         src/map/scenariochangesoverlay.cpp
         src/ui/panels/resultdeltasbar.cpp

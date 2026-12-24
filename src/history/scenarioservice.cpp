@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 namespace openswmmvis::history
 {
@@ -103,6 +104,22 @@ void ScenarioService::enqueue(std::function<Result()> work,
     connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, then] {
         const Result r = watcher->result();
         watcher->deleteLater();
+        if (r.follow) {
+            for (const UpdateScenario &s : r.follow->scenarios) {
+                const int n =
+                    int(std::count_if(s.changes.cbegin(), s.changes.cend(),
+                                      [](const UpdateChange &c) { return c.isConflict(); }));
+                if (n > 0 && s.outcome == SWMM_SCN_UPDATE_CONFLICT)
+                    mFollowConflicts.insert(s.name, n);
+                else
+                    mFollowConflicts.remove(s.name);
+            }
+            QHash<QString, QString> heads;
+            for (const ScenarioRef &ref : std::as_const(mState.refs))
+                if (ref.isScenario())
+                    heads.insert(ref.name, ref.revisionId);
+            emit followed(*r.follow, heads);
+        }
         if (then)
             then(r);
         if (--mPending == 0)
@@ -127,6 +144,8 @@ QString ScenarioService::statusText() const
     const QString base = mState.revisionLabel(st.baseRevisionId);
     if (!base.isEmpty())
         parts << tr("base %1").arg(base);
+    if (mChangedOutside)
+        parts << tr("changed outside SWMMVis");
     return parts.join(QStringLiteral(" · "));
 }
 
@@ -136,6 +155,7 @@ void ScenarioService::refresh()
         setState(State{});
         return;
     }
+    ++mRefreshes;
     // A refresh still waiting for the worker reads the file late enough; one already reading
     // may miss what was written since, so queue another.
     if (mQueuedRefresh && !mQueuedRefresh->load())
@@ -159,9 +179,68 @@ void ScenarioService::refresh()
         });
 }
 
+void ScenarioService::refreshAfterSave()
+{
+    mFindOutside = false;
+    mChangedOutside = false;
+    mOutside.clear();
+    refresh();
+}
+
+void ScenarioService::checkFile()
+{
+    // Not before the first read, and not while a call of this service is about to change it.
+    if (!isAvailable() || mState.path.isEmpty() || !mState.ok() || isBusy())
+        return;
+    auto mark = std::make_shared<FileMark>();
+    const QString path = mPath;
+    const int refreshes = mRefreshes;
+    enqueue([path, mark] { return engine::readMark(path, mark.get()); },
+            [this, mark, path, refreshes](const Result &r) {
+                // A refresh asked for since reads whatever was written here: a save, a run.
+                if (!r.ok() || path != mPath || refreshes != mRefreshes)
+                    return;
+                const FileMark known = engine::markOf(mState);
+                if (*mark == known)
+                    return;
+                mFindOutside = mark->status.modelHash != known.status.modelHash ||
+                               mark->status.scenario != known.status.scenario;
+                refresh();
+            });
+}
+
+namespace
+{
+/// Each changed object's changes as one text, to tell two reads of the working copy apart.
+QHash<QPair<QString, QString>, QStringList> changesByObject(const State &state)
+{
+    QHash<QPair<QString, QString>, QStringList> out;
+    for (const Change &c : state.changes)
+        out[{c.objectKind, c.objectId}]
+            << QStringList{c.change, c.table, c.column, c.oldValue, c.newValue}.join(
+                   QLatin1Char('\x1f'));
+    return out;
+}
+} // namespace
+
 void ScenarioService::setState(const State &state)
 {
+    const bool outside = std::exchange(mFindOutside, false);
+    if (outside) {
+        mChangedOutside = true;
+        const auto before = changesByObject(mState), after = changesByObject(state);
+        for (auto it = before.cbegin(); it != before.cend(); ++it)
+            if (after.value(it.key()) != it.value())
+                mOutside.insert(it.key());
+        for (auto it = after.cbegin(); it != after.cend(); ++it)
+            if (!before.contains(it.key()))
+                mOutside.insert(it.key());
+    } else if (state.path.isEmpty()) {
+        mChangedOutside = false;
+        mOutside.clear();
+    }
     mState = state;
+    mState.followConflicts = mFollowConflicts;
     mScenarios->setState(mState);
     mRevisions->setState(mState);
     if (mCompareFrom.isEmpty() && mCompareTo.isEmpty()) {
@@ -174,6 +253,8 @@ void ScenarioService::setState(const State &state)
         compare(mCompareFrom, mCompareTo);
     }
     emit stateChanged();
+    if (outside)
+        emit changedOutside();
 }
 
 void ScenarioService::write(const QString &operation, std::function<Result()> work, Done done,
@@ -727,12 +808,15 @@ void ScenarioService::updateFrom(const QString &source, const QStringList &targe
         },
         [this, done, report, open](const Result &r) {
             const bool moved = r.ok() || r.code == SWMM_SCN_ERR_CONFLICT;
+            // The open scenario can also move as a follower of an updated one.
+            const auto movesOpen = [&open](const UpdateScenario &s) {
+                return s.name == open && !s.revisionId.isEmpty();
+            };
             if (!moved)
                 emit operationFailed(tr("Update scenarios"), r.error);
-            else if (std::any_of(report->scenarios.cbegin(), report->scenarios.cend(),
-                                 [&open](const UpdateScenario &s) {
-                                     return s.name == open && !s.revisionId.isEmpty();
-                                 }))
+            else if (std::any_of(report->scenarios.cbegin(), report->scenarios.cend(), movesOpen) ||
+                     (r.follow && std::any_of(r.follow->scenarios.cbegin(),
+                                              r.follow->scenarios.cend(), movesOpen)))
                 emit workingCopyReplaced();
             if (done)
                 done(r, *report);
@@ -747,6 +831,15 @@ void ScenarioService::undoUpdate(const QString &batch, bool movesOpenScenario, D
     write(
         tr("Undo update"), [path, batch] { return engine::undoUpdate(path, batch); },
         std::move(done), movesOpenScenario);
+}
+
+void ScenarioService::setFollow(const QString &scenario, const QString &source, Done done)
+{
+    const QString path = mPath;
+    write(
+        tr("Follow"),
+        [path, scenario, source] { return engine::setFollow(path, scenario, source); },
+        std::move(done));
 }
 
 void ScenarioService::startCombine(const QString &source, const QString &target, int onDirty,

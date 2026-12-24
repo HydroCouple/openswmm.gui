@@ -5,6 +5,7 @@
 #include "history/scenarioservice.h"
 #include "map/resultdeltasoverlay.h"
 #include "map/scenariochangesoverlay.h"
+#include "ui/panels/follownotice.h"
 #include "ui/panels/resultdeltasbar.h"
 #include "ui/panels/scenariocomparebar.h"
 #include "ui/panels/sidebysideview.h"
@@ -3527,7 +3528,7 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
 
     // The saved file is the working copy the history compares: re-read it.
     mScenarioService->setProjectPath(modelFilePath());
-    mScenarioService->refresh();
+    mScenarioService->refreshAfterSave();
     // Emitted last so subscribers see the save fully settled (sidecars
     // written, mesh references patched). Every save path funnels through
     // here — Save, Save As, auto-save-before-run, the 2D OUTPUT_FILE
@@ -3557,6 +3558,11 @@ bool SWMMVisProjectWindow::eventFilter(QObject *watched, QEvent *event)
     if (watched == mCanvas && event->type() == QEvent::Resize && mDeltasBar &&
         mDeltasBar->isVisible())
         repositionDeltasBar();
+    if (mFollowNotice && mFollowNotice->isVisible() &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Show ||
+         event->type() == QEvent::Hide) &&
+        (watched == mCanvas || watched == mCompareBar || watched == mDeltasBar))
+        repositionFollowNotice();
     return QMdiSubWindow::eventFilter(watched, event);
 }
 
@@ -3936,6 +3942,41 @@ void SWMMVisProjectWindow::repositionDeltasBar()
         return;
     mDeltasBar->setGeometry(0, 0, mCanvas->width(), mDeltasBar->sizeHint().height());
     mDeltasBar->raise();
+}
+
+openswmmvis::ui::FollowNotice *SWMMVisProjectWindow::followNotice()
+{
+    if (!mFollowNotice) {
+        mFollowNotice = new openswmmvis::ui::FollowNotice(mCanvas);
+        mFollowNotice->hide();
+        // It sits under the bars: it follows their size and whether they are shown.
+        for (QWidget *bar :
+             {static_cast<QWidget *>(mCompareBar), static_cast<QWidget *>(mDeltasBar)})
+            if (bar)
+                bar->installEventFilter(this);
+    }
+    return mFollowNotice;
+}
+
+void SWMMVisProjectWindow::repositionFollowNotice()
+{
+    if (!mFollowNotice || !mCanvas || !mFollowNotice->isVisible())
+        return;
+    // Under the bar over the map, if one is shown.
+    int top = 14;
+    for (const QWidget *bar :
+         {static_cast<const QWidget *>(mCompareBar), static_cast<const QWidget *>(mDeltasBar)})
+        if (bar && bar->isVisible())
+            top += bar->height();
+    const int width = qMax(200, mCanvas->width() - 32);
+    mFollowNotice->setGeometry(16, top, width, mFollowNotice->heightForWidth(width));
+    mFollowNotice->raise();
+}
+
+void SWMMVisProjectWindow::showFollowNotice()
+{
+    followNotice()->show();
+    repositionFollowNotice();
 }
 
 void SWMMVisProjectWindow::setupResultDeltas()

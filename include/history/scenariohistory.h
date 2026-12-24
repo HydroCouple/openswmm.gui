@@ -23,8 +23,13 @@
 #include <QStringList>
 #include <QVector>
 
+#include <memory>
+
 namespace openswmmvis::history
 {
+
+/// The scenario the others are updated from and follow (C3-38).
+inline const QString kBaselineScenario = QStringLiteral("Baseline");
 
 /// Who makes a change: the person responsible, and the script, agent or app acting for them.
 struct Actor {
@@ -55,6 +60,7 @@ struct ScenarioRef {
     QString kind; ///< "scenario" or "milestone".
     QString revisionId;
     QString description;
+    QString follows; ///< The scenario it follows (Follow Baseline); empty for none.
     QDateTime createdAt;
     QDateTime updatedAt;
 
@@ -144,6 +150,8 @@ struct State {
     /// rows and geometry and the journal's notes, for the change views. Empty when it cannot be read.
     QString patch;
     QVector<JournalEntry> journal; ///< The uncommitted entries, oldest first, undone ones too.
+    /// Conflicts that kept a follower from its last follow, by scenario (ScenarioService).
+    QHash<QString, int> followConflicts;
 
     bool ok() const { return error.isEmpty(); }
     const Revision *revision(const QString &id) const;
@@ -153,6 +161,11 @@ struct State {
     /// Objects and sections that differ from the base, each counted once (the status's counts
     /// count an object both moved and modified in both).
     int changedObjects() const;
+    /// The scenario named @p name; nullptr for none.
+    const ScenarioRef *scenario(const QString &name) const;
+    /// @p ref follows a scenario whose head it is not built on: it stayed at the last follow, or
+    /// it has not been updated since it was made to follow.
+    bool isBehind(const ScenarioRef &ref) const;
     /// The newest uncommitted entry that stands and names @p kind / @p id; nullptr for none.
     const JournalEntry *journalEntryFor(const QString &kind, const QString &id) const;
 };
@@ -412,14 +425,29 @@ struct Result {
     int code = 0;  ///< SWMM_SCN_OK, SWMM_SCN_NOTHING_TO_COMMIT, or a negative error code.
     QString value; ///< A revision ID, a draft, ... as the call says.
     QString error; ///< The engine's message for a negative code.
+    /// What the scenarios following this one did, when the call moved its head; null for none.
+    std::shared_ptr<const UpdateReport> follow;
 
     bool ok() const { return code >= 0; }
+};
+
+/// What tells one state of the file from another without reading the history: the working
+/// copy's status, the heads and the number of runs. Cheap on a file with a live edit record.
+struct FileMark {
+    Status status;
+    QStringList heads; ///< "name revision follows" of each scenario and milestone.
+    int runs = 0;
+
+    bool operator==(const FileMark &o) const;
 };
 
 /// Synchronous calls into the engine. Each opens @p path, works and closes it again.
 namespace engine
 {
 State readState(const QString &path);
+/// The mark of a state that was read.
+FileMark markOf(const State &state);
+Result readMark(const QString &path, FileMark *mark);
 Result commit(const QString &path, const QString &message, const Actor &who);
 /// @p onDirty: SWMM_SCN_REFUSE, SWMM_SCN_PARK or SWMM_SCN_DISCARD. Parked changes are by @p who.
 Result switchTo(const QString &path, const QString &ref, int onDirty, const Actor &who);
@@ -493,6 +521,8 @@ Result updateFrom(const QString &path, const QString &source, const QStringList 
 /// Move every scenario of update @p batch (empty: the newest not undone) back to the head it
 /// had before. SWMM_SCN_ERR_DIRTY when the open scenario would move with uncommitted changes.
 Result undoUpdate(const QString &path, const QString &batch);
+/// Make @p scenario follow @p source, or none when it is empty (swmm_scn_set_follow).
+Result setFollow(const QString &path, const QString &scenario, const QString &source);
 /// Combine @p theirs (a scenario, revision, milestone or run) into the working copy; an empty
 /// @p theirs checks the merge in progress again, which writes the combined model once every
 /// conflict has an answer. @p merge is filled whenever there is a merge: also on

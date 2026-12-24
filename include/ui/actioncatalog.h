@@ -409,6 +409,8 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "Scenario Manager", NoTags},
     {"history.updateFromBaseline", "actionUpdateFromBaseline", "Scenario Manager", "",
      "UpdateFromBaseline", "history", "Scenario Manager", NoTags},
+    {"history.followBaseline", "actionFollowBaseline", "Scenario Manager", "", "FollowBaseline",
+     "history", "Scenario Manager", NoTags},
     {"history.commit", "actionCommitRevision", "Scenario Manager", "", "Commit", "history",
      "Scenario Manager", NoTags},
     {"history.undoRevision", "actionUndoRevision", "Scenario Manager", "", "UndoRevision",

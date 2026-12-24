@@ -491,6 +491,7 @@ void SWMMVis::initializeCompactToolbar()
         {"actionSwitchScenario", QT_TR_NOOP("Switch")},
         {"actionMilestone", QT_TR_NOOP("Milestone")},
         {"actionUpdateFromBaseline", QT_TR_NOOP("Update from\nBaseline")},
+        {"actionFollowBaseline", QT_TR_NOOP("Follow\nBaseline")},
         {"actionCommitRevision", QT_TR_NOOP("Commit…")},
         {"actionUndoRevision", QT_TR_NOOP("Undo\nrevision")},
         {"actionCompareWith", QT_TR_NOOP("Compare\nwith…")},
@@ -770,7 +771,7 @@ void SWMMVis::initializeCompactToolbar()
     addGroup(mToolBarHistory, tr("Workspace"), {"actionScenarioManager"});
     addGroup(mToolBarHistory, tr("Scenario"),
              {"actionNewScenario", "actionSwitchScenario", "actionMilestone",
-              "actionUpdateFromBaseline"});
+              "actionUpdateFromBaseline", "actionFollowBaseline"});
     addGroup(mToolBarHistory, tr("Revision"), {"actionCommitRevision", "actionUndoRevision"});
     addGroup(mToolBarHistory, tr("Compare"), {"actionCompareWith", "actionCombineInto"});
     addGroup(mToolBarHistory, tr("Patch"), {"actionExportPatch", "actionApplyPatch"});

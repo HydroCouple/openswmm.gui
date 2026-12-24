@@ -77,6 +77,8 @@ constexpr int kLaneWidth = 16;
 constexpr int kNodeRadius = 5;
 constexpr int kRevisionRowHeight = 44;
 constexpr int kCardHeight = 56;
+/// The row a card gains for "Follows Baseline" and Review….
+constexpr int kFollowRowHeight = 20;
 
 bool darkScheme()
 {
@@ -154,10 +156,13 @@ class ScenarioCardDelegate : public QStyledItemDelegate
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
     std::function<void(const QString &runId, const QPoint &globalPos)> onRunBadge;
+    std::function<void(const QString &scenario, const QString &source)> onReview;
 
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const override
     {
-        return QSize(option.rect.width() > 0 ? option.rect.width() : 240, kCardHeight);
+        const bool follows = !index.data(ScenarioListModel::FollowsRole).toString().isEmpty();
+        // The view widens a card to its own width; a wider hint would outlast a scroll bar.
+        return QSize(120, kCardHeight + (follows ? kFollowRowHeight : 0));
     }
 
     void paint(QPainter *p, const QStyleOptionViewItem &option,
@@ -169,7 +174,11 @@ public:
         const QRect card = cardRect(option.rect);
         const bool current = index.data(ScenarioListModel::CurrentRole).toBool();
         const bool selected = option.state & QStyle::State_Selected;
-        p->setPen(QPen(current ? c.accent : c.border, current ? 1.5 : 1.0));
+        const bool behind = index.data(ScenarioListModel::BehindRole).toBool();
+        p->setPen(QPen(current  ? c.accent
+                       : behind ? c.changeConflict
+                                : c.border,
+                       current ? 1.5 : 1.0));
         p->setBrush(selected ? c.selectionFill : c.surfaceRaised);
         p->drawRoundedRect(QRectF(card).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
 
@@ -217,7 +226,7 @@ public:
         }
 
         p->setFont(smaller(option.font));
-        p->setPen(selected ? c.selectionText : c.hintText);
+        p->setPen(selected ? c.selectionText : (behind ? c.warning : c.hintText));
         const QRect detailRect(card.left() + 26, nameRect.bottom() + 3,
                                textRight - card.left() - 26, QFontMetrics(p->font()).height());
         p->drawText(
@@ -226,6 +235,16 @@ public:
                                                Qt::ElideRight, detailRect.width()));
         if (!pills.isEmpty())
             paintPill(p, pills.first(), runLabel, pillFont);
+        const FollowRow row = followRow(option, index);
+        if (!row.badge.isNull())
+            paintPill(p, row.badge, row.text, pillFont);
+        if (!row.review.isNull()) {
+            QFont link = option.font;
+            link.setUnderline(true);
+            p->setFont(link);
+            p->setPen(selected ? c.selectionText : c.accent);
+            p->drawText(row.review, Qt::AlignLeft | Qt::AlignVCenter, reviewText());
+        }
         p->restore();
     }
 
@@ -239,8 +258,43 @@ public:
                                      : QPoint());
             return true;
         }
+        const FollowRow row = followRow(option, index);
+        if (!row.review.isNull() && hit(event, {row.review}) == 0 && onReview) {
+            onReview(index.data(ScenarioListModel::NameRole).toString(),
+                     index.data(ScenarioListModel::FollowsRole).toString());
+            return true;
+        }
         return false;
     }
+
+    /// The card's last row: the "Follows Baseline" badge and, when it is behind, Review….
+    struct FollowRow {
+        QString text;
+        QRect badge;
+        QRect review;
+    };
+    static FollowRow followRow(const QStyleOptionViewItem &option, const QModelIndex &index)
+    {
+        FollowRow row;
+        const QString source = index.data(ScenarioListModel::FollowsRole).toString();
+        if (source.isEmpty())
+            return row;
+        const QRect card = cardRect(option.rect);
+        const QFontMetrics fm(smaller(option.font)), linkFm(option.font);
+        const bool behind = index.data(ScenarioListModel::BehindRole).toBool();
+        const int left = card.left() + 26, right = card.right() - 10;
+        const int linkWidth = behind ? linkFm.horizontalAdvance(reviewText()) + 2 : 0;
+        const int height = fm.height() + 4, top = card.bottom() - height - 6;
+        const int room = right - left - 14 - (behind ? linkWidth + 8 : 0);
+        row.text =
+            fm.elidedText(QCoreApplication::translate("ScenariosPanel", "Follows %1").arg(source),
+                          Qt::ElideRight, qMax(0, room));
+        row.badge = QRect(left, top, fm.horizontalAdvance(row.text) + 14, height);
+        if (behind)
+            row.review = QRect(row.badge.right() + 8, top, linkWidth, height);
+        return row;
+    }
+    static QString reviewText() { return QCoreApplication::translate("ScenariosPanel", "Review…"); }
 
 private:
     static QRect cardRect(const QRect &r) { return r.adjusted(6, 3, -6, -3); }
@@ -251,7 +305,9 @@ private:
         if (label.isEmpty())
             return {};
         const QRect card = cardRect(option.rect);
-        return pillRects({label}, smaller(option.font), card.right() - 10, card.center().y());
+        // Level with the name and detail rows, whatever row follows them.
+        return pillRects({label}, smaller(option.font), card.right() - 10,
+                         card.top() + (kCardHeight - 6) / 2);
     }
 };
 
@@ -490,12 +546,14 @@ ScenariosPanel::ScenariosPanel(QWidget *parent) : QWidget(parent)
     mScenarioView->setObjectName(QStringLiteral("scenariosCards"));
     mScenarioView->setAccessibleName(tr("Scenarios"));
     mScenarioView->setFrameShape(QFrame::NoFrame);
-    mScenarioView->setUniformItemSizes(true);
     mScenarioView->setMouseTracking(true);
     mScenarioView->setContextMenuPolicy(Qt::CustomContextMenu);
     mScenarioView->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     auto *cards = new ScenarioCardDelegate(mScenarioView);
     cards->onRunBadge = [this](const QString &run, const QPoint &at) { showRunMenu(run, at); };
+    cards->onReview = [this](const QString &scenario, const QString &source) {
+        emit reviewFollowRequested(scenario, source);
+    };
     mScenarioView->setItemDelegate(cards);
     connect(mScenarioView, &QListView::doubleClicked, this, [this](const QModelIndex &index) {
         if (!index.data(ScenarioListModel::CurrentRole).toBool())
@@ -505,14 +563,9 @@ ScenariosPanel::ScenariosPanel(QWidget *parent) : QWidget(parent)
         const QModelIndex index = mScenarioView->indexAt(at);
         if (!index.isValid())
             return;
-        const QString name = index.data(ScenarioListModel::NameRole).toString();
-        QMenu menu(this);
-        QAction *sw = menu.addAction(tr("Switch to %1").arg(name));
-        sw->setEnabled(!index.data(ScenarioListModel::CurrentRole).toBool());
-        connect(sw, &QAction::triggered, this, [this, name] { emit switchRequested(name); });
-        QAction *only = menu.addAction(tr("Show its revisions only"));
-        connect(only, &QAction::triggered, this, [this, name] { setRevisionFilter(name); });
-        menu.exec(mScenarioView->viewport()->mapToGlobal(at));
+        QMenu *menu = createScenarioMenu(index.data(ScenarioListModel::NameRole).toString(), this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->popup(mScenarioView->viewport()->mapToGlobal(at));
     });
     v->addWidget(mScenarioView, 2);
 
@@ -650,6 +703,40 @@ void ScenariosPanel::applyFilter()
     mRevisionDelegate->laneCount = model->laneCount();
     mEmpty->setVisible(shown.isEmpty());
     mRevisionView->viewport()->update();
+}
+
+QMenu *ScenariosPanel::createScenarioMenu(const QString &scenario, QWidget *parent)
+{
+    auto *menu = new QMenu(parent);
+    menu->setObjectName(QStringLiteral("scenariosScenarioMenu"));
+    if (!mService)
+        return menu;
+    const history::State &state = mService->state();
+    QAction *sw = menu->addAction(tr("Switch to %1").arg(scenario));
+    sw->setEnabled(scenario != state.status.scenario);
+    connect(sw, &QAction::triggered, this, [this, scenario] { emit switchRequested(scenario); });
+    QAction *only = menu->addAction(tr("Show its revisions only"));
+    connect(only, &QAction::triggered, this, [this, scenario] { setRevisionFilter(scenario); });
+
+    // Follow Baseline (screen 19); a scenario made to follow another one, by the command line or
+    // a script, shows that one.
+    const history::ScenarioRef *ref = state.scenario(scenario);
+    const QString follows = ref ? ref->follows : QString();
+    const QString source = follows.isEmpty() ? history::kBaselineScenario : follows;
+    if (!ref || scenario == source || !state.scenario(source))
+        return menu;
+    menu->addSeparator();
+    QAction *follow = menu->addAction(tr("Follow %1").arg(source));
+    follow->setObjectName(QStringLiteral("scenariosFollow"));
+    follow->setCheckable(true);
+    follow->setChecked(!follows.isEmpty());
+    connect(follow, &QAction::triggered, this, [this, scenario, source](bool on) {
+        emit followRequested(scenario, on ? source : QString());
+    });
+    QAction *what = menu->addAction(
+        tr("Updates it with each new revision of %1. It never resolves a conflict.").arg(source));
+    what->setEnabled(false);
+    return menu;
 }
 
 QMenu *ScenariosPanel::createRunMenu(const QString &runId, QWidget *parent)

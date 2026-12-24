@@ -22,6 +22,7 @@
 #include "history/scenariohistory.h"
 
 #include <QObject>
+#include <QSet>
 #include <QThreadPool>
 
 #include <atomic>
@@ -75,6 +76,20 @@ public:
     ChangeSetModel *changes() const { return mChanges; }
 
     void refresh();
+    /// This window saved its model over the file: nothing in it was changed outside any more.
+    void refreshAfterSave();
+    /// Read the file's status (engine::readMark) and refresh when something else changed the file
+    /// since it was read: for when the user comes back to the window. Objects of the working copy
+    /// that changed count as changed outside until the project is saved or opened again here.
+    void checkFile();
+    /// The saved working copy was changed by something else while the project was open here.
+    bool isChangedOutside() const { return mChangedOutside; }
+    /// @p kind / @p id is one of the objects that were changed outside.
+    bool isChangedOutside(const QString &kind, const QString &id) const
+    {
+        return mOutside.contains({kind, id});
+    }
+    int changedOutsideCount() const { return int(mOutside.size()); }
     void commit(const QString &message, Done done = {});
     void switchTo(const QString &ref, int onDirty, Done done = {});
     void createScenario(const QString &name, const QString &fromRef, const QString &description,
@@ -178,6 +193,9 @@ public:
     /// Move every scenario of update @p batch back; @p movesOpenScenario when the open scenario
     /// was one of them, for workingCopyReplaced().
     void undoUpdate(const QString &batch, bool movesOpenScenario, Done done = {});
+    /// Make @p scenario follow @p source from its next revision on, or none when it is empty.
+    /// Nothing moves now.
+    void setFollow(const QString &scenario, const QString &source, Done done = {});
     /// Combine into…: switch the working copy to @p target (uncommitted changes: @p onDirty),
     /// combine @p source into it and compare their common ancestor with each side.
     /// SWMM_SCN_ERR_CONFLICT (a conflict waits for an answer), SWMM_SCN_ERR_MODEL (the combined
@@ -207,6 +225,13 @@ signals:
     void workingCopyReplaced();
     /// A commit recorded revision @p revisionId; the journal's entries so far are stamped.
     void committed(const QString &revisionId);
+    /// A call moved a followed scenario's head: @p report says which followers moved with it
+    /// and which stayed. @p previousHeads holds every scenario's head before the call, by name.
+    /// The state that shows it follows with the next stateChanged().
+    void followed(const openswmmvis::history::UpdateReport &report,
+                  const QHash<QString, QString> &previousHeads);
+    /// checkFile() found the working copy changed by something else; state() is the new one.
+    void changedOutside();
     /// The changes model holds a new compare (after a refresh or compare()).
     void compareChanged();
 
@@ -226,6 +251,11 @@ private:
     int mPending = 0;
     /// Set once the queued refresh starts reading; null when none is queued.
     std::shared_ptr<std::atomic_bool> mQueuedRefresh;
+    int mRefreshes = 0;        ///< Refreshes asked for so far.
+    bool mFindOutside = false; ///< The next state differs by an edit made outside.
+    bool mChangedOutside = false;
+    QSet<QPair<QString, QString>> mOutside; ///< Objects changed outside, by kind and ID.
+    QHash<QString, int> mFollowConflicts;   ///< See State::followConflicts.
     QString mCompareFrom;
     QString mCompareTo;
     ScenarioListModel *mScenarios = nullptr;

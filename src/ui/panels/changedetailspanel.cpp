@@ -283,6 +283,8 @@ void ChangeDetailsPanel::refresh()
         mReason->setText(notes.join(QLatin1Char('\n')));
     else if (target)
         mReason->setText(firstLine(target->message));
+    else if (mService->isChangedOutside(mObjectKind, mObjectId))
+        mReason->setText(tr("Changed outside SWMMVis."));
     else
         mReason->setText(tr("No journal entry names this change."));
     if (target)

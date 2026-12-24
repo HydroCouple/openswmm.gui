@@ -59,6 +59,34 @@ int State::changedObjects() const
     return int(objects.size());
 }
 
+const ScenarioRef *State::scenario(const QString &name) const
+{
+    for (const ScenarioRef &r : refs)
+        if (r.isScenario() && r.name == name)
+            return &r;
+    return nullptr;
+}
+
+bool State::isBehind(const ScenarioRef &ref) const
+{
+    const ScenarioRef *source = ref.follows.isEmpty() ? nullptr : scenario(ref.follows);
+    if (!source || source->revisionId.isEmpty())
+        return false;
+    QSet<QString> seen;
+    QStringList todo{ref.revisionId};
+    while (!todo.isEmpty()) {
+        const QString id = todo.takeLast();
+        if (id == source->revisionId)
+            return false;
+        if (id.isEmpty() || seen.contains(id))
+            continue;
+        seen.insert(id);
+        if (const Revision *r = revision(id))
+            todo << r->parents;
+    }
+    return true;
+}
+
 const JournalEntry *State::journalEntryFor(const QString &kind, const QString &id) const
 {
     for (auto it = journal.crbegin(); it != journal.crend(); ++it)
@@ -88,6 +116,13 @@ QStringList draftEdits(const QVector<JournalEntry> &entries)
         if (!e.undone)
             edits << e.description;
     return edits;
+}
+
+bool FileMark::operator==(const FileMark &o) const
+{
+    return status.scenario == o.status.scenario &&
+           status.baseRevisionId == o.status.baseRevisionId &&
+           status.modelHash == o.status.modelHash && heads == o.heads && runs == o.runs;
 }
 
 namespace engine
@@ -317,6 +352,91 @@ int appendLog(SWMM_Gpkg g, const char *ref, QVector<Revision> &out, QSet<QString
     return SWMM_SCN_OK;
 }
 
+/// What the working copy is based on and how it differs.
+Status statusOf(const SWMM_ScnStatus &st)
+{
+    Status s;
+    s.scenario = text(st.scenario);
+    s.baseRevisionId = text(st.base_revision_id);
+    s.baseModelHash = text(st.base_model_hash);
+    s.modelHash = text(st.model_hash);
+    s.hasWorkingCopy = st.has_working_copy != 0;
+    s.dirty = st.dirty != 0;
+    s.objects = st.objects;
+    s.added = st.added;
+    s.removed = st.removed;
+    s.modified = st.modified;
+    s.moved = st.moved;
+    s.renamed = st.renamed;
+    return s;
+}
+
+QString headMark(const QString &name, const QString &revision, const QString &follows)
+{
+    return QStringList{name, revision, follows}.join(QLatin1Char('\n'));
+}
+
+/// The update's scenarios and their changes.
+UpdateReport updateReportOf(SWMM_ScnUpdateReport report)
+{
+    UpdateReport out;
+    const int n = swmm_scn_update_count(report);
+    out.scenarios.reserve(std::max(0, n));
+    for (int i = 0; i < n; ++i) {
+        SWMM_ScnUpdateScenario s{};
+        if (swmm_scn_update_get(report, i, &s) != SWMM_SCN_OK)
+            continue;
+        UpdateScenario us;
+        us.name = text(s.name);
+        us.builtOn = text(s.built_on);
+        us.outcome = s.outcome;
+        us.revisionId = text(s.revision_id);
+        us.reason = text(s.reason);
+        const int m = swmm_scn_update_change_count(report, i);
+        for (int j = 0; j < m; ++j) {
+            SWMM_ScnUpdateChange c{};
+            if (swmm_scn_update_change_get(report, i, j, &c) != SWMM_SCN_OK)
+                continue;
+            UpdateChange uc;
+            uc.index = j;
+            uc.objectKind = text(c.object_kind);
+            uc.objectId = text(c.object_id);
+            uc.table = text(c.table_name);
+            uc.column = text(c.column_name);
+            uc.key = text(c.key);
+            uc.hasAncestor = c.ancestor != nullptr;
+            uc.ancestor = text(c.ancestor);
+            uc.hasSource = c.source != nullptr;
+            uc.source = text(c.source);
+            uc.hasScenario = c.scenario != nullptr;
+            uc.scenario = text(c.scenario);
+            uc.status = text(c.status);
+            uc.reason = text(c.reason);
+            uc.choice = c.choice;
+            uc.value = text(c.value);
+            uc.canKeep = c.can_keep != 0;
+            uc.canTake = c.can_take != 0;
+            uc.canValue = c.can_value != 0;
+            us.changes.push_back(uc);
+        }
+        out.scenarios.push_back(us);
+    }
+    out.batch = text(swmm_scn_update_batch(report));
+    return out;
+}
+
+/// What the handle's last commit, revert, patch apply or update made its followers do
+/// (swmm_scn_follow_report); null when it started no follow.
+std::shared_ptr<const UpdateReport> followOf(SWMM_Gpkg g)
+{
+    SWMM_ScnUpdateReport out = nullptr;
+    if (swmm_scn_follow_report(g, &out) != SWMM_SCN_OK)
+        return nullptr;
+    auto report = std::make_shared<UpdateReport>(updateReportOf(out));
+    swmm_scn_update_free(out);
+    return report->scenarios.isEmpty() ? nullptr : report;
+}
+
 } // namespace
 
 State readState(const QString &path)
@@ -334,18 +454,7 @@ State readState(const QString &path)
         s.error = p.fail(SWMM_SCN_ERR).error;
         return s;
     }
-    s.status.scenario = text(st.scenario);
-    s.status.baseRevisionId = text(st.base_revision_id);
-    s.status.baseModelHash = text(st.base_model_hash);
-    s.status.modelHash = text(st.model_hash);
-    s.status.hasWorkingCopy = st.has_working_copy != 0;
-    s.status.dirty = st.dirty != 0;
-    s.status.objects = st.objects;
-    s.status.added = st.added;
-    s.status.removed = st.removed;
-    s.status.modified = st.modified;
-    s.status.moved = st.moved;
-    s.status.renamed = st.renamed;
+    s.status = statusOf(st);
 
     SWMM_ScnRefs refs = nullptr;
     if (swmm_scn_refs(p.get(), &refs) == SWMM_SCN_OK) {
@@ -358,6 +467,7 @@ State readState(const QString &path)
             ref.kind = text(r.kind);
             ref.revisionId = text(r.revision_id);
             ref.description = text(r.description);
+            ref.follows = text(swmm_scn_refs_follows(refs, i));
             ref.createdAt = utc(r.created_at);
             ref.updatedAt = utc(r.updated_at);
             s.refs.push_back(ref);
@@ -462,6 +572,39 @@ State readState(const QString &path)
     return s;
 }
 
+FileMark markOf(const State &state)
+{
+    FileMark m;
+    m.status = state.status;
+    for (const ScenarioRef &r : state.refs)
+        m.heads << headMark(r.name, r.revisionId, r.follows);
+    m.runs = int(state.runs.size());
+    return m;
+}
+
+Result readMark(const QString &path, FileMark *mark)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    SWMM_ScnStatus st{};
+    if (const int rc = swmm_scn_status(p.get(), &st); rc != SWMM_SCN_OK)
+        return p.fail(rc);
+    mark->status = statusOf(st);
+    SWMM_ScnRefs refs = nullptr;
+    if (const int rc = swmm_scn_refs(p.get(), &refs); rc != SWMM_SCN_OK)
+        return p.fail(rc);
+    for (int i = 0, n = swmm_scn_refs_count(refs); i < n; ++i) {
+        SWMM_ScnRef r{};
+        if (swmm_scn_refs_get(refs, i, &r) == SWMM_SCN_OK)
+            mark->heads << headMark(text(r.name), text(r.revision_id),
+                                    text(swmm_scn_refs_follows(refs, i)));
+    }
+    swmm_scn_refs_free(refs);
+    mark->runs = swmm_gpkg_simulation_count(p.get());
+    return {};
+}
+
 Result commit(const QString &path, const QString &message, const Actor &who)
 {
     Project p(path);
@@ -477,6 +620,7 @@ Result commit(const QString &path, const QString &message, const Actor &who)
     Result r;
     r.code = rc;
     r.value = QString::fromUtf8(id);
+    r.follow = followOf(p.get());
     return r;
 }
 
@@ -510,6 +654,7 @@ Result revert(const QString &path, const QString &ref, const QString &message, c
     Result r;
     r.code = rc;
     r.value = QString::fromUtf8(id);
+    r.follow = followOf(p.get());
     return r;
 }
 
@@ -814,6 +959,8 @@ Result applyPatch(const QString &path, const QString &patchPath, int mode,
     r.code = rc;
     if (rc < 0)
         r = p.fail(rc);
+    else
+        r.follow = followOf(p.get());
     if (report)
         *report = reportOf(out);
     if (rc >= 0 && report)
@@ -821,60 +968,6 @@ Result applyPatch(const QString &path, const QString &patchPath, int mode,
     swmm_scn_apply_free(out);
     return r;
 }
-
-namespace
-{
-
-/// The update's scenarios and their changes.
-UpdateReport updateReportOf(SWMM_ScnUpdateReport report)
-{
-    UpdateReport out;
-    const int n = swmm_scn_update_count(report);
-    out.scenarios.reserve(std::max(0, n));
-    for (int i = 0; i < n; ++i) {
-        SWMM_ScnUpdateScenario s{};
-        if (swmm_scn_update_get(report, i, &s) != SWMM_SCN_OK)
-            continue;
-        UpdateScenario us;
-        us.name = text(s.name);
-        us.builtOn = text(s.built_on);
-        us.outcome = s.outcome;
-        us.revisionId = text(s.revision_id);
-        us.reason = text(s.reason);
-        const int m = swmm_scn_update_change_count(report, i);
-        for (int j = 0; j < m; ++j) {
-            SWMM_ScnUpdateChange c{};
-            if (swmm_scn_update_change_get(report, i, j, &c) != SWMM_SCN_OK)
-                continue;
-            UpdateChange uc;
-            uc.index = j;
-            uc.objectKind = text(c.object_kind);
-            uc.objectId = text(c.object_id);
-            uc.table = text(c.table_name);
-            uc.column = text(c.column_name);
-            uc.key = text(c.key);
-            uc.hasAncestor = c.ancestor != nullptr;
-            uc.ancestor = text(c.ancestor);
-            uc.hasSource = c.source != nullptr;
-            uc.source = text(c.source);
-            uc.hasScenario = c.scenario != nullptr;
-            uc.scenario = text(c.scenario);
-            uc.status = text(c.status);
-            uc.reason = text(c.reason);
-            uc.choice = c.choice;
-            uc.value = text(c.value);
-            uc.canKeep = c.can_keep != 0;
-            uc.canTake = c.can_take != 0;
-            uc.canValue = c.can_value != 0;
-            us.changes.push_back(uc);
-        }
-        out.scenarios.push_back(us);
-    }
-    out.batch = text(swmm_scn_update_batch(report));
-    return out;
-}
-
-} // namespace
 
 Result updateFrom(const QString &path, const QString &source, const QStringList &targets,
                   const UpdateOptions &options, const Actor &who, UpdateReport *report)
@@ -924,6 +1017,9 @@ Result updateFrom(const QString &path, const QString &source, const QStringList 
     r.code = rc;
     if (rc < 0)
         r = p.fail(rc);
+    // Also when a conflict left some scenarios where they were: the others moved.
+    if (!options.dryRun && (rc >= 0 || rc == SWMM_SCN_ERR_CONFLICT))
+        r.follow = followOf(p.get());
     if (report)
         *report = updateReportOf(out);
     r.value = text(swmm_scn_update_batch(out)); // also when a conflict left some unmoved
@@ -944,6 +1040,19 @@ Result undoUpdate(const QString &path, const QString &batch)
     Result r;
     r.code = rc;
     return r;
+}
+
+Result setFollow(const QString &path, const QString &scenario, const QString &source)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *from = nullptr;
+    const QByteArray sb = utf8OrNull(source, &from);
+    const int rc = swmm_scn_set_follow(p.get(), scenario.toUtf8().constData(), from);
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
 }
 
 Result merge(const QString &path, const QString &theirs, MergeState *merge)
@@ -1205,6 +1314,8 @@ Result applyPatchSeries(const QString &path, const QStringList &patchPaths, int 
     r.code = rc;
     if (rc < 0)
         r = p.fail(rc);
+    else
+        r.follow = followOf(p.get());
     if (report)
         *report = seriesReportOf(out);
     swmm_scn_series_free(out);

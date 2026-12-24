@@ -29,6 +29,7 @@
 #include <QSettings>
 #include <QUuid>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -493,10 +494,23 @@ private:
     void exportPatch();
     /// History › Update from Baseline… (screen 05): save the edits, dry-run the update of every
     /// scenario built on Baseline, ask which to update and how, update them and offer Undo update.
-    void updateFromBaseline();
+    ///
+    /// Review… (screen 19) names the scenarios @p only it is about and the scenario @p source they
+    /// follow: they are the ones included, the first one selected.
+    void updateFromBaseline(const QString &source = {}, const QStringList &only = {});
+    /// Make @p scenario follow @p source, or none when it is empty (G20).
+    void setScenarioFollow(const QString &scenario, const QString &source);
+    /// Show what the last follow did over the map, once the project's state shows it (screen 19).
+    void showPendingFollow();
+    /// The project's file, when something else changed it since it was read (G21).
+    void checkProjectFile();
+    /// The status bar's Reload: open the project again with the changes something else made to
+    /// its file. Unsaved edits would write over them, so they are discarded, after asking.
+    void reloadChangedProject();
     /// @p report is the first dry run's (rebase, everything missing, children included).
     void openUpdateDialog(SWMMVisProjectWindow *pw,
-                          const openswmmvis::history::UpdateReport &report);
+                          const openswmmvis::history::UpdateReport &report, const QString &source,
+                          const QStringList &only);
     /// Undo update @p batch of the project at @p path, which moved the scenarios @p moved.
     void undoScenarioUpdate(const QString &path, const QString &batch, const QStringList &moved);
     /// History › Combine into… (screen 13): save the edits, then combine one scenario into
@@ -2158,6 +2172,7 @@ private:
     QLabel *mScenarioStatusCaption = nullptr; ///< "Scenario", beside the value.
     QLabel *mScenarioStatusLabel = nullptr;   ///< "Alt A · 5 uncommitted changes · base R5"
     QFrame *mScenarioStatusSeparator = nullptr;
+    class QToolButton *mScenarioReload = nullptr; ///< Reload, while the file was changed outside.
     QComboBox *mComboBoxEngineVersion = nullptr;
     QProgressBar *mProgressBar = nullptr;
     /*! Stage text shown beside \ref mProgressBar ("Parsing 2D mesh…").
@@ -2233,6 +2248,8 @@ private:
     openswmmvis::ui::ChangeDetailsPanel *mChangeDetailsPanel = nullptr;
     class QDockWidget *mChangeDetailsDock = nullptr;
     QPointer<openswmmvis::history::ScenarioService> mBoundScenarioService;
+    struct PendingFollow;
+    std::shared_ptr<PendingFollow> mPendingFollow; ///< A follow showPendingFollow() has to show.
     // The playback strip above the status bar (replaced the Animation tab).
     openswmmvis::ui::PlaybackStrip *mPlaybackStrip = nullptr;
     // Ribbon groups later phases re-anchor into: the analysis layer

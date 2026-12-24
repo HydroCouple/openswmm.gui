@@ -28,6 +28,7 @@ void ScenarioListModel::setState(const State &state)
         Row row;
         row.ref = scenarios[lane];
         row.lane = lane;
+        row.behind = state.isBehind(scenarios[lane]);
         // Runs are oldest first: the last one on this lane is the latest.
         for (const Run &run : std::as_const(state.runs))
             if (!run.revisionId.isEmpty() && lanes.value(run.revisionId, -1) == lane)
@@ -86,6 +87,15 @@ QVariant ScenarioListModel::data(const QModelIndex &index, int role) const
     case DetailRole: {
         QString detail = tr("Head %1").arg(head);
         const Revision *r = mState.revision(row.ref.revisionId);
+        if (row.behind) {
+            const ScenarioRef *source = mState.scenario(row.ref.follows);
+            const QString to = mState.revisionLabel(source ? source->revisionId : QString());
+            const int n = mState.followConflicts.value(row.ref.name);
+            return detail + (n == 0 ? tr(" · behind %1 %2").arg(row.ref.follows, to)
+                             : n == 1
+                                 ? tr(" · did not follow: 1 conflict with %1").arg(to)
+                                 : tr(" · did not follow: %1 conflicts with %2").arg(n).arg(to));
+        }
         if (current && mState.status.dirty) {
             const int n = mState.changedObjects();
             detail +=
@@ -100,6 +110,10 @@ QVariant ScenarioListModel::data(const QModelIndex &index, int role) const
         return row.latestRun;
     case LatestRunLabelRole:
         return latest ? latest->label : QString();
+    case FollowsRole:
+        return row.ref.follows;
+    case BehindRole:
+        return row.behind;
     case DescriptionRole:
     case Qt::ToolTipRole:
         return row.ref.description;
@@ -120,6 +134,8 @@ QHash<int, QByteArray> ScenarioListModel::roleNames() const
     names.insert(LatestRunIdRole, "latestRunId");
     names.insert(LatestRunLabelRole, "latestRunLabel");
     names.insert(DescriptionRole, "description");
+    names.insert(FollowsRole, "follows");
+    names.insert(BehindRole, "behind");
     return names;
 }
 

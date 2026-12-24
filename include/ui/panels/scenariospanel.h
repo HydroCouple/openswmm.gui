@@ -69,6 +69,8 @@ public:
     QListView *revisionView() const { return mRevisionView; }
     QComboBox *revisionFilter() const { return mFilter; }
 
+    /// The menu of a scenario's card; the caller owns it.
+    QMenu *createScenarioMenu(const QString &scenario, QWidget *parent);
     /// The menu of a run badge; the caller owns it.
     QMenu *createRunMenu(const QString &runId, QWidget *parent);
     /// Show only the revisions of @p scenario; empty shows every scenario.
@@ -78,6 +80,10 @@ signals:
     void newScenarioRequested();
     void commitRequested();
     void switchRequested(const QString &scenario);
+    /// Make @p scenario follow @p source, or none when it is empty.
+    void followRequested(const QString &scenario, const QString &source);
+    /// Review… on a scenario that did not follow @p source.
+    void reviewFollowRequested(const QString &scenario, const QString &source);
     void openResultsRequested(const QString &runId);
     void compareWithCurrentRunRequested(const QString &runId);
     void newScenarioFromRunRequested(const QString &runId);

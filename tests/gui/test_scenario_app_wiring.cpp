@@ -43,11 +43,21 @@
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/newscenariodialog.h"
 #include "ui/dialogs/switchscenariodialog.h"
+#include "ui/dialogs/updatescenariosdialog.h"
+#include "history/scenariolistmodel.h"
+#include "history/updateplanmodel.h"
+#include "ui/theme/thememanager.h"
+#include "ui/panels/follownotice.h"
 #include "ui/panels/resultdeltasbar.h"
 #include "ui/panels/scenariocomparebar.h"
 #include "ui/panels/scenariospanel.h"
 #include "ui/panels/sidebysideview.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
+
+#include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_nodes.h>
+#include <openswmm/engine/openswmm_scenario.h>
+#include <openswmm/engine/openswmm_spatial.h>
 
 #include <QAbstractSlider>
 #include <QAccessible>
@@ -62,17 +72,21 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListView>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
+#include <QStatusBar>
 #include <QTimer>
 #include <QToolButton>
 #include <QtTest>
 
 #include <algorithm>
+#include <memory>
 
 using openswmmvis::history::Change;
 using openswmmvis::history::ChangeSetModel;
@@ -155,6 +169,7 @@ private slots:
     void aRunIsKeptAndComparedWithTheRunBefore();
     void aViewSavedWithARevisionIsRestored();
     void aSwitchKeepsTheCurrentView();
+    void followersMoveWithBaseline();
     void cleanupTestCase();
 
 private:
@@ -1472,6 +1487,237 @@ void TestScenarioAppWiring::aSwitchKeepsTheCurrentView()
     QVERIFY(!mPw->hasChanges());
     QVERIFY(settings.open(QIODevice::ReadOnly));
     QVERIFY2(settings.readAll() == saved, "the switch wrote the project settings");
+}
+
+void TestScenarioAppWiring::followersMoveWithBaseline()
+{
+    using openswmmvis::history::ScenarioListModel;
+    using openswmmvis::ui::FollowNotice;
+    using openswmmvis::ui::UpdateScenariosDialog;
+    // Alt A changed C4's depth, Alt B C7's roughness and Alt C nothing; Baseline is open and its
+    // working copy changes C7's roughness too.
+    const QString baseline = QStringLiteral("Baseline"), altA = QStringLiteral("Alt A"),
+                  altB = QStringLiteral("Alt B"), altC = QStringLiteral("Alt C");
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/follow"),
+                                QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(b.save(pinnedDepths()), qPrintable(b.error()));
+    const QString r1 = b.commit(QStringLiteral("Imported site_drainage_model.inp"));
+    const QString text = b.text();
+    const auto roughness = [](const char *n) {
+        return Edit{QStringLiteral("^(C7\\s+J6\\s+J8\\s+95\\.00\\s+)0\\.016"),
+                    QStringLiteral("\\1%1").arg(QLatin1String(n))};
+    };
+    QVERIFY2(b.createScenario(altA, r1, QStringLiteral("upsized trunk")) &&
+                 b.switchTo(altA, text) &&
+                 b.save({{QStringLiteral("^(C4\\s+TRAPEZOIDAL\\s+)3(\\s)"),
+                          QStringLiteral("\\14\\2")}}) &&
+                 !b.commit(QStringLiteral("Deepen C4")).isEmpty(),
+             qPrintable(b.error()));
+    QVERIFY2(b.createScenario(altB, r1, QStringLiteral("smoother pipes")) &&
+                 b.switchTo(altB, text) && b.save({roughness("0.011")}) &&
+                 !b.commit(QStringLiteral("Line C7")).isEmpty(),
+             qPrintable(b.error()));
+    QVERIFY2(b.createScenario(altC, r1) && b.switchTo(baseline, text) &&
+                 b.save({roughness("0.013")}),
+             qPrintable(b.error()));
+
+    const QString path = QFileInfo(b.project()).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto window = [this, path]() -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path &&
+                pw->scenarioService()->isAvailable() && !pw->scenarioService()->isBusy() &&
+                pw->scenarioService()->state().refs.size() == 4)
+                return pw;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(window(), 60000);
+    mPw = window();
+    ScenarioService *service = mPw->scenarioService();
+    service->setActor({QStringLiteral("Ada Modeler"), {}, QStringLiteral("SWMMVis")});
+    auto *panel = mWin->findChild<openswmmvis::ui::ScenariosPanel *>();
+    QVERIFY(panel);
+    QTRY_COMPARE(panel->service(), service);
+
+    // The ribbon's button is the current scenario's: Baseline is the one the others follow.
+    auto *button = mWin->findChild<QAction *>(QStringLiteral("actionFollowBaseline"));
+    QVERIFY(button);
+    QVERIFY(button->isCheckable() && !button->isChecked() && !button->isEnabled());
+    // The cards' menu has it for the others, not for Baseline.
+    const std::unique_ptr<QMenu> own(panel->createScenarioMenu(baseline, panel));
+    QVERIFY(!own->findChild<QAction *>(QStringLiteral("scenariosFollow")));
+    for (const QString &name : {altA, altB}) {
+        const std::unique_ptr<QMenu> menu(panel->createScenarioMenu(name, panel));
+        auto *follow = menu->findChild<QAction *>(QStringLiteral("scenariosFollow"));
+        QVERIFY(follow);
+        QCOMPARE(follow->text(), QStringLiteral("Follow Baseline"));
+        QVERIFY(!follow->isChecked());
+        follow->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!service->isBusy(), 30000);
+    }
+    QCOMPARE(service->state().scenario(altA)->follows, baseline);
+    const std::unique_ptr<QMenu> again(panel->createScenarioMenu(altA, panel));
+    QVERIFY(again->findChild<QAction *>(QStringLiteral("scenariosFollow"))->isChecked());
+
+    // A Baseline commit: Alt A moves, Alt B stays, and the notice says so over the map.
+    QVERIFY(!mPw->followNotice()->isVisible());
+    const QString oldA = service->state().scenario(altA)->revisionId;
+    const QString oldB = service->state().scenario(altB)->revisionId;
+    scenario_fixture::nextSecond();
+    service->commit(QStringLiteral("Calibrate C7"));
+    FollowNotice *notice = mPw->followNotice();
+    QTRY_VERIFY_WITH_TIMEOUT(notice->isVisible(), 30000);
+    QCOMPARE(notice->parentWidget(), static_cast<QWidget *>(mPw->canvas()));
+    QVERIFY(mPw->canvas()->rect().contains(notice->geometry()));
+    const State &state = service->state();
+    const auto label = [&state](const QString &id) { return state.revisionLabel(id); };
+    const QString head = label(state.scenario(baseline)->revisionId);
+    QCOMPARE(notice->findChild<QLabel *>(QStringLiteral("followNoticeTitle"))->text(),
+             QStringLiteral("Baseline %1 committed. 2 scenarios follow Baseline.").arg(head));
+    QStringList lines;
+    for (QLabel *line : notice->findChildren<QLabel *>(QStringLiteral("followNoticeLine")))
+        lines << line->text();
+    QCOMPARE(lines,
+             QStringList({QStringLiteral("moved onto %1 as %2.")
+                              .arg(head, label(state.scenario(altA)->revisionId)),
+                          QStringLiteral("stayed on %1: C7 roughness was changed in both (%1 and "
+                                         "%2).")
+                              .arg(label(oldB), head)}));
+    // Alt A's old head has no number: nothing but Undo update reaches it.
+    QCOMPARE(notice->findChild<QLabel *>(QStringLiteral("followNoticeUndoText"))->text(),
+             QStringLiteral("Undo moves Alt A back."));
+    const auto cardOf = [service](const QString &name) {
+        return service->scenarios()->index(service->scenarios()->rowOf(name));
+    };
+    QVERIFY(cardOf(altB).data(ScenarioListModel::BehindRole).toBool());
+    QVERIFY(panel->scenarioView()->sizeHintForIndex(cardOf(altB)).height() >
+            panel->scenarioView()->sizeHintForIndex(cardOf(altC)).height());
+
+    // For review beside screen 19.
+    using openswmmvis::ui::ThemeManager;
+    mWin->findChild<QDockWidget *>(QStringLiteral("dockWidgetScenarios"))->raise();
+    const auto theme = ThemeManager::instance()->mode();
+    for (const auto mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
+        ThemeManager::instance()->setMode(mode);
+        QTest::qWait(300);
+        QVERIFY(mWin->grab().save(kOutput + (mode == ThemeManager::Mode::Light
+                                                 ? QStringLiteral("/19-follow-light.png")
+                                                 : QStringLiteral("/19-follow-dark.png"))));
+    }
+    ThemeManager::instance()->setMode(theme);
+
+    // Under the compare bar while that is shown, and back at the top after.
+    const int top = notice->y();
+    mPw->showCompareBar();
+    QTRY_VERIFY(notice->y() >= mPw->compareBar()->height());
+    mPw->compareBar()->hide();
+    QTRY_COMPARE(notice->y(), top);
+
+    // Review Alt B… opens Update from Baseline on it, with the other scenarios left out.
+    auto *review = notice->findChild<QPushButton *>(QStringLiteral("followNoticeReview"));
+    QCOMPARE(review->text(), QStringLiteral("Review Alt B…"));
+    review->click();
+    const auto shown = [this]() -> UpdateScenariosDialog * {
+        auto *d = mWin->findChild<UpdateScenariosDialog *>();
+        return d && d->isVisible() ? d : nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(shown(), 30000);
+    QCOMPARE(shown()->selectedScenario(), altB);
+    auto *plan = shown()->findChild<openswmmvis::history::UpdatePlanModel *>();
+    QVERIFY(plan);
+    QVERIFY(plan->isIncluded(plan->rowOf(altB)));
+    QVERIFY(!plan->isIncluded(plan->rowOf(altC)));
+    shown()->reject();
+    QTRY_VERIFY(!shown());
+    QVERIFY(notice->isVisible());
+
+    // Undo update moves Alt A back and closes the notice.
+    notice->findChild<QPushButton *>(QStringLiteral("followNoticeUndo"))->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!notice->isVisible(), 30000);
+    QTRY_VERIFY_WITH_TIMEOUT(!service->isBusy(), 30000);
+    QCOMPARE(service->state().scenario(altA)->revisionId, oldA);
+    QVERIFY(cardOf(altA).data(ScenarioListModel::BehindRole).toBool());
+
+    // A card that is behind has Review… after its badge: a panel of its own, tall enough for
+    // every card, so the click opens no dialog here.
+    openswmmvis::ui::ScenariosPanel cards;
+    cards.setService(service);
+    cards.resize(340, 900);
+    cards.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&cards));
+    QVERIFY(cards.grab().save(kOutput + QStringLiteral("/19-cards-light.png")));
+    // The cards fit the view beside its scroll bar.
+    QVERIFY(cards.scenarioView()->visualRect(cardOf(altA)).right() <=
+            cards.scenarioView()->viewport()->rect().right());
+    QSignalSpy reviewed(&cards, &openswmmvis::ui::ScenariosPanel::reviewFollowRequested);
+    const auto clickAlong = [&](const QString &name) {
+        const QRect r = cards.scenarioView()->visualRect(cardOf(name));
+        for (int x = r.left() + 30; x < r.right() - 10 && reviewed.isEmpty(); x += 8)
+            QTest::mouseClick(cards.scenarioView()->viewport(), Qt::LeftButton, {},
+                              QPoint(x, r.bottom() - 16));
+    };
+    clickAlong(altC); // follows nothing: no link
+    QCOMPARE(reviewed.count(), 0);
+    clickAlong(altB);
+    QCOMPARE(reviewed.count(), 1);
+    QCOMPARE(reviewed.first().at(0).toString(), altB);
+    QCOMPARE(reviewed.first().at(1).toString(), baseline);
+    cards.close();
+
+    // On a follower the ribbon's button is on; turning it off stops the follow.
+    service->switchTo(altA, SWMM_SCN_REFUSE);
+    QTRY_VERIFY_WITH_TIMEOUT(button->isEnabled() && button->isChecked(), 30000);
+    button->trigger();
+    QTRY_VERIFY_WITH_TIMEOUT(service->state().scenario(altA)->follows.isEmpty(), 30000);
+    QVERIFY(button->isEnabled() && !button->isChecked());
+
+    // An edit made outside shows in the status bar once SWMMVis is active again.
+    QVERIFY2(b.save({{QStringLiteral("^(J7\\s+)831\\.398(\\s+)709\\.035"),
+                      QStringLiteral("\\1853.598\\2722.435")}}),
+             qPrintable(b.error()));
+    emit qApp->applicationStateChanged(Qt::ApplicationActive);
+    QTRY_VERIFY_WITH_TIMEOUT(service->isChangedOutside(), 30000);
+    QVERIFY(service->isChangedOutside(QStringLiteral("node"), QStringLiteral("J7")));
+    QVERIFY(service->statusText().endsWith(QStringLiteral("changed outside SWMMVis")));
+
+    // Reload sits beside that text. With unsaved edits it asks first, and never offers to save:
+    // a save would write over the changes to load.
+    auto *reload = mWin->findChild<QToolButton *>(QStringLiteral("statusBarScenarioReload"));
+    auto *said = mWin->findChild<QLabel *>(QStringLiteral("statusBarScenario"));
+    QVERIFY(reload && said);
+    QTRY_VERIFY(reload->isVisible());
+    QTRY_VERIFY(reload->x() >= said->geometry().right());
+    QVERIFY(reload->x() - said->geometry().right() < 20);
+    QVERIFY(mWin->statusBar()->grab().save(kOutput + QStringLiteral("/19-reload-light.png")));
+    mPw->setHasChanges(true);
+    const auto asking = [this]() -> QMessageBox * {
+        auto *box = mWin->findChild<QMessageBox *>(QStringLiteral("reloadChangedProject"));
+        return box && box->isVisible() ? box : nullptr;
+    };
+    reload->click();
+    QTRY_VERIFY(asking());
+    QVERIFY(!asking()->button(QMessageBox::Save));
+    asking()->button(QMessageBox::Cancel)->click();
+    QTRY_VERIFY(!asking());
+    QVERIFY(mPw && mPw->hasChanges());
+    const QPointer<SWMMVisProjectWindow> old(mPw);
+    reload->click();
+    QTRY_VERIFY(asking());
+    asking()->findChild<QPushButton *>(QStringLiteral("reloadDiscard"))->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!old && window(), 60000);
+    mPw = window();
+    QTRY_VERIFY(!reload->isVisible());
+    // The outside edit is still in the file, and this window's model has it.
+    QVERIFY(!mPw->hasChanges());
+    double x = 0.0, y = 0.0;
+    const SWMM_Engine loaded = mPw->modelLayer()->engine();
+    const int j7 = swmm_node_index(loaded, "J7");
+    QVERIFY(j7 >= 0);
+    QCOMPARE(swmm_spatial_get_node_coord(loaded, j7, &x, &y), int(SWMM_OK));
+    QCOMPARE(x, 853.598);
+    QCOMPARE(y, 722.435);
+    QVERIFY(!mPw->scenarioService()->state().changes.isEmpty());
 }
 
 void TestScenarioAppWiring::cleanupTestCase()
