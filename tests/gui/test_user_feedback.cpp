@@ -651,6 +651,37 @@ private slots:
         QCOMPARE(tree->topLevelItem(0)->childCount(), 2);
         QCOMPARE(statsRows(), 2); // the statistics follow the removal too
     }
+    /** @brief C-7 (2026-12-24): one added series
+     *  rebuilds the statistics once, and the tables
+     *  it replaces leave the tabs at once, so adds
+     *  made without a return to the event loop do
+     *  not slow each later add. */
+    void anAddedSeriesRebuildsTheStatisticsOnce()
+    {
+        ComparisonPlotModel model;
+        StatsSummaryPanel panel;
+        panel.setModel(&model);
+        auto layer = std::make_shared<FeedbackRun>();
+        RunSource source;
+        source.layer = layer;
+        source.label = "run";
+        const int run = model.addRunSource(source);
+        auto *tabs = panel.findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        const char *nodes[] = {"J1", "J2", "O1"};
+        for (int n = 1; n <= 3; ++n) {
+            SeriesSpec spec;
+            spec.runIndex = run;
+            spec.objectRef = ObjectRef::forNode(nodes[n - 1]);
+            spec.attribute = PlotAttribute::NodeDepth;
+            layer->reads = 0;
+            model.addSeries(spec);
+            QCOMPARE(layer->reads, n); // each series read once
+            QCOMPARE(tabs->count(), 1);
+            // the replaced tables are gone from the tabs
+            QCOMPARE(tabs->findChildren<QTableWidget *>().size(), 1);
+        }
+    }
     /** @brief Verify an explicit Keyboard preferences category overrides a previously persisted Canvas & CRS layout selection.
      * Installs a dialog-layout event watcher temporarily and removes it after both dialogs close. */
     void explicitPreferencesCategorySurvivesLayoutRestore()
