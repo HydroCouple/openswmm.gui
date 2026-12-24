@@ -191,6 +191,35 @@ struct PassPhases {
     }
 };
 
+/*!
+ * \brief D5-O1 (2026-12-23): a handed-over topology's bed range, standing in for the layer's
+ *        bed (LayerMeshBed, the same range once the layer has adopted it) where only the range
+ *        counts: the ground's kind (HeightField::kind) and the datum.
+ */
+class BedRange final : public MeshBedProvider
+{
+public:
+    explicit BedRange(const std::vector<double> &bed)
+    {
+        for (const double z : bed)
+            if (std::isfinite(z)) {
+                m_min = std::min(m_min, z);
+                m_max = std::max(m_max, z);
+            }
+    }
+    [[nodiscard]] std::optional<double> bedAt(double, double) const override
+    {
+        return std::nullopt;
+    }
+    [[nodiscard]] double minBed() const override { return m_min; }
+    [[nodiscard]] double maxBed() const override { return m_max; }
+    [[nodiscard]] double cellMeters() const override { return 10.0; }
+
+private:
+    double m_min = std::numeric_limits<double>::infinity();
+    double m_max = -std::numeric_limits<double>::infinity();
+};
+
 } // namespace
 
 GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
@@ -316,6 +345,9 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_meshGeometryWatcher = new QFutureWatcher<MeshGeometryResult>(this); // S5b
     connect(m_meshGeometryWatcher, &QFutureWatcherBase::finished, this,
             &GlobeView::onMeshGeometryReady);
+    m_meshEarlyWatcher = new QFutureWatcher<MeshGeometryResult>(this); // D5-O1
+    connect(m_meshEarlyWatcher, &QFutureWatcherBase::finished, this,
+            &GlobeView::onMeshEarlyGeometryReady);
     m_meshBandsWatcher = new QFutureWatcher<MeshBandsResult>(this);
     connect(m_meshBandsWatcher, &QFutureWatcherBase::finished, this, &GlobeView::onMeshBandsReady);
     m_waterWatcher = new QFutureWatcher<std::shared_ptr<const WaterSnapshot>>(this); // S5e
@@ -398,6 +430,16 @@ GlobeView::~GlobeView()
         m_meshGeometryWatcher->waitForFinished();
         keepMeshLocatorJob(m_meshGeometryWatcher->result().locator);
         keepWaterJob(m_meshGeometryWatcher->result().water); // S5e
+    }
+    // D5-O1: and the geometries started from a handed-over topology (pending, or dropped), then
+    // their locators and waters below.
+    disconnect(m_meshEarlyWatcher, nullptr, this, nullptr);
+    if (m_meshEarlyPending)
+        keepMeshEarlyJob(m_meshEarlyWatcher->future());
+    for (QFuture<MeshGeometryResult> &job : m_meshEarlyJobs) {
+        job.waitForFinished();
+        keepMeshLocatorJob(job.result().locator);
+        keepWaterJob(job.result().water);
     }
     disconnect(m_meshBandsWatcher, nullptr, this, nullptr);
     if (m_meshBandsPending)
@@ -575,6 +617,8 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
                 &GlobeView::invalidateMeshColors, Qt::UniqueConnection);
         connect(results2D, &SWMM2DResultsLayer::highlightedCellsChanged, this,
                 &GlobeView::invalidateMeshSelection, Qt::UniqueConnection);
+        connect(results2D, &SWMM2DResultsLayer::topologyHandedOver, this,
+                &GlobeView::onMeshTopologyHandedOver, Qt::UniqueConnection); // D5-O1
         invalidateMesh();
     }
     if (auto *trace = qobject_cast<particles::ParticleTraceLayer *>(layer)) {
@@ -839,6 +883,7 @@ void GlobeView::rebuildMesh()
         }
         m_meshSource = nullptr;
         m_meshGeometryDone.reset(); // S5b: a geometry landed for it goes with it
+        dropMeshEarly();            // D5-O1: likewise
         m_waterPending = false;     // S5e: and a water landing for it
         m_meshBed.clear(); // Datum: no mesh, no bed under the network
         syncReference();
@@ -897,10 +942,35 @@ void GlobeView::rebuildMesh()
         // S5b (2026-12-12): a bare geometry (the 10M path: 1-2 s of the GUI thread there) is
         // built on a worker and adopted when it lands; triangles are built here, as before.
         const MeshGeometryJob job{source, geomRevision, key};
+        // D5-O1 (2026-12-23): a geometry started from the topology the layer's worker handed over
+        // is this pass's once the layer has adopted that build (the same launch, its reserved
+        // revision) for this placement; while the build runs it waits (the passes for the empty
+        // layer, with their own placement, leave it); else it goes, and the geometry is built
+        // from a read as before.
+        bool early = false;
+        if (m_meshEarlyPending || m_meshEarlyDone) {
+            const bool launch = results && m_meshEarlyJob.source == source &&
+                                results->sceneBuildGeneration() == m_meshEarlyGeneration;
+            if (launch && geomRevision == m_meshEarlyJob.geomRevision && m_meshEarlyJob.key == key)
+                early = true;
+            else if (!launch || geomRevision >= m_meshEarlyJob.geomRevision)
+                dropMeshEarly();
+        }
+        bool fromHandOver = false;
         bool landed = true;
         if (reused) {
             fresh = std::move(m_meshParked);
         } else if (meshBuiltWithoutTriangles(*m_frame, &m_heightField, geometry)) {
+            // D5-O1 (A/B 2026-12-23): shown with the layer's first frame, not before it: a pass
+            // before it builds the cells' fields and water from no values, on this thread.
+            const bool firstFrameComing =
+                results && results->currentTimeIndex() < 0 && results->requestedTimeIndex() >= 0;
+            if (early && m_meshEarlyDone && !firstFrameComing) {
+                m_meshGeometryDone = std::move(m_meshEarlyDone);
+                m_meshEarlyDone.reset();
+                m_meshGeometryDoneJob = job;
+                fromHandOver = true;
+            }
             if (m_meshGeometryDone && m_meshGeometryDoneJob == job) {
                 fresh = std::move(m_meshGeometryDone->snapshot);
                 topology = std::move(m_meshGeometryDone->topology);
@@ -908,6 +978,7 @@ void GlobeView::rebuildMesh()
                 water = m_meshGeometryDone->water;
                 m_meshTopologyOffGui = m_meshGeometryDone->topologyOffGui;
                 m_meshGeometryOffGui = m_meshGeometryDone->snapshotOffGui;
+                m_meshFromHandOver = fromHandOver;
                 if (renderPerf())
                     qCInfo(lcViewPerf).noquote()
                         << QStringLiteral("globe mesh geometry: %1 cells shown %2 ms after its "
@@ -918,7 +989,7 @@ void GlobeView::rebuildMesh()
                 // One job at a time (the destructor waits for it): another geometry's is asked
                 // for when the running one lands (onMeshGeometryReady).
                 landed = false;
-                if (!m_meshGeometryPending)
+                if (!m_meshGeometryPending && !early) // D5-O1: the early one lands for it
                     startMeshGeometry(results, mesh, job);
             }
         } else {
@@ -928,6 +999,7 @@ void GlobeView::rebuildMesh()
                 results ? meshTopology(*results) : meshTopology(*mesh, key.metersPerUnit));
             fresh = buildMeshSnapshot(*topology, *m_frame, &m_heightField, geometry);
             m_meshTopologyOffGui = m_meshGeometryOffGui = false;
+            m_meshFromHandOver = false;
         }
         m_meshGeometryDone.reset(); // adopted, or another geometry's
         m_meshParked.reset();
@@ -1269,8 +1341,16 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
     } else {
         topology = std::make_shared<const MeshTopology>(meshTopology(*mesh, job.key.metersPerUnit));
     }
+    m_meshGeometryWatcher->setFuture(runMeshGeometry(results, std::move(read), std::move(topology),
+                                                     job, m_heightField.forWorker()));
+}
+
+QFuture<GlobeView::MeshGeometryResult>
+GlobeView::runMeshGeometry(const SWMM2DResultsLayer *results, std::shared_ptr<QPromise<void>> read,
+                           std::shared_ptr<const MeshTopology> topology, const MeshGeometryJob &job,
+                           HeightField relief)
+{
     auto srs = std::make_shared<SpatialReferenceSystem>(*m_canvas->canvasSRS());
-    const HeightField relief = m_heightField.forWorker();
     // S5 (2026-12-12): a bare geometry always has a locator (on the ground or at its bed, on a
     // globe), from the same topology and relief: unless the one shown serves it (the same cells,
     // relief and frame: a placement change), it is built in this job, beside the geometry, and
@@ -1295,9 +1375,9 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
     const quint64 geomRevision = job.geomRevision;
     QThread *gui = QThread::currentThread();
     const SWMM2DResultsLayer *layer = results;
-    m_meshGeometryWatcher->setFuture(
-        QtConcurrent::run([layer, read, given = std::move(topology), srs, relief, gui, withLocator,
-                           withWater, geomRevision]() {
+    return QtConcurrent::run(
+        [layer, read = std::move(read), given = std::move(topology), srs, relief, gui, withLocator,
+         withWater, geomRevision]() {
             MeshGeometryResult result;
             result.topology = given;
             if (read) {
@@ -1325,7 +1405,85 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
                 buildMeshSnapshot(*result.topology, frame, &relief, MeshGroundGeometry::Locator);
             result.snapshotOffGui = QThread::currentThread() != gui;
             return result;
-        }));
+        });
+}
+
+void GlobeView::onMeshTopologyHandedOver()
+{
+    // D5-O1 (2026-12-23): the shown results layer's worker handed over its topology before its
+    // adoption (a saved run's open, asked for when the window shows this view). Where the
+    // geometry is bare (the 10M path) it starts from it now, beside the rest of the layer's build;
+    // rebuildMesh adopts it once the layer has adopted the same build (its reserved revision).
+    auto *results = qobject_cast<SWMM2DResultsLayer *>(sender());
+    if (!m_shown || !m_frame || !results || results != mesh2DLayer())
+        return;
+    std::shared_ptr<const MeshTopology> topology = results->handedOverTopology();
+    if (!topology)
+        return;
+    // The placement the adoption's pass will take (the layer is still empty here): its bed
+    // becomes the mesh bed, the Ground's when the Ground takes one, and off a terrain the datum
+    // (syncReference's rule).
+    const BedRange bed(topology->bed);
+    HeightField adopted = m_heightField;
+    if (adopted.meshBed())
+        adopted.setMeshBed(&bed);
+    if (!adopted.hasTerrain())
+        adopted.setRelief(adopted.exaggeration(), planeDatum(bed.minBed()));
+    const MeshGroundGeometry geometry =
+        m_prismGround ? MeshGroundGeometry::Prism : MeshGroundGeometry::Locator;
+    if (!meshBuiltWithoutTriangles(*m_frame, &adopted, geometry))
+        return;
+    MeshPlacementKey key = meshPlacementKey(1.0); // rebuildMesh's for a results layer
+    key.kind = int(adopted.kind());
+    key.baseHeight = adopted.baseHeight();
+    key.terrainRevision = 0; // a bare geometry's
+    dropMeshEarly();         // an earlier launch's
+    ++m_meshGeometryBuilds;  // no topology read
+    m_meshRequestClock.start();
+    m_meshEarlyJob = {results, topology->geomRevision, key};
+    m_meshEarlyGeneration = results->sceneBuildGeneration();
+    m_meshEarlyPending = true;
+    m_meshEarlyWatcher->setFuture(runMeshGeometry(results, nullptr, std::move(topology),
+                                                  m_meshEarlyJob, adopted.forWorker()));
+}
+
+void GlobeView::onMeshEarlyGeometryReady()
+{
+    if (!m_meshEarlyPending)
+        return;
+    m_meshEarlyPending = false;
+    m_meshEarlyDone = m_meshEarlyWatcher->result();
+    m_meshEarlyDone->topologyOffGui = true;       // built on the layer's worker
+    keepMeshLocatorJob(m_meshEarlyDone->locator); // started in its job
+    keepWaterJob(m_meshEarlyDone->water);
+    // Its pass comes with the layer's adoption (sourceChanged) when that is still to come.
+    SWMM2DResultsLayer *results = mesh2DLayer();
+    if (results && m_meshEarlyJob.source == results &&
+        results->sceneBuildGeneration() == m_meshEarlyGeneration &&
+        results->geomRevision() == m_meshEarlyJob.geomRevision)
+        m_meshTimer->start();
+}
+
+void GlobeView::dropMeshEarly()
+{
+    m_meshEarlyDone.reset();
+    if (!m_meshEarlyPending)
+        return;
+    m_meshEarlyPending = false;
+    keepMeshEarlyJob(m_meshEarlyWatcher->future());
+}
+
+void GlobeView::keepMeshEarlyJob(const QFuture<MeshGeometryResult> &job)
+{
+    m_meshEarlyJobs.removeIf([this](const QFuture<MeshGeometryResult> &f) {
+        if (!f.isFinished())
+            return false;
+        keepMeshLocatorJob(f.result().locator); // still waited for at close
+        keepWaterJob(f.result().water);
+        return true;
+    });
+    if (job.isValid())
+        m_meshEarlyJobs.append(job);
 }
 
 GlobeView::MeshLocatorResult GlobeView::buildMeshLocatorJob(const MeshTopology &topology,
@@ -2105,12 +2263,10 @@ void GlobeView::syncReference()
     if (kind == HeightField::SurfaceKind::Terrain) {
         base = m_terrain->baseHeight(); // the probe's minimum over the model's extent
     } else {
-        std::optional<double> datum = m_networkLowest;
         // A shown mesh counts with the Surface set to the reference plane too: it still draws at
         // its bed, which must not sink under the plane.
-        if (!m_meshBed.isEmpty())
-            datum = std::min(datum.value_or(m_meshBed.minBed()), m_meshBed.minBed());
-        base = datum.value_or(0.0);
+        base = planeDatum(m_meshBed.isEmpty() ? std::numeric_limits<double>::infinity()
+                                              : m_meshBed.minBed());
     }
     if (kind != m_surfaceKind) {
         m_surfaceKind = kind;
@@ -2124,6 +2280,14 @@ void GlobeView::syncReference()
         m_heightField.setRelief(m_heightField.exaggeration(), base);
     }
     syncMeshBedGround(); // the bed's top moves with the bed, the kind with the Ground
+}
+
+double GlobeView::planeDatum(double meshLowest) const
+{
+    std::optional<double> datum = m_networkLowest;
+    if (std::isfinite(meshLowest))
+        datum = std::min(datum.value_or(meshLowest), meshLowest);
+    return datum.value_or(0.0);
 }
 
 void GlobeView::syncLighting()

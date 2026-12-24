@@ -47,6 +47,7 @@
 #include "render/maskclipresolver.h"
 #include "render/markershape.h"
 #include "scene/edgewalk.h"
+#include "scene/meshsnapshot.h"
 #include "ui/dialogs/ilayerstylesubject.h"
 
 #include <QScopedValueRollback>
@@ -58,6 +59,7 @@
 #include <QMultiHash>
 #include <QPainter>
 #include <QPainterPath>
+#include <QCoreApplication>
 #include <QPointer>
 #include <QStyleOptionGraphicsItem>
 #include <QtMath>
@@ -3418,12 +3420,15 @@ void SWMM2DResultsLayer::scheduleFit_()
     surface_busy_ = true;
     active_surface_ = job;
     ++surface_fit_count_;
-    surface_future_ = QtConcurrent::run(&surface_pool_, [this, job] {
-        fitSurface_(*job, &surface_workspace_);
-        job->workspaceBytes = surface_workspace_.bytes();
-        QMetaObject::invokeMethod(
-            this, [this, job] { onSurfaceFinished_(job); }, Qt::QueuedConnection);
-    });
+    surface_future_ =
+        QtConcurrent::run(&surface_pool_, [this, job, gate = surface_fit_gate_]() mutable {
+            if (gate.isValid()) // tests only
+                gate.waitForFinished();
+            fitSurface_(*job, &surface_workspace_);
+            job->workspaceBytes = surface_workspace_.bytes();
+            QMetaObject::invokeMethod(
+                this, [this, job] { onSurfaceFinished_(job); }, Qt::QueuedConnection);
+        });
 }
 
 void SWMM2DResultsLayer::onSurfaceFinished_(const std::shared_ptr<SurfaceJob> &job)
@@ -5038,6 +5043,11 @@ struct SWMM2DResultsLayer::SceneBuild {
     bool hydraulicNeighbors = false; ///< source_->supportsHydraulicCells().
     bool tunePeak = false;           ///< setTuneToPeakOnOpen() at the launch.
     std::optional<PeakTune> tune;    ///< The worker's peak scan, after the mesh read.
+    /// D5-O1 (2026-12-23): set when setTopologyHandOver() asked at the launch; buildScene_ calls
+    /// it with the 3D view's topology once its parts are built, before the rest of the build.
+    std::function<void(std::shared_ptr<const openswmmvis::scene::MeshTopology>)> handOver;
+    quint64 handOverRevision = 0; ///< The geometry revision the adoption gives.
+    QFuture<void> gate;           ///< holdSceneBuildAtHandOverForTests() at the launch.
     bool readOk = false, haveEdgeGeom = false, built = false;
     std::vector<double> vx, vy, vz;
     std::vector<std::array<int, 4>> cells;
@@ -5303,19 +5313,6 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
     // contour on this fan; every per-face value is looked up through triCell_.
     buildDisplayFan(build.vx, build.vy, build.vz, build.cells, build.tris, build.triCell,
                     build.cellTri0, &build.cellSplit);
-    build.topology = CellWaterGeometry::smoothTopology(build.cellSplit);
-    if (build.hydraulicNeighbors) {
-        build.neighbors.assign(build.cells.size(), std::array<int, 4>{-1, -1, -1, -1});
-        for (const auto &edge : build.topology.edges) {
-            auto connect = [&](int a, int b, int other) {
-                const int cell = a / 4, nv = build.cellSplit[size_t(cell)].vertexCount();
-                const int start = (a % 4 + 1) % nv == b % 4 ? a % 4 : b % 4;
-                build.neighbors[size_t(cell)][start] = other / 4;
-            };
-            connect(edge.a0, edge.b0, edge.a1);
-            connect(edge.a1, edge.b1, edge.a0);
-        }
-    }
 
     build.sceneTris.resize(static_cast<int>(build.tris.size()));
     int badTris = 0;
@@ -5351,32 +5348,15 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
                  badTris);
     }
 
-    // Per-CELL scene centroid (area centroid of the fan — for a triangle the
-    // vertex mean, for a quad the area-weighted mean of its two sub-triangles)
-    // for the rect/lasso picks, which answer in cell indices.
-    build.centroids.assign(build.cells.size(), QPointF());
-    for (size_t c = 0; c < build.cells.size(); ++c) {
-        const int t0 = build.cellTri0[c], t1 = build.cellTri0[c + 1];
-        double sx = 0.0, sy = 0.0, sa = 0.0;
-        for (int t = t0; t < t1; ++t) {
-            const SceneTri &st = build.sceneTris[t];
-            if (!triIndicesInRange(build.tris[size_t(t)], nVerts))
-                continue;
-            const double a = std::abs(twiceSignedArea(st.a, st.b, st.c));
-            sx += a * st.centroid.x();
-            sy += a * st.centroid.y();
-            sa += a;
-        }
-        if (t1 - t0 == 1)
-            build.centroids[c] = build.sceneTris[t0].centroid;
-        else if (sa > 0.0)
-            build.centroids[c] = QPointF(sx / sa, sy / sa);
-    }
-
     // Issue 3 — deduplicated wireframe edge set (each undirected edge stored
     // once). Mirrors SWMM2DMeshLayer::rebuildSceneGeometry's pushEdge so the
     // results wireframe matches the mesh layer and no shared edge is stroked
     // twice; double-stroking the translucent edge color darkened the overlay.
+    // D5-O1 (2026-12-23): asked, the same walk files the 3D view's edges and their index (as
+    // scene::meshTopology() files them from the adopted layer), for the hand-over below.
+    const bool handingOver = build.handOver && badVerts == 0;
+    std::vector<std::array<int, 2>> handOverEdges;
+    openswmmvis::scene::MeshEdgeIndex handOverIndex;
     {
         build.sceneEdges.reserve(static_cast<int>(build.tris.size()) * 3);
         // 3D 10M open (2026-12-22): filed by the 3D view's walk (scene/edgewalk.h), two passes
@@ -5400,6 +5380,8 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
         forEachSide([&](int a, int b) {
             if (!walk.add(a, b, quint32(build.sceneEdges.size())))
                 return;
+            if (handingOver)
+                handOverEdges.push_back({a, b});
             const double dx = build.vx[a] - build.vx[b];
             const double dy = build.vy[a] - build.vy[b];
             const double dist = std::sqrt(dx * dx + dy * dy);
@@ -5411,6 +5393,66 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
             build.maxEdgeSlope = std::max(build.maxEdgeSlope, e.slope);
             build.sceneEdges.append(e);
         });
+        if (handingOver)
+            handOverIndex = walk.finish();
+    }
+
+    // 3D 10M open (D5-O1, 2026-12-23): the 3D view's topology, as scene::meshTopology() reads it
+    // from the adopted layer (the scene vertices, the beds, the display triangles with the
+    // degenerate ones collapsed above, the cells, the wireframe's edges), handed over now: the
+    // view's locator builds while the rest of this build runs. None when a vertex is not finite
+    // (the layer keeps no scene vertices then, and the view shows no mesh).
+    if (handingOver) {
+        auto topology = std::make_shared<openswmmvis::scene::MeshTopology>();
+        topology->scene = build.sceneVerts;
+        topology->bed = build.vz;
+        topology->triangles = build.tris;
+        topology->triangleCell = build.triCell;
+        topology->cellTriangle0 = build.cellTri0;
+        topology->edges = std::move(handOverEdges);
+        topology->edgeIndex = std::move(handOverIndex);
+        topology->cells = build.cells;
+        topology->cellCount = static_cast<int>(build.cells.size());
+        topology->geomRevision = build.handOverRevision;
+        build.handOver(std::move(topology));
+    }
+    if (build.gate.isValid()) // tests only
+        build.gate.waitForFinished();
+
+    build.topology = CellWaterGeometry::smoothTopology(build.cellSplit);
+    if (build.hydraulicNeighbors) {
+        build.neighbors.assign(build.cells.size(), std::array<int, 4>{-1, -1, -1, -1});
+        for (const auto &edge : build.topology.edges) {
+            auto connect = [&](int a, int b, int other) {
+                const int cell = a / 4, nv = build.cellSplit[size_t(cell)].vertexCount();
+                const int start = (a % 4 + 1) % nv == b % 4 ? a % 4 : b % 4;
+                build.neighbors[size_t(cell)][start] = other / 4;
+            };
+            connect(edge.a0, edge.b0, edge.a1);
+            connect(edge.a1, edge.b1, edge.a0);
+        }
+    }
+
+    // Per-CELL scene centroid (area centroid of the fan — for a triangle the
+    // vertex mean, for a quad the area-weighted mean of its two sub-triangles)
+    // for the rect/lasso picks, which answer in cell indices.
+    build.centroids.assign(build.cells.size(), QPointF());
+    for (size_t c = 0; c < build.cells.size(); ++c) {
+        const int t0 = build.cellTri0[c], t1 = build.cellTri0[c + 1];
+        double sx = 0.0, sy = 0.0, sa = 0.0;
+        for (int t = t0; t < t1; ++t) {
+            const SceneTri &st = build.sceneTris[t];
+            if (!triIndicesInRange(build.tris[size_t(t)], nVerts))
+                continue;
+            const double a = std::abs(twiceSignedArea(st.a, st.b, st.c));
+            sx += a * st.centroid.x();
+            sy += a * st.centroid.y();
+            sa += a;
+        }
+        if (t1 - t0 == 1)
+            build.centroids[c] = build.sceneTris[t0].centroid;
+        else if (sa > 0.0)
+            build.centroids[c] = QPointF(sx / sa, sy / sa);
     }
 
     // Build the point-location index over the triangle bboxes (parallel to
@@ -5555,6 +5597,23 @@ void SWMM2DResultsLayer::startSceneBuild_()
     build->ownsTransform = true;
     build->hydraulicNeighbors = source_->supportsHydraulicCells();
     build->tunePeak = tune_to_peak_;
+    handed_over_topology_.reset();                // an earlier launch's
+    build->handOverRevision = m_geomRevision + 1; // adoptSceneBuild_'s
+    build->gate = std::exchange(scene_build_gate_, {});
+    if (topology_hand_over_) {
+        const QPointer<SWMM2DResultsLayer> owner(this);
+        build->handOver =
+            [owner, generation](std::shared_ptr<const openswmmvis::scene::MeshTopology> topology) {
+                // Queued from the worker before the build ends, so before the adoption's.
+                QMetaObject::invokeMethod(
+                    qApp,
+                    [owner, generation, topology = std::move(topology)]() mutable {
+                        if (owner)
+                            owner->takeHandedOverTopology_(generation, std::move(topology));
+                    },
+                    Qt::QueuedConnection);
+            };
+    }
     std::erase_if(scene_build_reads_, [](const auto &read) { return read.isFinished(); });
     // 3D 10M open (2026-12-23): after the mesh read the scene builds (no file reads) while the
     // reader scans the frames for the peak, as the GUI thread's scan once ran beside the build.
@@ -5598,6 +5657,7 @@ void SWMM2DResultsLayer::adoptSceneBuild_(const std::shared_ptr<SceneBuild> &bui
     if (!scene_build_pending_ || generation != scene_build_generation_)
         return; // a newer launch, a new source or a close came first
     scene_build_pending_ = false;
+    handed_over_topology_.reset(); // D5-O1: the 3D view holds its own reference
     std::erase_if(scene_build_reads_, [](const auto &read) { return read.isFinished(); });
     cancelSurfaceJobs_(); // a reader held on the empty layer ends before the scene arrives
     if (build && build->readOk) {
@@ -5627,8 +5687,18 @@ void SWMM2DResultsLayer::adoptSceneBuild_(const std::shared_ptr<SceneBuild> &bui
         first_frame_on_worker_ = false;
 }
 
+void SWMM2DResultsLayer::takeHandedOverTopology_(
+    quint64 generation, std::shared_ptr<const openswmmvis::scene::MeshTopology> topology)
+{
+    if (!scene_build_pending_ || generation != scene_build_generation_)
+        return; // a newer launch, a new source or a close came first
+    handed_over_topology_ = std::move(topology);
+    emit topologyHandedOver();
+}
+
 void SWMM2DResultsLayer::dropSceneBuild_()
 {
+    handed_over_topology_.reset();
     // A scene still building is dropped; every worker's file is closed before the caller goes on.
     if (scene_build_pending_) {
         scene_build_pending_ = false;

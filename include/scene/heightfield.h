@@ -67,6 +67,7 @@ public:
     [[nodiscard]] HeightTileProvider *provider() const { return m_provider; }
     /*! \brief The 2D mesh's bed, the ground when no terrain is set; null for none. Not owned. */
     void setMeshBed(const MeshBedProvider *bed) { m_meshBed = bed; }
+    [[nodiscard]] const MeshBedProvider *meshBed() const { return m_meshBed; }
     /*! \brief Mesh drape (owner 2026-12-09): where the 2D mesh goes; see meshOnGround(). */
     void setMeshPlacement(MeshPlacement placement) { m_meshPlacement = placement; }
     [[nodiscard]] MeshPlacement meshPlacement() const { return m_meshPlacement; }

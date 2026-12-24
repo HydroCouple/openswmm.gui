@@ -67,6 +67,10 @@ namespace openswmmvis::io
 {
 class Mesh2DH5Reader;
 }
+namespace openswmmvis::scene
+{
+struct MeshTopology;
+}
 namespace OpenSWMM::Render
 {
 class ResultScalarSublayer;
@@ -2320,6 +2324,44 @@ public:
      */
     void setTuneToPeakOnOpen(bool on) noexcept { tune_to_peak_ = on; }
     /*!
+     * \brief 3D 10M open (D5-O1, 2026-12-23): a worker open (setAsyncOpen) asked for it hands the
+     *        3D view the mesh's topology (scene::MeshTopology, as scene::meshTopology() reads it
+     *        from the adopted layer) from the worker, before the adoption: topologyHandedOver(),
+     *        then handedOverTopology() until the adoption. None for a scene with a non-finite
+     *        vertex (the 3D view shows no mesh for it). Off by default; the application asks
+     *        before setSource when the window shows its 3D view.
+     * @param[in] on Whether later worker opens hand their topology over.
+     */
+    void setTopologyHandOver(bool on) noexcept { topology_hand_over_ = on; }
+    /*!
+     * \brief D5-O1: the topology the worker handed over (topologyHandedOver()), held from then
+     *        to the adoption; null otherwise. GUI thread only.
+     */
+    [[nodiscard]] std::shared_ptr<const openswmmvis::scene::MeshTopology> handedOverTopology() const
+    {
+        return handed_over_topology_;
+    }
+    /*!
+     * \brief D5-O1: the count of the worker opens launched, and of those dropped before their
+     *        adoption (a new source or a close). A handed-over topology is the adopted geometry's
+     *        only while this stays what it was at topologyHandedOver().
+     */
+    [[nodiscard]] quint64 sceneBuildGeneration() const noexcept { return scene_build_generation_; }
+    /*!
+     * \brief D5-O1, for tests: the next worker open's scene build waits at its hand-over point
+     *        (after the scene triangles and the wireframe, whether or not it hands a topology
+     *        over) until \p gate finishes, so what comes before its adoption can be ordered.
+     */
+    void holdSceneBuildAtHandOverForTests(QFuture<void> gate)
+    {
+        scene_build_gate_ = std::move(gate);
+    }
+    /*!
+     * \brief D5-O1, for tests: every surface fit started from now on waits for \p gate to finish
+     *        before it fits, so what comes before a frame is shown can be ordered.
+     */
+    void holdSurfaceFitsForTests(QFuture<void> gate) { surface_fit_gate_ = std::move(gate); }
+    /*!
      * \brief Scalability S5b (2026-12-12): \p reader reads this layer's geometry on a worker
      *        (its scene vertices, beds, display triangles and cells as the accessors give them):
      *        every change of the geometry, and the layer's destruction, wait for it first, as
@@ -2683,6 +2725,11 @@ signals:
      * @param peakDepth That cell's depth (m); 0 when no frame holds water.
      */
     void tunedToPeak(int frameCount, int peakFrame, double peakDepth);
+    /**
+     * @brief D5-O1 (2026-12-23): a worker open asked for it (setTopologyHandOver) handed over its
+     *   topology (handedOverTopology()), before the adoption. GUI thread.
+     */
+    void topologyHandedOver();
     /** @brief setStaleReason() changed the reason. */
     void staleReasonChanged();
     void waterDisplayPolicyChanged();
@@ -2792,6 +2839,10 @@ private:
     void startSceneBuild_();
     /// A worker's scene adopted, unless a newer launch, source or close came first.
     void adoptSceneBuild_(const std::shared_ptr<SceneBuild> &build, quint64 generation);
+    /// D5-O1: the worker's topology held and topologyHandedOver() emitted, unless a newer
+    /// launch, source or close came first. GUI thread.
+    void takeHandedOverTopology_(quint64 generation,
+                                 std::shared_ptr<const openswmmvis::scene::MeshTopology> topology);
     /// A scene still building dropped; returns once every worker's file is closed.
     void dropSceneBuild_();
     /// setSource's tail after the scene: time range, velocity and depth seeds, first frame.
@@ -3220,9 +3271,14 @@ private:
     int scene_build_frame_ = -1;         ///< The frame asked for while the scene builds.
     bool tune_to_peak_ = false;          ///< setTuneToPeakOnOpen(); off once an open completes.
     std::optional<PeakTune> open_tune_;  ///< The open's scan, applied by finishSource_.
+    bool topology_hand_over_ = false;    ///< setTopologyHandOver().
     quint64 scene_build_generation_ = 0; ///< Each launch; an older result is dropped.
     std::vector<QFuture<void>> scene_build_reads_; ///< Open files.
     bool first_frame_on_worker_ = false; ///< The adoption's first frame is fitted by the worker.
+    /// D5-O1: the worker's hand-over, held until the adoption (handedOverTopology()).
+    std::shared_ptr<const openswmmvis::scene::MeshTopology> handed_over_topology_;
+    QFuture<void> scene_build_gate_; ///< holdSceneBuildAtHandOverForTests(): the next launch's.
+    QFuture<void> surface_fit_gate_; ///< holdSurfaceFitsForTests().
 
     // V1 (Issue 5) — per-vertex velocity field, reconstructed each frame in
     // applyCurrentFlux_ as the depth-weighted average of incident cell vectors.

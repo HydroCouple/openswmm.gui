@@ -8348,6 +8348,11 @@ void SWMMVis::load2DResultsForAttempt(SWMMVisProjectWindow *window, const QStrin
                                      .arg(resLayer->maxVelocity() * 1000.0, 0, 'f', 3));
                 },
                 Qt::SingleShotConnection);
+            // 3D 10M open (D5-O1, 2026-12-23): a window showing its 3D view takes the mesh's
+            // topology from the scene build, before the adoption (asked before setSource: the
+            // worker may hand it over before addLayer on a small mesh).
+            resLayer->setTopologyHandOver(window->mapRenderer() ==
+                                          SWMMVisProjectWindow::MapRenderer::Scene3D);
             resLayer->setSource(std::move(h5Src));
             if (!alive() || result->source() != srcRaw) return;
             // Outputs inherit the model's CRS so the

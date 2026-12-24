@@ -62,6 +62,7 @@ class SWMM2DMeshLayer;
 class SWMM2DResultsLayer;
 class QQuickWidget;
 class QTimer;
+template <typename T> class QPromise;
 class UnitSystem;
 
 namespace OpenSWMM::Render
@@ -189,6 +190,10 @@ public:
     /*! \brief S5b: the last adopted geometry's topology was read off the GUI thread (a results
      *  layer's, under its hold: SWMM2DResultsLayer::holdGeometryFor). For tests. */
     [[nodiscard]] bool meshTopologyReadOffGuiThread() const { return m_meshTopologyOffGui; }
+    /*! \brief D5-O1 (2026-12-23): the last adopted geometry was built from the topology its
+     *  results layer's worker handed over before the layer's adoption, not from a read of the
+     *  layer. For tests. */
+    [[nodiscard]] bool meshGeometryFromHandOver() const { return m_meshFromHandOver; }
     /*! \brief S2 (Slice C): a bands build is running off the GUI thread. For tests. */
     [[nodiscard]] bool meshBandsPending() const { return m_meshBandsPending; }
     /*! \brief S2 (Slice C): the last adopted bands were built off the GUI thread. For tests. */
@@ -477,6 +482,10 @@ private:
      *        bed and the network's inverts; 0 with neither. A kind change rebuilds the network.
      */
     void syncReference();
+    /*! \brief Datum (owner 2026-12-09), syncReference's rule off a terrain: the lowest of a
+     *  shown mesh's lowest bed \p meshLowest (+infinity: none) and the network's inverts; 0 with
+     *  neither. */
+    [[nodiscard]] double planeDatum(double meshLowest) const;
     /*!
      * \brief Owner 2026-12-10 (imagery on the Ground): tells the item whether the imagery drapes
      *        onto the mesh at its bed (the Ground is the mesh bed) and the bed's highest point.
@@ -530,6 +539,13 @@ private:
     /*! \brief Scalability S5b: the worker's bare geometry came back: kept for rebuildMesh, which
      *  adopts it while it still is what is shown, else asks for the current one. */
     void onMeshGeometryReady();
+    /*! \brief D5-O1 (2026-12-23): the shown results layer's worker handed over its topology
+     *  before its adoption: the bare geometry, its locator and its water start from it (no read
+     *  of the layer), in a slot of their own the passes for the still-empty layer leave alone. */
+    void onMeshTopologyHandedOver();
+    /*! \brief D5-O1: the geometry started from a handed-over topology came back: kept for
+     *  rebuildMesh, which adopts it once the layer has adopted the same build. */
+    void onMeshEarlyGeometryReady();
     /*! \brief S2 (B3): a burst of terrain tiles under the mesh settled (the drape timer): with a
      *  Locator geometry the leaves' bands are rebuilt and the markers re-placed, nothing else;
      *  with the prism geometry the mesh is re-placed as before. */
@@ -789,6 +805,27 @@ private:
     /*! \brief S5b: starts the worker build of \p job's bare geometry. */
     void startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *mesh,
                            const MeshGeometryJob &job);
+    /*! \brief S5b / D5-O1: the worker build of \p job's bare geometry from \p topology, or (when
+     *  null) from \p results' topology read there under \p read, on \p relief (a worker's copy);
+     *  its locator and its water are started beside it when wanted. */
+    QFuture<MeshGeometryResult> runMeshGeometry(const SWMM2DResultsLayer *results,
+                                                std::shared_ptr<QPromise<void>> read,
+                                                std::shared_ptr<const MeshTopology> topology,
+                                                const MeshGeometryJob &job, HeightField relief);
+    /*! \brief D5-O1: the geometry started from a handed-over topology is not wanted: pending,
+     *  it is kept for the close (keepMeshEarlyJob); landed, it goes. */
+    void dropMeshEarly();
+    /*! \brief D5-O1: keeps \p job, a dropped geometry started from a handed-over topology, until
+     *  it is done: the destructor waits for it, then for its locator and its water. */
+    void keepMeshEarlyJob(const QFuture<MeshGeometryResult> &job);
+    QList<QFuture<MeshGeometryResult>> m_meshEarlyJobs; ///< keepMeshEarlyJob's, not yet done.
+    /// D5-O1: the geometry started from a handed-over topology: its job (the layer's reserved
+    /// revision), the layer's launch (sceneBuildGeneration()), and its result once landed.
+    MeshGeometryJob m_meshEarlyJob;
+    quint64 m_meshEarlyGeneration = 0;
+    QFutureWatcher<MeshGeometryResult> *m_meshEarlyWatcher = nullptr;
+    bool m_meshEarlyPending = false;
+    std::optional<MeshGeometryResult> m_meshEarlyDone;
     /*! \brief S5 (2026-12-12): a locator job's work, on a worker: the locator of \p topology in
      *  a frame of its own (PROJ is per thread), with its bands under a terrain. */
     static MeshLocatorResult buildMeshLocatorJob(const MeshTopology &topology,
@@ -823,6 +860,8 @@ private:
     bool m_meshLocatorJobWithGeometry = false; ///< S5: the pending job is a geometry's.
     bool m_meshGeometryOffGui = false; ///< S5b: meshGeometryBuiltOffGuiThread().
     bool m_meshTopologyOffGui = false; ///< S5b: meshTopologyReadOffGuiThread().
+    /// D5-O1: meshGeometryFromHandOver().
+    bool m_meshFromHandOver = false;
     /// S2 (Slice C): under a terrain the bands are built off the GUI thread, one build at a
     /// time; a request during a build is kept for one more after it.
     struct MeshBandsResult {

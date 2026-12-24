@@ -32,6 +32,8 @@
 
 #include "layers/swmm2dresultslayer.h"
 #include "map/spatialreferencesystem.h"
+#include "particletrace_fixture.h"
+#include "scene/meshsnapshot.h"
 #include "plot/meshprofilesampler.h"
 #include "plot/meshprofileplotwidget.h"
 #include "plot/meshprofileplotoptions.h"
@@ -71,6 +73,7 @@
 #include "io/hdf5lock.h"
 #include <hdf5.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstring>
@@ -732,6 +735,64 @@ QString peakBeforeTheLastRun()
     return ok ? path : QString();
 }
 
+// D5-O1 (2026-12-23): saved runs for the topology hand-over, written to tests/output.
+enum class HandOverRun { Triangles, DegenerateTriangle, NonFiniteVertex, Quads };
+QString handOverRun(HandOverRun kind)
+{
+    const QDir dir(QFileInfo(QString::fromUtf8(__FILE__))
+                       .absoluteDir()
+                       .absoluteFilePath(QStringLiteral("../output/2dresults_hand_over")));
+    if (!dir.mkpath(QStringLiteral(".")))
+        return {};
+    if (kind == HandOverRun::Quads) { // 12 x 10 quads on a bumpy bed, 3 frames
+        // Under the app's HDF5 lock: a worker of an earlier source may be reading.
+        const openswmmvis::io::Hdf5Lock lock(openswmmvis::io::hdf5Mutex());
+        return particletrace_fixture::writeResults(dir.path(), QStringLiteral("quads.2d.h5"), 12,
+                                                   10, QPointF(0.5, 0.0), 3, 60.0, true, QPointF(),
+                                                   0.0, 1.0, 0.3)
+            .path;
+    }
+    const QString name = kind == HandOverRun::Triangles            ? QStringLiteral("triangles")
+                         : kind == HandOverRun::DegenerateTriangle ? QStringLiteral("degenerate")
+                                                                   : QStringLiteral("nonfinite");
+    const QString path = dir.filePath(name + QStringLiteral(".2d.h5"));
+    QFile::remove(path);
+    if (!QFile::copy(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+                         .filePath(QStringLiteral("globe3d_mesh/mesh2d.2d.h5")),
+                     path))
+        return {};
+    if (kind == HandOverRun::Triangles)
+        return path;
+    // A degenerate triangle: vertex 1 moved onto vertex 0 (cell 0 is 0, 1, 22: two of its
+    // corners in one place, so the layer collapses it by its area). A non-finite vertex:
+    // vertex 0's x NaN.
+    const openswmmvis::io::Hdf5Lock lock(openswmmvis::io::hdf5Mutex());
+    bool ok = false;
+    const hid_t file = H5Fopen(path.toUtf8().constData(), H5F_ACC_RDWR, H5P_DEFAULT);
+    if (file >= 0) {
+        const hid_t ds = H5Dopen2(file, "Mesh2_node_x", H5P_DEFAULT);
+        if (ds >= 0) {
+            const hid_t space = H5Dget_space(ds);
+            hsize_t n = 0;
+            if (H5Sget_simple_extent_dims(space, &n, nullptr) == 1 && n > 1) {
+                std::vector<double> x(n);
+                if (H5Dread(ds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, x.data()) >= 0) {
+                    if (kind == HandOverRun::DegenerateTriangle)
+                        x[1] = x[0]; // y already equal (6100000)
+                    else
+                        x[0] = std::numeric_limits<double>::quiet_NaN();
+                    ok = H5Dwrite(ds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, x.data()) >=
+                         0;
+                }
+            }
+            H5Sclose(space);
+            H5Dclose(ds);
+        }
+        ok = H5Fclose(file) >= 0 && ok;
+    }
+    return ok ? path : QString();
+}
+
 // Counts the frame reads made through the layer's own source, on the GUI thread. The scene build
 // and the surface fits read the file with readers of their own.
 class CountedSavedRun : public HDF5Mesh2DSource
@@ -954,6 +1015,11 @@ private slots:
     void aFrameAskedWhileTheSceneBuildsBeatsThePeakFrame();
     void aSavedRunAnswersTheOpenWithoutWaitingForAWorker();
     void aTuneIsForOneOpenOnly();
+    // 3D 10M open (D5-O1, 2026-12-23): a worker open hands the 3D view its topology
+    void aSavedRunHandsThe3DViewItsTopologyBeforeItsAdoption_data();
+    void aSavedRunHandsThe3DViewItsTopologyBeforeItsAdoption();
+    void aSavedRunHandsOverNoTopologyUnaskedOrWithoutItsScene();
+    void aSourceReplacedWhileItBuildsHandsOverOnlyTheNewOnes();
     /**
      * @brief Verify seeking a live source to an earlier timestamp clears follow-live and
      * subsequent time-range refresh preserves the user-selected frame.
@@ -4659,6 +4725,108 @@ void Test2DResultsVizFixes::aTuneIsForOneOpenOnly()
     layer.setSource(std::move(second));
     QCOMPARE(tuned.count(), 1);            // not tuned again
     QCOMPARE(layer.currentTimeIndex(), 5); // the last frame, as an untuned open shows
+}
+
+void Test2DResultsVizFixes::aSavedRunHandsThe3DViewItsTopologyBeforeItsAdoption_data()
+{
+    QTest::addColumn<int>("kind");
+    QTest::addColumn<bool>("collapsed");
+    QTest::newRow("triangles") << int(HandOverRun::Triangles) << false;
+    QTest::newRow("a degenerate triangle") << int(HandOverRun::DegenerateTriangle) << true;
+    QTest::newRow("quads") << int(HandOverRun::Quads) << false;
+}
+
+void Test2DResultsVizFixes::aSavedRunHandsThe3DViewItsTopologyBeforeItsAdoption()
+{
+    // 3D 10M open (D5-O1, 2026-12-23): the 3D view's locator waited for the whole scene build,
+    // the adoption and a second walk of the edges (about 10 s at 10M cells under load). Asked
+    // (the window shows a 3D view), the worker hands the topology over before the adoption: the
+    // one the 3D view would read from the adopted layer, which then keeps no copy of it.
+    QFETCH(int, kind);
+    QFETCH(bool, collapsed);
+    const QString run = handOverRun(HandOverRun(kind));
+    QVERIFY(!run.isEmpty());
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTopologyHandOver(true); // as the application asks for its 3D view
+    std::shared_ptr<const openswmmvis::scene::MeshTopology> handed;
+    bool loadingAtHandOver = false;
+    connect(&layer, &SWMM2DResultsLayer::topologyHandedOver, &layer, [&] {
+        handed = layer.handedOverTopology();
+        loadingAtHandOver = layer.sourceLoading();
+    });
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(run));
+    layer.setSource(std::move(file));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QVERIFY2(handed, "no topology was handed over");
+    QVERIFY2(loadingAtHandOver, "the topology came after the adoption");
+    QVERIFY2(!layer.handedOverTopology(), "the adopted layer keeps a second copy of its topology");
+
+    // The topology the 3D view reads from the adopted layer (meshTopology), field by field.
+    const openswmmvis::scene::MeshTopology read = openswmmvis::scene::meshTopology(layer);
+    QCOMPARE(handed->scene, read.scene);
+    QVERIFY(handed->bed == read.bed);
+    QVERIFY(handed->triangles == read.triangles);
+    QVERIFY(handed->triangleCell == read.triangleCell);
+    QVERIFY(handed->cellTriangle0 == read.cellTriangle0);
+    QVERIFY(handed->edges == read.edges);
+    QVERIFY(handed->edgeIndex.start == read.edgeIndex.start &&
+            handed->edgeIndex.ends == read.edgeIndex.ends &&
+            handed->edgeIndex.ids == read.edgeIndex.ids);
+    QVERIFY(handed->cells == read.cells);
+    QCOMPARE(handed->cellCount, read.cellCount);
+    QCOMPARE(handed->geomRevision, read.geomRevision); // the adopted scene's revision
+    // A degenerate triangle is collapsed before the hand-over, as the layer collapses it.
+    const std::array<int, 3> none{-1, -1, -1};
+    QCOMPARE(std::count(read.triangles.cbegin(), read.triangles.cend(), none) > 0, collapsed);
+}
+
+void Test2DResultsVizFixes::aSavedRunHandsOverNoTopologyUnaskedOrWithoutItsScene()
+{
+    // D5-O1 (2026-12-23): 2D alone (no 3D view asks) builds no second topology; nor does a run
+    // with a non-finite vertex, whose scene vertices the 3D view never reads (it shows no mesh).
+    for (const bool asked : {false, true}) {
+        SWMM2DResultsLayer layer;
+        layer.setAsyncSurface(true);
+        layer.setAsyncOpen(true);
+        layer.setTopologyHandOver(asked);
+        QSignalSpy handed(&layer, &SWMM2DResultsLayer::topologyHandedOver);
+        auto file = std::make_unique<HDF5Mesh2DSource>();
+        QVERIFY(
+            file->open(handOverRun(asked ? HandOverRun::NonFiniteVertex : HandOverRun::Triangles)));
+        layer.setSource(std::move(file));
+        QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+        QVERIFY(layer.cellCount() > 0);
+        QCOMPARE(handed.count(), 0);
+        QVERIFY(!layer.handedOverTopology());
+    }
+}
+
+void Test2DResultsVizFixes::aSourceReplacedWhileItBuildsHandsOverOnlyTheNewOnes()
+{
+    // D5-O1 (2026-12-23): a source replaced while its scene builds leaves that build's hand-over
+    // unwanted: only the new source's topology is handed over, and none is held after the
+    // adoption.
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTopologyHandOver(true);
+    std::vector<int> handedCells;
+    connect(&layer, &SWMM2DResultsLayer::topologyHandedOver, &layer, [&] {
+        handedCells.push_back(layer.handedOverTopology() ? layer.handedOverTopology()->cellCount
+                                                         : -1);
+    });
+    for (const HandOverRun kind : {HandOverRun::Triangles, HandOverRun::Quads}) {
+        auto file = std::make_unique<HDF5Mesh2DSource>();
+        QVERIFY(file->open(handOverRun(kind)));
+        layer.setSource(std::move(file)); // the second before the first's build is adopted
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QTest::qWait(100); // the first build's hand-over, posted late, would have come by now
+    QCOMPARE(handedCells, std::vector<int>{layer.cellCount()}); // the 120 quads' only
+    QVERIFY2(!layer.handedOverTopology(), "a replaced build's topology is held after the adoption");
 }
 
 // Issue 2 — scrubbing a live source to an earlier frame clears follow-live, so

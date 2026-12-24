@@ -112,6 +112,7 @@
 #include <QMetaProperty>
 #include <QMouseEvent>
 #include <QPersistentModelIndex>
+#include <QPromise>
 #include <QRegularExpression>
 #include <QSGFlatColorMaterial>
 #include <QSGGeometryNode>
@@ -131,6 +132,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -249,13 +251,17 @@ struct Harness {
     /*! \brief Adds the results file as the app does (SI project: no coordinate scaling); S4:
      *         \p fastAsync in the fast regime off the GUI thread from its first frame, as the
      *         app's layers run (setAsyncSurface) and a small fixture does for the tests. */
-    bool addResults(bool fastAsync = false)
+    bool addResults(bool fastAsync = false, bool asyncOpen = false,
+                    const std::function<void(SWMM2DResultsLayer *)> &beforeSource = {})
     {
-        return addResultsFile(fixture(QStringLiteral("mesh2d.2d.h5")), kCells, fastAsync);
+        return addResultsFile(fixture(QStringLiteral("mesh2d.2d.h5")), kCells, fastAsync, asyncOpen,
+                              beforeSource);
     }
 
     /*! \brief Adds the 2D results file \p path of \p cells cells as the app does. */
-    bool addResultsFile(const QString &path, int cells, bool fastAsync = false)
+    bool addResultsFile(const QString &path, int cells, bool fastAsync = false,
+                        bool asyncOpen = false,
+                        const std::function<void(SWMM2DResultsLayer *)> &beforeSource = {})
     {
         auto source = std::make_unique<HDF5Mesh2DSource>();
         if (!source->open(path))
@@ -266,6 +272,12 @@ struct Harness {
             results->setFastSurfaceCellsForTests(100);
             results->setAsyncSurface(true);
         }
+        if (asyncOpen) { // as the application opens a saved run in a window showing the 3D view
+            results->setAsyncOpen(true);
+            results->setTopologyHandOver(true);
+        }
+        if (beforeSource)
+            beforeSource(results);
         results->setSource(std::move(source));
         if (window->modelLayer() && window->modelLayer()->srs())
             results->setSRS(new SpatialReferenceSystem(*window->modelLayer()->srs(), results),
@@ -1342,6 +1354,13 @@ private slots:
     void aNewSourceMidBuildDropsTheOldCells();
     void aCanvasCrsChangeMidBuildDropsTheOldFrame();
     void aGeometryChangeWaitsForTheViewsRead();
+    // D5-O1 (2026-12-23): a saved run's geometry from the topology its worker handed over
+    void aSavedRunsGeometryIsBuiltFromItsHandedOverTopology();
+    void aSourceReplacedBeforeItsAdoptionShowsTheNewCells();
+    void aPlacementChangedBeforeTheAdoptionIsTheOneShown();
+    void aViewPassWhileTheLayerBuildsKeepsTheHandedOverGeometry();
+    void aStaleHandOverIsNeverShownForTheNextSource();
+    void aHandedOverGeometryWaitsForTheLayersFirstFrame();
     // Scalability S5 (2026-12-12): the locator started beside its geometry, not after it
     void theLocatorComesWithItsGeometry();
     void aLocatorStillBuildingIsTheOnePending();
@@ -1560,6 +1579,263 @@ void TestGlobeMeshView::theFirstDisplayLogsItsPhases()
                      log.matching(levelsLine).back().captured(1).toInt() == 1,
                  qPrintable(QStringLiteral("no levels line for step 1: ") +
                             log.lines().join(QLatin1String(" | "))));
+}
+
+void TestGlobeMeshView::aSavedRunsGeometryIsBuiltFromItsHandedOverTopology()
+{
+    // D5-O1 (2026-12-23): the view starts a saved run's 3D geometry and locator from the topology
+    // the layer's worker hands over before its adoption, not from a read of the adopted layer;
+    // what it shows is what that read builds.
+    std::shared_ptr<const MeshSnapshot> handedMesh;
+    std::shared_ptr<const MeshLocatorSnapshot> handedLocator;
+    {
+        Harness h;
+        QVERIFY(h.open());
+        quint64 readsAtAdoption = 0;
+        bool adopted = false;
+        QVERIFY(h.addResults(false, true, [&](SWMM2DResultsLayer *layer) {
+            connect(layer, &SWMM2DResultsLayer::sourceChanged, layer, [&] {
+                adopted = true;
+                readsAtAdoption = h.globe->meshTopologyBuilds();
+            });
+        }));
+        QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
+        QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the mesh at its bed");
+        QVERIFY(adopted);
+        QVERIFY2(h.globe->meshGeometryFromHandOver(),
+                 "the geometry was built from a read of the layer");
+        QCOMPARE(h.globe->meshTopologyBuilds(), readsAtAdoption); // none after the adoption
+        handedMesh = h.globe->mesh();
+        handedLocator = h.globe->meshLocator();
+    }
+    // The same run opened as before (the scene built inside setSource, the topology read).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the mesh at its bed");
+    QVERIFY(!h.globe->meshGeometryFromHandOver());
+    const MeshSnapshot &mesh = *h.globe->mesh();
+    QCOMPARE(handedMesh->cellCount, mesh.cellCount);
+    QVERIFY(handedMesh->edgeSlopes == mesh.edgeSlopes);
+    const MeshLocatorSnapshot &locator = *h.globe->meshLocator();
+    QCOMPARE(handedLocator->originX, locator.originX);
+    QCOMPARE(handedLocator->originY, locator.originY);
+    QVERIFY(handedLocator->leafVertexXY == locator.leafVertexXY);
+    QVERIFY(handedLocator->seamPoints == locator.seamPoints);
+    QVERIFY(handedLocator->triangleWords == locator.triangleWords);
+    QVERIFY(handedLocator->bins == locator.bins);
+    QVERIFY(handedLocator->candidates == locator.candidates);
+    QVERIFY(handedLocator->leafTables == locator.leafTables);
+    QCOMPARE(handedLocator->leaves.size(), locator.leaves.size());
+    QCOMPARE(handedLocator->gpuBytes(), locator.gpuBytes());
+}
+
+void TestGlobeMeshView::aSourceReplacedBeforeItsAdoptionShowsTheNewCells()
+{
+    // D5-O1 (2026-12-23): a geometry started from a handed-over topology whose source is replaced
+    // before the adoption is dropped; the view shows the new source's cells, and closes cleanly
+    // with the dropped job's work done.
+    const QString regional =
+        QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+            .filePath(QStringLiteral("globe3d_mesh_regional/mesh2d.2d.h5"));
+    {
+        Harness h;
+        QVERIFY(h.open());
+        bool replaced = false;
+        QVERIFY(h.addResultsFile(regional, kCells, false, true, [&](SWMM2DResultsLayer *layer) {
+            connect(layer, &SWMM2DResultsLayer::topologyHandedOver, layer, [&, layer] {
+                if (replaced)
+                    return;
+                replaced = true;
+                // Queued: after the view's own slot has started the geometry from the hand-over.
+                QTimer::singleShot(0, layer, [layer] {
+                    auto next = std::make_unique<HDF5Mesh2DSource>();
+                    if (next->open(fixture(QStringLiteral("mesh2d.2d.h5"))))
+                        layer->setSource(std::move(next));
+                });
+            });
+        }));
+        QVERIFY(replaced);
+        QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->cellCount == kCells,
+                     "the view does not show the new source's cells");
+        QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the new cells");
+        QCOMPARE(h.globe->meshLocator()->geomRevision, h.results->geomRevision());
+    } // the window closes: the dropped job is waited for
+}
+
+void TestGlobeMeshView::aPlacementChangedBeforeTheAdoptionIsTheOneShown()
+{
+    // D5-O1 (2026-12-23): the exaggeration changed between the hand-over and the adoption: the
+    // geometry started from the hand-over is for the older placement and is not shown; the one
+    // shown is the latest placement's.
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    const double exaggeration = display->display().exaggeration;
+    bool changed = false;
+    QVERIFY(h.addResults(false, true, [&](SWMM2DResultsLayer *layer) {
+        // After the view's own slot: the view connects to the layer first, when it is added.
+        connect(h.canvas, &MapCanvas::layerAdded, layer, [&, layer](OpenSWMMVisLayer *added) {
+            if (added != layer)
+                return;
+            connect(layer, &SWMM2DResultsLayer::topologyHandedOver, layer, [&] {
+                if (changed)
+                    return;
+                changed = true;
+                display->setExaggeration(exaggeration + 2.0); // before the adoption (queued)
+            });
+        });
+    }));
+    QVERIFY(changed);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
+    const auto fresh = buildMeshSnapshot(meshTopology(*h.results), *h.globe->frame(),
+                                         &h.globe->heightField(), MeshGroundGeometry::Locator);
+    QVERIFY(fresh);
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->meanHeight == fresh->meanHeight,
+                 "the geometry shown is the older placement's");
+    QVERIFY2(!h.globe->meshGeometryFromHandOver(),
+             "the geometry built for the older placement was adopted");
+}
+
+void TestGlobeMeshView::aViewPassWhileTheLayerBuildsKeepsTheHandedOverGeometry()
+{
+    // D5-O1 (2026-12-23): between the hand-over and the adoption the view's passes see the
+    // still-empty layer, with its own placement (no bed yet: the plane's kind). They leave the
+    // geometry started from the hand-over, which the adoption then shows (such a pass dropped
+    // it once, whenever it came after the hand-over).
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QPromise<void> gate;
+    gate.start();
+    const auto release = qScopeGuard([&] {
+        if (!gate.future().isFinished())
+            gate.finish();
+    });
+    bool passed = false;
+    quint64 readsAtAdoption = 0;
+    QVERIFY(h.addResults(false, true, [&](SWMM2DResultsLayer *layer) {
+        layer->holdSceneBuildAtHandOverForTests(gate.future());
+        connect(layer, &SWMM2DResultsLayer::sourceChanged, layer,
+                [&] { readsAtAdoption = h.globe->meshTopologyBuilds(); });
+        // After the view's own slot: the view connects to the layer first, when it is added.
+        connect(h.canvas, &MapCanvas::layerAdded, layer, [&, layer](OpenSWMMVisLayer *added) {
+            if (added != layer)
+                return;
+            connect(layer, &SWMM2DResultsLayer::topologyHandedOver, layer, [&] {
+                display->setSurfaceColor(QColor(10, 20, 30)); // a view pass; the mesh's
+                                                              // placement unchanged
+                QTest::qWait(200); // it runs while the build waits at its hand-over point
+                passed = true;
+                gate.finish();
+            });
+        });
+    }));
+    QVERIFY(passed);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the mesh at its bed");
+    QVERIFY2(h.globe->meshGeometryFromHandOver(),
+             "a pass while the layer built dropped the handed-over geometry");
+    QCOMPARE(h.globe->meshTopologyBuilds(), readsAtAdoption); // none after the adoption
+}
+
+void TestGlobeMeshView::aStaleHandOverIsNeverShownForTheNextSource()
+{
+    // D5-O1 (2026-12-23): a source replaced after its hand-over and before its adoption leaves
+    // the geometry started from it unwanted. Cleared for the new source, the layer reaches the
+    // revision the old build had reserved; a view pass then (the new source hands nothing over,
+    // and its build waits) must not show the old cells. With the plane as the Ground, the
+    // empty layer and the old build have one placement (both beds lie above the network's
+    // datum), so only the launch tells them apart. The plane is chosen once the layer is added:
+    // the document's first mesh moves the Ground from the plane to its bed.
+    const QString regional =
+        QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+            .filePath(QStringLiteral("globe3d_mesh_regional/mesh2d.2d.h5"));
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QPromise<void> gate;
+    gate.start();
+    const auto release = qScopeGuard([&] {
+        if (!gate.future().isFinished())
+            gate.finish();
+    });
+    bool replaced = false;
+    bool planeAtHandOver = false;
+    bool oldCellsShown = false;
+    QVERIFY(h.addResultsFile(regional, kCells, false, true, [&](SWMM2DResultsLayer *layer) {
+        // After the view's own slot: the view connects to the layer first, when it is added.
+        connect(h.canvas, &MapCanvas::layerAdded, layer, [&, layer](OpenSWMMVisLayer *added) {
+            if (added != layer)
+                return;
+            display->setHeightSource(HeightSource::ReferencePlane); // after the window's
+            connect(layer, &SWMM2DResultsLayer::topologyHandedOver, layer, [&, layer] {
+                if (replaced)
+                    return;
+                replaced = true;
+                planeAtHandOver = display->display().heightSource == HeightSource::ReferencePlane;
+                layer->setTopologyHandOver(false);
+                layer->holdSceneBuildAtHandOverForTests(gate.future());
+                auto next = std::make_unique<HDF5Mesh2DSource>();
+                if (next->open(fixture(QStringLiteral("mesh2d.2d.h5"))))
+                    layer->setSource(std::move(next));        // before the old build's adoption
+                QTest::qWait(500);                            // the old cells' geometry lands
+                display->setSurfaceColor(QColor(10, 20, 30)); // a view pass
+                QTest::qWait(200);
+                // The layer holds no cells yet: any shown are the old source's.
+                oldCellsShown = h.globe->mesh() && h.globe->mesh()->cellCount > 0;
+                gate.finish();
+            });
+        });
+    }));
+    QVERIFY(replaced);
+    QVERIFY2(planeAtHandOver, "the Ground was not the plane at the hand-over");
+    QVERIFY2(!oldCellsShown, "the old source's cells were shown for the new one");
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->cellCount == kCells,
+                 "the view does not show the new source's cells");
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the new cells");
+    QCOMPARE(h.globe->meshLocator()->geomRevision, h.results->geomRevision());
+}
+
+void TestGlobeMeshView::aHandedOverGeometryWaitsForTheLayersFirstFrame()
+{
+    // D5-O1 (A/B 2026-12-23): the geometry started from the handed-over topology is shown with
+    // the layer's first frame, not in the layer's adoption pass, where the cells' fields and
+    // water would be built from no values on the GUI thread (0.25-1.3 s at 10M cells). The
+    // layer's first frame is held, so its adoption comes first.
+    Harness h;
+    QVERIFY(h.open());
+    QPromise<void> gate;
+    gate.start();
+    const auto release = qScopeGuard([&] {
+        if (!gate.future().isFinished())
+            gate.finish();
+    });
+    QVERIFY(h.addResults(true, true, [&](SWMM2DResultsLayer *layer) {
+        // as the app: frames fitted off the GUI thread, a large mesh's fast surface
+        layer->holdSurfaceFitsForTests(gate.future());
+    }));
+    // Adopted, its first frame asked for and held.
+    QVERIFY(h.results->requestedTimeIndex() >= 0);
+    QCOMPARE(h.results->currentTimeIndex(), -1);
+    QVERIFY2(
+        !QTest::qWaitFor([&] { return h.globe->mesh() && h.globe->mesh()->cellCount > 0; }, 1000),
+        "the cells were shown before the layer's first frame");
+    QCOMPARE(h.results->currentTimeIndex(), -1); // still held
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    const quint64 reads = h.globe->meshTopologyBuilds();
+    gate.finish();
+    // (waitForMesh() would take the empty layer's 0-cell mesh.)
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->cellCount == kCells,
+                 "the view shows no cells once the layer shows its first frame");
+    QTRY_VERIFY2(h.globe->meshLocator() &&
+                     h.globe->meshLocator()->geomRevision == h.results->geomRevision(),
+                 "no locator for the cells");
+    QVERIFY(h.results->currentTimeIndex() >= 0);
+    QVERIFY2(h.globe->meshGeometryFromHandOver(), "the handed-over geometry was not the one shown");
+    QCOMPARE(h.globe->meshGeometryBuilds(), builds); // none started after the frame
+    QCOMPARE(h.globe->meshTopologyBuilds(), reads);  // no topology read
 }
 
 void TestGlobeMeshView::aPlacementChangedMidBuildIsTheOneShown()
