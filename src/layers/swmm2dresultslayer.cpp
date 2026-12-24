@@ -2482,6 +2482,8 @@ bool HDF5Mesh2DSource::readBlownOutLidsAt(int timeIdx, QStringList &blown)
     }
     if (lid_nodes_.isEmpty())
         return false;
+    if (timeIdx < 0) // no frame shown: none blown, and no read (it would wait for the HDF5 lock)
+        return true;
     std::vector<int> codes;
     if (reader_->readCouplingNodeLidStatesAt(timeIdx, codes) &&
         int(codes.size()) == lid_nodes_.size())
