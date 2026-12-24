@@ -1,0 +1,47 @@
+{
+  "title": "SWMMVis",
+  "upload_type": "software",
+  "description": "<p>SWMMVis (<a href=\"https://github.com/HydroCouple/openswmm.gui\">github.com/HydroCouple/openswmm.gui</a>) is HydroCouple's desktop interface for stormwater modeling with the OpenSWMM Engine. It builds, edits and runs SWMM network models on a GIS map, generates two-dimensional surface meshes, and shows results in maps, plots, profiles and a 3D view, during a run or from a saved one.</p><p>SWMMVis builds on EPA SWMM, which is in the public domain. The U.S. Environmental Protection Agency does not endorse this software.</p>",
+  "creators": [
+    {
+      "name": "Buahin, Caleb",
+      "orcid": "0000-0002-9859-2264"
+    },
+    {
+      "name": "HydroCouple Developers"
+    }
+  ],
+  "license": "gpl-3.0-or-later",
+  "keywords": [
+    "stormwater",
+    "urban drainage",
+    "hydrology",
+    "hydraulics",
+    "water quality",
+    "SWMM",
+    "graphical user interface",
+    "GIS",
+    "two-dimensional surface flow"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/HydroCouple/openswmm.gui",
+      "relation": "isSupplementTo",
+      "resource_type": "software"
+    },
+    {
+      "identifier": "https://www.hydrocouple.org/openswmm.gui/",
+      "relation": "isDocumentedBy"
+    },
+    {
+      "identifier": "https://github.com/HydroCouple/openswmm.engine",
+      "relation": "requires",
+      "resource_type": "software"
+    },
+    {
+      "identifier": "https://www.epa.gov/water-research/storm-water-management-model-swmm",
+      "relation": "isDerivedFrom",
+      "resource_type": "software"
+    }
+  ]
+}
