@@ -69,12 +69,18 @@
 
 #include <atomic>
 #include <QThreadPool>
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMap>
+#include <QtEndian>
 
 #include "io/hdf5lock.h"
 #include <hdf5.h>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <functional>
@@ -793,6 +799,127 @@ QString handOverRun(HandOverRun kind)
     return ok ? path : QString();
 }
 
+// D5-O3 (2026-12-24): 320 x 240 unit quads (76,800 cells, 77,441 vertices: each of the scene build's loops spans
+// several blocks of 65,536) at integer coordinates; every seventh cell a triangle (its fourth vertex dropped);
+// with \p collapsed, cell 70,000 a zero-area triangle along its row (collapsed, in the second block); the bed
+// 10 m plus multiples of 1/8 m. No libm in its values. Written to tests/output. A collapsed triangle's empty box
+// sits at (0, 0), so the grids of a run with one reach the origin (capped at 1024 x 1024 cells); the run without
+// it builds the grids a mesh gets.
+QString largeMixedRun(bool collapsed)
+{
+    const QDir dir(QFileInfo(QString::fromUtf8(__FILE__))
+                       .absoluteDir()
+                       .absoluteFilePath(QStringLiteral("../output/2dresults_scene_digests")));
+    if (!dir.mkpath(QStringLiteral(".")))
+        return {};
+    constexpr int nx = 320, ny = 240;
+    // Under the app's HDF5 lock: a worker of an earlier source may be reading.
+    const openswmmvis::io::Hdf5Lock lock(openswmmvis::io::hdf5Mutex());
+    const QString path =
+        particletrace_fixture::writeResults(
+            dir.path(), collapsed ? QStringLiteral("mixed.2d.h5") : QStringLiteral("valid.2d.h5"),
+            nx, ny, QPointF(0.5, 0.0), 2, 60.0, false, QPointF(500000.0, 6100000.0))
+            .path;
+    std::vector<double> z;
+    for (int j = 0; j <= ny; ++j)
+        for (int i = 0; i <= nx; ++i)
+            z.push_back(10.0 + ((7 * i + 13 * j) % 11) / 8.0);
+    const auto id = [](int i, int j) { return j * (nx + 1) + i; };
+    std::vector<int> nodes;
+    std::vector<signed char> count;
+    for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i) {
+            const int c = j * nx + i;
+            if (collapsed && c == 70000) { // three vertices of its row
+                nodes.insert(nodes.end(), {id(i, j), id(i + 1, j), id(i + 2, j), -1});
+                count.push_back(3);
+            } else if (c % 7 == 0) {
+                nodes.insert(nodes.end(), {id(i, j), id(i + 1, j), id(i + 1, j + 1), -1});
+                count.push_back(3);
+            } else {
+                nodes.insert(nodes.end(), {id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)});
+                count.push_back(4);
+            }
+        }
+    bool ok = false;
+    const hid_t file = H5Fopen(path.toUtf8().constData(), H5F_ACC_RDWR, H5P_DEFAULT);
+    if (file >= 0) {
+        const auto rewrite = [file](const char *name, hid_t type, const void *values) {
+            const hid_t ds = H5Dopen2(file, name, H5P_DEFAULT);
+            const bool done =
+                ds >= 0 && H5Dwrite(ds, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, values) >= 0;
+            if (ds >= 0)
+                H5Dclose(ds);
+            return done;
+        };
+        ok = rewrite("Mesh2_node_z", H5T_NATIVE_DOUBLE, z.data()) &&
+             rewrite("Mesh2_face_nodes", H5T_NATIVE_INT, nodes.data()) &&
+             rewrite("Mesh2_face_nv", H5T_NATIVE_SCHAR, count.data());
+        ok = H5Fclose(file) >= 0 && ok;
+    }
+    return ok ? path : QString();
+}
+
+// D5-O3 (2026-12-24): the scene build's fixtures, by the name their digests are recorded under.
+enum class SceneRun { DegenerateTriangle, NonFiniteVertex, LargeMixed, LargeValid };
+QString sceneRunName(SceneRun kind)
+{
+    return kind == SceneRun::DegenerateTriangle ? QStringLiteral("triangles, one degenerate")
+           : kind == SceneRun::NonFiniteVertex  ? QStringLiteral("a non-finite vertex")
+           : kind == SceneRun::LargeMixed       ? QStringLiteral("large, mixed")
+                                                : QStringLiteral("large, all valid");
+}
+QString sceneRun(SceneRun kind)
+{
+    return kind == SceneRun::DegenerateTriangle ? handOverRun(HandOverRun::DegenerateTriangle)
+           : kind == SceneRun::NonFiniteVertex  ? handOverRun(HandOverRun::NonFiniteVertex)
+                                                : largeMixedRun(kind == SceneRun::LargeMixed);
+}
+
+// D5-O3 (2026-12-24): a SHA-256 over little-endian bytes, doubles and floats by their bits.
+class ProductDigest
+{
+public:
+    void add(double v) { addBits(std::bit_cast<quint64>(v)); }
+    void add(float v) { addBits(std::bit_cast<quint32>(v)); }
+    void add(int v) { addBits(quint32(v)); }
+    void add(const QPointF &p)
+    {
+        add(p.x());
+        add(p.y());
+    }
+    void add(const QRectF &r)
+    {
+        add(r.left());
+        add(r.top());
+        add(r.right());
+        add(r.bottom());
+    }
+    [[nodiscard]] QString hex() const { return QString::fromLatin1(hash_.result().toHex()); }
+
+private:
+    template <class T> void addBits(T bits)
+    {
+        const T little = qToLittleEndian(bits);
+        hash_.addData(QByteArrayView(reinterpret_cast<const char *>(&little), sizeof little));
+    }
+    QCryptographicHash hash_{QCryptographicHash::Sha256};
+};
+
+// D5-O3 (2026-12-24): the scene build's file path and recorded digests.
+QString sceneDigestsPath()
+{
+    return QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+        .filePath(QStringLiteral("scene_build_digests.json"));
+}
+QJsonObject readSceneDigests(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
 // Counts the frame reads made through the layer's own source, on the GUI thread. The scene build
 // and the surface fits read the file with readers of their own.
 class CountedSavedRun : public HDF5Mesh2DSource
@@ -1020,6 +1147,9 @@ private slots:
     void aSavedRunHandsThe3DViewItsTopologyBeforeItsAdoption();
     void aSavedRunHandsOverNoTopologyUnaskedOrWithoutItsScene();
     void aSourceReplacedWhileItBuildsHandsOverOnlyTheNewOnes();
+    // D5-O3 (2026-12-24): the scene build spread over the pool builds what the serial build built
+    void aSavedRunsSceneIsTheOneTheSerialBuildMade_data();
+    void aSavedRunsSceneIsTheOneTheSerialBuildMade();
     /**
      * @brief Verify seeking a live source to an earlier timestamp clears follow-live and
      * subsequent time-range refresh preserves the user-selected frame.
@@ -1297,6 +1427,11 @@ private slots:
      * images to VFR_TEST_ARTIFACTS or tests/output/gpu_bands_2026-11-12.
      */
     void gpuBandsMatchMarchedBandsOnScreen();
+
+private:
+    // D5-O3 (2026-12-24): one digest per product of the layer's scene build (installScene_'s list and the
+    // validated cells). Counts lead each list, so an empty product differs from a missing one.
+    static QMap<QString, QString> sceneDigests(const SWMM2DResultsLayer &layer);
 };
 
 void Test2DResultsVizFixes::bellingeNeighborhoodSavedLiveAndRendering()
@@ -4827,6 +4962,180 @@ void Test2DResultsVizFixes::aSourceReplacedWhileItBuildsHandsOverOnlyTheNewOnes(
     QTest::qWait(100); // the first build's hand-over, posted late, would have come by now
     QCOMPARE(handedCells, std::vector<int>{layer.cellCount()}); // the 120 quads' only
     QVERIFY2(!layer.handedOverTopology(), "a replaced build's topology is held after the adoption");
+}
+
+QMap<QString, QString> Test2DResultsVizFixes::sceneDigests(const SWMM2DResultsLayer &layer)
+{
+    QMap<QString, QString> out;
+    const auto digest = [&out](const char *name, const auto &fill) {
+        ProductDigest d;
+        fill(d);
+        out.insert(QString::fromLatin1(name), d.hex());
+    };
+    const auto grid = [](ProductDigest &d, const MeshSpatialGrid &g) {
+        d.add(g.extent); // not cellW and cellH: std::hypot sizes them
+        d.add(g.cols);
+        d.add(g.rows);
+        d.add(int(g.cellOffsets.size()));
+        for (int v : g.cellOffsets)
+            d.add(v);
+        d.add(int(g.cellIndices.size()));
+        for (int v : g.cellIndices)
+            d.add(v);
+    };
+    digest("extent", [&](ProductDigest &d) {
+        const MapExtent e = layer.extent();
+        d.add(e.xMin());
+        d.add(e.yMin());
+        d.add(e.xMax());
+        d.add(e.yMax());
+    });
+    digest("sceneBBox", [&](ProductDigest &d) { d.add(layer.m_sceneBBox); });
+    digest("sceneVerts", [&](ProductDigest &d) {
+        d.add(int(layer.m_sceneVerts.size()));
+        for (const QPointF &p : layer.m_sceneVerts)
+            d.add(p);
+    });
+    digest("cells", [&](ProductDigest &d) {
+        d.add(int(layer.cells_.size()));
+        for (const auto &cell : layer.cells_)
+            for (int v : cell)
+                d.add(v);
+    });
+    digest("tris", [&](ProductDigest &d) {
+        d.add(int(layer.tris_.size()));
+        for (const auto &tri : layer.tris_)
+            for (int v : tri)
+                d.add(v);
+    });
+    digest("triCell", [&](ProductDigest &d) {
+        d.add(int(layer.triCell_.size()));
+        for (int v : layer.triCell_)
+            d.add(v);
+    });
+    digest("cellTri0", [&](ProductDigest &d) {
+        d.add(int(layer.cellTri0_.size()));
+        for (int v : layer.cellTri0_)
+            d.add(v);
+    });
+    digest("cellSplit", [&](ProductDigest &d) {
+        d.add(int(layer.cellSplit_.size()));
+        for (const auto &s : layer.cellSplit_) {
+            for (int v : s.v)
+                d.add(v);
+            d.add(s.nSub);
+            for (const auto &sub : s.sub)
+                for (int v : sub)
+                    d.add(v);
+            d.add(s.area[0]);
+            d.add(s.area[1]);
+        }
+    });
+    digest("smoothTopology", [&](ProductDigest &d) {
+        d.add(int(layer.surfaceTopology_.edges.size()));
+        for (const auto &e : layer.surfaceTopology_.edges) {
+            const bool keep = e.a0 < e.a1; // the sides in a fixed order: std::sort's ties differ
+            d.add(keep ? e.a0 : e.a1);
+            d.add(keep ? e.a1 : e.a0);
+            d.add(keep ? e.b0 : e.b1);
+            d.add(keep ? e.b1 : e.b0);
+        }
+    });
+    digest("neighbors", [&](ProductDigest &d) {
+        d.add(int(layer.surfaceNeighbors_.size()));
+        for (const auto &n : layer.surfaceNeighbors_)
+            for (int v : n)
+                d.add(v);
+    });
+    digest("sceneTris", [&](ProductDigest &d) { // the geometry; a frame's fit fills the rest
+        d.add(int(layer.m_sceneTris.size()));
+        for (const auto &t : layer.m_sceneTris) {
+            d.add(t.a);
+            d.add(t.b);
+            d.add(t.c);
+            d.add(t.centroid);
+        }
+    });
+    digest("centroids", [&](ProductDigest &d) {
+        d.add(int(layer.cellCentroidScene_.size()));
+        for (const QPointF &p : layer.cellCentroidScene_)
+            d.add(p);
+    });
+    digest("sceneEdges", [&](ProductDigest &d) {
+        d.add(int(layer.m_sceneEdges.size()));
+        for (const auto &e : layer.m_sceneEdges) {
+            d.add(e.a);
+            d.add(e.b);
+            d.add(e.slope);
+        }
+    });
+    digest("maxEdgeSlope", [&](ProductDigest &d) { d.add(layer.m_maxEdgeSlope); });
+    digest("triGrid", [&](ProductDigest &d) { grid(d, layer.m_triGrid); });
+    digest("pickGrid", [&](ProductDigest &d) { grid(d, layer.m_pickGrid); });
+    return out;
+}
+
+void Test2DResultsVizFixes::aSavedRunsSceneIsTheOneTheSerialBuildMade_data()
+{
+    QTest::addColumn<int>("run");
+    QTest::addColumn<bool>("onWorker");
+    for (const bool worker : {false, true})
+        for (const SceneRun run : {SceneRun::DegenerateTriangle, SceneRun::NonFiniteVertex,
+                                   SceneRun::LargeMixed, SceneRun::LargeValid})
+            QTest::newRow(
+                qPrintable(sceneRunName(run) + (worker ? QStringLiteral(", worker open")
+                                                       : QStringLiteral(", in setSource"))))
+                << int(run) << worker;
+}
+
+void Test2DResultsVizFixes::aSavedRunsSceneIsTheOneTheSerialBuildMade()
+{
+    // D5-O3 (2026-12-24): the scene build, spread over the thread pool, builds what the serial build built,
+    // product by product: each product's digest equals the one recorded from the serial build (HEAD 61d7d7455)
+    // in scene_build_digests.json, in setSource (the GUI thread) and on the worker of a saved run's open.
+    // SWMMVIS_RECORD_SCENE_DIGESTS names a file to record into instead; both opens of a run must then agree.
+    QFETCH(int, run);
+    QFETCH(bool, onWorker);
+    const QString name = sceneRunName(SceneRun(run));
+    const QString path = sceneRun(SceneRun(run));
+    QVERIFY(!path.isEmpty());
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(onWorker);
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(path));
+    layer.setSource(std::move(file));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 60000);
+    QVERIFY(layer.cellCount() > 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 60000);
+    const QMap<QString, QString> got = sceneDigests(layer);
+
+    const QString record = qEnvironmentVariable("SWMMVIS_RECORD_SCENE_DIGESTS");
+    if (!record.isEmpty()) {
+        QJsonObject all = readSceneDigests(record);
+        if (all.contains(name)) { // the other open of this run recorded it
+            const QJsonObject first = all.value(name).toObject();
+            for (auto it = got.cbegin(); it != got.cend(); ++it)
+                QVERIFY2(first.value(it.key()).toString() == it.value(),
+                         qPrintable(it.key() + QStringLiteral(": the two opens differ")));
+        } else {
+            QJsonObject products;
+            for (auto it = got.cbegin(); it != got.cend(); ++it)
+                products.insert(it.key(), it.value());
+            all.insert(name, products);
+            QFile out(record);
+            QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            out.write(QJsonDocument(all).toJson(QJsonDocument::Indented));
+        }
+        QSKIP("recorded");
+    }
+
+    const QJsonObject want = readSceneDigests(sceneDigestsPath()).value(name).toObject();
+    QVERIFY2(!want.isEmpty(), "no digests recorded for this run");
+    QCOMPARE(want.size(), got.size());
+    for (auto it = got.cbegin(); it != got.cend(); ++it)
+        QVERIFY2(want.value(it.key()).toString() == it.value(),
+                 qPrintable(it.key() + QStringLiteral(" differs from the serial build's")));
 }
 
 // Issue 2 — scrubbing a live source to an earlier frame clears follow-live, so

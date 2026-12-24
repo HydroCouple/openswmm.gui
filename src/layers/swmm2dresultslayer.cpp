@@ -63,8 +63,11 @@
 #include <QPointer>
 #include <QStyleOptionGraphicsItem>
 #include <QtMath>
+#include <QSemaphore>
+#include <QThreadPool>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -230,6 +233,85 @@ bool cellIndicesInRange(const std::array<int, 4> &cell, int nVerts)
     return true;
 }
 
+/**
+ * @brief D5-O3 (2026-12-24): run fn(begin, end) over [0, n) in fixed 65,536-element blocks on the
+ *   calling thread, lending blocks to global pool threads free right now (tryStart never queues), so
+ *   the caller never waits for a queued task: a pool thread calling it cannot stall behind other
+ *   work or deadlock the pool (meshsnapshot.cpp's water placement does the same).
+ * @param[in] n Element count.
+ * @param[in] parallel False runs every block in order on the calling thread.
+ * @param[in] fn Writes only to elements of its own block and reads shared data that is not
+ *   modified meanwhile, so the result does not depend on scheduling or thread count.
+ */
+template <class Fn> void forBlocksHere(size_t n, bool parallel, Fn &&fn)
+{
+    constexpr size_t block = 65536;
+    if (!parallel || n <= block) {
+        fn(size_t(0), n);
+        return;
+    }
+    const size_t blocks = (n + block - 1) / block;
+    std::atomic<size_t> next{0};
+    const auto work = [&] {
+        for (size_t b = next.fetch_add(1); b < blocks; b = next.fetch_add(1))
+            fn(b * block, std::min(n, (b + 1) * block));
+    };
+    QSemaphore done;
+    int helpers = 0;
+    const auto join = qScopeGuard([&] { done.acquire(helpers); }); // also when fn throws here
+    while (size_t(helpers) + 1 < blocks && QThreadPool::globalInstance()->tryStart([&] {
+        work();
+        done.release();
+    }))
+        ++helpers;
+    work();
+}
+
+/**
+ * @brief D5-O3 (2026-12-24): a side task of the scene build, started now on a global pool thread
+ *   if one is free (tryStart never queues), else run on the caller at join(). The destructor waits
+ *   for a started task that was not joined (a throw on the caller).
+ */
+class SideTask
+{
+public:
+    /**
+     * @param[in] parallel False runs \p fn at join().
+     * @param[in] fn The task; it must not touch what the caller writes before join().
+     */
+    SideTask(bool parallel, std::function<void()> fn) : fn_(std::move(fn))
+    {
+        started_ = parallel && QThreadPool::globalInstance()->tryStart([this] {
+            fn_();
+            done_.release();
+        });
+    }
+    SideTask(const SideTask &) = delete;
+    SideTask &operator=(const SideTask &) = delete;
+    ~SideTask()
+    {
+        if (started_ && !joined_)
+            done_.acquire();
+    }
+    /// Waits for the task, or runs it here when no pool thread took it; once.
+    void join()
+    {
+        if (joined_)
+            return;
+        joined_ = true;
+        if (started_)
+            done_.acquire();
+        else
+            fn_();
+    }
+
+private:
+    std::function<void()> fn_;
+    QSemaphore done_;
+    bool started_ = false;
+    bool joined_ = false;
+};
+
 /*! Build the display fan of \p cells (one sub-triangle per triangle cell, two
  *  per quad on the engine's VFR diagonal — mesh::cellGeom decides the split,
  *  so map, mesh layer and solver agree) plus the fan→cell map and the CSR
@@ -246,63 +328,96 @@ bool cellIndicesInRange(const std::array<int, 4> &cell, int nVerts)
  * @param[out] triCell Replaced display-to-original-cell map.
  * @param[out] cellTri0 Replaced CSR offsets, cellCount+1 entries.
  * @param[in] split Optional per-cell VFR split/area destination, replaced when nonnull.
+ * @param[in] parallel D5-O3: with \p split, spread over the pool (forBlocksHere); the same arrays.
  */
 void buildDisplayFan(const std::vector<double> &vx, const std::vector<double> &vy,
                      const std::vector<double> &vz, const std::vector<std::array<int, 4>> &cells,
                      std::vector<std::array<int, 3>> &fan, std::vector<int> &triCell,
                      std::vector<int> &cellTri0,
-                     std::vector<VertexDepthReconstruct::CellSplit> *split)
+                     std::vector<VertexDepthReconstruct::CellSplit> *split, bool parallel = false)
 {
     const int nVerts = static_cast<int>(vx.size());
     // mesh::cellGeom reads MeshVertex::xy / z only; the marker/tag fields
     // stay default. Built once per geometry rebuild.
     QVector<mesh::MeshVertex> mv(nVerts);
-    for (int i = 0; i < nVerts; ++i) {
-        mv[i].xy = QPointF(vx[size_t(i)], vy[size_t(i)]);
-        mv[i].z = (size_t(i) < vz.size()) ? vz[size_t(i)] : 0.0;
-    }
-    fan.clear();
-    triCell.clear();
-    cellTri0.assign(cells.size() + 1, 0);
-    if (split)
-        split->assign(cells.size(), {});
-    fan.reserve(cells.size() + cells.size() / 4);
-    triCell.reserve(fan.capacity());
-    for (size_t c = 0; c < cells.size(); ++c) {
+    mesh::MeshVertex *const mvAt = mv.data();
+    forBlocksHere(size_t(nVerts), parallel, [&](size_t first, size_t last) {
+        for (size_t i = first; i < last; ++i) {
+            mvAt[i].xy = QPointF(vx[i], vy[i]);
+            mvAt[i].z = (i < vz.size()) ? vz[i] : 0.0;
+        }
+    });
+    const QVector<mesh::MeshVertex> &verts = mv; // read by several threads: const, never detached
+    // One cell's split (its fan slots are its sub-triangles), the same for both loops below.
+    const auto splitOf = [&](size_t c) {
         const auto &cell = cells[c];
-        cellTri0[c] = static_cast<int>(fan.size());
         const int nv = cellVertexCount(cell);
         VertexDepthReconstruct::CellSplit cs;
         cs.v = cell;
         if (!cellIndicesInRange(cell, nVerts)) {
             cs.nSub = (nv == 4) ? 2 : 1;
-            for (int s = 0; s < cs.nSub; ++s) {
+            for (int s = 0; s < cs.nSub; ++s)
                 cs.sub[s] = {-1, -1, -1};
-                fan.push_back({-1, -1, -1});
-                triCell.push_back(static_cast<int>(c));
-            }
         } else {
             mesh::MeshTriangle mt;
             mt.v0 = cell[0];
             mt.v1 = cell[1];
             mt.v2 = cell[2];
             mt.v3 = cell[3];
-            const mesh::CellGeom g = mesh::cellGeom(mv, mt);
+            const mesh::CellGeom g = mesh::cellGeom(verts, mt);
             cs.nSub = g.nSub;
             for (int s = 0; s < g.nSub; ++s) {
                 cs.sub[s] = g.sub[s];
-                const QPointF &A = mv[g.sub[s][0]].xy, &B = mv[g.sub[s][1]].xy,
-                              &C = mv[g.sub[s][2]].xy;
+                const QPointF &A = verts[g.sub[s][0]].xy, &B = verts[g.sub[s][1]].xy,
+                              &C = verts[g.sub[s][2]].xy;
                 cs.area[s] = 0.5 * std::abs((B.x() - A.x()) * (C.y() - A.y()) -
                                             (C.x() - A.x()) * (B.y() - A.y()));
-                fan.push_back(g.sub[s]);
-                triCell.push_back(static_cast<int>(c));
             }
         }
-        if (split)
-            (*split)[c] = cs;
+        return cs;
+    };
+    fan.clear();
+    triCell.clear();
+    cellTri0.assign(cells.size() + 1, 0);
+    if (split)
+        split->assign(cells.size(), {});
+    if (!parallel || !split) {
+        fan.reserve(cells.size() + cells.size() / 4);
+        triCell.reserve(fan.capacity());
+        for (size_t c = 0; c < cells.size(); ++c) {
+            cellTri0[c] = static_cast<int>(fan.size());
+            const VertexDepthReconstruct::CellSplit cs = splitOf(c);
+            for (int s = 0; s < cs.nSub; ++s) {
+                fan.push_back(cs.sub[s]);
+                triCell.push_back(static_cast<int>(c));
+            }
+            if (split)
+                (*split)[c] = cs;
+        }
+        cellTri0[cells.size()] = static_cast<int>(fan.size());
+        return;
     }
-    cellTri0[cells.size()] = static_cast<int>(fan.size());
+    // D5-O3 (2026-12-24): every cell's split, then the offsets (a prefix sum of the sub-triangle
+    // counts), then each cell's fan slots at its offset: the serial loop's arrays.
+    forBlocksHere(cells.size(), true, [&](size_t first, size_t last) {
+        for (size_t c = first; c < last; ++c)
+            (*split)[c] = splitOf(c);
+    });
+    int total = 0;
+    for (size_t c = 0; c < cells.size(); ++c) {
+        cellTri0[c] = total;
+        total += (*split)[c].nSub;
+    }
+    cellTri0[cells.size()] = total;
+    fan.resize(size_t(total));
+    triCell.resize(size_t(total));
+    forBlocksHere(cells.size(), true, [&](size_t first, size_t last) {
+        for (size_t c = first; c < last; ++c)
+            for (int s = 0; s < (*split)[c].nSub; ++s) {
+                fan[size_t(cellTri0[c] + s)] = (*split)[c].sub[s];
+                triCell[size_t(cellTri0[c] + s)] = static_cast<int>(c);
+            }
+    });
 }
 
 /**
@@ -5041,8 +5156,10 @@ struct SWMM2DResultsLayer::SceneBuild {
     OGRCoordinateTransformation *transform = nullptr; ///< Model to canvas CRS; null passes through.
     bool ownsTransform = false;      ///< The worker's clone, destroyed with the build.
     bool hydraulicNeighbors = false; ///< source_->supportsHydraulicCells().
-    bool tunePeak = false;           ///< setTuneToPeakOnOpen() at the launch.
-    std::optional<PeakTune> tune;    ///< The worker's peak scan, after the mesh read.
+    /// D5-O3 (2026-12-24): spread over the pool; a live run's build keeps the engine's cores.
+    bool parallel = false;
+    bool tunePeak = false;        ///< setTuneToPeakOnOpen() at the launch.
+    std::optional<PeakTune> tune; ///< The worker's peak scan, after the mesh read.
     /// D5-O1 (2026-12-23): set when setTopologyHandOver() asked at the launch; buildScene_ calls
     /// it with the 3D view's topology once its parts are built, before the rest of the build.
     std::function<void(std::shared_ptr<const openswmmvis::scene::MeshTopology>)> handOver;
@@ -5137,6 +5254,7 @@ void SWMM2DResultsLayer::rebuildSceneGeometry_()
     build.invScale = resolveCoordinateScale_();
     build.transform = m_transform;
     build.hydraulicNeighbors = source_->supportsHydraulicCells();
+    build.parallel = !source_->isLive(); // D5-O3
     const auto swapInputs = [&] {
         vx_.swap(build.vx);
         vy_.swap(build.vy);
@@ -5312,41 +5430,28 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
     // the vertex reconstruction consumes. Mixed meshes render, hit-test and
     // contour on this fan; every per-face value is looked up through triCell_.
     buildDisplayFan(build.vx, build.vy, build.vz, build.cells, build.tris, build.triCell,
-                    build.cellTri0, &build.cellSplit);
+                    build.cellTri0, &build.cellSplit, build.parallel);
 
-    build.sceneTris.resize(static_cast<int>(build.tris.size()));
-    int badTris = 0;
-    for (int i = 0; i < static_cast<int>(build.tris.size()); ++i) {
-        SceneTri &st = build.sceneTris[i];
-        st.depth = 0.0f;
-        st.vx = st.vy = st.vmag = 0.0f;
-
-        const auto &tri = build.tris[i];
-        if (!triIndicesInRange(tri, nVerts)) {
-            build.tris[i] = {-1, -1, -1};
-            st.a = st.b = st.c = st.centroid = QPointF();
-            ++badTris;
-            continue;
+    // D5-O3 (2026-12-24): the blocks below spread over the pool. The smooth topology and the
+    // neighbors read only the cells' splits, so they build beside the rest; smoothTopology() stays
+    // one sort (the order it gives ties reaches the surface fits' sums).
+    SideTask topology(build.parallel, [&build] {
+        build.topology = CellWaterGeometry::smoothTopology(build.cellSplit);
+        if (build.hydraulicNeighbors) {
+            build.neighbors.assign(build.cells.size(), std::array<int, 4>{-1, -1, -1, -1});
+            for (const auto &edge : build.topology.edges) {
+                auto connect = [&](int a, int b, int other) {
+                    const int cell = a / 4, nv = build.cellSplit[size_t(cell)].vertexCount();
+                    const int start = (a % 4 + 1) % nv == b % 4 ? a % 4 : b % 4;
+                    build.neighbors[size_t(cell)][start] = other / 4;
+                };
+                connect(edge.a0, edge.b0, edge.a1);
+                connect(edge.a1, edge.b1, edge.a0);
+            }
         }
-
-        st.a = scenePts[tri[0]];
-        st.b = scenePts[tri[1]];
-        st.c = scenePts[tri[2]];
-        if (!(std::abs(twiceSignedArea(st.a, st.b, st.c)) > 1e-18)) {
-            build.tris[i] = {-1, -1, -1};
-            st.a = st.b = st.c = st.centroid = QPointF();
-            ++badTris;
-            continue;
-        }
-
-        st.centroid =
-            QPointF((st.a.x() + st.b.x() + st.c.x()) / 3.0, (st.a.y() + st.b.y() + st.c.y()) / 3.0);
-    }
-    if (badTris > 0) {
-        qWarning("[2D-render] collapsed %d invalid 2D mesh triangle(s); "
-                 "depth contours will skip them",
-                 badTris);
-    }
+    });
+    // Read by several threads from here on: const, so never detached from build.sceneVerts.
+    const QVector<QPointF> &points = scenePts;
 
     // Issue 3 — deduplicated wireframe edge set (each undirected edge stored
     // once). Mirrors SWMM2DMeshLayer::rebuildSceneGeometry's pushEdge so the
@@ -5354,10 +5459,11 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
     // twice; double-stroking the translucent edge color darkened the overlay.
     // D5-O1 (2026-12-23): asked, the same walk files the 3D view's edges and their index (as
     // scene::meshTopology() files them from the adopted layer), for the hand-over below.
+    // D5-O3: one walk (its order is the rule), beside the scene triangles.
     const bool handingOver = build.handOver && badVerts == 0;
     std::vector<std::array<int, 2>> handOverEdges;
     openswmmvis::scene::MeshEdgeIndex handOverIndex;
-    {
+    SideTask edges(build.parallel, [&] {
         build.sceneEdges.reserve(static_cast<int>(build.tris.size()) * 3);
         // 3D 10M open (2026-12-22): filed by the 3D view's walk (scene/edgewalk.h), two passes
         // over the same sides, not a hash of the edges (3.75 s of a 10M scene build). The rule
@@ -5387,15 +5493,55 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
             const double dist = std::sqrt(dx * dx + dy * dy);
             const double dz = std::abs(build.vz[a] - build.vz[b]);
             SceneEdge e;
-            e.a = scenePts[a];
-            e.b = scenePts[b];
+            e.a = points[a];
+            e.b = points[b];
             e.slope = (dist > 1e-9) ? float(dz / dist) : 0.0f;
             build.maxEdgeSlope = std::max(build.maxEdgeSlope, e.slope);
             build.sceneEdges.append(e);
         });
         if (handingOver)
             handOverIndex = walk.finish();
+    });
+
+    build.sceneTris.resize(static_cast<int>(build.tris.size()));
+    SceneTri *const sceneTris = build.sceneTris.data();
+    std::atomic<int> badTris{0};
+    forBlocksHere(build.tris.size(), build.parallel, [&](size_t first, size_t last) {
+        int bad = 0;
+        for (size_t i = first; i < last; ++i) {
+            SceneTri &st = sceneTris[i];
+            st.depth = 0.0f;
+            st.vx = st.vy = st.vmag = 0.0f;
+
+            const auto &tri = build.tris[i];
+            if (!triIndicesInRange(tri, nVerts)) {
+                build.tris[i] = {-1, -1, -1};
+                st.a = st.b = st.c = st.centroid = QPointF();
+                ++bad;
+                continue;
+            }
+
+            st.a = points[tri[0]];
+            st.b = points[tri[1]];
+            st.c = points[tri[2]];
+            if (!(std::abs(twiceSignedArea(st.a, st.b, st.c)) > 1e-18)) {
+                build.tris[i] = {-1, -1, -1};
+                st.a = st.b = st.c = st.centroid = QPointF();
+                ++bad;
+                continue;
+            }
+
+            st.centroid = QPointF((st.a.x() + st.b.x() + st.c.x()) / 3.0,
+                                  (st.a.y() + st.b.y() + st.c.y()) / 3.0);
+        }
+        badTris += bad;
+    });
+    if (badTris > 0) {
+        qWarning("[2D-render] collapsed %d invalid 2D mesh triangle(s); "
+                 "depth contours will skip them",
+                 badTris.load());
     }
+    edges.join();
 
     // 3D 10M open (D5-O1, 2026-12-23): the 3D view's topology, as scene::meshTopology() reads it
     // from the adopted layer (the scene vertices, the beds, the display triangles with the
@@ -5419,61 +5565,58 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
     if (build.gate.isValid()) // tests only
         build.gate.waitForFinished();
 
-    build.topology = CellWaterGeometry::smoothTopology(build.cellSplit);
-    if (build.hydraulicNeighbors) {
-        build.neighbors.assign(build.cells.size(), std::array<int, 4>{-1, -1, -1, -1});
-        for (const auto &edge : build.topology.edges) {
-            auto connect = [&](int a, int b, int other) {
-                const int cell = a / 4, nv = build.cellSplit[size_t(cell)].vertexCount();
-                const int start = (a % 4 + 1) % nv == b % 4 ? a % 4 : b % 4;
-                build.neighbors[size_t(cell)][start] = other / 4;
-            };
-            connect(edge.a0, edge.b0, edge.a1);
-            connect(edge.a1, edge.b1, edge.a0);
-        }
-    }
-
     // Per-CELL scene centroid (area centroid of the fan — for a triangle the
     // vertex mean, for a quad the area-weighted mean of its two sub-triangles)
     // for the rect/lasso picks, which answer in cell indices.
+    const QVector<SceneTri> &builtTris = build.sceneTris; // const: read by several threads
     build.centroids.assign(build.cells.size(), QPointF());
-    for (size_t c = 0; c < build.cells.size(); ++c) {
-        const int t0 = build.cellTri0[c], t1 = build.cellTri0[c + 1];
-        double sx = 0.0, sy = 0.0, sa = 0.0;
-        for (int t = t0; t < t1; ++t) {
-            const SceneTri &st = build.sceneTris[t];
-            if (!triIndicesInRange(build.tris[size_t(t)], nVerts))
-                continue;
-            const double a = std::abs(twiceSignedArea(st.a, st.b, st.c));
-            sx += a * st.centroid.x();
-            sy += a * st.centroid.y();
-            sa += a;
+    forBlocksHere(build.cells.size(), build.parallel, [&](size_t first, size_t last) {
+        for (size_t c = first; c < last; ++c) {
+            const int t0 = build.cellTri0[c], t1 = build.cellTri0[c + 1];
+            double sx = 0.0, sy = 0.0, sa = 0.0;
+            for (int t = t0; t < t1; ++t) {
+                const SceneTri &st = builtTris[t];
+                if (!triIndicesInRange(build.tris[size_t(t)], nVerts))
+                    continue;
+                const double a = std::abs(twiceSignedArea(st.a, st.b, st.c));
+                sx += a * st.centroid.x();
+                sy += a * st.centroid.y();
+                sa += a;
+            }
+            if (t1 - t0 == 1)
+                build.centroids[c] = builtTris[t0].centroid;
+            else if (sa > 0.0)
+                build.centroids[c] = QPointF(sx / sa, sy / sa);
         }
-        if (t1 - t0 == 1)
-            build.centroids[c] = build.sceneTris[t0].centroid;
-        else if (sa > 0.0)
-            build.centroids[c] = QPointF(sx / sa, sy / sa);
-    }
+    });
 
     // Build the point-location index over the triangle bboxes (parallel to
     // m_sceneTris) so pickCellAt — and the profile depth sampling that rides on
     // it — is O(cell) instead of O(n).
     QVector<QRectF> triBBoxes(build.sceneTris.size());
-    for (int i = 0; i < build.sceneTris.size(); ++i) {
-        const SceneTri &t = build.sceneTris[i];
-        if (!triIndicesInRange(build.tris[size_t(i)], nVerts) ||
-            !(std::abs(twiceSignedArea(t.a, t.b, t.c)) > 1e-18)) {
-            triBBoxes[i] = QRectF();
-            continue;
+    QRectF *const boxes = triBBoxes.data();
+    forBlocksHere(size_t(builtTris.size()), build.parallel, [&](size_t first, size_t last) {
+        for (size_t i = first; i < last; ++i) {
+            const SceneTri &t = builtTris[qsizetype(i)];
+            if (!triIndicesInRange(build.tris[i], nVerts) ||
+                !(std::abs(twiceSignedArea(t.a, t.b, t.c)) > 1e-18)) {
+                boxes[i] = QRectF();
+                continue;
+            }
+            const double bMinX = std::min({t.a.x(), t.b.x(), t.c.x()});
+            const double bMaxX = std::max({t.a.x(), t.b.x(), t.c.x()});
+            const double bMinY = std::min({t.a.y(), t.b.y(), t.c.y()});
+            const double bMaxY = std::max({t.a.y(), t.b.y(), t.c.y()});
+            boxes[i] = QRectF(QPointF(bMinX, bMinY), QPointF(bMaxX, bMaxY));
         }
-        const double bMinX = std::min({t.a.x(), t.b.x(), t.c.x()});
-        const double bMaxX = std::max({t.a.x(), t.b.x(), t.c.x()});
-        const double bMinY = std::min({t.a.y(), t.b.y(), t.c.y()});
-        const double bMaxY = std::max({t.a.y(), t.b.y(), t.c.y()});
-        triBBoxes[i] = QRectF(QPointF(bMinX, bMinY), QPointF(bMaxX, bMaxY));
-    }
-    build.triGrid.rebuild(triBBoxes);
-    build.pickGrid.rebuild(triBBoxes, 2.0); // point picks: a few dozen candidates a query
+    });
+    const QVector<QRectF> &builtBoxes = triBBoxes; // const: read by both grids at once
+    SideTask pickGrid(build.parallel, [&] {
+        build.pickGrid.rebuild(builtBoxes, 2.0); // point picks: a few dozen candidates a query
+    });
+    build.triGrid.rebuild(builtBoxes);
+    pickGrid.join();
+    topology.join();
     build.built = true;
 }
 
@@ -5596,6 +5739,7 @@ void SWMM2DResultsLayer::startSceneBuild_()
     build->transform = m_transform ? m_transform->Clone() : nullptr; // the worker's own
     build->ownsTransform = true;
     build->hydraulicNeighbors = source_->supportsHydraulicCells();
+    build->parallel = true; // D5-O3: a worker open is a saved run's
     build->tunePeak = tune_to_peak_;
     handed_over_topology_.reset();                // an earlier launch's
     build->handOverRevision = m_geomRevision + 1; // adoptSceneBuild_'s
