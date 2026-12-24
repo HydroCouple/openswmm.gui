@@ -13,6 +13,9 @@ on:
     # legs twice. Its pushes run only the seed-vcpkg job (below), which gives pull requests into
     # swmm6_gui a vcpkg cache to start from.
     branches: ["main", "master", "dev", "swmm6_gui"]
+    # A version tag builds the four packages and drafts this repository's release (the
+    # release job, at the end of this file).
+    tags: ["v*.*.*"]
   pull_request:
     branches: ["main", "master", "dev", "swmm6_gui"]
     # ready_for_review: a draft builds Linux only (see the plan job), so marking it ready must run all four legs.
@@ -2025,3 +2028,64 @@ jobs:
               gh cache delete "$id" --repo "${{ github.repository }}" >/dev/null 2>&1 &&
                 echo "deleted superseded cache $key" || echo "could not delete $key"
             done
+
+  # Drafts this repository's GitHub release for a version tag: the four legs' packages, a
+  # SHA256SUMS file and a build provenance attestation for each file. It is a draft so that the
+  # release notes can be written and the packages checked before it is published; publishing is
+  # by hand (Zenodo archives a release when it is published).
+  release:
+    name: Draft GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: swmmvis-*
+          path: legs
+
+      - name: Collect, name and checksum the packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          mkdir dist
+          for leg in legs/*/; do
+            triplet=$(basename "$leg")
+            triplet=${triplet#swmmvis-}
+            while IFS= read -r file; do
+              name=$(basename "$file")
+              # Both macOS legs name their image SWMMVis-<version>-Darwin.dmg.
+              case "$triplet" in
+                arm64-osx) name=${name/-Darwin./-macOS-arm64.} ;;
+                x64-osx)   name=${name/-Darwin./-macOS-x86_64.} ;;
+              esac
+              case "$name" in
+                *"$version"*) ;;
+                *) echo "::error::$name is not version $version: the tag does not match the version the packages were built with"; exit 1 ;;
+              esac
+              if [ -e "dist/$name" ]; then
+                echo "::error::two legs produced $name"; exit 1
+              fi
+              cp "$file" "dist/$name"
+            done < <(find "$leg" -type f)
+          done
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Attest the packages' build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+
+      - name: Draft the release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: dist/*
