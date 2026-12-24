@@ -1,6 +1,6 @@
 /**
  * @file      applypatchdialog.cpp
- * @brief     History › Apply patch… (screen 04, G10).
+ * @brief     History › Apply patch… (screen 04, G10; screen 18, G17/G18).
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @license   GPL-3.0-or-later
@@ -10,6 +10,7 @@
 #include "ui/dialogs/applypatchdialog.h"
 
 #include "history/patchapplymodel.h"
+#include "history/patchseriesmodel.h"
 #include "ui/theme/themehelpers.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
@@ -18,9 +19,13 @@
 #include <openswmm/engine/openswmm_scenario.h>
 
 #include <QButtonGroup>
+#include <QCheckBox>
+#include <QCoreApplication>
+#include <QDoubleValidator>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -33,6 +38,7 @@
 #include <QScrollArea>
 #include <QSortFilterProxyModel>
 #include <QStyledItemDelegate>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <utility>
@@ -44,8 +50,10 @@ namespace
 {
 
 using history::PatchApplyModel;
+using history::PatchSeriesModel;
 using Status = PatchApplyModel::Status;
 using Mode = PatchApplyModel::Mode;
+using MatchTone = PatchApplyModel::MatchTone;
 
 QFont scaled(QFont f, qreal factor, QFont::Weight weight = QFont::Normal)
 {
@@ -116,26 +124,66 @@ public:
         p->drawLine(r.bottomLeft(), r.bottomRight());
 
         const auto status = Status(index.data(PatchApplyModel::StatusRole).toInt());
-        const bool clean = status == Status::Clean || status == Status::Resolved;
+        const auto tone = MatchTone(index.data(PatchApplyModel::MatchToneRole).toInt());
+        // An object found far from where the patch has it asks for a look (screen 18).
+        const bool check = tone == MatchTone::Far && status == Status::Clean;
+        const bool clean = !check && (status == Status::Clean || status == Status::Resolved);
         const QPointF mark(r.left() + 20.0, r.center().y() + 0.5);
-        QPen pen(clean ? c.changeAdded : c.hintText, 1.6);
+        QPen pen(check ? c.warning : clean ? c.changeAdded : c.hintText, 1.6);
         pen.setCapStyle(Qt::RoundCap);
         pen.setJoinStyle(Qt::RoundJoin);
         p->setPen(pen);
-        if (clean)
+        if (check) {
+            p->drawPolygon(QPolygonF(
+                {mark + QPointF(0, -5.5), mark + QPointF(5.5, 4.5), mark + QPointF(-5.5, 4.5)}));
+            p->drawLine(mark + QPointF(0, -1.8), mark + QPointF(0, 1.2));
+        } else if (clean) {
             p->drawPolyline(
                 QPolygonF({mark + QPointF(-4, 0), mark + QPointF(-1.2, 3), mark + QPointF(4, -3)}));
-        else
+        } else {
             p->drawLine(mark + QPointF(-4, 0), mark + QPointF(4, 0));
+        }
 
         const QFont bold = scaled(option.font, 1.0, QFont::DemiBold);
         const QFont small = scaled(option.font, 12.0 / 13.0);
-        const QString statusText = index.data(PatchApplyModel::StatusTextRole).toString();
+        const QString statusText = check ? QCoreApplication::translate("ApplyPatchDialog", "Check")
+                                         : index.data(PatchApplyModel::StatusTextRole).toString();
         const int statusWidth = QFontMetrics(small).horizontalAdvance(statusText);
         const QRect idRect(r.left() + 40, r.top(), 64, r.height());
         const QRect statusRect(r.right() - 16 - statusWidth, r.top(), statusWidth, r.height());
+        // The Matched column, when the check matched objects other than by their IDs.
+        const bool matchedColumn =
+            option.widget && option.widget->property("showsMatched").toBool();
+        const int matchedWidth = matchedColumn ? int(r.width() * 0.34) : 0;
+        const QRect matchedRect(statusRect.left() - 12 - matchedWidth, r.top(), matchedWidth,
+                                r.height());
         const QRect summaryRect(idRect.right() + 8, r.top(),
-                                statusRect.left() - 12 - idRect.right() - 8, r.height());
+                                (matchedColumn ? matchedRect.left() : statusRect.left()) - 12 -
+                                    idRect.right() - 8,
+                                r.height());
+        if (matchedColumn) {
+            // "MH-1047 · 0.4 ft · by location": the object it matched in bold.
+            const QString matched = index.data(PatchApplyModel::MatchedRole).toString();
+            const QColor ink = tone == MatchTone::Ambiguous ? c.changeConflictChipText
+                               : tone == MatchTone::Far     ? c.warning
+                                                            : c.text;
+            const int cut = matched.indexOf(QStringLiteral(" · "));
+            const QString head = cut > 0 ? matched.left(cut) : matched;
+            const QString rest = cut > 0 ? matched.mid(cut) : QString();
+            const bool strong =
+                tone != MatchTone::Ambiguous && !head.startsWith(QLatin1String("New"));
+            const QFont first = strong ? bold : option.font;
+            p->setPen(ink);
+            p->setFont(first);
+            const QString headShown =
+                QFontMetrics(first).elidedText(head, Qt::ElideRight, matchedRect.width());
+            p->drawText(matchedRect, Qt::AlignVCenter | Qt::AlignLeft, headShown);
+            const int used = QFontMetrics(first).horizontalAdvance(headShown);
+            p->setFont(option.font);
+            p->drawText(
+                matchedRect.adjusted(used, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                option.fontMetrics.elidedText(rest, Qt::ElideRight, matchedRect.width() - used));
+        }
         p->setFont(bold);
         p->setPen(c.text);
         p->drawText(idRect, Qt::AlignVCenter | Qt::AlignLeft,
@@ -147,7 +195,7 @@ public:
             option.fontMetrics.elidedText(index.data(PatchApplyModel::SummaryRole).toString(),
                                           Qt::ElideRight, summaryRect.width()));
         p->setFont(small);
-        p->setPen(clean ? c.changeAddedChipText : c.hintText);
+        p->setPen(check ? c.warning : clean ? c.changeAddedChipText : c.hintText);
         p->drawText(statusRect, Qt::AlignVCenter | Qt::AlignRight, statusText);
         p->restore();
     }
@@ -168,8 +216,21 @@ protected:
 
 } // namespace
 
-ApplyPatchDialog::ApplyPatchDialog(PatchApplyModel *model, QWidget *parent)
-    : QDialog(parent), mModel(model)
+ApplyPatchDialog::ApplyPatchDialog(PatchApplyModel *model, QWidget *parent) : QDialog(parent)
+{
+    mSeries = new PatchSeriesModel(this);
+    if (model)
+        mSeries->setPatches({model}, {QString()});
+    build();
+}
+
+ApplyPatchDialog::ApplyPatchDialog(PatchSeriesModel *series, QWidget *parent)
+    : QDialog(parent), mSeries(series)
+{
+    build();
+}
+
+void ApplyPatchDialog::build()
 {
     setObjectName(QStringLiteral("applyPatchDialog"));
     setWindowTitle(tr("Apply patch"));
@@ -265,13 +326,90 @@ ApplyPatchDialog::ApplyPatchDialog(PatchApplyModel *model, QWidget *parent)
     root->addLayout(modes);
     root->addWidget(rule());
 
+    // Match renamed objects (screen 18): an ID map, by location within a distance, and the
+    // matches saved as an ID map.
+    mMatchRow = new QWidget(this);
+    mMatchRow->setObjectName(QStringLiteral("applyPatchMatchRow"));
+    auto *match = new QHBoxLayout(mMatchRow);
+    match->setContentsMargins(20, 8, 20, 8);
+    match->setSpacing(8);
+    auto *matchLabel = new QLabel(tr("Match renamed objects"), mMatchRow);
+    matchLabel->setFont(scaled(matchLabel->font(), 1.0, QFont::DemiBold));
+    match->addWidget(matchLabel);
+    match->addSpacing(4);
+    auto *idMapLabel = new QLabel(tr("ID map"), mMatchRow);
+    theme::applyHintRole(idMapLabel);
+    match->addWidget(idMapLabel);
+    mIdMap = new QLabel(mMatchRow);
+    mIdMap->setObjectName(QStringLiteral("applyPatchIdMap"));
+    mIdMap->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    match->addWidget(mIdMap);
+    mIdMapClear = new QToolButton(mMatchRow);
+    mIdMapClear->setObjectName(QStringLiteral("applyPatchIdMapClear"));
+    mIdMapClear->setText(QStringLiteral("×"));
+    mIdMapClear->setAutoRaise(true);
+    mIdMapClear->setToolTip(tr("Match without an ID map"));
+    mIdMapClear->setAccessibleName(tr("Remove the ID map"));
+    match->addWidget(mIdMapClear);
+    auto *chooseMap = new QPushButton(tr("C&hoose…"), mMatchRow);
+    chooseMap->setObjectName(QStringLiteral("applyPatchIdMapChoose"));
+    chooseMap->setAutoDefault(false);
+    chooseMap->setAccessibleName(tr("Choose an ID map"));
+    idMapLabel->setBuddy(chooseMap);
+    match->addWidget(chooseMap);
+    auto *bar = new QFrame(mMatchRow);
+    bar->setFrameShape(QFrame::VLine);
+    bar->setFrameShadow(QFrame::Plain);
+    match->addSpacing(6);
+    match->addWidget(bar);
+    match->addSpacing(6);
+    mByLocation = new QCheckBox(tr("By &location within"), mMatchRow);
+    mByLocation->setObjectName(QStringLiteral("applyPatchByLocation"));
+    match->addWidget(mByLocation);
+    mTolerance = new QLineEdit(mMatchRow);
+    mTolerance->setObjectName(QStringLiteral("applyPatchTolerance"));
+    mTolerance->setAccessibleName(tr("Match by location within this distance"));
+    mTolerance->setFixedWidth(64);
+    auto *validator = new QDoubleValidator(0.0, 1e9, 3, mTolerance);
+    validator->setNotation(QDoubleValidator::StandardNotation);
+    validator->setLocale(QLocale::c());
+    mTolerance->setValidator(validator);
+    match->addWidget(mTolerance);
+    mToleranceUnits = new QLabel(mMatchRow);
+    match->addWidget(mToleranceUnits);
+    match->addStretch(1);
+    mSaveMatches = new QPushButton(tr("Save matches as an ID map…"), mMatchRow);
+    mSaveMatches->setObjectName(QStringLiteral("applyPatchSaveMatches"));
+    mSaveMatches->setAutoDefault(false);
+    match->addWidget(mSaveMatches);
+    root->addWidget(mMatchRow);
+    root->addWidget(rule());
+
+    // The patches of a series, in order (screen 18): one shown at a time (M-3).
+    mStrip = new QWidget(this);
+    mStrip->setObjectName(QStringLiteral("applyPatchStrip"));
+    mStrip->setAccessibleName(tr("Patches"));
+    auto *stripColumn = new QVBoxLayout(mStrip);
+    stripColumn->setContentsMargins(0, 0, 0, 0);
+    stripColumn->setSpacing(0);
+    mStripLayout = new QHBoxLayout;
+    mStripLayout->setContentsMargins(20, 10, 20, 10);
+    mStripLayout->setSpacing(10);
+    stripColumn->addLayout(mStripLayout);
+    auto *stripRule = new QFrame(mStrip);
+    stripRule->setFrameShape(QFrame::HLine);
+    stripRule->setFrameShadow(QFrame::Plain);
+    stripColumn->addWidget(stripRule);
+    root->addWidget(mStrip);
+
     // The preview, and the changes beside it.
     auto *split = new QHBoxLayout;
     split->setContentsMargins(0, 0, 0, 0);
     split->setSpacing(0);
     mPreview = new PatchPreviewView(this);
-    mPreview->setModel(model);
-    split->addWidget(mPreview, 3);
+    // A series shows the Matched column too, so its side is wider (screen 18).
+    const bool wide = mSeries && mSeries->isSeries();
+    split->addWidget(mPreview, wide ? 11 : 3);
     auto *divider = new QFrame(this);
     divider->setFrameShape(QFrame::VLine);
     divider->setFrameShadow(QFrame::Plain);
@@ -285,10 +423,11 @@ ApplyPatchDialog::ApplyPatchDialog(PatchApplyModel *model, QWidget *parent)
     auto *sideLayout = new QVBoxLayout(side);
     sideLayout->setContentsMargins(0, 0, 0, 16);
     sideLayout->setSpacing(0);
-    auto *changesHeading = new QLabel(tr("Changes in this patch"), side);
-    changesHeading->setFont(scaled(changesHeading->font(), 1.0, QFont::DemiBold));
-    changesHeading->setContentsMargins(16, 14, 16, 10);
-    sideLayout->addWidget(changesHeading);
+    mChangesHeading = new QLabel(tr("Changes in this patch"), side);
+    mChangesHeading->setObjectName(QStringLiteral("applyPatchChangesHeading"));
+    mChangesHeading->setFont(scaled(mChangesHeading->font(), 1.0, QFont::DemiBold));
+    mChangesHeading->setContentsMargins(16, 14, 16, 10);
+    sideLayout->addWidget(mChangesHeading);
     auto *rules = new QFrame(side);
     rules->setFrameShape(QFrame::HLine);
     rules->setFrameShadow(QFrame::Plain);
@@ -296,16 +435,23 @@ ApplyPatchDialog::ApplyPatchDialog(PatchApplyModel *model, QWidget *parent)
     mList = new QListView(side);
     mList->setObjectName(QStringLiteral("applyPatchChanges"));
     mList->setAccessibleName(tr("Changes in this patch"));
-    changesHeading->setBuddy(mList);
-    auto *proxy = new CleanRowsProxy(mList);
-    proxy->setSourceModel(model);
-    mList->setModel(proxy);
+    mChangesHeading->setBuddy(mList);
+    mProxy = new CleanRowsProxy(mList);
+    mList->setModel(mProxy);
     mList->setItemDelegate(new PatchRowDelegate(mList));
     mList->setFrameShape(QFrame::NoFrame);
     mList->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     mList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     mList->setUniformItemSizes(true);
     sideLayout->addWidget(mList);
+    // A patch of a series the check has not reached yet.
+    mNotChecked = new QLabel(side);
+    mNotChecked->setObjectName(QStringLiteral("applyPatchNotChecked"));
+    mNotChecked->setWordWrap(true);
+    mNotChecked->setContentsMargins(16, 12, 16, 0);
+    theme::applyHintRole(mNotChecked);
+    mNotChecked->hide();
+    sideLayout->addWidget(mNotChecked);
     mCards = new QVBoxLayout;
     mCards->setContentsMargins(16, 12, 16, 0);
     mCards->setSpacing(10);
@@ -329,7 +475,7 @@ ApplyPatchDialog::ApplyPatchDialog(PatchApplyModel *model, QWidget *parent)
     sideLayout->addLayout(afterRow);
     sideLayout->addStretch(1);
     scroll->setWidget(side);
-    split->addWidget(scroll, 2);
+    split->addWidget(scroll, wide ? 9 : 2);
     root->addLayout(split, 1);
     root->addWidget(rule());
 
@@ -359,23 +505,229 @@ ApplyPatchDialog::ApplyPatchDialog(PatchApplyModel *model, QWidget *parent)
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     connect(mApply, &QPushButton::clicked, this, &QDialog::accept);
     connect(mModes, &QButtonGroup::idClicked, this, [this](int id) {
-        if (mModel)
-            mModel->setMode(Mode(id));
+        if (mSeries)
+            mSeries->setMode(Mode(id));
         refresh();
     });
-    if (model) {
-        connect(model, &PatchApplyModel::modelReset, this, [this] {
-            showPatch();
-            rebuildCards();
+    connect(mIdMapClear, &QToolButton::clicked, this, [this] {
+        if (!mSeries)
+            return;
+        PatchSeriesModel::Matching m = mSeries->matching();
+        m.idMapPath.clear();
+        mSeries->setMatching(m);
+    });
+    connect(chooseMap, &QPushButton::clicked, this, &ApplyPatchDialog::chooseIdMap);
+    connect(mByLocation, &QCheckBox::toggled, this, [this](bool on) {
+        if (!mSeries)
+            return;
+        PatchSeriesModel::Matching m = mSeries->matching();
+        m.byLocation = on;
+        mSeries->setMatching(m);
+    });
+    connect(mTolerance, &QLineEdit::editingFinished, this, &ApplyPatchDialog::setTolerance);
+    connect(mSaveMatches, &QPushButton::clicked, this, &ApplyPatchDialog::saveMatchesAs);
+    if (mSeries) {
+        connect(mSeries, &PatchSeriesModel::currentChanged, this, &ApplyPatchDialog::showCurrent);
+        connect(mSeries, &PatchSeriesModel::modelReset, this, [this] {
+            rebuildStrip();
+            showCurrent();
         });
-        connect(model, &PatchApplyModel::answersChanged, this, &ApplyPatchDialog::refresh);
+        connect(mSeries, &PatchSeriesModel::dataChanged, this, &ApplyPatchDialog::refreshStrip);
+        connect(mSeries, &PatchSeriesModel::answersChanged, this, &ApplyPatchDialog::refresh);
+        connect(mSeries, &PatchSeriesModel::matchingChanged, this,
+                &ApplyPatchDialog::refreshMatching);
     }
     connect(ThemeManager::instance(), &ThemeManager::themeChanged, this,
             &ApplyPatchDialog::applyTheme);
 
+    rebuildStrip();
+    showCurrent();
+    refreshMatching();
+    resize(wide ? QSize(1200, 860) : QSize(1160, 780));
+}
+
+PatchSeriesModel *ApplyPatchDialog::series() const
+{
+    return mSeries;
+}
+
+void ApplyPatchDialog::showCurrent()
+{
+    PatchApplyModel *shown = mSeries ? mSeries->currentPatch() : nullptr;
+    if (mModel != shown) {
+        if (mModel)
+            disconnect(mModel, nullptr, this, nullptr);
+        mModel = shown;
+        mPreview->setModel(shown);
+        mProxy->setSourceModel(shown);
+        if (shown) {
+            connect(shown, &PatchApplyModel::modelReset, this, [this] {
+                showPatch();
+                rebuildCards();
+            });
+            connect(shown, &PatchApplyModel::answersChanged, this, &ApplyPatchDialog::refresh);
+        }
+    }
     showPatch();
     rebuildCards();
-    resize(1160, 780);
+    refreshStrip();
+}
+
+void ApplyPatchDialog::rebuildStrip()
+{
+    qDeleteAll(mStripButtons);
+    mStripButtons.clear();
+    while (QLayoutItem *item = mStripLayout->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    const int n = mSeries ? mSeries->patchCount() : 0;
+    mStrip->setVisible(n > 1);
+    if (n <= 1)
+        return;
+    for (int k = 0; k < n; ++k) {
+        if (k > 0) {
+            auto *arrow = new QLabel(QStringLiteral("→"), mStrip);
+            theme::applyHintRole(arrow);
+            mStripLayout->addWidget(arrow);
+        }
+        auto *button = new QPushButton(mStrip);
+        button->setObjectName(QStringLiteral("applyPatchStripPatch"));
+        button->setProperty("patch", k);
+        button->setCheckable(true);
+        button->setAutoDefault(false);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto *inside = new QVBoxLayout(button);
+        inside->setContentsMargins(12, 8, 12, 8);
+        inside->setSpacing(4);
+        auto *title = new QLabel(button);
+        title->setObjectName(QStringLiteral("applyPatchStripTitle"));
+        title->setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto *outcome = new QLabel(button);
+        outcome->setObjectName(QStringLiteral("applyPatchStripOutcome"));
+        outcome->setAttribute(Qt::WA_TransparentForMouseEvents);
+        outcome->setFont(scaled(outcome->font(), 11.5 / 13.0, QFont::DemiBold));
+        inside->addWidget(title);
+        inside->addWidget(outcome, 0, Qt::AlignLeft);
+        connect(button, &QPushButton::clicked, this, [this, k] {
+            if (mSeries)
+                mSeries->setCurrent(k);
+            refreshStrip();
+        });
+        mStripLayout->addWidget(button, 1);
+        mStripButtons.append(button);
+    }
+    refreshStrip();
+}
+
+void ApplyPatchDialog::refreshStrip()
+{
+    if (!mSeries)
+        return;
+    const ThemeColors &c = ThemeManager::instance()->colors();
+    for (int k = 0; k < mStripButtons.size(); ++k) {
+        QPushButton *button = mStripButtons[k];
+        const QModelIndex at = mSeries->index(k);
+        const QString title = at.data(PatchSeriesModel::TitleRole).toString();
+        const QString outcome = at.data(PatchSeriesModel::OutcomeRole).toString();
+        const bool current = k == mSeries->current();
+        button->setChecked(current);
+        button->setAccessibleName(at.data(Qt::AccessibleTextRole).toString());
+        if (auto *t = button->findChild<QLabel *>(QStringLiteral("applyPatchStripTitle"))) {
+            t->setText(QStringLiteral("<span style=\"color:%1\">%2</span>\u00A0\u00A0<b>%3</b>")
+                           .arg(c.hintText.name())
+                           .arg(k + 1)
+                           .arg(title.toHtmlEscaped()));
+        }
+        QColor fill = c.changeAddedChip, ink = c.changeAddedChipText;
+        switch (PatchSeriesModel::Tone(at.data(PatchSeriesModel::ToneRole).toInt())) {
+        case PatchSeriesModel::Tone::Clean:
+            break;
+        case PatchSeriesModel::Tone::Warning:
+        case PatchSeriesModel::Tone::Conflict:
+            fill = c.changeConflictChip;
+            ink = c.changeConflictChipText;
+            break;
+        case PatchSeriesModel::Tone::NotChecked:
+            fill = c.surfaceSunken;
+            ink = c.hintText;
+            break;
+        }
+        if (auto *o = button->findChild<QLabel *>(QStringLiteral("applyPatchStripOutcome"))) {
+            o->setText(outcome);
+            o->setStyleSheet(QStringLiteral("QLabel { background-color: %1; color: %2;"
+                                            " border-radius: 9px; padding: 1px 8px; }")
+                                 .arg(fill.name(), ink.name()));
+        }
+        button->setStyleSheet(
+            QStringLiteral(
+                "QPushButton#applyPatchStripPatch { min-height: 56px; padding: 0px; border: %1px"
+                " solid %2; border-radius: 8px; background-color: %3; }"
+                " QPushButton#applyPatchStripPatch:focus { border: 2px solid %4; }")
+                .arg(current ? 2 : 1)
+                .arg((current ? c.accent : c.controlBorder).name(),
+                     (current ? c.accentSoft : c.surfaceRaised).name(), c.focusRing.name()));
+    }
+}
+
+void ApplyPatchDialog::refreshMatching()
+{
+    if (!mSeries)
+        return;
+    const PatchSeriesModel::Matching m = mSeries->matching();
+    const QSignalBlocker block(mByLocation);
+    mIdMap->setText(m.idMapPath.isEmpty() ? tr("None") : QFileInfo(m.idMapPath).fileName());
+    mIdMap->setToolTip(QDir::toNativeSeparators(m.idMapPath));
+    mIdMapClear->setVisible(!m.idMapPath.isEmpty());
+    mByLocation->setChecked(m.byLocation);
+    if (!mTolerance->hasFocus())
+        mTolerance->setText(QLocale::c().toString(m.tolerance, 'g', 6));
+    mTolerance->setEnabled(m.byLocation);
+    mToleranceUnits->setText(mModel ? mModel->mapUnits() : QString());
+    mSaveMatches->setEnabled(!m.idMapPath.isEmpty() || mSeries->hasPicks() ||
+                             mSeries->locationMatches() > 0);
+}
+
+void ApplyPatchDialog::chooseIdMap()
+{
+    if (!mSeries)
+        return;
+    PatchSeriesModel::Matching m = mSeries->matching();
+    const QString path = QFileDialog::getOpenFileName(this, tr("ID map"), m.idMapPath,
+                                                      tr("ID maps (*.csv *.txt);;All files (*)"));
+    if (path.isEmpty())
+        return;
+    m.idMapPath = path;
+    mSeries->setMatching(m);
+}
+
+void ApplyPatchDialog::setTolerance()
+{
+    if (!mSeries)
+        return;
+    bool ok = false;
+    const double tolerance = QLocale::c().toDouble(mTolerance->text().trimmed(), &ok);
+    PatchSeriesModel::Matching m = mSeries->matching();
+    if (!ok || tolerance <= 0) {
+        mTolerance->setText(QLocale::c().toString(m.tolerance, 'g', 6));
+        return;
+    }
+    m.tolerance = tolerance;
+    mSeries->setMatching(m);
+}
+
+void ApplyPatchDialog::saveMatchesAs()
+{
+    if (!mSeries)
+        return;
+    const QString path =
+        QFileDialog::getSaveFileName(this, tr("Save matches as an ID map"),
+                                     QStringLiteral("matches.csv"), tr("ID maps (*.csv)"));
+    if (path.isEmpty())
+        return;
+    QFile f(path);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        f.write(mSeries->matchesText().toUtf8());
 }
 
 void ApplyPatchDialog::setPatchFile(const QString &fileName, const QString &fromLabel,
@@ -433,7 +785,28 @@ bool ApplyPatchDialog::saveReport(const QString &path) const
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
         return false;
-    return f.write(mModel->toMarkdown().toUtf8()) >= 0;
+    if (!mSeries || !mSeries->isSeries())
+        return f.write(mModel->toMarkdown().toUtf8()) >= 0;
+    // A series: each patch's check under its own heading, a level down.
+    QString md =
+        tr("# Patch series check: %1\n\n- Outcome: %2\n").arg(mTitle->text(), mSeries->footnote());
+    for (int k = 0; k < mSeries->patchCount(); ++k) {
+        const PatchApplyModel *m = mSeries->patch(k);
+        md += QStringLiteral("\n");
+        const QString waiting = mSeries->notChecked(k);
+        if (!waiting.isEmpty() || !m) {
+            md += tr("## Patch %1\n\n%2\n").arg(k + 1).arg(waiting);
+            continue;
+        }
+        QStringList lines = m->toMarkdown().split(QLatin1Char('\n'));
+        for (QString &line : lines)
+            if (line.startsWith(QLatin1Char('#')))
+                line.prepend(QLatin1Char('#'));
+        if (!lines.isEmpty())
+            lines[0] = tr("## Patch %1: %2").arg(k + 1).arg(m->info().title);
+        md += lines.join(QLatin1Char('\n'));
+    }
+    return f.write(md.toUtf8()) >= 0;
 }
 
 void ApplyPatchDialog::saveReportAs()
@@ -487,6 +860,56 @@ void ApplyPatchDialog::showPatch()
             .arg(targetShown, info.source,
                  info.toRevision.isEmpty() ? tr("working copy")
                                            : revision(mToLabel, info.toRevision)));
+    mChangesHeading->setText(tr("Changes in this patch"));
+    mNotChecked->hide();
+    if (!mSeries || !mSeries->isSeries())
+        return;
+
+    // A series (screen 18): the title counts the patches, the subtitle spans them.
+    const int n = mSeries->patchCount();
+    const int k = mSeries->current();
+    const QString folder = QFileInfo(QFileInfo(mSeries->path(0)).absolutePath()).fileName();
+    mTitle->setText(tr("Apply patch series: %1 (%2 patches)").arg(folder).arg(n));
+    QStringList authors;
+    int objects = 0;
+    for (int i = 0; i < n; ++i)
+        if (const PatchApplyModel *m = mSeries->patch(i)) {
+            objects += m->info().blocks;
+            if (!m->info().author.isEmpty() && !authors.contains(m->info().author))
+                authors << m->info().author;
+        }
+    const PatchApplyModel *first = mSeries->patch(0);
+    const PatchApplyModel *last = mSeries->patch(n - 1);
+    QStringList span;
+    span << tr("From %1, %2 to %3")
+                .arg(first->info().source, revision(mFromLabel, first->info().fromRevision),
+                     revision(mToLabel, last->info().toRevision));
+    if (!authors.isEmpty())
+        span << authors.join(QStringLiteral(", "));
+    span << (objects == 1 ? tr("1 object") : tr("%1 objects").arg(objects));
+    span << tr("%1 units").arg(info.units);
+    span << (info.crs.isEmpty() ? tr("no CRS") : info.crs);
+    mSubtitle->setText(span.join(QStringLiteral(" · ")));
+
+    const QString after = k == 0   ? QString()
+                          : k == 1 ? tr(", after patch 1")
+                          : k == 2 ? tr(", after patches 1 and 2")
+                                   : tr(", after patches 1 to %1").arg(k);
+    mPreview->setCaption(tr("Dry run of patch %1 on %2").arg(k + 1).arg(targetShown) + after);
+    mChangesHeading->setText(
+        tr("Patch %1: %2").arg(k + 1).arg(info.title.isEmpty() ? info.patchId : info.title) +
+        (info.author.isEmpty() ? QString() : QStringLiteral(" · ") + info.author));
+    const QString waiting = mSeries->notChecked(k);
+    mNotChecked->setText(waiting);
+    mNotChecked->setVisible(!waiting.isEmpty());
+    mAfterText->setText(tr("%1 gains %2 revisions, one per patch, each titled with its patch's "
+                           "message. Engine load is checked after each; one patch that does not "
+                           "apply means none is written.")
+                            .arg(targetShown)
+                            .arg(n) +
+                        (mSeries->locationMatches() > 0
+                             ? tr(" Matches made by location are listed in the report.")
+                             : QString()));
 }
 
 void ApplyPatchDialog::rebuildCards()
@@ -497,12 +920,22 @@ void ApplyPatchDialog::rebuildCards()
     for (QFrame *card : std::as_const(mCardOf))
         delete card;
     mCardOf.clear();
+    qDeleteAll(mFarCards);
+    mFarCards.clear();
     for (int change : mModel->conflicts()) {
-        QFrame *card = conflictCard(change);
+        // An ambiguous match is answered by a candidate (screen 18); any other by keep or take.
+        QFrame *card =
+            mModel->candidates(change).isEmpty() ? conflictCard(change) : candidateCard(change);
         mCardOf.insert(change, card);
         mCards->addWidget(card);
         showOrigin(change);
     }
+    for (int row : mModel->farRows()) {
+        QFrame *card = farCard(row);
+        mFarCards.append(card);
+        mCards->addWidget(card);
+    }
+    mList->setProperty("showsMatched", mModel->showsMatches());
     const int rows = mList->model()->rowCount();
     mList->setFixedHeight(rows > 0 ? rows * mList->sizeHintForRow(0) : 0);
     mList->setVisible(rows > 0);
@@ -646,6 +1079,116 @@ QFrame *ApplyPatchDialog::conflictCard(int change)
     return card;
 }
 
+QFrame *ApplyPatchDialog::candidateCard(int change)
+{
+    const history::PatchChange &c = mModel->report().changes[change];
+    const QVector<history::MatchCandidate> candidates = mModel->candidates(change);
+    const bool nodes = candidates.front().kind == QLatin1String("node");
+    const QString target =
+        mModel->targetName().isEmpty() ? tr("The working copy") : mModel->targetName();
+
+    auto *card = new QFrame(this);
+    card->setObjectName(QStringLiteral("applyPatchConflict"));
+    card->setProperty("change", change);
+    card->setProperty("ambiguous", true);
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(14, 10, 14, 12);
+    layout->setSpacing(8);
+    auto *head = new QHBoxLayout;
+    head->setSpacing(8);
+    auto *mark = new QLabel(card);
+    mark->setObjectName(QStringLiteral("applyPatchConflictMark"));
+    mark->setFixedSize(16, 16);
+    auto *name = new QLabel(c.objectId, card);
+    name->setFont(scaled(name->font(), 1.0, QFont::DemiBold));
+    auto *question = new QLabel(nodes ? tr("Which node is %1?").arg(c.objectId)
+                                      : tr("Which link is %1?").arg(c.objectId),
+                                card);
+    auto *status = new QLabel(card);
+    status->setObjectName(QStringLiteral("applyPatchConflictStatus"));
+    status->setFont(scaled(status->font(), 12.0 / 13.0, QFont::DemiBold));
+    head->addWidget(mark);
+    head->addWidget(name);
+    head->addWidget(question, 1);
+    head->addWidget(status);
+    layout->addLayout(head);
+
+    const int n = int(candidates.size());
+    auto *why = new QLabel(
+        nodes ? tr("%1 has no %2. %3 of its nodes lie within %4 of where the patch has %2; the "
+                   "patch is not applied to any of them until you choose.")
+                    .arg(target, c.objectId)
+                    .arg(n)
+                    .arg(mModel->distanceText(mModel->tolerance()))
+              : tr("%1 has no %2. %3 of its links join the nodes %2's ends match; the patch is "
+                   "not applied to any of them until you choose.")
+                    .arg(target, c.objectId)
+                    .arg(n),
+        card);
+    why->setObjectName(QStringLiteral("applyPatchCandidateText"));
+    why->setWordWrap(true);
+    layout->addWidget(why);
+
+    auto *answers = new QWidget(card);
+    answers->setObjectName(QStringLiteral("applyPatchAnswers"));
+    answers->setAccessibleName(tr("Choose %1").arg(c.objectId));
+    auto *choices = new QVBoxLayout(answers);
+    choices->setContentsMargins(0, 0, 0, 0);
+    choices->setSpacing(4);
+    auto *group = new QButtonGroup(card);
+    const QString picked =
+        mSeries ? mSeries->picked(candidates.front().kind, candidates.front().source) : QString();
+    for (int i = 0; i < n; ++i) {
+        const history::MatchCandidate &m = candidates[i];
+        auto *choice = new QRadioButton(
+            tr("%1  %2 away").arg(literal(m.targetId), mModel->distanceText(m.distance)), answers);
+        choice->setObjectName(QStringLiteral("applyPatchCandidate"));
+        choice->setProperty("target", m.targetId);
+        choice->setChecked(picked == m.targetId);
+        group->addButton(choice, i);
+        choices->addWidget(choice);
+    }
+    auto *skip = new QRadioButton(tr("S&kip this change"), answers);
+    skip->setObjectName(QStringLiteral("applyPatchSkip"));
+    const auto answered = mModel->resolution(change);
+    skip->setChecked(answered && answered->choice == SWMM_SCN_KEEP_TARGET);
+    group->addButton(skip, n);
+    choices->addWidget(skip);
+    layout->addWidget(answers);
+    connect(group, &QButtonGroup::idClicked, this, [this, change, candidates](int id) {
+        if (!mModel || !mSeries)
+            return;
+        const history::MatchCandidate &first = candidates.front();
+        if (id >= candidates.size()) {
+            // Skipping keeps the target as it is; a pick made before is taken back.
+            mSeries->pick(first.kind, first.source, QString());
+            mModel->setResolution(change, SWMM_SCN_KEEP_TARGET);
+            return;
+        }
+        // A pick is an ID map entry: the caller checks again with it (M-2).
+        mSeries->pick(candidates[id].kind, candidates[id].source, candidates[id].targetId);
+    });
+    return card;
+}
+
+QFrame *ApplyPatchDialog::farCard(int row)
+{
+    auto *card = new QFrame(this);
+    card->setObjectName(QStringLiteral("applyPatchFarMatch"));
+    auto *layout = new QHBoxLayout(card);
+    layout->setContentsMargins(14, 10, 14, 10);
+    layout->setSpacing(8);
+    auto *mark = new QLabel(card);
+    mark->setObjectName(QStringLiteral("applyPatchFarMark"));
+    mark->setFixedSize(16, 16);
+    auto *text = new QLabel(mModel->farText(row), card);
+    text->setObjectName(QStringLiteral("applyPatchFarText"));
+    text->setWordWrap(true);
+    layout->addWidget(mark, 0, Qt::AlignTop);
+    layout->addWidget(text, 1);
+    return card;
+}
+
 void ApplyPatchDialog::refresh()
 {
     if (!mModel)
@@ -666,9 +1209,12 @@ void ApplyPatchDialog::refresh()
         : mModel->threeWayRefusal().isEmpty()
             ? tr("Needs %1 in the history of %2.").arg(from, target)
             : mModel->threeWayRefusal());
+    const bool series = mSeries && mSeries->isSeries();
     switch (mModel->mode()) {
     case Mode::Strict:
-        mModeHelp->setText(tr("Stops at any conflict and writes nothing."));
+        mModeHelp->setText(series ? tr("Any conflict in any patch stops the series; nothing is "
+                                       "written.")
+                                  : tr("Stops at any conflict and writes nothing."));
         break;
     case Mode::Interactive:
         mModeHelp->setText(tr("Resolve each conflict below, then apply."));
@@ -720,7 +1266,9 @@ void ApplyPatchDialog::refresh()
                 .arg(mixed(c.surfaceRaised, tone, 0.06).name(),
                      mixed(c.surfaceRaised, tone, 0.55).name()));
         if (auto *status = card->findChild<QLabel *>(QStringLiteral("applyPatchConflictStatus"))) {
-            status->setText(done ? tr("Resolved") : tr("Conflict"));
+            const bool ambiguous = card->property("ambiguous").toBool();
+            status->setText(done ? (ambiguous ? tr("Skipped") : tr("Resolved"))
+                                 : (ambiguous ? tr("Ambiguous match") : tr("Conflict")));
             status->setStyleSheet(
                 QStringLiteral("color: %1;")
                     .arg((done ? c.changeAddedChipText : c.changeConflictChipText).name()));
@@ -730,11 +1278,27 @@ void ApplyPatchDialog::refresh()
                 warningMark(done ? c.changeAdded : c.changeConflict, devicePixelRatioF()));
     }
 
-    mNote->setText(mModel->footnote());
+    // A far match is a warning, not a conflict: it asks for a look.
+    for (QFrame *card : std::as_const(mFarCards)) {
+        card->setStyleSheet(
+            QStringLiteral("QFrame#applyPatchFarMatch { background-color: %1; border: 1px solid"
+                           " %2; border-radius: 8px; }")
+                .arg(mixed(c.surfaceRaised, c.warning, 0.08).name(),
+                     mixed(c.surfaceRaised, c.warning, 0.55).name()));
+        if (auto *mark = card->findChild<QLabel *>(QStringLiteral("applyPatchFarMark")))
+            mark->setPixmap(warningMark(c.warning, devicePixelRatioF()));
+    }
+
+    const PatchSeriesModel *s = mSeries;
+    mNote->setText(s ? s->footnote() : mModel->footnote());
     mNote->setStyleSheet(
         QStringLiteral("color: %1;")
-            .arg((mModel->warns() ? c.changeConflictChipText : c.hintText).name()));
-    mApply->setEnabled(mModel->canApply());
+            .arg(((s ? s->warns() : mModel->warns()) ? c.changeConflictChipText : c.hintText)
+                     .name()));
+    mApply->setEnabled(s ? s->canApply() : mModel->canApply());
+    mApply->setText(series ? tr("&Apply %1 patches and commit").arg(s->patchCount())
+                           : tr("&Apply and commit"));
+    refreshMatching();
 }
 
 void ApplyPatchDialog::applyTheme()

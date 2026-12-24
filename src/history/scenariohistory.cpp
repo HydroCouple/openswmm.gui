@@ -668,6 +668,19 @@ PatchReport reportOf(SWMM_ScnApplyReport report)
         pc.hasExtent = c.has_extent != 0;
         if (pc.hasExtent)
             pc.extent = QRectF(QPointF(c.min_x, c.min_y), QPointF(c.max_x, c.max_y));
+        const char *by = nullptr;
+        double distance = -1;
+        if (swmm_scn_apply_match(report, i, &by, &distance) == SWMM_SCN_OK) {
+            pc.matchedBy = text(by);
+            pc.matchDistance = distance;
+        }
+        const int candidates = swmm_scn_apply_candidate_count(report, i);
+        for (int k = 0; k < candidates; ++k) {
+            SWMM_ScnMatchCandidate m{};
+            if (swmm_scn_apply_candidate(report, i, k, &m) == SWMM_SCN_OK)
+                pc.candidates.push_back(
+                    {text(m.kind), text(m.source), text(m.target_id), m.distance});
+        }
         out.changes.push_back(pc);
     }
     for (QStringList *list : {&out.warnings, &out.modelErrors, &out.modelWarnings}) {
@@ -681,6 +694,17 @@ PatchReport reportOf(SWMM_ScnApplyReport report)
     }
     return out;
 }
+
+/// The match options as the C API takes them; the byte array outlives the call.
+struct CMatch {
+    CMatch(const MatchOptions &match, SWMM_ScnApplyOptions &options)
+        : idMap(match.idMapPath.toUtf8())
+    {
+        options.id_map_path = match.idMapPath.isEmpty() ? nullptr : idMap.constData();
+        options.match_tolerance = match.tolerance;
+    }
+    QByteArray idMap;
+};
 
 /// The answers as the C API takes them; the byte arrays outlive the call.
 struct CResolutions {
@@ -741,13 +765,15 @@ Result inspectPatch(const QString &patchPath, PatchInfo *info)
 }
 
 Result checkPatch(const QString &path, const QString &patchPath, int mode,
-                  const QVector<PatchResolution> &resolutions, PatchReport *report)
+                  const QVector<PatchResolution> &resolutions, PatchReport *report,
+                  const MatchOptions &match)
 {
     Project p(path);
     if (!p)
         return notOpened(path);
     CResolutions answers(resolutions);
     SWMM_ScnApplyOptions options{};
+    const CMatch matching(match, options);
     options.mode = mode;
     options.resolutions = answers.list.isEmpty() ? nullptr : answers.list.constData();
     options.resolution_count = int(answers.list.size());
@@ -765,7 +791,7 @@ Result checkPatch(const QString &path, const QString &patchPath, int mode,
 
 Result applyPatch(const QString &path, const QString &patchPath, int mode,
                   const QVector<PatchResolution> &resolutions, const QString &message,
-                  const Actor &who, PatchReport *report)
+                  const Actor &who, PatchReport *report, const MatchOptions &match)
 {
     Project p(path);
     if (!p)
@@ -775,6 +801,7 @@ Result applyPatch(const QString &path, const QString &patchPath, int mode,
     const char *msg = nullptr;
     const QByteArray mb = utf8OrNull(message, &msg);
     SWMM_ScnApplyOptions options{};
+    const CMatch matching(match, options);
     options.mode = mode;
     options.commit = 1;
     options.message = msg;
@@ -1052,6 +1079,136 @@ Result exportPatch(const QString &path, const QString &fromRef, const QString &t
     if (rc < 0)
         return p.fail(rc);
     return {};
+}
+
+namespace
+{
+
+/// A series report's counts and patches, with each patch's report when it has one.
+SeriesReport seriesReportOf(SWMM_ScnSeriesReport report)
+{
+    SeriesReport out;
+    SWMM_ScnSeriesSummary s{};
+    if (!report || swmm_scn_series_summary(report, &s) != SWMM_SCN_OK)
+        return out;
+    out.written = s.written;
+    out.skipped = s.skipped;
+    out.stoppedAt = s.stopped_at;
+    out.refused = text(s.refused);
+    const int n = swmm_scn_series_count(report);
+    for (int i = 0; i < n; ++i) {
+        SWMM_ScnSeriesPatch e{};
+        if (swmm_scn_series_get(report, i, &e) != SWMM_SCN_OK)
+            continue;
+        SeriesPatch sp;
+        sp.index = e.index;
+        sp.path = text(e.path);
+        sp.revisionId = text(e.revision_id);
+        sp.patchId = text(e.patch_id);
+        sp.title = text(e.title);
+        sp.author = text(e.author);
+        sp.status = text(e.status);
+        sp.reason = text(e.reason);
+        if (SWMM_ScnApplyReport r = swmm_scn_series_report(report, i)) {
+            sp.hasReport = true;
+            sp.report = reportOf(r); // owned by the series: not freed here
+        }
+        out.patches.push_back(sp);
+    }
+    return out;
+}
+
+/// A series' files as the C API takes them; the byte arrays outlive the call.
+struct CPaths {
+    explicit CPaths(const QStringList &paths)
+    {
+        for (const QString &path : paths)
+            bytes.push_back(path.toUtf8());
+        for (const QByteArray &b : std::as_const(bytes))
+            list.push_back(b.constData());
+    }
+    QVector<QByteArray> bytes;
+    QVector<const char *> list;
+};
+
+} // namespace
+
+Result createPatchSeries(const QString &path, const QString &fromRef, const QString &toRef,
+                         const QString &folder, SeriesReport *report)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const char *from = nullptr, *to = nullptr;
+    const QByteArray fb = utf8OrNull(fromRef, &from), tb = utf8OrNull(toRef, &to);
+    SWMM_ScnSeriesReport out = nullptr;
+    const int rc =
+        swmm_scn_patch_create_series(p.get(), from, to, nullptr, folder.toUtf8().constData(), &out);
+    Result r;
+    r.code = rc;
+    if (rc < 0)
+        r = p.fail(rc);
+    else if (report)
+        *report = seriesReportOf(out);
+    swmm_scn_series_free(out);
+    return r;
+}
+
+Result checkPatchSeries(const QString &path, const QStringList &patchPaths, int mode,
+                        const QVector<PatchResolution> &resolutions, const MatchOptions &match,
+                        SeriesReport *report)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const CPaths files(patchPaths);
+    CResolutions answers(resolutions);
+    SWMM_ScnApplyOptions options{};
+    const CMatch matching(match, options);
+    options.mode = mode;
+    options.resolutions = answers.list.isEmpty() ? nullptr : answers.list.constData();
+    options.resolution_count = int(answers.list.size());
+    SWMM_ScnSeriesReport out = nullptr;
+    const int rc = swmm_scn_patch_check_series(p.get(), files.list.constData(),
+                                               int(files.list.size()), &options, &out);
+    Result r;
+    r.code = rc;
+    if (rc < 0)
+        r = p.fail(rc);
+    else if (report)
+        *report = seriesReportOf(out);
+    swmm_scn_series_free(out);
+    return r;
+}
+
+Result applyPatchSeries(const QString &path, const QStringList &patchPaths, int mode,
+                        const QVector<PatchResolution> &resolutions, const MatchOptions &match,
+                        const Actor &who, SeriesReport *report)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const CPaths files(patchPaths);
+    CResolutions answers(resolutions);
+    CActor actor(who);
+    SWMM_ScnApplyOptions options{};
+    const CMatch matching(match, options);
+    options.mode = mode;
+    options.commit = 1;
+    options.who = &actor.actor;
+    options.resolutions = answers.list.isEmpty() ? nullptr : answers.list.constData();
+    options.resolution_count = int(answers.list.size());
+    SWMM_ScnSeriesReport out = nullptr;
+    const int rc = swmm_scn_patch_apply_series(p.get(), files.list.constData(),
+                                               int(files.list.size()), &options, &out);
+    Result r;
+    r.code = rc;
+    if (rc < 0)
+        r = p.fail(rc);
+    if (report)
+        *report = seriesReportOf(out);
+    swmm_scn_series_free(out);
+    return r;
 }
 
 Result objectHistory(const QString &path, const QVector<QPair<QString, QString>> &chain,

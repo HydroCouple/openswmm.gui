@@ -227,6 +227,8 @@ set(
         include/history/scenariolistmodel.h
         include/history/changesetmodel.h
         include/history/patchdigest.h
+        include/history/exportseriesmodel.h
+        include/history/patchseriesmodel.h
         include/history/scenarioservice.h
         include/history/lanecolors.h
         include/history/journalrecorder.h
@@ -1262,6 +1264,8 @@ set(
         src/history/scenariolistmodel.cpp
         src/history/changesetmodel.cpp
         src/history/patchdigest.cpp
+        src/history/exportseriesmodel.cpp
+        src/history/patchseriesmodel.cpp
         src/history/scenarioservice.cpp
         src/history/journalrecorder.cpp
         src/history/engineobjectdescriber.cpp

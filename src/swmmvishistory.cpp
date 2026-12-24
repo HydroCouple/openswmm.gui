@@ -17,8 +17,10 @@
 #include "history/changesetmodel.h"
 #include "history/combineplanmodel.h"
 #include "history/engineobjectdescriber.h"
+#include "history/exportseriesmodel.h"
 #include "history/lanecolors.h"
 #include "history/patchapplymodel.h"
+#include "history/patchseriesmodel.h"
 #include "history/revisiongraphmodel.h"
 #include "history/savedview.h"
 #include "history/scenariolistmodel.h"
@@ -59,6 +61,8 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QCryptographicHash>
+#include <QDir>
 #include <QDockWidget>
 #include <QFile>
 #include <QFileDialog>
@@ -75,6 +79,9 @@
 #include <QPushButton>
 #include <QPointer>
 #include <QSaveFile>
+#include <QSet>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
@@ -1112,6 +1119,71 @@ void SWMMVis::openUndoDialog(SWMMVisProjectWindow *pw, const QString &revisionId
     dialog->open();
 }
 
+namespace
+{
+
+using PatchMatching = openswmmvis::history::PatchSeriesModel::Matching;
+
+/// A project's name in the settings and the cache.
+QString projectKey(const QString &projectPath)
+{
+    return QString::fromLatin1(
+        QCryptographicHash::hash(QFileInfo(projectPath).absoluteFilePath().toUtf8(),
+                                 QCryptographicHash::Sha1)
+            .toHex());
+}
+
+/// How the project last matched renamed objects (owner, M-4); off for a new one.
+PatchMatching rememberedMatching(const QString &projectPath)
+{
+    QSettings settings;
+    settings.beginGroup(QStringLiteral("PatchMatching/") + projectKey(projectPath));
+    PatchMatching m;
+    m.idMapPath = settings.value(QStringLiteral("idMap")).toString();
+    if (!QFileInfo::exists(m.idMapPath))
+        m.idMapPath.clear();
+    m.byLocation = settings.value(QStringLiteral("byLocation"), m.byLocation).toBool();
+    const double tolerance = settings.value(QStringLiteral("tolerance"), m.tolerance).toDouble();
+    if (tolerance > 0)
+        m.tolerance = tolerance;
+    return m;
+}
+
+void rememberMatching(const QString &projectPath, const PatchMatching &m)
+{
+    QSettings settings;
+    settings.beginGroup(QStringLiteral("PatchMatching/") + projectKey(projectPath));
+    settings.setValue(QStringLiteral("idMap"), m.idMapPath);
+    settings.setValue(QStringLiteral("byLocation"), m.byLocation);
+    settings.setValue(QStringLiteral("tolerance"), m.tolerance);
+}
+
+/// The options of a check or an apply. Picks go to the engine as an ID map (owner, M-2): the
+/// person's own map and the picks, in one file in the app's cache.
+openswmmvis::history::MatchOptions
+matchOptions(const openswmmvis::history::PatchSeriesModel &series, const QString &projectPath,
+             QString *error)
+{
+    openswmmvis::history::MatchOptions out;
+    out.tolerance = series.tolerance();
+    out.idMapPath = series.matching().idMapPath;
+    if (!series.hasPicks())
+        return out;
+    const QString text = series.idMapText(error);
+    if (!error->isEmpty())
+        return out;
+    const QDir cache(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
+                     QStringLiteral("/patch-id-maps"));
+    out.idMapPath = cache.filePath(projectKey(projectPath) + QStringLiteral(".csv"));
+    QSaveFile f(out.idMapPath);
+    if (!cache.mkpath(QStringLiteral(".")) || !f.open(QIODevice::WriteOnly) ||
+        f.write(text.toUtf8()) < 0 || !f.commit())
+        *error = SWMMVis::tr("cannot write %1").arg(QDir::toNativeSeparators(out.idMapPath));
+    return out;
+}
+
+} // namespace
+
 void SWMMVis::applyPatch()
 {
     using namespace openswmmvis::history;
@@ -1119,81 +1191,180 @@ void SWMMVis::applyPatch()
     ScenarioService *service = pw ? pw->scenarioService() : nullptr;
     if (!service || !service->isAvailable() || pw->isClosing())
         return;
-    const QString patchPath = QFileDialog::getOpenFileName(
-        this, tr("Apply patch"), QFileInfo(service->projectPath()).absolutePath(),
-        tr("Patches (*.swmmpatch);;All files (*)"));
-    if (patchPath.isEmpty() || !prepareWorkingCopyReplacement(pw))
+    const QStringList paths =
+        QFileDialog::getOpenFileNames(this, tr("Apply patch (select several to apply a series)"),
+                                      QFileInfo(service->projectPath()).absolutePath(),
+                                      tr("Patches (*.swmmpatch);;All files (*)"));
+    if (paths.isEmpty() || !prepareWorkingCopyReplacement(pw))
         return;
-    // The header is read after the refresh the save queued, so the state below is the saved one.
+    // The headers are read after the refresh the save queued, so the state below is the saved one.
     const QPointer<SWMMVisProjectWindow> owner(pw);
-    const QString name = QFileInfo(patchPath).fileName();
-    service->inspectPatch(patchPath, [this, owner, patchPath, name](const Result &r,
-                                                                    const PatchInfo &info) {
-        if (!owner || owner->isClosing())
-            return;
-        if (!r.ok()) {
-            statusBar()->showMessage(
-                tr("%1 is not a patch this version can read: %2").arg(name, r.error), 15000);
-            return;
-        }
-        ScenarioService *s = owner->scenarioService();
-        if (s->state().status.dirty) {
-            statusBar()->showMessage(
-                tr("Commit or discard the working copy's changes before applying a patch."), 8000);
-            return;
-        }
-        s->checkPatch(
-            patchPath, SWMM_SCN_APPLY_STRICT, {},
-            [this, owner, patchPath, name, info](const Result &checked, const PatchReport &report) {
+    auto infos = std::make_shared<QHash<QString, PatchInfo>>();
+    auto failed = std::make_shared<bool>(false);
+    for (const QString &path : paths)
+        service->inspectPatch(path, [this, owner, path, paths, infos,
+                                     failed](const Result &r, const PatchInfo &info) {
+            if (!owner || owner->isClosing() || *failed)
+                return;
+            if (!r.ok()) {
+                *failed = true;
+                statusBar()->showMessage(tr("%1 is not a patch this version can read: %2")
+                                             .arg(QFileInfo(path).fileName(), r.error),
+                                         15000);
+                return;
+            }
+            infos->insert(path, info);
+            if (infos->size() < paths.size())
+                return;
+            if (owner->scenarioService()->state().status.dirty) {
+                statusBar()->showMessage(
+                    tr("Commit or discard the working copy's changes before applying a patch."),
+                    8000);
+                return;
+            }
+            startPatches(owner, paths, *infos, true);
+        });
+}
+
+void SWMMVis::checkPatches(SWMMVisProjectWindow *pw, const QStringList &paths, int mode,
+                           const QVector<openswmmvis::history::PatchResolution> &answers,
+                           const openswmmvis::history::MatchOptions &match, PatchesChecked done)
+{
+    using namespace openswmmvis::history;
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    if (paths.size() == 1) {
+        // A strict check lists every conflict of one patch; the model decides the rest.
+        const QString path = paths.front();
+        const auto one = [path](const Result &r, const PatchReport &report) {
+            SeriesPatch p;
+            p.index = 1;
+            p.path = path;
+            p.hasReport = r.ok();
+            p.report = report;
+            SeriesReport out;
+            out.patches.append(p);
+            return out;
+        };
+        pw->scenarioService()->checkPatch(
+            path, SWMM_SCN_APPLY_STRICT, {},
+            [owner, path, match, done, one](const Result &r, const PatchReport &strict) {
                 if (!owner || owner->isClosing())
                     return;
-                if (!checked.ok()) {
-                    statusBar()->showMessage(tr("Could not check %1: %2").arg(name, checked.error),
-                                             15000);
+                if (!r.ok()) {
+                    done(r, {}, r, {});
                     return;
                 }
                 // Three-way needs the patch's from revision in this project; the engine checks.
                 owner->scenarioService()->checkPatch(
-                    patchPath, SWMM_SCN_APPLY_THREE_WAY, {},
-                    [this, owner, patchPath, info, report](const Result &threeWay,
-                                                           const PatchReport &merged) {
-                        if (owner && !owner->isClosing())
-                            openApplyPatchDialog(owner, patchPath, info, report, threeWay, merged);
-                    });
-            });
-    });
+                    path, SWMM_SCN_APPLY_THREE_WAY, {},
+                    [r, strict, done, one](const Result &t, const PatchReport &merged) {
+                        done(r, one(r, strict), t, one(t, merged));
+                    },
+                    match);
+            },
+            match);
+        return;
+    }
+    // A series stops at the first conflict without an answer, so the shown mode's check takes them.
+    const bool threeWay = mode == SWMM_SCN_APPLY_THREE_WAY;
+    pw->scenarioService()->checkPatchSeries(
+        paths, threeWay ? int(SWMM_SCN_APPLY_INTERACTIVE) : mode,
+        threeWay ? QVector<PatchResolution>{} : answers, match,
+        [owner, paths, threeWay, answers, match, done](const Result &r,
+                                                       const SeriesReport &report) {
+            if (!owner || owner->isClosing())
+                return;
+            if (!r.ok()) {
+                done(r, {}, r, {});
+                return;
+            }
+            owner->scenarioService()->checkPatchSeries(
+                paths, SWMM_SCN_APPLY_THREE_WAY, threeWay ? answers : QVector<PatchResolution>{},
+                match, [r, report, done](const Result &t, const SeriesReport &merged) {
+                    done(r, report, t, merged);
+                });
+        });
 }
 
-void SWMMVis::openApplyPatchDialog(SWMMVisProjectWindow *pw, const QString &patchPath,
-                                   const openswmmvis::history::PatchInfo &info,
-                                   const openswmmvis::history::PatchReport &report,
+void SWMMVis::startPatches(SWMMVisProjectWindow *pw, const QStringList &paths,
+                           const QHash<QString, openswmmvis::history::PatchInfo> &infos,
+                           bool matching)
+{
+    using namespace openswmmvis::history;
+    const PatchMatching m =
+        matching ? rememberedMatching(pw->scenarioService()->projectPath()) : PatchMatching{};
+    MatchOptions match;
+    match.idMapPath = m.idMapPath;
+    match.tolerance = m.byLocation ? m.tolerance : 0.0;
+    const bool matches = !match.idMapPath.isEmpty() || match.tolerance > 0;
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    checkPatches(pw, paths, SWMM_SCN_APPLY_STRICT, {}, match,
+                 [this, owner, paths, infos, matching,
+                  matches](const Result &r, const SeriesReport &report, const Result &threeWay,
+                           const SeriesReport &merged) {
+                     if (!owner || owner->isClosing())
+                         return;
+                     if (r.ok()) {
+                         openApplyPatchDialog(owner, infos, report, threeWay, merged, matching);
+                         return;
+                     }
+                     // What matched the last patch may not suit this one (another CRS, a changed
+                     // map): it still opens, without it.
+                     statusBar()->showMessage(
+                         (matches ? tr("Matching renamed objects is off for this patch: %1")
+                                  : tr("Could not check the patch: %1"))
+                             .arg(r.error),
+                         15000);
+                     if (matches)
+                         startPatches(owner, paths, infos, false);
+                 });
+}
+
+void SWMMVis::openApplyPatchDialog(SWMMVisProjectWindow *pw,
+                                   const QHash<QString, openswmmvis::history::PatchInfo> &infos,
+                                   const openswmmvis::history::SeriesReport &report,
                                    const openswmmvis::history::Result &threeWay,
-                                   const openswmmvis::history::PatchReport &merged)
+                                   const openswmmvis::history::SeriesReport &merged, bool matching)
 {
     using namespace openswmmvis::history;
     ScenarioService *service = pw->scenarioService();
     const State &state = service->state();
-    if (!state.ok())
+    if (!state.ok() || report.patches.isEmpty())
         return;
     const Status &status = state.status;
+    const QString project = service->projectPath();
+    const PatchMatching remembered = matching ? rememberedMatching(project) : PatchMatching{};
 
-    QString text;
-    if (QFile f(patchPath); f.open(QIODevice::ReadOnly | QIODevice::Text))
-        text = QString::fromUtf8(f.readAll());
     const QPointer<SWMMModelLayer> layer(pw->modelLayer());
     const auto engine = [layer]() -> SWMM_Engine { return layer ? layer->engine() : nullptr; };
-    auto *model = new PatchApplyModel(this);
-    model->setPatch(info, report, text, status.scenario, engineObjectDescriber(engine),
-                    engineFlowUnits(engine()), engineMapUnits(engine()));
-    if (threeWay.ok())
-        model->setThreeWay(merged);
-    else // The strict check read the patch, so an invalid request is the missing from revision.
-        model->setThreeWayRefused(threeWay.code == SWMM_SCN_ERR_INVALID ? QString()
-                                                                        : threeWay.error);
+    auto *series = new PatchSeriesModel(this);
+    QVector<PatchApplyModel *> models;
+    QStringList paths; // in the order the engine applies them
+    for (const SeriesPatch &p : report.patches) {
+        QString text;
+        if (QFile f(p.path); f.open(QIODevice::ReadOnly | QIODevice::Text))
+            text = QString::fromUtf8(f.readAll());
+        auto *model = new PatchApplyModel(series);
+        model->setPatch(infos.value(p.path), p.report, text, status.scenario,
+                        engineObjectDescriber(engine), engineFlowUnits(engine()),
+                        engineMapUnits(engine()));
+        models.append(model);
+        paths.append(p.path);
+    }
+    series->setPatches(models, paths);
+    series->setMatching(remembered);
+    // The strict check read the patch, so an invalid request is the missing from revision.
+    const auto show = [series](const SeriesReport &checked, const Result &three,
+                               const SeriesReport &mergedReport) {
+        series->setCheck(checked, three.ok() ? &mergedReport : nullptr,
+                         three.ok() || three.code == SWMM_SCN_ERR_INVALID ? QString()
+                                                                          : three.error);
+    };
+    show(report, threeWay, merged);
 
-    auto *dialog = new openswmmvis::ui::ApplyPatchDialog(model, this);
+    auto *dialog = new openswmmvis::ui::ApplyPatchDialog(series, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    model->setParent(dialog);
+    series->setParent(dialog);
     const QVector<ScenarioRef> scenarios = scenariosInLaneOrder(state);
     QColor lane;
     for (int i = 0; i < scenarios.size(); ++i)
@@ -1201,58 +1372,118 @@ void SWMMVis::openApplyPatchDialog(SWMMVisProjectWindow *pw, const QString &patc
             lane = laneColor(
                 i, openswmmvis::ui::ThemeManager::instance()->colors().surfaceRaised.lightnessF() <
                        0.5);
-    dialog->setPatchFile(QFileInfo(patchPath).fileName(), state.revisionLabel(info.fromRevision),
-                         state.revisionLabel(info.toRevision));
+    dialog->setPatchFile(QFileInfo(paths.front()).fileName(),
+                         state.revisionLabel(models.front()->info().fromRevision),
+                         state.revisionLabel(models.back()->info().toRevision));
     dialog->setTarget(scenarioTitle(state, status.scenario), lane);
     dialog->setNetwork(engineNetworkSketch(engine()));
 
     // Where each conflicting value came from: the newest revision on the working copy's line
-    // that changed the object, for the objects either check finds in conflict.
-    const QHash<QString, int> lanes = revisionLanes(state);
+    // that changed the object, for the objects a check finds in conflict.
     const QPointer<openswmmvis::ui::ApplyPatchDialog> card(dialog);
-    QVector<QPair<QString, QString>> conflicting;
-    for (const PatchReport *checked : {&report, &merged})
-        for (const PatchChange &c : checked->changes) {
-            const QPair<QString, QString> object(c.objectKind,
-                                                 c.targetId.isEmpty() ? c.objectId : c.targetId);
-            if (c.status == QLatin1String("conflict") && !conflicting.contains(object))
-                conflicting.append(object);
-        }
-    for (const auto &object : std::as_const(conflicting)) {
-        const QString kind = object.first, id = object.second;
-        service->objectHistory(
-            kind, id, status.baseRevisionId,
-            [this, card, kind, id, owner = QPointer<SWMMVisProjectWindow>(pw), scenarios,
-             lanes](const QVector<QPair<QString, QString>> &entries) {
-                if (!card || !owner || entries.isEmpty())
-                    return;
-                const State &now = owner->scenarioService()->state();
-                const Revision *r = now.revision(entries.front().first);
-                if (!r)
-                    return;
-                const int at = lanes.value(r->id, -1);
-                const QString line =
-                    at >= 0 && at < scenarios.size() ? scenarios[at].name : QString();
-                const QString who = r->agentSession.isEmpty()
-                                        ? r->author
-                                        : tr("%1 for %2").arg(r->agentSession, r->author);
-                const QString why =
-                    tr("%1: %2").arg(who, r->message.section(QLatin1Char('\n'), 0, 0));
-                const QString label = now.revisionLabel(r->id);
-                card->setOrigin(kind, id,
-                                line.isEmpty()
-                                    ? tr("Last changed in %1 (%2).").arg(label, why)
-                                    : tr("%1 changed it in %2 (%3).").arg(line, label, why));
-            });
-    }
-
     const QPointer<SWMMVisProjectWindow> owner(pw);
-    const QString name = QFileInfo(patchPath).fileName();
-    connect(dialog, &QDialog::accepted, this, [this, owner, model, patchPath, name] {
+    const QHash<QString, int> lanes = revisionLanes(state);
+    const QString base = status.baseRevisionId;
+    auto asked = std::make_shared<QSet<QPair<QString, QString>>>();
+    const auto askOrigins = [this, card, owner, scenarios, lanes, base,
+                             asked](const SeriesReport &checked) {
+        for (const SeriesPatch &p : checked.patches)
+            for (const PatchChange &c : p.report.changes) {
+                const QString kind = c.objectKind;
+                const QString id = c.targetId.isEmpty() ? c.objectId : c.targetId;
+                if (c.status != QLatin1String("conflict") || asked->contains({kind, id}))
+                    continue;
+                asked->insert({kind, id});
+                owner->scenarioService()->objectHistory(
+                    kind, id, base,
+                    [this, card, kind, id, owner, scenarios,
+                     lanes](const QVector<QPair<QString, QString>> &entries) {
+                        if (!card || !owner || entries.isEmpty())
+                            return;
+                        const State &now = owner->scenarioService()->state();
+                        const Revision *r = now.revision(entries.front().first);
+                        if (!r)
+                            return;
+                        const int at = lanes.value(r->id, -1);
+                        const QString line =
+                            at >= 0 && at < scenarios.size() ? scenarios[at].name : QString();
+                        const QString who = r->agentSession.isEmpty()
+                                                ? r->author
+                                                : tr("%1 for %2").arg(r->agentSession, r->author);
+                        const QString why =
+                            tr("%1: %2").arg(who, r->message.section(QLatin1Char('\n'), 0, 0));
+                        const QString label = now.revisionLabel(r->id);
+                        card->setOrigin(
+                            kind, id,
+                            line.isEmpty() ? tr("Last changed in %1 (%2).").arg(label, why)
+                                           : tr("%1 changed it in %2 (%3).").arg(line, label, why));
+                    });
+            }
+    };
+    askOrigins(report);
+    askOrigins(merged);
+
+    // Another way to match, a pick, a mode, or answers that let a series go on: check again.
+    // Only the newest check asked for is shown.
+    auto newest = std::make_shared<int>(0);
+    const auto checkAgain = [this, series, card, owner, paths, project, newest, show, askOrigins] {
+        if (!owner || owner->isClosing())
+            return;
+        const int mine = ++*newest;
+        QString error;
+        const MatchOptions match = matchOptions(*series, project, &error);
+        if (!error.isEmpty()) {
+            series->setCheckFailed(error);
+            return;
+        }
+        checkPatches(owner, paths, int(series->mode()), series->resolutions(), match,
+                     [series, card, mine, newest, show,
+                      askOrigins](const Result &r, const SeriesReport &checked, const Result &three,
+                                  const SeriesReport &mergedReport) {
+                         if (!card || mine != *newest) // the dialog owns the series
+                             return;
+                         if (!r.ok()) {
+                             series->setCheckFailed(r.error);
+                             return;
+                         }
+                         show(checked, three, mergedReport);
+                         askOrigins(checked);
+                         askOrigins(mergedReport);
+                     });
+    };
+    connect(series, &PatchSeriesModel::checkWanted, dialog, checkAgain);
+    connect(series, &PatchSeriesModel::matchingChanged, dialog, [series, project, checkAgain] {
+        rememberMatching(project, series->matching());
+        checkAgain();
+    });
+
+    connect(dialog, &QDialog::accepted, this, [this, owner, series, paths, project] {
         if (!owner)
             return;
+        QString error;
+        const MatchOptions match = matchOptions(*series, project, &error);
+        if (!error.isEmpty()) {
+            statusBar()->showMessage(tr("The patch was not applied: %1").arg(error), 15000);
+            return;
+        }
+        if (series->isSeries()) {
+            owner->scenarioService()->applyPatchSeries(
+                paths, int(series->mode()), series->resolutions(), match,
+                [this, owner](const Result &r, const SeriesReport &applied) {
+                    if (!r.ok() || !owner)
+                        return; // the service reported the failure
+                    statusBar()->showMessage(
+                        applied.written == 1
+                            ? tr("Applied 1 patch as a revision.")
+                            : tr("Applied %1 patches, a revision each.").arg(applied.written),
+                        8000);
+                    reloadProjectWindow(owner);
+                });
+            return;
+        }
+        const QString name = QFileInfo(paths.front()).fileName();
         owner->scenarioService()->applyPatch(
-            patchPath, int(model->mode()), model->resolutions(), {},
+            paths.front(), int(series->mode()), series->resolutions(), {},
             [this, owner, name](const Result &r, const PatchReport &applied) {
                 if (!r.ok() || !owner)
                     return; // the service reported the failure
@@ -1262,7 +1493,8 @@ void SWMMVis::openApplyPatchDialog(SWMMVisProjectWindow *pw, const QString &patc
                         : tr("Applied %1: %2 changes written.").arg(name).arg(applied.written),
                     8000);
                 reloadProjectWindow(owner);
-            });
+            },
+            match);
     });
     dialog->open();
 }
@@ -1284,9 +1516,59 @@ void SWMMVis::exportPatch()
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setState(service->state());
     const QPointer<ScenarioService> guard(service);
+    {
+        // A series goes into a new folder beside the project, named after its scenario.
+        const QFileInfo project(service->projectPath());
+        const QString scenario = service->state().status.scenario;
+        const QString name = openswmmvis::history::ExportSeriesModel::slug(
+            scenario.isEmpty() ? project.completeBaseName() : scenario);
+        dialog->setFolder(project.absoluteDir().filePath(name + QStringLiteral("-series")));
+    }
+    // Each revision's objects, from its compare with its first parent; none means skipped.
+    const QPointer<openswmmvis::ui::ExportPatchDialog> counted(dialog);
+    connect(dialog, &openswmmvis::ui::ExportPatchDialog::seriesRangeChanged, this,
+            [guard, counted] {
+                if (!guard || !counted)
+                    return;
+                auto *model = counted->series();
+                for (const QString &revision : model->revisionIds())
+                    guard->readChanges(
+                        model->parentOf(revision), revision,
+                        [counted, revision](const Result &r, const QVector<Change> &changes,
+                                            const QString &) {
+                            if (!counted || !r.ok())
+                                return;
+                            QSet<QString> objects;
+                            for (const Change &c : changes)
+                                objects.insert(c.objectKind + QLatin1Char('\n') + c.objectId);
+                            counted->series()->setObjectCount(revision, int(objects.size()));
+                        });
+            });
     connect(dialog, &QDialog::accepted, this, [this, guard, dialog] {
         if (!guard)
             return;
+        if (dialog->isSeries()) {
+            const QString folder = dialog->folder();
+            guard->exportPatchSeries(
+                dialog->fromRef(), dialog->toRef(), folder,
+                [this, folder](const Result &r, const SeriesReport &report) {
+                    if (!r.ok())
+                        return; // the service reported the failure
+                    const int n = report.skipped;
+                    const QString skipped =
+                        n == 0   ? QString()
+                        : n == 1 ? tr(" (1 revision with no change skipped)")
+                                 : tr(" (%1 revisions with no change skipped)").arg(n);
+                    const QString where = QDir::toNativeSeparators(folder);
+                    statusBar()->showMessage(
+                        (report.written == 1
+                             ? tr("Exported 1 patch to %1%2.").arg(where, skipped)
+                             : tr("Exported %1 patches to %2%3.")
+                                   .arg(QString::number(report.written), where, skipped)),
+                        10000);
+                });
+            return;
+        }
         // Read before the file dialog: this dialog is deleted once it closes.
         const QString from = dialog->fromRef(), to = dialog->toRef(), title = dialog->title();
         const QFileInfo project(guard->projectPath());

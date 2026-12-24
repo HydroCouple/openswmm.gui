@@ -478,7 +478,8 @@ void TestScenarioModels::changeTableRowsAndValues()
 
 void TestScenarioModels::patchDigestReadsBlocks()
 {
-    // The plan's sample patch, with a removed conduit and a rename added.
+    // The plan's sample patch, with a removed conduit and a rename added, and the "# at" line a
+    // patch since engine E19 carries for matching by location.
     const QString text = QStringLiteral(
         "SWMMPATCH 1\n"
         "patch-id:  bf05\n"
@@ -489,6 +490,7 @@ void TestScenarioModels::patchDigestReadsBlocks()
         "  links.xsect_geom1    4 -> 6\n"
         "  conduits.roughness   0.013 -> 0.012\n"
         "# Bulk edit: upsize trunk (SWMMVis journal)\n"
+        "# at LINESTRING (822.772 819.444, 915.93 840.146)\n"
         "\n"
         "@ node J12A add\n"
         "  nodes  node_type=JUNCTION invert_elev=101.2 max_depth=12 init_depth=0\n"
@@ -512,6 +514,8 @@ void TestScenarioModels::patchDigestReadsBlocks()
     QCOMPARE(c14->change, QStringLiteral("modify"));
     QVERIFY(c14->rows.isEmpty()); // changed values are not whole rows
     QCOMPARE(c14->notes, QStringList{QStringLiteral("Bulk edit: upsize trunk (SWMMVis journal)")});
+    // A location, not a journal entry.
+    QCOMPARE(c14->at, QStringLiteral("LINESTRING (822.772 819.444, 915.93 840.146)"));
 
     const PatchObject *j12a = digest.find(QStringLiteral("node"), QStringLiteral("J12A"));
     QVERIFY(j12a);

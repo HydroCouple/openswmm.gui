@@ -44,6 +44,7 @@ public:
     using PatchDone = std::function<void(const Result &, const PatchReport &)>;
     using UpdateDone = std::function<void(const Result &, const UpdateReport &)>;
     using CombineDone = std::function<void(const Result &, const CombinePlan &)>;
+    using SeriesDone = std::function<void(const Result &, const SeriesReport &)>;
 
     explicit ScenarioService(QObject *parent = nullptr);
     ~ScenarioService() override;
@@ -144,14 +145,27 @@ public:
                       std::function<void(const Result &, const PatchInfo &)> done);
     /// Check a patch against the saved working copy; nothing is written.
     void checkPatch(const QString &patchPath, int mode, const QVector<PatchResolution> &resolutions,
-                    PatchDone done);
+                    PatchDone done, const MatchOptions &match = {});
     /// Apply a patch to the saved working copy and commit it; workingCopyReplaced() follows when
     /// it wrote changes.
     void applyPatch(const QString &patchPath, int mode, const QVector<PatchResolution> &resolutions,
-                    const QString &message, PatchDone done);
+                    const QString &message, PatchDone done, const MatchOptions &match = {});
+    /// Check a patch series against the saved working copy; nothing is written.
+    void checkPatchSeries(const QStringList &patchPaths, int mode,
+                          const QVector<PatchResolution> &resolutions, const MatchOptions &match,
+                          SeriesDone done);
+    /// Apply a patch series, one revision per patch, all or nothing; workingCopyReplaced()
+    /// follows when it wrote revisions.
+    void applyPatchSeries(const QStringList &patchPaths, int mode,
+                          const QVector<PatchResolution> &resolutions, const MatchOptions &match,
+                          SeriesDone done);
     /// Write the patch between two refs (empty: the base and the working copy) to @p outPath.
     void exportPatch(const QString &fromRef, const QString &toRef, const QString &title,
                      const QString &outPath, Done done = {});
+    /// Write one patch per revision after @p fromRef up to @p toRef (empty: the base) into
+    /// @p folder (engine::createPatchSeries).
+    void exportPatchSeries(const QString &fromRef, const QString &toRef, const QString &folder,
+                           SeriesDone done);
     /// What updating @p targets (empty: every scenario built on @p source) would do: a dry run,
     /// nothing is written. SWMM_SCN_ERR_CONFLICT is an answer here, not a failure.
     void checkUpdate(const QString &source, const QStringList &targets, UpdateOptions options,

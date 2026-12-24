@@ -95,7 +95,12 @@ PatchDigest PatchDigest::read(const QString &patchText)
         if (!current || line.trimmed().isEmpty())
             continue;
         if (line.startsWith(QLatin1Char('#'))) {
-            current->notes << line.mid(1).trimmed();
+            // "# at <WKT>" is a location for matching, not a journal entry.
+            const QString note = line.mid(1).trimmed();
+            if (note.startsWith(QLatin1String("at ")))
+                current->at = note.mid(3).trimmed();
+            else
+                current->notes << note;
             continue;
         }
         if (!line.at(0).isSpace())

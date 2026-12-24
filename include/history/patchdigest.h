@@ -31,7 +31,10 @@ struct PatchObject {
     QString geometry;    ///< WKT of the object's first row; empty when it has none.
     QString oldGeometry; ///< A moved object's geometry before ("table.geom old -> new").
     QString newGeometry; ///< A moved object's geometry after.
-    QStringList notes;   ///< Journal entries that changed the object, oldest first.
+    /// Where the patch has the object, from its "# at <WKT>" line (engine E19): its geometry in
+    /// the patch's from state, for matching by location. Empty when the block has none.
+    QString at;
+    QStringList notes; ///< Journal entries that changed the object, oldest first.
 
     QString value(const QString &table, const QString &column) const
     {

@@ -13,6 +13,13 @@
  * an answer per conflict, and derives what the dialog shows from them: each object's status, the
  * counts, whether Apply is allowed and the footer's note. Answering a conflict switches the mode
  * to Interactive (brief, screen 04), except in Three-way, which takes answers too.
+ *
+ * Matching (screen 18, G18): each row says how its object was found in the target (by ID, the
+ * ID map or location, or not at all), an ambiguous match is the engine's one conflict for its
+ * object and lists its candidates, and an object found by ID or the map farther than the
+ * tolerance from where the patch has it is a far match. A new check of the same patch (another
+ * ID map, a pick, answers that let a series go on) keeps the mode and the answers whose change
+ * is still in conflict.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -25,6 +32,7 @@
 
 #include <QAbstractListModel>
 #include <QHash>
+#include <QPointF>
 #include <QPolygonF>
 
 #include <optional>
@@ -54,6 +62,21 @@ public:
         StatusRole,     ///< int (Status)
         StatusTextRole, ///< "Clean", "Skip", "Conflict", "Resolved"
         ConflictRole,   ///< bool: a change of the object conflicts (shown as a card, not a row)
+        MatchedRole,    ///< "MH-1047 · 0.4 ft · by location"; empty when there is nothing to say
+        MatchToneRole,  ///< int (MatchTone)
+    };
+    /// How the Matched text reads.
+    enum class MatchTone {
+        None,      ///< Nothing to say.
+        Plain,     ///< Found by ID, the ID map or location; or new.
+        Far,       ///< Found by ID or the map, farther than the tolerance from the patch's place.
+        Ambiguous, ///< More than one candidate: the engine picks none.
+    };
+    /// A line the preview draws from where the patch has a node to a node of the target.
+    struct MatchLine {
+        enum Kind { Location, Candidate, Far };
+        QPointF to;
+        Kind kind = Location;
     };
 
     /// One object of the patch.
@@ -67,6 +90,11 @@ public:
         QPolygonF now;        ///< After the patch; empty for a removed object.
         QPolygonF old;        ///< A removed object's shape; where a moved object was.
         bool area = false;    ///< A subcatchment's outline.
+        QString matched;      ///< MatchedRole.
+        MatchTone tone = MatchTone::None;
+        bool hasAt = false; ///< A node's place in the patch ("# at", or its geometry) is known.
+        QPointF at;         ///< Where the patch has the node.
+        QVector<MatchLine> lines; ///< From @c at: its match, its candidates or its far match.
     };
 
     explicit PatchApplyModel(QObject *parent = nullptr);
@@ -80,6 +108,14 @@ public:
                   const QString &mapUnits);
     /// The patch checked three-way against the same target: Three-way shows @p report.
     void setThreeWay(const PatchReport &report);
+    /// The same patch checked again: @p strict, and @p threeWay when not null. Keeps the mode
+    /// (Three-way falls back to Interactive without a three-way check) and the answers whose
+    /// change (kind, ID, table, column, key) is still in conflict.
+    void recheck(const PatchReport &strict, const PatchReport *threeWay = nullptr);
+    /// The distance, in map units, within which the check matched by location; 0 when it did
+    /// not. The Matched text and far matches read it; set it before setPatch or recheck.
+    void setTolerance(double tolerance) { mTolerance = tolerance; }
+    double tolerance() const { return mTolerance; }
     /// Three-way cannot be used here: @p reason says why; empty when the project's history does
     /// not hold the patch's from revision.
     void setThreeWayRefused(const QString &reason = {});
@@ -93,6 +129,8 @@ public:
     const PatchReport &report() const { return mReport; }
     const QVector<Block> &blocks() const { return mBlocks; }
     QString targetName() const { return mTarget; }
+    /// The target's map units ("ft", "m"); empty for none.
+    QString mapUnits() const { return mMapUnits; }
 
     Mode mode() const { return mMode; }
     /// Choosing Three-way, or leaving it, shows the other check's rows and drops every answer.
@@ -132,6 +170,18 @@ public:
     QString targetText(int change) const;
     QString patchText(int change) const;
     QString unitsOf(int change) const;
+    /// An ambiguous match's candidates, nearest first; empty for any other change.
+    QVector<MatchCandidate> candidates(int change) const;
+    /// Rows whose object was found by ID or the ID map farther than the tolerance from where the
+    /// patch has it.
+    QVector<int> farRows() const;
+    /// "J7 matched by its ID, 312 ft from where the patch has it. ..." for a far row.
+    QString farText(int row) const;
+    /// "0.4 ft", "312 ft": a distance in map units.
+    QString distanceText(double distance) const;
+    /// Some row says how its object was matched: the dialog shows the Matched text.
+    bool showsMatches() const;
+
     /// The row of an object; -1 when the patch does not name it.
     int rowOf(const QString &kind, const QString &id) const;
     int rowOfChange(int change) const;
@@ -153,6 +203,10 @@ private:
     bool takesAnswers() const { return mMode == Mode::Interactive || mMode == Mode::ThreeWay; }
     Change asChange(const PatchChange &c, const QString &oldValue, const QString &newValue) const;
     QString summaryOf(const Block &b) const;
+    /// The block's Matched text, tone, place and lines.
+    void matchOf(Block &b) const;
+    /// "kind\nid\ntable\ncolumn\nkey": a change across checks of the same patch.
+    static QString identityOf(const PatchChange &c);
     QString statusText(Status status) const;
     void notifyStatuses();
 
@@ -170,6 +224,7 @@ private:
     QVector<Block> mBlocks;
     Mode mMode = Mode::Strict;
     QHash<int, PatchResolution> mAnswers;
+    double mTolerance = 0.0;
 };
 
 } // namespace openswmmvis::history

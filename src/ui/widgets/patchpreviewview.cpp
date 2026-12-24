@@ -95,6 +95,13 @@ void drawShape(QPainter &p, const QPolygonF &g, bool area)
 }
 
 /// A ring with a small round badge holding "!" or a check.
+/// Where the patch has a node: a diamond, 5 px from its center to each corner.
+void drawDiamond(QPainter &p, const QPointF &at)
+{
+    p.drawPolygon(QPolygonF(
+        {at + QPointF(0, -5), at + QPointF(5, 0), at + QPointF(0, 5), at + QPointF(-5, 0)}));
+}
+
 void drawBadgedRing(QPainter &p, const QPointF &at, const QColor &color, const QColor &onColor,
                     const QColor &fill, bool check)
 {
@@ -209,8 +216,10 @@ void PatchPreviewView::paintEvent(QPaintEvent *)
     bold.setWeight(QFont::DemiBold);
     const QFontMetrics fm(small);
 
-    // The legend along the bottom, as screen 04 draws it.
-    const int legendHeight = fm.height() + 16;
+    // The legend along the bottom, as screen 04 draws it; a second row for matching (screen 18).
+    const bool matching = mModel && mModel->showsMatches();
+    const int legendRow = fm.height() + 8;
+    const int legendHeight = legendRow * (matching ? 2 : 1) + 8;
     const QRectF legend(12.5, height() - legendHeight - 12.5, width() - 25.0, legendHeight);
     const QRectF top(12.5, 12.5, width() - 25.0, fm.height() + 10);
     const QRectF frame =
@@ -235,6 +244,11 @@ void PatchPreviewView::paintEvent(QPaintEvent *)
         for (const auto &b : mModel->blocks()) {
             grow(b.now);
             grow(b.old);
+            if (matching && b.hasAt) {
+                grow(QPolygonF({b.at}));
+                for (const auto &line : b.lines)
+                    grow(QPolygonF({line.to}));
+            }
         }
 
     if (x0 <= x1 && frame.width() > 0 && frame.height() > 0) {
@@ -260,6 +274,25 @@ void PatchPreviewView::paintEvent(QPaintEvent *)
         for (const QPointF &pt : mNetwork.points)
             p.drawEllipse(map(pt), 2.5, 2.5);
 
+        // Matching: a line from where the patch has each node to what it matched, then a white
+        // diamond on that place (screen 18).
+        using MatchLine = history::PatchApplyModel::MatchLine;
+        if (matching) {
+            for (const auto &b : mModel->blocks())
+                for (const MatchLine &line : b.lines) {
+                    QPen pen(line.kind == MatchLine::Location ? c.hintText : c.changeConflict, 1.6,
+                             line.kind == MatchLine::Far ? Qt::DotLine : Qt::DashLine);
+                    pen.setCapStyle(Qt::RoundCap);
+                    p.setPen(pen);
+                    p.drawLine(map(b.at), map(line.to));
+                }
+            p.setPen(QPen(c.text, 1.2));
+            p.setBrush(c.surfaceRaised);
+            for (const auto &b : mModel->blocks())
+                if (b.hasAt)
+                    drawDiamond(p, map(b.at));
+        }
+
         // The marks; their labels go on top once every mark is drawn.
         struct Label {
             QPointF at;
@@ -272,7 +305,10 @@ void PatchPreviewView::paintEvent(QPaintEvent *)
                 const auto &b = mModel->blocks()[row];
                 const Status s = mModel->status(row);
                 const bool removed = b.change == QLatin1String("remove");
-                const QPolygonF shape = map(removed || b.now.isEmpty() ? b.old : b.now);
+                QPolygonF shape = map(removed || b.now.isEmpty() ? b.old : b.now);
+                // The target has no such object yet (an ambiguous match): where the patch has it.
+                if (shape.isEmpty() && matching && b.hasAt)
+                    shape = QPolygonF({map(b.at)});
                 if (shape.isEmpty())
                     continue;
                 const QPointF at = anchorOf(shape, b.area);
@@ -375,11 +411,11 @@ void PatchPreviewView::paintEvent(QPaintEvent *)
     p.drawRoundedRect(legend, 8.0, 8.0);
     p.setFont(small);
     qreal x = legend.left() + 14.0;
-    const qreal y = legend.center().y();
+    qreal y = legend.top() + 4.0 + legendRow / 2.0;
     const auto text = [&](const QString &s) {
         p.setPen(c.text);
         p.drawText(QPointF(x, y + fm.ascent() / 2.0 - 1.0), s);
-        x += fm.horizontalAdvance(s) + 22.0;
+        x += fm.horizontalAdvance(s) + (matching ? 14.0 : 22.0);
     };
     const auto dashed = [&](const QColor &color, const QString &s) {
         p.setPen(QPen(color, 3.0, Qt::DashLine));
@@ -399,6 +435,24 @@ void PatchPreviewView::paintEvent(QPaintEvent *)
     p.drawEllipse(QPointF(x + 7.0, y), 6.0, 6.0);
     x += 20.0;
     text(tr("Conflict"));
+    if (!matching)
+        return;
+    x = legend.left() + 14.0;
+    y += legendRow;
+    p.setPen(QPen(c.text, 1.2));
+    p.setBrush(c.surfaceRaised);
+    drawDiamond(p, QPointF(x + 7.0, y));
+    x += 20.0;
+    text(tr("Where the patch has it"));
+    const auto line = [&](const QColor &color, Qt::PenStyle style, const QString &s) {
+        p.setPen(QPen(color, 1.6, style));
+        p.drawLine(QPointF(x, y), QPointF(x + 22.0, y));
+        x += 30.0;
+        text(s);
+    };
+    line(c.hintText, Qt::DashLine, tr("By location"));
+    line(c.changeConflict, Qt::DashLine, tr("More than one candidate"));
+    line(c.changeConflict, Qt::DotLine, tr("ID match far away"));
 }
 
 } // namespace openswmmvis::ui

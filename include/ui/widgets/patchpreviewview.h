@@ -9,7 +9,10 @@
  * Added or changed objects are drawn dashed in the added color, removed ones dashed in the
  * removed color, objects the target already holds get a grey ring, conflicts a ring with "!" and
  * resolved conflicts a ring with a check. Each kind also differs in line style or glyph, so none
- * rests on color alone. A legend runs along the bottom.
+ * rests on color alone. A legend runs along the bottom. When the check matched objects (screen
+ * 18), a white diamond marks where the patch has each node, with a dashed grey line to its match
+ * by location, dashed orange lines to the candidates of an ambiguous match and a dotted line to a
+ * far ID match; the legend gains a row for them.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 

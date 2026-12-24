@@ -540,7 +540,8 @@ void ScenarioService::inspectPatch(const QString &patchPath,
 }
 
 void ScenarioService::checkPatch(const QString &patchPath, int mode,
-                                 const QVector<PatchResolution> &resolutions, PatchDone done)
+                                 const QVector<PatchResolution> &resolutions, PatchDone done,
+                                 const MatchOptions &match)
 {
     auto report = std::make_shared<PatchReport>();
     const QString path = mPath;
@@ -553,8 +554,8 @@ void ScenarioService::checkPatch(const QString &patchPath, int mode,
         return;
     }
     enqueue(
-        [path, patchPath, mode, resolutions, report] {
-            return engine::checkPatch(path, patchPath, mode, resolutions, report.get());
+        [path, patchPath, mode, resolutions, report, match] {
+            return engine::checkPatch(path, patchPath, mode, resolutions, report.get(), match);
         },
         [done, report](const Result &r) {
             if (done)
@@ -564,20 +565,92 @@ void ScenarioService::checkPatch(const QString &patchPath, int mode,
 
 void ScenarioService::applyPatch(const QString &patchPath, int mode,
                                  const QVector<PatchResolution> &resolutions,
-                                 const QString &message, PatchDone done)
+                                 const QString &message, PatchDone done, const MatchOptions &match)
 {
     auto report = std::make_shared<PatchReport>();
     const QString path = mPath;
     const Actor who = mActor;
     write(
         tr("Apply patch"),
-        [path, patchPath, mode, resolutions, message, who, report] {
+        [path, patchPath, mode, resolutions, message, who, report, match] {
             return engine::applyPatch(path, patchPath, mode, resolutions, message, who,
-                                      report.get());
+                                      report.get(), match);
         },
         [this, done, report](const Result &r) {
             if (r.ok() && report->written > 0)
                 emit workingCopyReplaced();
+            if (done)
+                done(r, *report);
+        });
+}
+
+void ScenarioService::checkPatchSeries(const QStringList &patchPaths, int mode,
+                                       const QVector<PatchResolution> &resolutions,
+                                       const MatchOptions &match, SeriesDone done)
+{
+    auto report = std::make_shared<SeriesReport>();
+    const QString path = mPath;
+    if (!isAvailable()) {
+        Result r;
+        r.code = -1;
+        r.error = unavailableReason();
+        if (done)
+            done(r, *report);
+        return;
+    }
+    enqueue(
+        [path, patchPaths, mode, resolutions, match, report] {
+            return engine::checkPatchSeries(path, patchPaths, mode, resolutions, match,
+                                            report.get());
+        },
+        [done, report](const Result &r) {
+            if (done)
+                done(r, *report);
+        });
+}
+
+void ScenarioService::applyPatchSeries(const QStringList &patchPaths, int mode,
+                                       const QVector<PatchResolution> &resolutions,
+                                       const MatchOptions &match, SeriesDone done)
+{
+    auto report = std::make_shared<SeriesReport>();
+    const QString path = mPath;
+    const Actor who = mActor;
+    write(
+        tr("Apply patch series"),
+        [path, patchPaths, mode, resolutions, match, who, report] {
+            return engine::applyPatchSeries(path, patchPaths, mode, resolutions, match, who,
+                                            report.get());
+        },
+        [this, done, report](const Result &r) {
+            if (r.ok() && report->written > 0)
+                emit workingCopyReplaced();
+            if (done)
+                done(r, *report);
+        });
+}
+
+void ScenarioService::exportPatchSeries(const QString &fromRef, const QString &toRef,
+                                        const QString &folder, SeriesDone done)
+{
+    auto report = std::make_shared<SeriesReport>();
+    const QString path = mPath;
+    if (!isAvailable()) {
+        Result r;
+        r.code = -1;
+        r.error = unavailableReason();
+        emit operationFailed(tr("Export patch series"), r.error);
+        if (done)
+            done(r, *report);
+        return;
+    }
+    enqueue(
+        [path, fromRef, toRef, folder, report] {
+            return engine::createPatchSeries(path, fromRef, toRef, folder, report.get());
+        },
+        [this, done, report](const Result &r) {
+            if (!r.ok())
+                emit operationFailed(tr("Export patch series"), r.error);
             if (done)
                 done(r, *report);
         });

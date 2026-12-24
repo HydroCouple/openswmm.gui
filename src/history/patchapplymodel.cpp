@@ -105,6 +105,44 @@ void PatchApplyModel::setThreeWay(const PatchReport &report)
     emit answersChanged();
 }
 
+void PatchApplyModel::recheck(const PatchReport &strict, const PatchReport *threeWay)
+{
+    // The answers by what they answer: the new check numbers its changes afresh.
+    QHash<QString, PatchResolution> kept;
+    for (auto at = mAnswers.cbegin(); at != mAnswers.cend(); ++at)
+        if (at.key() >= 0 && at.key() < mReport.changes.size())
+            kept.insert(identityOf(mReport.changes[at.key()]), *at);
+    beginResetModel();
+    mStrict = strict;
+    if (threeWay) {
+        mThreeWay = *threeWay;
+        mHasThreeWay = true;
+        mThreeWayRefusal.clear();
+    }
+    if (mMode == Mode::ThreeWay && !mHasThreeWay)
+        mMode = Mode::Interactive;
+    mReport = mMode == Mode::ThreeWay ? mThreeWay : mStrict;
+    mAnswers.clear();
+    for (const PatchChange &c : mReport.changes) {
+        if (c.status != QLatin1String("conflict"))
+            continue;
+        const auto at = kept.constFind(identityOf(c));
+        if (at != kept.cend()) {
+            PatchResolution r = *at;
+            r.change = c.index;
+            mAnswers.insert(c.index, r);
+        }
+    }
+    rebuildBlocks();
+    endResetModel();
+    emit answersChanged();
+}
+
+QString PatchApplyModel::identityOf(const PatchChange &c)
+{
+    return QStringList{c.objectKind, c.objectId, c.table, c.column, c.key}.join(QLatin1Char('\n'));
+}
+
 void PatchApplyModel::setThreeWayRefused(const QString &reason)
 {
     mThreeWay = PatchReport{};
@@ -154,7 +192,112 @@ void PatchApplyModel::rebuildBlocks()
             b.now = modelShape();
         }
         b.summary = summaryOf(b);
+        matchOf(b);
     }
+}
+
+void PatchApplyModel::matchOf(Block &b) const
+{
+    const PatchChange &c = mReport.changes[b.changes.front()];
+    const bool node = b.objectKind == QLatin1String("node");
+    const bool link = b.objectKind == QLatin1String("link");
+    // Where the patch has a node: its "# at" line, else the geometry the block carries.
+    if (node) {
+        QPolygonF at;
+        if (const PatchObject *o = mDigest.find(b.objectKind, c.objectId)) {
+            at = wktVertices(!o->at.isEmpty()            ? o->at
+                             : !o->oldGeometry.isEmpty() ? o->oldGeometry
+                                                         : o->geometry);
+        }
+        b.hasAt = !at.isEmpty();
+        if (b.hasAt)
+            b.at = at.front();
+    }
+    const auto lineTo = [&](const QString &id, MatchLine::Kind kind) {
+        if (!b.hasAt || !mDescriber.position)
+            return;
+        if (const std::optional<QPointF> to = mDescriber.position(QStringLiteral("node"), id))
+            b.lines.append({*to, kind});
+    };
+    const QString tolerance = distanceText(mTolerance);
+    const bool far = mTolerance > 0 && c.matchDistance > mTolerance;
+    if (!c.candidates.isEmpty()) {
+        const int n = int(c.candidates.size());
+        bool nodes = true;
+        for (const MatchCandidate &m : c.candidates) {
+            nodes = nodes && m.kind == QLatin1String("node");
+            if (m.kind == QLatin1String("node"))
+                lineTo(m.targetId, MatchLine::Candidate);
+        }
+        b.matched =
+            nodes ? tr("%1 nodes within %2").arg(n).arg(tolerance)
+                  : (n == 1 ? tr("1 link joins its ends") : tr("%1 links join its ends").arg(n));
+        b.tone = MatchTone::Ambiguous;
+    } else if (c.matchedBy == QLatin1String("location")) {
+        b.matched = link ? tr("%1 · by its ends").arg(b.objectId)
+                    : c.matchDistance >= 0
+                        ? tr("%1 · %2 · by location").arg(b.objectId, distanceText(c.matchDistance))
+                        : tr("%1 · by location").arg(b.objectId);
+        b.tone = MatchTone::Plain;
+        lineTo(b.objectId, MatchLine::Location);
+    } else if (c.matchedBy == QLatin1String("map") || c.matchedBy == QLatin1String("id")) {
+        const bool map = c.matchedBy == QLatin1String("map");
+        const QString how = map ? tr("by ID map") : tr("by ID");
+        if (far) {
+            b.matched =
+                tr("%1 · %2 · %3 apart").arg(b.objectId, how, distanceText(c.matchDistance));
+            b.tone = MatchTone::Far;
+            lineTo(b.objectId, MatchLine::Far);
+        } else if (map || mTolerance > 0) {
+            b.matched = tr("%1 · %2").arg(b.objectId, how);
+            b.tone = MatchTone::Plain;
+        }
+    } else if (b.change == QLatin1String("add") && mTolerance > 0) {
+        b.matched = node ? tr("New · no node within %1").arg(tolerance) : tr("New");
+        b.tone = MatchTone::Plain;
+    }
+}
+
+QString PatchApplyModel::distanceText(double distance) const
+{
+    const QString number = QString::number(distance, 'f', distance < 10 ? 1 : 0);
+    return mMapUnits.isEmpty() ? number : number + QLatin1Char(' ') + mMapUnits;
+}
+
+QVector<MatchCandidate> PatchApplyModel::candidates(int change) const
+{
+    return change >= 0 && change < mReport.changes.size() ? mReport.changes[change].candidates
+                                                          : QVector<MatchCandidate>{};
+}
+
+QVector<int> PatchApplyModel::farRows() const
+{
+    QVector<int> out;
+    for (int row = 0; row < mBlocks.size(); ++row)
+        if (mBlocks[row].tone == MatchTone::Far)
+            out.append(row);
+    return out;
+}
+
+QString PatchApplyModel::farText(int row) const
+{
+    const Block &b = mBlocks[row];
+    const PatchChange &c = mReport.changes[b.changes.front()];
+    const QString what = c.matchedBy == QLatin1String("map")
+                             ? tr("%1 matched through the ID map to %2").arg(c.objectId, b.objectId)
+                             : tr("%1 matched by its ID").arg(b.objectId);
+    // The engine names no nearer object, so the card does not either.
+    return tr("%1, %2 from where the patch has it. Check that %3 is the object meant, or match "
+              "it to another in an ID map.")
+        .arg(what, distanceText(c.matchDistance), b.objectId);
+}
+
+bool PatchApplyModel::showsMatches() const
+{
+    for (const Block &b : mBlocks)
+        if (b.tone != MatchTone::None)
+            return true;
+    return false;
 }
 
 void PatchApplyModel::setMode(Mode mode)
@@ -654,12 +797,19 @@ QString PatchApplyModel::toMarkdown() const
     if (!mReport.warnings.isEmpty())
         md += QLatin1Char('\n');
 
-    md += tr("| Object | Kind | Change | Status |\n|---|---|---|---|\n");
+    // Matched, when the check matched objects other than by their IDs (screen 18).
+    const bool matched = showsMatches();
+    md += matched ? tr("| Object | Kind | Change | Matched | Status |\n|---|---|---|---|---|\n")
+                  : tr("| Object | Kind | Change | Status |\n|---|---|---|---|\n");
     for (int row = 0; row < mBlocks.size(); ++row) {
         const Block &b = mBlocks[row];
-        md += QStringLiteral("| %1 | %2 | %3 | %4 |\n")
-                  .arg(markdownField(b.objectId), markdownField(b.objectKind),
-                       markdownField(b.summary), statusText(status(row)));
+        md += matched ? QStringLiteral("| %1 | %2 | %3 | %4 | %5 |\n")
+                            .arg(markdownField(b.objectId), markdownField(b.objectKind),
+                                 markdownField(b.summary), markdownField(b.matched),
+                                 statusText(status(row)))
+                      : QStringLiteral("| %1 | %2 | %3 | %4 |\n")
+                            .arg(markdownField(b.objectId), markdownField(b.objectKind),
+                                 markdownField(b.summary), statusText(status(row)));
     }
     const QVector<int> open = conflicts();
     if (!open.isEmpty()) {
@@ -709,13 +859,21 @@ QVariant PatchApplyModel::data(const QModelIndex &index, int role) const
     case ObjectKindRole:
         return b.objectKind;
     case SummaryRole:
+    case Qt::ToolTipRole: // the row may cut it short
         return b.summary;
     case StatusRole:
         return int(status(index.row()));
     case StatusTextRole:
         return statusText(status(index.row()));
     case Qt::AccessibleTextRole:
-        return tr("%1: %2, %3").arg(b.objectId, b.summary, statusText(status(index.row())));
+        return b.matched.isEmpty()
+                   ? tr("%1: %2, %3").arg(b.objectId, b.summary, statusText(status(index.row())))
+                   : tr("%1: %2, matched %3, %4")
+                         .arg(b.objectId, b.summary, b.matched, statusText(status(index.row())));
+    case MatchedRole:
+        return b.matched;
+    case MatchToneRole:
+        return int(b.tone);
     case ConflictRole:
         for (int i : b.changes)
             if (mReport.changes[i].status == QLatin1String("conflict"))

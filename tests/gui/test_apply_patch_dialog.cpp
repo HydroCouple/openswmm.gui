@@ -1,35 +1,45 @@
 /**
  * @file      test_apply_patch_dialog.cpp
- * @brief     History › Apply patch… (screen 04) and History › Export patch…, on a real check.
+ * @brief     History › Apply patch… (screens 04 and 18) and History › Export patch… (screen 17),
+ *            on real checks.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @license   GPL-3.0-or-later
  *
  * The patch and the project come from patch_fixture.h (one conflict, J4). The test drives the
  * dialog as a person would: the mode buttons, the conflict card's answers and the typed value,
- * and checks what the dialog then says and allows. Light and dark captures and the saved report
+ * and checks what the dialog then says and allows. A patch series checked against a project that
+ * numbers the network its own way (series_fixture.h) drives screen 18: the strip, the match row,
+ * an ambiguous match's pick and a far match. Light and dark captures and the saved report
  * go to tests/output/scenario_dialogs for the conformance review.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
-#include "patch_fixture.h"
+#include "series_fixture.h"
 
 #include "dialog_a11y_checks.h"
 #include "history/engineobjectdescriber.h"
+#include "history/exportseriesmodel.h"
 #include "history/patchapplymodel.h"
+#include "history/patchseriesmodel.h"
 #include "ui/dialogs/applypatchdialog.h"
 #include "ui/dialogs/exportpatchdialog.h"
 #include "ui/theme/thememanager.h"
 #include "ui/widgets/patchpreviewview.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QFileInfo>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSignalSpy>
+#include <QTableView>
+#include <QToolButton>
 #include <QTest>
 
 using namespace openswmmvis::history;
@@ -71,6 +81,8 @@ private slots:
     void accessibilityAndCapture();
     void previewDrawsTheNetworkInTheDesignsColors();
     void exportDialogOffersTheStates();
+    void exportSeriesListsOnePatchPerRevision();
+    void seriesShowsOnePatchAtATimeAndMatches();
 
 private:
     /// A model of the patch checked against Alt B, owned by @p parent; with @p threeWay, the
@@ -84,6 +96,8 @@ private:
     PatchReport mReport;
     PatchReport mThreeWay;
     SWMM_Engine mEngine = nullptr;
+    series_fixture::Fixture mSeries;
+    SWMM_Engine mCity = nullptr; ///< A copy of the series' target, for its describer.
 };
 
 void TestApplyPatchDialog::initTestCase()
@@ -118,10 +132,11 @@ void TestApplyPatchDialog::initTestCase()
 
 void TestApplyPatchDialog::cleanupTestCase()
 {
-    if (mEngine) {
-        swmm_engine_close(mEngine);
-        swmm_engine_destroy(mEngine);
-    }
+    for (SWMM_Engine e : {mEngine, mCity})
+        if (e) {
+            swmm_engine_close(e);
+            swmm_engine_destroy(e);
+        }
 }
 
 PatchApplyModel *TestApplyPatchDialog::checkedModel(QObject *parent, bool threeWay)
@@ -569,6 +584,246 @@ void TestApplyPatchDialog::exportDialogOffersTheStates()
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
     QVERIFY(QDir().mkpath(kDialogs));
     QVERIFY(dialog.grab().save(kDialogs + QStringLiteral("/export-patch-built.png")));
+}
+
+void TestApplyPatchDialog::exportSeriesListsOnePatchPerRevision()
+{
+    ExportPatchDialog dialog;
+    dialog.setState(mState);
+    auto *from = child<QComboBox>(dialog, "exportPatchFrom");
+    auto *to = child<QComboBox>(dialog, "exportPatchTo");
+    auto *title = child<QLineEdit>(dialog, "exportPatchTitle");
+    auto *problem = child<QLabel>(dialog, "exportPatchProblem");
+    QVERIFY(!child<QTableView>(dialog, "exportPatchPatches")->isVisibleTo(&dialog));
+    QVERIFY(title->isEnabled());
+
+    QSignalSpy wanted(&dialog, &ExportPatchDialog::seriesRangeChanged);
+    child<QCheckBox>(dialog, "exportPatchSeries")->setChecked(true);
+    QVERIFY(dialog.isSeries());
+    QVERIFY(!title->isEnabled());
+    QCOMPARE(dialog.title(), QString());
+    // From and To both start at the working copy's base: nothing to write.
+    QVERIFY(problem->isVisibleTo(&dialog));
+    QVERIFY(!dialog.exportButton()->isEnabled());
+    // The working copy's base (R3) is not on Alt A's line.
+    to->setCurrentIndex(to->findText(QStringLiteral("Scenario Alt A (R2)")));
+    QCOMPARE(problem->text(), QStringLiteral("From must be an earlier revision on To's line."));
+    QVERIFY(!dialog.exportButton()->isEnabled());
+
+    from->setCurrentIndex(from->findText(QStringLiteral("Scenario Baseline (R1)")));
+    QVERIFY(!problem->isVisibleTo(&dialog));
+    QCOMPARE(dialog.fromRef(), QStringLiteral("Baseline"));
+    QCOMPARE(dialog.toRef(), QStringLiteral("Alt A"));
+    ExportSeriesModel *series = dialog.series();
+    const auto idOf = [this](const QString &label) {
+        for (const Revision &r : mState.revisions)
+            if (mState.revisionLabel(r.id) == label)
+                return r.id;
+        return QString();
+    };
+    const QString revision = idOf(QStringLiteral("R2"));
+    QVERIFY(!revision.isEmpty());
+    QCOMPARE(series->rowCount(), 1);
+    QCOMPARE(series->revisionIds(), QStringList{revision});
+    // Each patch compares its revision with the one before it.
+    QCOMPARE(series->parentOf(revision), idOf(QStringLiteral("R1")));
+    QVERIFY(wanted.count() > 0);
+    // The app reads each revision's changes and sets its count (SWMMVis::exportPatch).
+    series->setObjectCount(revision, 7);
+    QCOMPARE(series->objectCount(), 7);
+    const QString file = QStringLiteral("0001-reroute-j3-into-j5-and-upsize-c7.swmmpatch");
+    QCOMPARE(series->index(0, ExportSeriesModel::FileColumn).data().toString(), file);
+    QCOMPARE(series->index(0, 0).data(ExportSeriesModel::LabelRole).toString(),
+             QStringLiteral("R2"));
+    // Revisions are named as the History panel names them (screen 17).
+    QCOMPARE(child<QLabel>(dialog, "exportPatchPatchesHint")->text(),
+             QStringLiteral("1 revision from R1 to R2 on Alt A's line"));
+
+    // No folder, no export; the button names the count.
+    dialog.setFolder(QString());
+    QVERIFY(!dialog.exportButton()->isEnabled());
+    const QString folder = kOutput + QStringLiteral("/series");
+    QDir(folder).removeRecursively();
+    dialog.setFolder(folder);
+    QVERIFY(dialog.exportButton()->isEnabled());
+    QCOMPARE(dialog.exportButton()->text(), QStringLiteral("E&xport 1 patch"));
+    QCOMPARE(child<QLabel>(dialog, "exportPatchCount")->text(),
+             QStringLiteral("1 file, 7 changed objects"));
+    swmmvis_test::assertDialogA11y(&dialog);
+
+    // What the app then does: the engine writes the file the table named.
+    SeriesReport report;
+    const Result written =
+        engine::createPatchSeries(mProject, dialog.fromRef(), dialog.toRef(), folder, &report);
+    QVERIFY2(written.ok(), qPrintable(written.error));
+    QCOMPARE(report.written, 1);
+    QCOMPARE(report.patches.size(), 1);
+    QCOMPARE(QFileInfo(report.patches[0].path).fileName(), file);
+    QCOMPARE(report.patches[0].revisionId, revision);
+
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(dialog.grab().save(kDialogs + QStringLiteral("/export-patch-series.png")));
+}
+
+void TestApplyPatchDialog::seriesShowsOnePatchAtATimeAndMatches()
+{
+    mSeries = series_fixture::build(kOutput + QStringLiteral("/series_fixture"),
+                                    QStringLiteral(SCENARIO_TEST_MODEL));
+    QVERIFY2(mSeries.ok(), qPrintable(mSeries.error));
+    const QString dir = kOutput + QStringLiteral("/series_open");
+    QDir(dir).removeRecursively();
+    QVERIFY(QDir().mkpath(dir));
+    QVERIFY(QFile::copy(mSeries.city, dir + QStringLiteral("/city.gpkg")));
+    mCity = swmm_engine_create();
+    QCOMPARE(swmm_engine_open(mCity, (dir + QStringLiteral("/city.gpkg")).toUtf8().constData(),
+                              (dir + QStringLiteral("/open.rpt")).toUtf8().constData(), nullptr,
+                              scenario_fixture::kGeoPackagePlugin),
+             int(SWMM_OK));
+    const auto check = [this](int mode, const QVector<PatchResolution> &answers,
+                              const MatchOptions &match) {
+        SeriesReport r;
+        const Result ok =
+            engine::checkPatchSeries(mSeries.city, mSeries.patches, mode, answers, match, &r);
+        if (!ok.ok())
+            qWarning("check: %s", qPrintable(ok.error));
+        return r;
+    };
+    MatchOptions within;
+    within.tolerance = 2.0;
+
+    for (const auto mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
+        ThemeManager::instance()->setMode(mode);
+        const bool light = mode == ThemeManager::Mode::Light;
+        // The series model as SWMMVis builds it (SWMMVis::applyPatch).
+        const SeriesReport first = check(SWMM_SCN_APPLY_STRICT, {}, within);
+        auto *series = new PatchSeriesModel;
+        QVector<PatchApplyModel *> models;
+        QStringList paths;
+        SWMM_Engine e = mCity;
+        for (const SeriesPatch &p : first.patches) {
+            PatchInfo info;
+            QVERIFY(engine::inspectPatch(p.path, &info).ok());
+            auto *m = new PatchApplyModel;
+            m->setTolerance(2.0);
+            m->setPatch(info, p.hasReport ? p.report : PatchReport{},
+                        scenario_fixture::readText(p.path), QStringLiteral("Baseline"),
+                        engineObjectDescriber([e] { return e; }), engineFlowUnits(e),
+                        engineMapUnits(e));
+            models << m;
+            paths << p.path;
+        }
+        series->setPatches(models, paths);
+        PatchSeriesModel::Matching matching;
+        matching.byLocation = true;
+        series->setMatching(matching);
+        series->setCheck(first);
+
+        ApplyPatchDialog dialog(series);
+        series->setParent(&dialog);
+        dialog.setPatchFile({}, QStringLiteral("R1"), QStringLiteral("R4"));
+        dialog.setTarget(QStringLiteral("Baseline"), QColor(0x00, 0x71, 0xBF));
+        dialog.setNetwork(engineNetworkSketch(mCity));
+        QCOMPARE(dialog.series(), series);
+        QCOMPARE(child<QLabel>(dialog, "applyPatchTitle")->text(),
+                 QStringLiteral("Apply patch series: series (3 patches)"));
+        QCOMPARE(child<QLabel>(dialog, "applyPatchSubtitle")->text(),
+                 QStringLiteral("From source.gpkg, R1 to R4 · Ada Modeler, Grace Hydro · 4 objects "
+                                "· US units · no CRS"));
+
+        // The strip: patch 3 needs a decision, so it is shown.
+        QVERIFY(child<QWidget>(dialog, "applyPatchStrip")->isVisibleTo(&dialog));
+        const QList<QPushButton *> strip =
+            dialog.findChildren<QPushButton *>(QStringLiteral("applyPatchStripPatch"));
+        QCOMPARE(strip.size(), 3);
+        QVERIFY(strip[2]->isChecked());
+        QCOMPARE(strip[2]->accessibleName(),
+                 QStringLiteral("Patch 3: Relief at J4, 1 ambiguous match · 1 far match"));
+        QCOMPARE(child<QLabel>(dialog, "applyPatchChangesHeading")->text(),
+                 QStringLiteral("Patch 3: Relief at J4 · Grace Hydro"));
+
+        // The match row.
+        QVERIFY(child<QCheckBox>(dialog, "applyPatchByLocation")->isChecked());
+        QCOMPARE(child<QLineEdit>(dialog, "applyPatchTolerance")->text(), QStringLiteral("2"));
+        QCOMPARE(child<QLabel>(dialog, "applyPatchIdMap")->text(), QStringLiteral("None"));
+        QVERIFY(!child<QToolButton>(dialog, "applyPatchIdMapClear")->isVisibleTo(&dialog));
+        QVERIFY(child<QPushButton>(dialog, "applyPatchSaveMatches")->isEnabled());
+
+        // J4's card lists both candidates and Skip; J7's far match is a warning card.
+        QFrame *card = nullptr;
+        for (QFrame *f : dialog.findChildren<QFrame *>(QStringLiteral("applyPatchConflict")))
+            if (f->property("ambiguous").toBool())
+                card = f;
+        QVERIFY(card);
+        const QList<QRadioButton *> picks =
+            card->findChildren<QRadioButton *>(QStringLiteral("applyPatchCandidate"));
+        QCOMPARE(picks.size(), 2);
+        QCOMPARE(picks[0]->text(), QStringLiteral("MH-J4  0.0 ft away"));
+        QVERIFY(child<QRadioButton>(*card, "applyPatchSkip"));
+        QCOMPARE(child<QLabel>(*card, "applyPatchConflictStatus")->text(),
+                 QStringLiteral("Ambiguous match"));
+        QCOMPARE(child<QLabel>(dialog, "applyPatchFarText")->text(),
+                 QStringLiteral("J7 matched by its ID, 300 ft from where the patch has it. Check "
+                                "that J7 is the object meant, or match it to another in an ID "
+                                "map."));
+        QVERIFY(!dialog.applyButton()->isEnabled());
+        QCOMPARE(dialog.applyButton()->text(), QStringLiteral("&Apply 3 patches and commit"));
+        QCOMPARE(child<QLabel>(dialog, "applyPatchNote")->text(),
+                 QStringLiteral("Choose J4's node to continue. Patches 1 and 2 apply as they "
+                                "are."));
+        auto *preview = child<openswmmvis::ui::PatchPreviewView>(dialog, "patchPreview");
+        QVERIFY(preview->accessibleDescription().startsWith(
+            QStringLiteral("Dry run of patch 3 on Baseline, after patches 1 and 2:")));
+        swmmvis_test::assertDialogA11y(&dialog);
+
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        QCoreApplication::processEvents();
+        QVERIFY(QDir().mkpath(kDialogs));
+        QVERIFY(dialog.grab().save(kDialogs +
+                                   (light ? QStringLiteral("/apply-patch-series-built.png")
+                                          : QStringLiteral("/apply-patch-series-built-dark.png"))));
+
+        // Patch 2: C7 found through its ends, in the Matched column.
+        strip[1]->click();
+        QCOMPARE(series->current(), 1);
+        QCOMPARE(child<QLabel>(dialog, "applyPatchChangesHeading")->text(),
+                 QStringLiteral("Patch 2: Upsize C7 to 4.0 ft · Ada Modeler"));
+        QVERIFY(child<QListView>(dialog, "applyPatchChanges")->property("showsMatched").toBool());
+        QVERIFY(preview->accessibleDescription().startsWith(
+            QStringLiteral("Dry run of patch 2 on Baseline, after patch 1:")));
+        strip[2]->click();
+
+        // Picking MH-J4 is an ID map entry; SWMMVis then checks again with it.
+        QSignalSpy wanted(series, &PatchSeriesModel::matchingChanged);
+        // Showing patch 2 and coming back made new cards, so the button is found again.
+        child<QRadioButton>(dialog, "applyPatchCandidate")->click();
+        QCOMPARE(wanted.count(), 1);
+        const QString map = kOutput + (light ? QStringLiteral("/series-picks.csv")
+                                             : QStringLiteral("/series-picks-dark.csv"));
+        QVERIFY(scenario_fixture::writeText(map, series->idMapText()));
+        MatchOptions picked = within;
+        picked.idMapPath = map;
+        series->setCheck(check(int(series->mode()), series->resolutions(), picked));
+        QCoreApplication::processEvents();
+        QVERIFY(dialog.findChildren<QFrame *>(QStringLiteral("applyPatchConflict")).isEmpty());
+        QVERIFY(dialog.applyButton()->isEnabled());
+        QCOMPARE(child<QLabel>(dialog, "applyPatchNote")->text(),
+                 QStringLiteral("3 patches will be applied, a revision each."));
+        QVERIFY(dialog.grab().save(
+            kDialogs + (light ? QStringLiteral("/apply-patch-series-picked-built.png")
+                              : QStringLiteral("/apply-patch-series-picked-built-dark.png"))));
+        if (light)
+            QVERIFY(dialog.saveReport(kOutput + QStringLiteral("/series-report.md")));
+
+        // A new tolerance is a new check too.
+        auto *tolerance = child<QLineEdit>(dialog, "applyPatchTolerance");
+        tolerance->setText(QStringLiteral("3"));
+        emit tolerance->editingFinished();
+        QCOMPARE(series->matching().tolerance, 3.0);
+        QCOMPARE(wanted.count(), 2);
+    }
+    ThemeManager::instance()->setMode(ThemeManager::Mode::Light);
 }
 
 QTEST_MAIN(TestApplyPatchDialog)

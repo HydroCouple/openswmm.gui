@@ -5829,6 +5829,32 @@ target_compile_definitions(test_patch_apply_model PRIVATE
     SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
     SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/patch_apply_model")
 set_tests_properties(test_patch_apply_model PROPERTIES TIMEOUT 300)
+# Scenario provenance phase 4, G17/G18: a patch series checked against a project whose objects
+# it matches by location (screen 18): the series model's tabs, answers numbered across the
+# series, picks written as an ID map, and the Matched text. Projects, the series and the maps
+# are left in tests/output/patch_series_model for review.
+add_swmmvis_gui_test(test_patch_series_model
+    test_patch_series_model.cpp
+    scenario_fixture.h
+    patch_fixture.h
+    series_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/history/patchseriesmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchseriesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchapplymodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchapplymodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/engineobjectdescriber.h
+    ${CMAKE_SOURCE_DIR}/src/history/engineobjectdescriber.cpp
+)
+target_compile_definitions(test_patch_series_model PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/patch_series_model")
+set_tests_properties(test_patch_series_model PROPERTIES TIMEOUT 300)
 # Scenario management G10: History › Apply patch… (screen 04) driven on a real check (modes,
 # answers, a typed value, the report) and History › Export patch…; light and dark captures go
 # to tests/output/scenario_dialogs for the conformance review.
@@ -5836,10 +5862,15 @@ add_swmmvis_gui_test(test_apply_patch_dialog
     test_apply_patch_dialog.cpp
     scenario_fixture.h
     patch_fixture.h
+    series_fixture.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/applypatchdialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/applypatchdialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/exportpatchdialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/exportpatchdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/exportseriesmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/exportseriesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchseriesmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchseriesmodel.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/widgets/patchpreviewview.h
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/patchpreviewview.cpp
     ${CMAKE_SOURCE_DIR}/include/history/patchapplymodel.h

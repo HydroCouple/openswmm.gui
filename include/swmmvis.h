@@ -185,7 +185,10 @@ namespace openswmmvis::history
 class ScenarioService;
 struct Change;
 struct PatchInfo;
+struct MatchOptions;
 struct PatchReport;
+struct PatchResolution;
+struct SeriesReport;
 struct Result;
 struct UpdateReport;
 }
@@ -458,16 +461,28 @@ private:
     void undoRevision();
     void openUndoDialog(SWMMVisProjectWindow *pw, const QString &revisionId,
                         const QVector<openswmmvis::history::Change> &changes, const QString &patch);
-    /// History › Apply patch… (screen 04): pick a patch, save the edits, check it against the
-    /// working copy, ask how to resolve conflicts, then apply and commit it and reload.
+    /// History › Apply patch… (screens 04 and 18): pick a patch, or several to apply in order,
+    /// save the edits, check against the working copy, ask how to match and resolve, then apply
+    /// and commit (a revision per patch) and reload.
     void applyPatch();
-    /// @p report is the strict check; @p threeWay and @p merged the three-way check's result and
-    /// report, which Three-way shows when the check succeeded.
-    void openApplyPatchDialog(SWMMVisProjectWindow *pw, const QString &patchPath,
-                              const openswmmvis::history::PatchInfo &info,
-                              const openswmmvis::history::PatchReport &report,
+    /// A check of @p paths outside Three-way and one for it. A single patch gives reports of
+    /// one entry.
+    using PatchesChecked = std::function<void(
+        const openswmmvis::history::Result &, const openswmmvis::history::SeriesReport &,
+        const openswmmvis::history::Result &, const openswmmvis::history::SeriesReport &)>;
+    /// Check @p paths in @p mode with @p answers, numbered across the patches.
+    void checkPatches(SWMMVisProjectWindow *pw, const QStringList &paths, int mode,
+                      const QVector<openswmmvis::history::PatchResolution> &answers,
+                      const openswmmvis::history::MatchOptions &match, PatchesChecked done);
+    /// The first check of @p paths and its dialog. With @p matching false the project's
+    /// remembered matching is left off.
+    void startPatches(SWMMVisProjectWindow *pw, const QStringList &paths,
+                      const QHash<QString, openswmmvis::history::PatchInfo> &infos, bool matching);
+    void openApplyPatchDialog(SWMMVisProjectWindow *pw,
+                              const QHash<QString, openswmmvis::history::PatchInfo> &infos,
+                              const openswmmvis::history::SeriesReport &report,
                               const openswmmvis::history::Result &threeWay,
-                              const openswmmvis::history::PatchReport &merged);
+                              const openswmmvis::history::SeriesReport &merged, bool matching);
     /// History › Export patch…: pick two states and a title, then a file to write.
     void exportPatch();
     /// History › Update from Baseline… (screen 05): save the edits, dry-run the update of every

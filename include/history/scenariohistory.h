@@ -184,6 +184,15 @@ struct PatchInfo {
     int replaced = 0;
 };
 
+/// One candidate of an ambiguous match by location, as the ID map entry that picks it
+/// (swmm_scn_apply_candidate). The engine never picks one.
+struct MatchCandidate {
+    QString kind;        ///< "node" or "link".
+    QString source;      ///< The ID the patch gives the node or link.
+    QString targetId;    ///< The model's node or link.
+    double distance = 0; ///< From the patch's location, in the model's CRS units.
+};
+
 /// One change of a patch against the working copy (swmm_scn_apply_get).
 struct PatchChange {
     int index = -1; ///< Its index in the report; an answer names the change by it.
@@ -206,7 +215,17 @@ struct PatchChange {
     QString action; ///< write, keep, take, value or none.
     QString written;
     bool hasExtent = false;
-    QRectF extent; ///< In the model's coordinates.
+    QRectF extent;             ///< In the model's coordinates.
+    QString matchedBy;         ///< id, map or location; empty when the model has no such object.
+    double matchDistance = -1; ///< From the patch's location, when it was measured; else -1.
+    QVector<MatchCandidate> candidates; ///< An ambiguous match's, nearest first.
+};
+
+/// How a patch's objects are found in the model besides their IDs (swmm_scn_patch_check).
+struct MatchOptions {
+    QString idMapPath;    ///< CSV of source and target IDs; empty for none.
+    double tolerance = 0; ///< Match nodes and links by location within this distance, in the
+                          ///< model's CRS units; 0 does not.
 };
 
 /// An answer to one conflict of an interactive apply.
@@ -235,6 +254,31 @@ struct PatchReport {
     QStringList warnings; ///< CRS or units differ, applied before, ...
     QStringList modelErrors;
     QStringList modelWarnings;
+};
+
+/// One patch of a series (swmm_scn_series_get), with its check's or apply's report.
+struct SeriesPatch {
+    int index = 0;      ///< Its place in the series, from 1; 0 for a revision create skipped.
+    QString path;       ///< Its file; empty for a revision skipped.
+    QString revisionId; ///< Create: the revision it was made from. Apply: the one it wrote.
+    QString patchId;
+    QString title;  ///< Its revision's message.
+    QString author; ///< The patch's author.
+    /// Create: written or skipped. Check: clean, already, conflict, model or "not checked".
+    /// Apply: applied, already, conflict, model or "not applied".
+    QString status;
+    QString reason;         ///< Why it was skipped, or why it stopped the series.
+    bool hasReport = false; ///< A check or apply report is in @c report.
+    PatchReport report;
+};
+
+/// A series' counts and patches (swmm_scn_series_summary).
+struct SeriesReport {
+    int written = 0;   ///< Create: files written. Apply: revisions written.
+    int skipped = 0;   ///< Create: revisions skipped.
+    int stoppedAt = 0; ///< The patch that stopped the series, from 1; 0 when none did.
+    QString refused;   ///< "conflict" or "model" when nothing was written.
+    QVector<SeriesPatch> patches;
 };
 
 /// One change of a scenario's update, with the three values it is decided between
@@ -412,17 +456,34 @@ Result inspectPatch(const QString &patchPath, PatchInfo *info);
 /// Classify every change of a patch against the working copy; nothing is written. @p mode is
 /// SWMM_SCN_APPLY_STRICT, _INTERACTIVE or _FORCE.
 Result checkPatch(const QString &path, const QString &patchPath, int mode,
-                  const QVector<PatchResolution> &resolutions, PatchReport *report);
+                  const QVector<PatchResolution> &resolutions, PatchReport *report,
+                  const MatchOptions &match = {});
 /// Apply a patch to the working copy and commit it as a revision of kind patch (an empty
 /// @p message takes the engine's "Apply patch: <title>"). @p report is filled also when the
 /// apply is refused (SWMM_SCN_ERR_CONFLICT, SWMM_SCN_ERR_MODEL).
 Result applyPatch(const QString &path, const QString &patchPath, int mode,
                   const QVector<PatchResolution> &resolutions, const QString &message,
-                  const Actor &who, PatchReport *report);
+                  const Actor &who, PatchReport *report, const MatchOptions &match = {});
 /// Write the patch from @p fromRef to @p toRef (empty: the working copy's base and the working
 /// copy) to @p outPath, titled @p title (empty: the newest revision's message) and from @p who.
 Result exportPatch(const QString &path, const QString &fromRef, const QString &toRef,
                    const QString &title, const Actor &who, const QString &outPath);
+/// Write one patch per revision on @p toRef's first-parent line after @p fromRef (empty
+/// @p toRef: the working copy's base) into @p folder, numbered from 0001, each titled with its
+/// revision's message and keeping its author. Uncommitted changes are never in a series.
+Result createPatchSeries(const QString &path, const QString &fromRef, const QString &toRef,
+                         const QString &folder, SeriesReport *report);
+/// Check a series (@p patchPaths: files, or one folder) against the working copy, each patch
+/// on the result of the ones before it; nothing is written. Answers number the series' changes
+/// as one list, in the order the patches apply.
+Result checkPatchSeries(const QString &path, const QStringList &patchPaths, int mode,
+                        const QVector<PatchResolution> &resolutions, const MatchOptions &match,
+                        SeriesReport *report);
+/// Apply a series as one revision of kind patch per patch, all or nothing; @p report is filled
+/// also when it is refused (SWMM_SCN_ERR_CONFLICT, SWMM_SCN_ERR_MODEL).
+Result applyPatchSeries(const QString &path, const QStringList &patchPaths, int mode,
+                        const QVector<PatchResolution> &resolutions, const MatchOptions &match,
+                        const Actor &who, SeriesReport *report);
 /// Update scenarios @p targets (empty: every one built on @p source) with what @p source has
 /// that they lack. SWMM_SCN_ERR_CONFLICT means a scenario keeps a conflict or must commit
 /// first, the others being updated (or, in a dry run, able to be); @p report is filled then
