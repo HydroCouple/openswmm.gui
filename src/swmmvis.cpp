@@ -13117,14 +13117,16 @@ void SWMMVis::adoptFinished2DResults(int finishedJobId, bool success, int errCod
                     }
                 }
 
-                layer->setSource(std::move(h5Src));
+                // Tune colors to the data without changing the model's dry
+                // threshold or the user's separate thin-film display policy.
+                // Before setSource: a maximum depth already set spares it a
+                // second scan of every frame for the per-cell peaks.
+                if (peakDepth > 0.0f)
+                    layer->setMaxDepth(peakDepth);
                 if (!layer || !attemptCurrent())
                     return;
 
-                // Tune colors to the data without changing the model's dry
-                // threshold or the user's separate thin-film display policy.
-                if (peakDepth > 0.0f)
-                    layer->setMaxDepth(peakDepth);
+                layer->setSource(std::move(h5Src));
                 if (!layer || !attemptCurrent())
                     return;
                 // Finishing the run must not discard a user's paused/scrubbed
