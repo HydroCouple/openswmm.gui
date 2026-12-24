@@ -2091,6 +2091,18 @@ jobs:
             -DCMAKE_CXX_FLAGS_RELEASE="$FLAGS" \
             -DCMAKE_EXE_LINKER_FLAGS="-Wl,--gc-sections"
 
+      # Two HDF5 builds reach a test: the GUI's (vcpkg.json asks for zlib) and the one inside the
+      # engine library (the engine's manifest does not). On the first full run the tests found
+      # no deflate filter; this prints what each build has and whether the engine library
+      # exports HDF5's symbols, which on Linux would let its copy answer the GUI's calls.
+      - name: Show the HDF5 builds in play
+        run: |
+          find build/linux/vcpkg_installed openswmm.engine -name libhdf5.settings -not -path '*/debug/*' \
+            -exec grep -H -i -E 'HDF5 Version|filters' {} + || true
+          for lib in $(find openswmm.engine/install/Linux -name 'libopenswmm*.so*' -type f); do
+            echo "$lib exports $(nm -D --defined-only "$lib" | grep -c ' H5') HDF5 symbols"
+          done
+
       # `all`, not the preset's `package` target. -k 0: one target that does not build must
       # not hide the rest; the step still fails, and the tests of what did build still run.
       - name: Build the application and every test
@@ -2105,13 +2117,27 @@ jobs:
       # tests of the code. --timeout is for a test with no TIMEOUT of its own; the slowest one
       # on macOS without its own took 118 s.
       - name: Run the suite
+        id: suite
         if: ${{ !cancelled() && steps.build.conclusion != 'skipped' }}
         timeout-minutes: 60
+        shell: bash
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           ctest --test-dir build/linux -C Release -LE capture --parallel 4 --timeout 300 \
-                --output-on-failure --output-junit "${{ github.workspace }}/full-suite-linux.junit.xml"
+                --output-on-failure --output-junit "${{ github.workspace }}/full-suite-linux.junit.xml" \
+            | tee "${{ github.workspace }}/full-suite-linux.log"
+
+      # ctest says only "SegFault" for a test that crashed. The first few run again under gdb,
+      # which prints the stack and the libraries loaded at the fault.
+      - name: Show where crashed tests fault
+        if: ${{ !cancelled() && steps.suite.conclusion == 'failure' }}
+        timeout-minutes: 30
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          sudo apt-get install -y gdb > /dev/null
+          python3 scripts/ci_crash_stacks.py build/linux "${{ github.workspace }}/full-suite-linux.log"
 
       - name: Upload the results
         if: ${{ !cancelled() }}
