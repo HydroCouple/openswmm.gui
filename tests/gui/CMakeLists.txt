@@ -4335,6 +4335,9 @@ add_swmmvis_gui_test(test_terrain_display
 swmmvis_link_full_app_deps(test_terrain_display)
 target_compile_definitions(test_terrain_display PRIVATE
     SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p3")
+# Its Ground combo case copies a raster that test_hydrothermalgis writes while it runs, so that
+# test runs first, and never at the same time.
+set_tests_properties(test_terrain_display PROPERTIES FIXTURES_REQUIRED hydrothermal_gis_rasters)
 
 # Online terrain (2026-12-19) as the 3D view's Ground in a real project window: the question, the
 # preference, saved projects and the credit, against a tile server on this machine. Projects,
@@ -4404,6 +4407,8 @@ target_compile_definitions(test_globe_mesh_view PRIVATE
 # The row-toggle cases toggle every checkable tree row, waiting for each view to follow.
 set_tests_properties(test_globe_mesh_view PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=300000")
+# Alone it takes about four minutes (227 s on 2026-12-24), longer beside other tests.
+set_tests_properties(test_globe_mesh_view PROPERTIES TIMEOUT 900)
 
 # Particle Tracer (PARTICLE_TRACER_PLAN_2026-12-09.md, 3D): a particle trace layer's markers in
 # the 3D view, on the water or the bed as its 3D style options ask; outputs in
@@ -6875,6 +6880,8 @@ add_swmmvis_gui_test(test_hydrothermalgis
     ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
 )
 swmmvis_link_full_app_deps(test_hydrothermalgis)
+# test_terrain_display reads a raster this test writes.
+set_tests_properties(test_hydrothermalgis PROPERTIES FIXTURES_SETUP hydrothermal_gis_rasters)
 
 add_swmmvis_gui_test(test_twodbackendpolicy test_twodbackendpolicy.cpp)
 

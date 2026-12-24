@@ -22,3 +22,6 @@ actionOptions / TwoDPage	150 m / 492 ft	States the automatic value in both unit 
 actionOptions / TwoDPage	150 m (492 ft)	States the automatic value in both unit systems.
 actionOptions / QualityPage / Reserved Species		Heat transport (temperature °C, water density kg/m³) is SI by definition.
 actionOptions / TwoDPage	Dry depth threshold	2D solver options (dry depth) are SI always (plan section 5).
+actionOptions / TwoDPage / Adaptive Mesh	The bed-height mismatch a coarsened family may hide outright	AMR_TERRAIN_TOL is meters in the engine whatever the flow units (Options2DHandler: "expected meters >= 0").
+actionOptions / TwoDPage / Adaptive Mesh	The spread of the children's water surfaces	AMR_SURFACE_TOL is meters in the engine whatever the flow units (Options2DHandler: "expected meters >= 0").
+actionOptions / TwoDPage / Transport	Dispersion coefficient (m²/s)	The 2D DISPERSION option is m²/s in the engine whatever the flow units (Options2DHandler: "m2/s, finite and >= 0").

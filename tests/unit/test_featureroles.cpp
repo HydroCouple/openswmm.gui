@@ -152,8 +152,9 @@ TEST(FeatureRoles, RegionTemplateIsTheTriangleEngineOne)
     ASSERT_TRUE(cells);
     EXPECT_EQ(cells->choiceSource, ChoiceSource::Fixed);
     EXPECT_EQ(cells->defaultValue.toString(), QStringLiteral("auto"));
-    ASSERT_EQ(cells->choices.size(), 2);
+    ASSERT_EQ(cells->choices.size(), 3);
     EXPECT_EQ(cells->choices.at(1).value, QStringLiteral("triangles"));
+    EXPECT_EQ(cells->choices.at(2).value, QStringLiteral("required_quads"));
     EXPECT_EQ(t.field(QStringLiteral("tag"))->choiceSource, ChoiceSource::Suggested);
     for (const char *dead : {"max_area", "min_cell", "quad_mode", "quad_aspect", "quad_angle"})
         EXPECT_FALSE(t.contains(QLatin1String(dead))) << dead;
