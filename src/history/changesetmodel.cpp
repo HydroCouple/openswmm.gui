@@ -10,6 +10,7 @@
 #include "history/changesetmodel.h"
 
 #include "core/swmmunits.h"
+#include "core/unitsystem.h"
 
 #include <QHash>
 #include <QSet>
@@ -332,18 +333,17 @@ QString ChangeSetModel::unitsOf(const Change &c) const
 {
     if (changeKindOf(c) == ChangeKind::Moved)
         return isNode(c) ? mMapUnits : QString();
-    const bool si = mFlowUnits >= 3;
+    UnitSystem units;
+    units.setFlowUnits(swmm_FlowUnitsProperty(mFlowUnits));
     switch (quantityOf(c)) {
     case Quantity::Length:
-        return si ? QStringLiteral("m") : QStringLiteral("ft");
+        return units.lengthLabel();
     case Quantity::LandArea:
-        return si ? QStringLiteral("ha") : QStringLiteral("ac");
+        return units.areaLabel();
     case Quantity::Area:
-        return si ? QStringLiteral("m²") : QStringLiteral("ft²");
-    case Quantity::Flow: {
-        static const char *const names[] = {"CFS", "GPM", "MGD", "CMS", "LPS", "MLD"};
-        return QString::fromLatin1(names[mFlowUnits]);
-    }
+        return units.surfaceAreaLabel();
+    case Quantity::Flow:
+        return units.flowUnitLabel();
     case Quantity::None:
         break;
     }
@@ -450,8 +450,9 @@ QString ChangeSetModel::removedSummary(const Change &c) const
     if (shape == QLatin1String("IRREGULAR") || shape == QLatin1String("STREET") ||
         shape == QLatin1String("POLYGON"))
         return tr("%1, %2").arg(ends, name);
-    const QString units = mFlowUnits >= 3 ? QStringLiteral("m") : QStringLiteral("ft");
-    return tr("%1, %2 %3 %4").arg(ends, QString::number(size, 'g', 6), units, name);
+    UnitSystem units;
+    units.setFlowUnits(swmm_FlowUnitsProperty(mFlowUnits));
+    return tr("%1, %2 %3 %4").arg(ends, QString::number(size, 'g', 6), units.lengthLabel(), name);
 }
 
 QVector<ObjectChange> ChangeSetModel::objectChanges() const

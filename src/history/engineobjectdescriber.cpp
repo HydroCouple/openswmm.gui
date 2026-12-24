@@ -9,6 +9,7 @@
 
 #include "history/engineobjectdescriber.h"
 
+#include "core/unitsystem.h"
 #include "ui/properties/xsectshapegeom.h"
 
 #include <openswmm/engine/openswmm_links.h>
@@ -164,8 +165,10 @@ ObjectDescriber engineObjectDescriber(std::function<SWMM_Engine()> engine)
         if (shapeName == QLatin1String("IRREGULAR") || shapeName == QLatin1String("STREET") ||
             shapeName == QLatin1String("POLYGON"))
             return tr("%1, %2").arg(ends, name);
-        const QString units = engineFlowUnits(e) >= 3 ? QStringLiteral("m") : QStringLiteral("ft");
-        return tr("%1, %2 %3 %4").arg(ends, QString::number(size, 'g', 6), units, name);
+        UnitSystem units;
+        units.setFlowUnits(swmm_FlowUnitsProperty(engineFlowUnits(e)));
+        return tr("%1, %2 %3 %4")
+            .arg(ends, QString::number(size, 'g', 6), units.lengthLabel(), name);
     };
     d.position = [engine](const QString &kind, const QString &id) -> std::optional<QPointF> {
         const SWMM_Engine e = engine();

@@ -9,6 +9,8 @@
 
 #include "history/resultdeltamodel.h"
 
+#include "core/unitsystem.h"
+
 #include <QCoreApplication>
 
 #include <algorithm>
@@ -106,13 +108,13 @@ void ResultDeltaModel::setFlowUnits(int flowUnits)
 
 QString ResultDeltaModel::unitsText() const
 {
+    UnitSystem units;
+    units.setFlowUnits(swmm_FlowUnitsProperty(mFlowUnits));
     switch (mQuantity) {
     case Quantity::PeakDepth:
-        return siUnits(mFlowUnits) ? QStringLiteral("m") : QStringLiteral("ft");
-    case Quantity::PeakFlow: {
-        static const char *names[] = {"CFS", "GPM", "MGD", "CMS", "LPS", "MLD"};
-        return QString::fromLatin1(names[std::clamp(mFlowUnits, 0, 5)]);
-    }
+        return units.depthLabel();
+    case Quantity::PeakFlow:
+        return units.flowUnitLabel();
     case Quantity::FloodVolume: // as SWMM's Node Flooding Summary
         return siUnits(mFlowUnits) ? QStringLiteral("10⁶ L") : QStringLiteral("10⁶ gal");
     case Quantity::SurchargeHours:

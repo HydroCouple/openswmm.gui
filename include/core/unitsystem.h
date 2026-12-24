@@ -107,6 +107,8 @@ public:
      * @return ha for SI or ac for US customary subcatchment area.
      */
     QString areaLabel() const; // "ac" or "ha"
+    /// ft² or m²: the area of a surface or a cross-section.
+    QString surfaceAreaLabel() const;
     /**
      * @brief Return the display unit for the current project.
      * @return m³ for SI or ft³ for US customary volume.

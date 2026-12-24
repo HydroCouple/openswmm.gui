@@ -5724,6 +5724,8 @@ add_swmmvis_gui_test(test_theme_contrast
 add_swmmvis_gui_test(test_scenario_models
     test_scenario_models.cpp
     scenario_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
     ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
     ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
     ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
@@ -5758,6 +5760,8 @@ add_swmmvis_gui_test(test_commit_revision_dialog
     test_commit_revision_dialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/commitrevisiondialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/commitrevisiondialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
     ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
     ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
     ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
@@ -5819,6 +5823,8 @@ add_swmmvis_gui_test(test_patch_apply_model
     test_patch_apply_model.cpp
     scenario_fixture.h
     patch_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
     ${CMAKE_SOURCE_DIR}/include/history/patchapplymodel.h
     ${CMAKE_SOURCE_DIR}/src/history/patchapplymodel.cpp
     ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
@@ -5843,6 +5849,8 @@ add_swmmvis_gui_test(test_patch_series_model
     scenario_fixture.h
     patch_fixture.h
     series_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
     ${CMAKE_SOURCE_DIR}/include/history/patchseriesmodel.h
     ${CMAKE_SOURCE_DIR}/src/history/patchseriesmodel.cpp
     ${CMAKE_SOURCE_DIR}/include/history/patchapplymodel.h
@@ -5872,6 +5880,8 @@ add_swmmvis_gui_test(test_apply_patch_dialog
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/applypatchdialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/exportpatchdialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/exportpatchdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
     ${CMAKE_SOURCE_DIR}/include/history/exportseriesmodel.h
     ${CMAKE_SOURCE_DIR}/src/history/exportseriesmodel.cpp
     ${CMAKE_SOURCE_DIR}/include/history/patchseriesmodel.h
@@ -5906,6 +5916,8 @@ add_swmmvis_gui_test(test_update_scenarios_dialog
     update_fixture.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/updatescenariosdialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/updatescenariosdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
     ${CMAKE_SOURCE_DIR}/include/history/updateplanmodel.h
     ${CMAKE_SOURCE_DIR}/src/history/updateplanmodel.cpp
     ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
@@ -5942,6 +5954,8 @@ add_swmmvis_gui_test(test_combine_into_dialog
     combine_fixture.h
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/combineintodialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/combineintodialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
     ${CMAKE_SOURCE_DIR}/include/history/combineplanmodel.h
     ${CMAKE_SOURCE_DIR}/src/history/combineplanmodel.cpp
     ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
@@ -7360,6 +7374,8 @@ endforeach()
 # light and dark captures go to tests/output/scenario_change_views for the conformance review.
 add_swmmvis_gui_test(test_scenario_change_views
     test_scenario_change_views.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
     ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
     ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
     ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
@@ -7399,6 +7415,8 @@ target_compile_definitions(test_scenario_change_views PRIVATE
 add_swmmvis_gui_test(test_result_deltas
     test_result_deltas.cpp
     scenario_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
     ${CMAKE_SOURCE_DIR}/include/history/resultdeltamodel.h
     ${CMAKE_SOURCE_DIR}/src/history/resultdeltamodel.cpp
     ${CMAKE_SOURCE_DIR}/include/map/mapoverlay.h
