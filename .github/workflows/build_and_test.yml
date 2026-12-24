@@ -2033,12 +2033,15 @@ jobs:
             vcpkg-bin-${{ runner.os }}-${{ env.TRIPLET }}-${{ hashFiles('vcpkg.json', 'openswmm.engine/vcpkg.json', 'openswmm.engine/vcpkg-configuration.json') }}-
             vcpkg-bin-${{ runner.os }}-${{ env.TRIPLET }}-
 
+      # No CCACHE_BASEDIR here, unlike the build job: it hands the compiler relative source
+      # paths, so __FILE__ is relative to the build folder, and 26 test files find their data
+      # and the repository's files through __FILE__ (test_aboutdialog could not open LICENSE).
+      # The checkout path is the same on every hosted run, so absolute paths still hit.
       - name: Set up the compiler cache for this run
         run: |
           mkdir -p "${{ env.VCPKG_DEFAULT_BINARY_CACHE }}" "${{ github.workspace }}/.ccache"
           echo "CCACHE_DIR=${{ github.workspace }}/.ccache" >> "$GITHUB_ENV"
           echo "CCACHE_MAXSIZE=4G"                          >> "$GITHUB_ENV"
-          echo "CCACHE_BASEDIR=${{ github.workspace }}"     >> "$GITHUB_ENV"
           echo "CCACHE_COMPILERCHECK=content"               >> "$GITHUB_ENV"
 
       - name: Resolve engine commit
