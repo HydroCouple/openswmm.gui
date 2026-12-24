@@ -498,6 +498,7 @@ void SWMMVis::initializeCompactToolbar()
         {"actionCombineInto", QT_TR_NOOP("Combine\ninto…")},
         {"actionExportPatch", QT_TR_NOOP("Export\npatch")},
         {"actionApplyPatch", QT_TR_NOOP("Apply\npatch…")},
+        {"actionControlActions", QT_TR_NOOP("Control\nactions")},
         {"actionCleanUpHistory", QT_TR_NOOP("Clean\nup…")},
         {"actionResultDeltas", QT_TR_NOOP("Result\ndeltas")},
         {"actionPlotVsBaseline", QT_TR_NOOP("Plot vs\nbaseline")},
@@ -776,7 +777,8 @@ void SWMMVis::initializeCompactToolbar()
     addGroup(mToolBarHistory, tr("Revision"), {"actionCommitRevision", "actionUndoRevision"});
     addGroup(mToolBarHistory, tr("Compare"), {"actionCompareWith", "actionCombineInto"});
     addGroup(mToolBarHistory, tr("Patch"), {"actionExportPatch", "actionApplyPatch"});
-    addGroup(mToolBarHistory, tr("Results"), {"actionResultDeltas", "actionPlotVsBaseline"});
+    addGroup(mToolBarHistory, tr("Results"),
+             {"actionResultDeltas", "actionPlotVsBaseline", "actionControlActions"});
     addGroup(mToolBarHistory, tr("File"), {"actionCleanUpHistory"});
 
     // Left-pack (iteration 3): groups are horizontally Fixed, so an

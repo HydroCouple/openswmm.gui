@@ -87,6 +87,7 @@ signals:
     void openResultsRequested(const QString &runId);
     void compareWithCurrentRunRequested(const QString &runId);
     void newScenarioFromRunRequested(const QString &runId);
+    void controlActionsRequested(const QString &runId);
     void saveAsGeoPackageRequested();
 
 private:

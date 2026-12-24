@@ -117,6 +117,32 @@ struct Run {
     double flowError = 0.0;   ///< Continuity error, percent.
 };
 
+/// One setting a run's rules or API calls made (swmm_gpkg_control_actions).
+struct ControlAction {
+    QDateTime at;   ///< Simulation wall clock, UTC-labeled.
+    QString link;   ///< Empty when unknown.
+    QString source; ///< "rule" or "api".
+    QString rule;   ///< Empty for the API.
+    QString kind;   ///< numeric, curve, timeseries, pid; setting, target_setting or status.
+    double before = 0.0;
+    double after = 0.0;
+};
+
+/// A rule added, replaced or removed while a run was going (swmm_gpkg_run_events).
+struct RuleChange {
+    QDateTime at;   ///< Simulation wall clock, UTC-labeled.
+    QString call;   ///< The API call.
+    QString rule;   ///< Empty when it has no name.
+    QString before; ///< The rule's text; empty for a new rule.
+    QString after;  ///< The rule's text; empty for a removed rule.
+};
+
+/// What a run's controls did.
+struct ControlRecord {
+    QVector<ControlAction> actions; ///< In the order they were taken.
+    QVector<RuleChange> ruleChanges;
+};
+
 /// One entry of the edit journal (swmm_scn_journal).
 struct JournalEntry {
     QString session; ///< Editing session that wrote it.
@@ -602,6 +628,8 @@ Result journalEntries(const QString &path, const QString &revisionId, QVector<Jo
 Result readRunSummary(const QString &path, const QString &runId, const QString &objectType,
                       const QString &variable, const QStringList &ids,
                       QHash<QString, double> *values);
+/// What run @p runId's controls did; empty for a run older than the record.
+Result readControlRecord(const QString &path, const QString &runId, ControlRecord *record);
 } // namespace engine
 
 } // namespace openswmmvis::history

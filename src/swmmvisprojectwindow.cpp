@@ -3,6 +3,7 @@
 #include "history/engineobjectdescriber.h"
 #include "history/journalrecorder.h"
 #include "history/scenarioservice.h"
+#include "map/controlactionlabel.h"
 #include "map/resultdeltasoverlay.h"
 #include "map/scenariochangesoverlay.h"
 #include "ui/panels/follownotice.h"
@@ -4034,6 +4035,45 @@ void SWMMVisProjectWindow::setupResultDeltas()
     connect(mCanvas, &MapCanvas::canvasSRSChanged, this, bindTransform);
     connect(mScenarioService, &openswmmvis::history::ScenarioService::stateChanged, this,
             bindTransform);
+}
+
+bool SWMMVisProjectWindow::showControlAction(const QString &link, const QString &change)
+{
+    SWMM_Engine engine = mModelLayer ? mModelLayer->engine() : nullptr;
+    if (!engine || link.isEmpty() || swmm_link_index(engine, link.toUtf8().constData()) < 0)
+        return false;
+    const auto repaint = [this] {
+        IMapSurface *surface = mGlobe ? static_cast<IMapSurface *>(mGlobe) : mCanvas;
+        surface->invalidate(IMapSurface::Overlay, QStringLiteral("control-action"));
+    };
+    if (!mControlAction) {
+        mControlAction = new ControlActionLabel(mCanvas);
+        mCanvas->addOverlay(mControlAction);
+        const auto clear = [this, repaint] {
+            mControlAction->set({}, {}, {});
+            repaint();
+        };
+        connect(mCanvas, &MapCanvas::canvasSRSChanged, this, clear);
+        connect(mSelectionManager, &SelectionManager::selectionChanged, this,
+                [this, clear](const QSet<SWMMObjectRef> &now) {
+                    if (!mControlAction->link().isEmpty() &&
+                        !now.contains(SWMMObjectRef(SWMMObjectRef::Link, mControlAction->link())))
+                        clear();
+                });
+    }
+    mSelectionManager->select(SWMMObjectRef(SWMMObjectRef::Link, link));
+    // Beside the link's middle.
+    const QPolygonF line = openswmmvis::history::engineObjectDescriber([engine] {
+                               return engine;
+                           }).geometry(QStringLiteral("link"), link);
+    if (!line.isEmpty()) {
+        const QPointF a = line[(line.size() - 1) / 2], b = line[line.size() / 2];
+        const QPointF at = modelToCanvas()((a + b) / 2.0);
+        mControlAction->set(link, QStringLiteral("%1: %2").arg(link, change),
+                            QPointF(at.x(), -at.y()));
+    }
+    repaint();
+    return true;
 }
 
 void SWMMVisProjectWindow::repositionCompareBar()

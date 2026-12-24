@@ -14,9 +14,11 @@
 #include "swmmvis.h"
 #include "ui_swmmvis.h"
 
+#include "animation/animationcontroller.h"
 #include "history/changesetmodel.h"
 #include "history/cleanupmodel.h"
 #include "history/combineplanmodel.h"
+#include "history/controlactionsmodel.h"
 #include "history/engineobjectdescriber.h"
 #include "history/exportseriesmodel.h"
 #include "history/lanecolors.h"
@@ -50,6 +52,7 @@
 #include "ui/dialogs/updatescenariosdialog.h"
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/panels/changedetailspanel.h"
+#include "ui/panels/controlactionspanel.h"
 #include "ui/panels/follownotice.h"
 #include "ui/panels/plotdock.h"
 #include "ui/panels/propertiespanel.h"
@@ -60,6 +63,7 @@
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
+#include "ui/widgets/cursorwindowslider.h"
 #include "ui/widgets/playbackstrip.h"
 
 #include <openswmm/engine/openswmm_scenario.h>
@@ -160,6 +164,9 @@ const HistoryCommand kHistoryCommands[] = {
     {"history.plotVsBaseline", "actionPlotVsBaseline",
      QT_TRANSLATE_NOOP("SWMMVis", "Plot vs baseline"),
      QT_TRANSLATE_NOOP("SWMMVis", "Plot the selected objects against the baseline run")},
+    {"history.controlActions", "actionControlActions",
+     QT_TRANSLATE_NOOP("SWMMVis", "Control actions"),
+     QT_TRANSLATE_NOOP("SWMMVis", "List what rules and API calls set during a run")},
     {nullptr, nullptr, nullptr, nullptr},
     {"history.cleanUp", "actionCleanUpHistory", QT_TRANSLATE_NOOP("SWMMVis", "Clean up…"),
      QT_TRANSLATE_NOOP("SWMMVis",
@@ -306,6 +313,8 @@ void SWMMVis::initializeHistory()
             });
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::newScenarioFromRunRequested, this,
             &SWMMVis::newScenarioFromRun);
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::controlActionsRequested, this,
+            &SWMMVis::showControlActions);
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::saveAsGeoPackageRequested, this,
             [this] { ui->actionSaveAs->trigger(); });
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::followRequested, this,
@@ -331,6 +340,27 @@ void SWMMVis::initializeHistory()
     if (auto *table = findChild<QDockWidget *>(QStringLiteral("dockWidgetAttributeTable")))
         tabifyDockWidget(table, mChangesDock);
     mChangesDock->hide();
+
+    // Control actions (G23) sits beside Changes: its columns are too wide for the right side.
+    mControlActions = new openswmmvis::history::ControlActionsModel(this);
+    mControlActionsPanel = new openswmmvis::ui::ControlActionsPanel(mControlActions, this);
+    mControlActionsDock = new QDockWidget(tr("Control actions"), this);
+    mControlActionsDock->setObjectName(QStringLiteral("dockWidgetControlActions"));
+    mControlActionsDock->setWidget(mControlActionsPanel);
+    addDockWidget(Qt::BottomDockWidgetArea, mControlActionsDock);
+    tabifyDockWidget(mChangesDock, mControlActionsDock);
+    mControlActionsDock->hide();
+    // The toggle action, not the visibility: a tab behind another one is still open.
+    connect(mControlActionsDock->toggleViewAction(), &QAction::toggled, this, [this] {
+        refreshControlActions();
+        updateControlActionTicks();
+    });
+    connect(mControlActions, &QAbstractItemModel::modelReset, this,
+            &SWMMVis::updateControlActionTicks);
+    connect(mAnimationController, &AnimationController::totalPeriodsChanged, this,
+            &SWMMVis::updateControlActionTicks);
+    connect(mControlActionsPanel, &openswmmvis::ui::ControlActionsPanel::actionPicked, this,
+            &SWMMVis::showControlAction);
 
     mChangeDetailsPanel = new openswmmvis::ui::ChangeDetailsPanel(this);
     mChangeDetailsDock = new QDockWidget(tr("Change details"), this);
@@ -427,6 +457,10 @@ void SWMMVis::initializeHistory()
     if (auto *plot = findChild<QAction *>(QStringLiteral("actionPlotVsBaseline"))) {
         plot->setProperty("historyWired", true);
         connect(plot, &QAction::triggered, this, &SWMMVis::plotVsBaseline);
+    }
+    if (auto *control = findChild<QAction *>(QStringLiteral("actionControlActions"))) {
+        control->setProperty("historyWired", true);
+        connect(control, &QAction::triggered, this, [this] { showControlActions(); });
     }
     if (auto *clean = findChild<QAction *>(QStringLiteral("actionCleanUpHistory"))) {
         clean->setProperty("historyWired", true);
@@ -789,6 +823,105 @@ void SWMMVis::plotVsBaseline()
     mTimeSeriesDock->reveal(dlg);
 }
 
+void SWMMVis::showControlActions(const QString &runId)
+{
+    ScenarioService *service = activeScenarioService();
+    if (!service || !service->isAvailable() || !mControlActionsDock)
+        return;
+    mControlActionsRun = runId;
+    mControlActionsDock->show();
+    mControlActionsDock->raise();
+    refreshControlActions();
+}
+
+void SWMMVis::refreshControlActions()
+{
+    if (!mControlActionsDock || !mControlActionsDock->toggleViewAction()->isChecked())
+        return;
+    ScenarioService *service = activeScenarioService();
+    const bool available = service && service->isAvailable();
+    const openswmmvis::history::Run *run = nullptr;
+    if (available) {
+        // A run chosen in another project, or deleted since, gives way to the newest one.
+        run = service->state().run(mControlActionsRun);
+        if (!run)
+            run = service->state().run(service->latestRun());
+    }
+    // A run read while it was still going is read again once it has finished.
+    const QString wanted =
+        run ? QStringList{service->projectPath(), run->id, run->finishedAt.toString(Qt::ISODate)}
+                  .join(QLatin1Char('\n'))
+            : QString();
+    if (!run) {
+        mControlActionsShown.clear();
+        mControlActions->clear();
+        mControlActionsPanel->setMessage(
+            available ? tr("No run of this scenario is kept in the project yet: run the model, "
+                           "then see here what its controls did.")
+                      : tr("Open a project with history to see what a run's controls did."));
+        return;
+    }
+    if (wanted == mControlActionsShown)
+        return;
+    mControlActionsShown = wanted;
+    const QPointer<ScenarioService> from(service);
+    service->readControlRecord(
+        run->id, [this, from, wanted, id = run->id](const openswmmvis::history::Result &r,
+                                                    const openswmmvis::history::ControlRecord &c) {
+            if (!from || wanted != mControlActionsShown)
+                return; // another run was asked for meanwhile
+            if (r.ok()) {
+                mControlActions->setRecord(from->state(), id, c);
+                mControlActionsPanel->setMessage({});
+            } else {
+                mControlActions->clear();
+                mControlActionsPanel->setMessage(
+                    tr("The run's control actions could not be read: %1").arg(r.error));
+            }
+        });
+}
+
+void SWMMVis::updateControlActionTicks()
+{
+    if (!mAnimationSlider || !mLabelAnimationMarks)
+        return;
+    QVector<qreal> marks;
+    const QDateTime start = mAnimationController->driverStartTime();
+    const QDateTime end = mAnimationController->driverEndTime();
+    const qint64 span = start.isValid() && end.isValid() ? start.msecsTo(end) : 0;
+    if (span > 0 && mControlActionsDock && mControlActionsDock->toggleViewAction()->isChecked())
+        for (const QDateTime &at : mControlActions->times())
+            if (const qint64 ms = start.msecsTo(at); ms >= 0 && ms <= span)
+                marks << qreal(ms) / qreal(span);
+    mAnimationSlider->setMarks(marks);
+    // A toolbar shows and hides a widget through its action.
+    for (QAction *a : mPlaybackStrip->actions())
+        if (mPlaybackStrip->widgetForAction(a) == mLabelAnimationMarks)
+            a->setVisible(!marks.isEmpty());
+}
+
+void SWMMVis::showControlAction(const QString &link, const QDateTime &at, const QString &change)
+{
+    auto *pw = activeProjectWindow();
+    if (!pw || pw->isClosing())
+        return;
+    QStringList missed;
+    if (!pw->showControlAction(link, change))
+        missed << tr("%1 is not in the model on the map.").arg(link);
+    const QDateTime start = mAnimationController->driverStartTime();
+    const QDateTime end = mAnimationController->driverEndTime();
+    if (!start.isValid() || !end.isValid() || start >= end)
+        missed << tr("No results are on the map to move through.");
+    else if (at < start || at > end)
+        missed << tr("The results on the map do not cover %1.")
+                      .arg(at.toString(QStringLiteral("MM/dd/yyyy hh:mm:ss")));
+    else {
+        mAnimationController->pause();
+        mAnimationController->seekToTime(at);
+    }
+    statusBar()->showMessage(missed.join(QLatin1Char(' ')), 8000); // empty: clears the last one
+}
+
 void SWMMVis::revertChange(const QString &kind, const QString &id)
 {
     auto *pw = activeProjectWindow();
@@ -818,7 +951,9 @@ void SWMMVis::arrangeScenarioDocksOnce()
 void SWMMVis::setScenarioManagerShown(bool shown)
 {
     mSettings.setValue(QLatin1String(kScenarioManagerShown), shown);
-    const QList<QDockWidget *> panes = {mScenariosDock, mChangesDock, mChangeDetailsDock};
+    // Changes comes after Control actions, to be the tab in front.
+    const QList<QDockWidget *> panes = {mScenariosDock, mControlActionsDock, mChangesDock,
+                                        mChangeDetailsDock};
     if (!shown) {
         setCorner(Qt::BottomLeftCorner, Qt::BottomDockWidgetArea);
         setCorner(Qt::BottomRightCorner, Qt::BottomDockWidgetArea);
@@ -835,7 +970,8 @@ void SWMMVis::setScenarioManagerShown(bool shown)
     }
     mSettings.setValue(QLatin1String(kLayoutBeforeScenarioManager), saveState(kWindowStateVersion));
     // Scenarios down the left, Change details down the right in a tab beside Properties, Changes
-    // under the map; another pane on the right would halve Change details, so it is hidden.
+    // and Control actions under the map; another pane on the right would halve Change details, so
+    // it is hidden.
     setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
     for (QDockWidget *dock : findChildren<QDockWidget *>())
@@ -857,6 +993,7 @@ void SWMMVis::updateHistoryStatus()
     if (available && !service->state().revisions.isEmpty())
         arrangeScenarioDocksOnce();
     showPendingFollow();
+    refreshControlActions();
     const QString text = available ? service->statusText() : QString();
     if (mScenarioStatusLabel) {
         mScenarioStatusLabel->setText(text);
@@ -937,6 +1074,9 @@ void SWMMVis::updateHistoryStatus()
             if (std::count_if(refs.cbegin(), refs.cend(),
                               [](const auto &r) { return r.isScenario(); }) < 2)
                 why = tr("Needs two scenarios: one is combined into the other.");
+        } else if (why.isEmpty() && qstrcmp(c.name, "actionControlActions") == 0) {
+            if (service->state().runs.isEmpty())
+                why = tr("No runs kept in this project yet: run the model first.");
         } else if (!wired && why.isEmpty())
             why = tr("Not available yet.");
         // The panes can be closed whatever the project.

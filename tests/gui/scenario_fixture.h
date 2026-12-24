@@ -27,6 +27,8 @@
 #include <QRegularExpression>
 #include <QString>
 
+#include <functional>
+
 namespace scenario_fixture
 {
 
@@ -179,8 +181,8 @@ public:
     /// Run the project's working copy into the project itself: its options name the
     /// GeoPackage output and report writers and the project as their path, or, with
     /// @p namedWriters, the run names them as SWMMVis does (swmm_engine_set_run_writers) and the
-    /// model names none.
-    bool run(bool namedWriters = false)
+    /// model names none. @p atStep is called after each step with the elapsed days.
+    bool run(bool namedWriters = false, const std::function<void(SWMM_Engine, double)> &atStep = {})
     {
         nextSecond();
         const QString rpt = QDir(mDir).filePath(QStringLiteral("run.rpt"));
@@ -201,6 +203,8 @@ public:
             rc = swmm_engine_step(e, &elapsed);
             if (rc != SWMM_OK || elapsed <= 0.0)
                 break;
+            if (atStep)
+                atStep(e, elapsed);
         }
         if (rc == SWMM_OK)
             rc = swmm_engine_end(e);

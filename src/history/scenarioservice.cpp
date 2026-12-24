@@ -425,6 +425,15 @@ void ScenarioService::readRunSummaries(
         });
 }
 
+void ScenarioService::readControlRecord(
+    const QString &runId, std::function<void(const Result &, const ControlRecord &)> done)
+{
+    const QString path = mPath;
+    auto record = std::make_shared<ControlRecord>();
+    enqueue([path, runId, record] { return engine::readControlRecord(path, runId, record.get()); },
+            [record, done](const Result &r) { done(r, *record); });
+}
+
 void ScenarioService::revert(const QString &ref, const QString &message, Done done)
 {
     const QString path = mPath;

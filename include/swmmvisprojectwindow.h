@@ -223,6 +223,12 @@ public:
      */
     void showResultDeltas();
     /**
+     * @brief Select link @p link and write @p change beside it ("0 → 1", G23). The label goes when
+     *   something else is selected.
+     * @return False when the model open here has no such link; nothing changes then.
+     */
+    bool showControlAction(const QString &link, const QString &change);
+    /**
      * @brief Why a tool cannot start a scenario of its own (scenario management G12).
      * @return Empty when the project has history and a revision.
      */
@@ -1516,6 +1522,7 @@ private:
     openswmmvis::history::ScenarioService *mScenarioService = nullptr; ///< Owned (Qt parent).
     openswmmvis::ui::ScenarioCompareBar *mCompareBar = nullptr;        ///< A child of mCanvas.
     openswmmvis::ui::ResultDeltasBar *mDeltasBar = nullptr;            ///< A child of mCanvas.
+    class ControlActionLabel *mControlAction = nullptr;                ///< A child of mCanvas.
     QPointer<openswmmvis::ui::FollowNotice> mFollowNotice;             ///< A child of mCanvas.
     QPointer<openswmmvis::ui::SideBySideView> mSideBySide;             ///< On two maps (G15).
     QString mSideBySideFolder;      ///< The compared revision's exported model, removed after.

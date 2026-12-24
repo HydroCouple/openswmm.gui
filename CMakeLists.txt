@@ -237,6 +237,7 @@ set(
         include/history/resultdeltamodel.h
         include/history/updateplanmodel.h
         include/history/cleanupmodel.h
+        include/history/controlactionsmodel.h
         include/history/combineplanmodel.h
         include/history/savedview.h
 
@@ -890,6 +891,7 @@ set(
         include/ui/panels/scenariospanel.h
         include/ui/panels/changestyle.h
         include/ui/panels/scenariochangespanel.h
+        include/ui/panels/controlactionspanel.h
         include/ui/panels/changedetailspanel.h
         include/ui/panels/scenariocomparebar.h
         include/ui/panels/follownotice.h
@@ -897,6 +899,7 @@ set(
         include/map/scenariochangesoverlay.h
         include/ui/panels/resultdeltasbar.h
         include/map/resultdeltasoverlay.h
+        include/map/controlactionlabel.h
         # Slice Z.18 — always-open layer-styling editor dock.
         include/ui/panels/layerstylingdock.h
         # I2 — an imagery layer's Symbology: where it is draped in 3D.
@@ -1275,6 +1278,7 @@ set(
         src/history/resultdeltamodel.cpp
         src/history/updateplanmodel.cpp
         src/history/cleanupmodel.cpp
+        src/history/controlactionsmodel.cpp
         src/history/combineplanmodel.cpp
         src/history/savedview.cpp
 
@@ -1954,6 +1958,7 @@ set(
         src/ui/panels/legenddock.cpp
         src/ui/panels/scenariospanel.cpp
         src/ui/panels/scenariochangespanel.cpp
+        src/ui/panels/controlactionspanel.cpp
         src/ui/panels/changedetailspanel.cpp
         src/ui/panels/scenariocomparebar.cpp
         src/ui/panels/follownotice.cpp
@@ -1961,6 +1966,7 @@ set(
         src/map/scenariochangesoverlay.cpp
         src/ui/panels/resultdeltasbar.cpp
         src/map/resultdeltasoverlay.cpp
+        src/map/controlactionlabel.cpp
         # Slice Z.18 — always-open layer-styling editor dock.
         src/ui/panels/layerstylingdock.cpp
         # I2 — an imagery layer's Symbology: where it is draped in 3D.

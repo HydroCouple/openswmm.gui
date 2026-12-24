@@ -752,6 +752,8 @@ QMenu *ScenariosPanel::createRunMenu(const QString &runId, QWidget *parent)
             [this, runId] { emit openResultsRequested(runId); });
     connect(menu->addAction(tr("Compare with current run")), &QAction::triggered, this,
             [this, runId] { emit compareWithCurrentRunRequested(runId); });
+    connect(menu->addAction(tr("Control actions…")), &QAction::triggered, this,
+            [this, runId] { emit controlActionsRequested(runId); });
     connect(menu->addAction(tr("New scenario from this run…")), &QAction::triggered, this,
             [this, runId] { emit newScenarioFromRunRequested(runId); });
     return menu;

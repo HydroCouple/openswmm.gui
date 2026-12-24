@@ -5977,6 +5977,37 @@ target_compile_definitions(test_clean_up_history_dialog PRIVATE
     SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/clean_up_history_dialog"
     SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
 set_tests_properties(test_clean_up_history_dialog PROPERTIES TIMEOUT 300)
+# Scenario provenance phase 4, G23: the Control actions tab — what a run's rules and API calls set,
+# read from real runs, its filters, counts, CSV and rule changes; the project, the CSV and light and
+# dark captures go to tests/output/control_actions.
+add_swmmvis_gui_test(test_control_actions
+    test_control_actions.cpp
+    scenario_fixture.h
+    control_actions_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/history/controlactionsmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/controlactionsmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/controlactionspanel.h
+    ${CMAKE_SOURCE_DIR}/src/ui/panels/controlactionspanel.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/overlaychrome.h
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/overlaychrome.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_link_libraries(test_control_actions PRIVATE Qt6::Concurrent Qt6::Svg)
+target_compile_definitions(test_control_actions PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    CONTROL_ACTIONS_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/control_actions")
+set_tests_properties(test_control_actions PROPERTIES TIMEOUT 300)
 # Scenario provenance phase 3, G13: History › Combine into… — the merge the engine makes of the
 # fixture's two scenarios, the plan the model makes of it (results, answers), a combine answered
 # and committed and one given up through the engine and the service, and the dialog; light and
@@ -7348,6 +7379,7 @@ target_compile_definitions(test_storagefootprints PRIVATE
 add_swmmvis_gui_test(test_scenario_app_wiring
     test_scenario_app_wiring.cpp
     scenario_fixture.h
+    control_actions_fixture.h
     patch_fixture.h
     combine_fixture.h
     ${SWMMVIS_TEST_SOURCES}

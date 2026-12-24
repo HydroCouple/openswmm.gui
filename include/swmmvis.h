@@ -178,11 +178,13 @@ class SWMMVisProjectWindow;
 namespace openswmmvis::ui
 {
 class ChangeDetailsPanel;
+class ControlActionsPanel;
 class ScenarioChangesPanel;
 class ScenariosPanel;
 }
 namespace openswmmvis::history
 {
+class ControlActionsModel;
 class ScenarioService;
 struct Change;
 struct PatchInfo;
@@ -545,6 +547,15 @@ private:
     /// History › Plot vs baseline (G11): plot the selected objects in the newest run kept in the
     /// active project against its baseline run, both read from the project.
     void plotVsBaseline();
+    /// Scenario Manager › Control actions, or a run's menu (G23): show the tab for @p runId, or for
+    /// the newest run of the working copy's line when it is empty.
+    void showControlActions(const QString &runId = {});
+    /// Read the tab's run when it is open and shows another one.
+    void refreshControlActions();
+    /// Mark the actions the tab lists on the time slider while the tab is open.
+    void updateControlActionTicks();
+    /// A row was picked: select its link and move the time slider to @p at.
+    void showControlAction(const QString &link, const QDateTime &at, const QString &change);
     /// Change details › Revert this change: put one object back as the working copy's base
     /// revision has it, then reload.
     void revertChange(const QString &kind, const QString &id);
@@ -2187,6 +2198,7 @@ private:
     QCheckBox *mCheckBoxAnimationCycle = nullptr; // loop playback at end-of-range (default on)
     // Causal "as-of within timespan" sync controls (look-back window).
     QLabel *mLabelAnimationWindow = nullptr;
+    QLabel *mLabelAnimationMarks = nullptr;
     QDoubleSpinBox *mSpinAnimationWindow = nullptr;
     // Issue 1 — single-thumb scrubber (cursor) + painted look-back window band.
     // Replaces the laggy two-thumb RangeSliderWidget; the window is driven by
@@ -2248,6 +2260,11 @@ private:
     class QDockWidget *mScenariosDock = nullptr;
     openswmmvis::ui::ScenarioChangesPanel *mChangesPanel = nullptr;
     class QDockWidget *mChangesDock = nullptr;
+    openswmmvis::history::ControlActionsModel *mControlActions = nullptr;
+    openswmmvis::ui::ControlActionsPanel *mControlActionsPanel = nullptr;
+    class QDockWidget *mControlActionsDock = nullptr;
+    QString mControlActionsRun;   ///< Chosen from a run's menu; empty follows the newest run.
+    QString mControlActionsShown; ///< The project, run and finish time last read.
     openswmmvis::ui::ChangeDetailsPanel *mChangeDetailsPanel = nullptr;
     class QDockWidget *mChangeDetailsDock = nullptr;
     QPointer<openswmmvis::history::ScenarioService> mBoundScenarioService;

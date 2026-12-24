@@ -74,6 +74,14 @@ void CursorWindowSlider::setValueFormatter(std::function<QString(qreal)> formatt
     m_formatter = std::move(formatter);
 }
 
+void CursorWindowSlider::setMarks(const QVector<qreal> &marks)
+{
+    if (m_marks == marks)
+        return;
+    m_marks = marks;
+    update();
+}
+
 QString CursorWindowSlider::valueText() const
 {
     return m_formatter ? m_formatter(m_cursor) : tr("%1%").arg(qRound(m_cursor * 100.0));
@@ -132,6 +140,16 @@ void CursorWindowSlider::paintEvent(QPaintEvent * /*e*/)
     const QRect bandRect(xLo, trackY, std::max(0, xCur - xLo), kTrackHeight);
     p.setBrush(pal.color(QPalette::Accent));
     p.drawRoundedRect(bandRect, 3, 3);
+
+    // Marks across the track, one line per pixel however many fall on it.
+    p.setPen(QPen(pal.color(QPalette::Text), 1));
+    int last = -1;
+    for (const qreal mark : m_marks) {
+        const int x = normToPixel(mark);
+        if (x != last)
+            p.drawLine(QPointF(x + 0.5, trackY - 3), QPointF(x + 0.5, trackY + kTrackHeight + 3));
+        last = x;
+    }
 
     // Single cursor thumb — a short fixed-height pill centered on the
     // track, not a height-proportional slab (a tall host row would

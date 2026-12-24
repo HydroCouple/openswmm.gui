@@ -2303,6 +2303,10 @@ void SWMMVis::initializeAnimationToolBar()
         tr("Animation time\nType a date and time and press Enter to jump to it."));
     mDateTimeEditAnimationTime->setStatusTip(tr("Animation Time"));
     mPlaybackStrip->addWidget(mDateTimeEditAnimationTime);
+    // Named while the Control actions tab marks its run's actions on the slider (screen 21).
+    mLabelAnimationMarks = mPlaybackStrip->addCaption(tr("Ticks: control actions"));
+    mLabelAnimationMarks->setObjectName(QStringLiteral("animationMarks"));
+    updateControlActionTicks();
     // Typing a time jumps there (held, like a scrub), clamped to the loaded run.
     connect(mDateTimeEditAnimationTime, &QDateTimeEdit::editingFinished, this, [this]() {
         const QDateTime start = mAnimationController->driverStartTime();
@@ -6222,6 +6226,8 @@ void SWMMVis::initializeMenus()
             {mParticleTraceDock, "actionToggleDockParticleTracer", "actionFocusDockParticleTracer"},
             {mScenariosDock, "actionToggleDockScenarios", "actionFocusDockScenarios"},
             {mChangesDock, "actionToggleDockChanges", "actionFocusDockChanges"},
+            {mControlActionsDock, "actionToggleDockControlActions",
+             "actionFocusDockControlActions"},
             {mChangeDetailsDock, "actionToggleDockChangeDetails", "actionFocusDockChangeDetails"},
             {ui->dockWidgetSimulationStatus, "actionToggleDockSimulationStatus",
              "actionFocusDockSimulationStatus"},

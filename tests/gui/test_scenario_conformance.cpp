@@ -673,7 +673,8 @@ void TestScenarioConformance::commitRevision()
 
 void TestScenarioConformance::docksAndBarsAreAccessible()
 {
-    for (QDockWidget *dock : {mWin->mScenariosDock, mWin->mChangesDock, mWin->mChangeDetailsDock}) {
+    for (QDockWidget *dock : {mWin->mScenariosDock, mWin->mChangesDock, mWin->mControlActionsDock,
+                              mWin->mChangeDetailsDock}) {
         dock->show();
         dock->raise();
         QTest::qWait(50);

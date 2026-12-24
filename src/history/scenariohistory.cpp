@@ -9,6 +9,8 @@
 
 #include "history/scenariohistory.h"
 
+#include "core/swmmdatetime.h"
+
 #include <openswmm/engine/openswmm_geopackage.h>
 #include <openswmm/engine/openswmm_scenario.h>
 
@@ -1493,6 +1495,37 @@ Result readRunSummary(const QString &path, const QString &runId, const QString &
                                    &value) == SWMM_GPKG_OK)
             values->insert(id, value);
     }
+    return {};
+}
+
+Result readControlRecord(const QString &path, const QString &runId, ControlRecord *record)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const QByteArray run = runId.toUtf8();
+    SWMM_GpkgControlActions actions = nullptr;
+    if (swmm_gpkg_control_actions(p.get(), run.constData(), &actions) != SWMM_GPKG_OK)
+        return p.fail(SWMM_SCN_ERR);
+    for (int i = 0, n = swmm_gpkg_control_action_count(actions); i < n; ++i) {
+        SWMM_GpkgControlAction a{};
+        if (swmm_gpkg_control_action_get(actions, i, &a) == SWMM_GPKG_OK)
+            record->actions.push_back({core::swmmDateTimeToMilliseconds(a.date), text(a.link_id),
+                                       text(a.source), text(a.rule_name), text(a.kind), a.before,
+                                       a.after});
+    }
+    swmm_gpkg_control_actions_free(actions);
+    SWMM_GpkgRunEvents events = nullptr;
+    if (swmm_gpkg_run_events(p.get(), run.constData(), &events) != SWMM_GPKG_OK)
+        return p.fail(SWMM_SCN_ERR);
+    for (int i = 0, n = swmm_gpkg_run_event_count(events); i < n; ++i) {
+        SWMM_GpkgRunEvent e{};
+        if (swmm_gpkg_run_event_get(events, i, &e) == SWMM_GPKG_OK)
+            record->ruleChanges.push_back({core::swmmDateTimeToMilliseconds(e.date), text(e.call),
+                                           text(e.rule_name), text(e.rule_text_before),
+                                           text(e.rule_text_after)});
+    }
+    swmm_gpkg_run_events_free(events);
     return {};
 }
 

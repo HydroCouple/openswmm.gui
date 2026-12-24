@@ -34,6 +34,8 @@ constexpr int kChangeKindCount = 4;
 
 ChangeKind changeKindOf(const Change &c);
 QString changeKindName(ChangeKind kind); ///< "Added", "Removed", "Modified", "Moved"
+/// @p s as a CSV field, quoted when it needs to be.
+QString csvField(const QString &s);
 
 /// What the model can ask the open model about an object; every member may be left empty.
 struct ObjectDescriber {

@@ -117,6 +117,9 @@ public:
                           std::function<void(const Result &, const QHash<QString, double> &baseline,
                                              const QHash<QString, double> &compared)>
                               done);
+    /// Read what run @p runId's controls did (engine::readControlRecord), on the worker.
+    void readControlRecord(const QString &runId,
+                           std::function<void(const Result &, const ControlRecord &)> done);
     /// Undo a revision as a new revision of kind revert; workingCopyReplaced() follows when it
     /// changed the working copy.
     void revert(const QString &ref, const QString &message, Done done = {});

@@ -129,6 +129,7 @@
         <file alias="DockMessageLogs">images/dock_message_logs.svg</file>
         <file alias="DockScenarios">images/dock_scenarios.svg</file>
         <file alias="DockChanges">images/dock_changes.svg</file>
+        <file alias="DockControlActions">images/dock_control_actions.svg</file>
         <file alias="DockChangeDetails">images/dock_change_details.svg</file>
         <!-- Scenario management: the Scenario Manager tab. -->
         <file alias="ScenarioManager">images/history_workspace.svg</file>
@@ -137,6 +138,7 @@
         <file alias="Milestone">images/history_milestone.svg</file>
         <file alias="UpdateFromBaseline">images/history_update_from_baseline.svg</file>
         <file alias="FollowBaseline">images/history_follow_baseline.svg</file>
+        <file alias="ControlActions">images/history_control_actions.svg</file>
         <file alias="CleanUpHistory">images/history_clean_up.svg</file>
         <file alias="Commit">images/history_commit.svg</file>
         <file alias="UndoRevision">images/history_undo_revision.svg</file>

@@ -33,11 +33,17 @@
 #include "patch_fixture.h"
 #include "plot/comparisonplotmodel.h"
 #include "project/projectserializer.h"
+#include "control_actions_fixture.h"
 #include "scenario_fixture.h"
 #include "selection/selectionmanager.h"
+#include "history/controlactionsmodel.h"
+#include "map/controlactionlabel.h"
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/applypatchdialog.h"
+#include "ui/widgets/cursorwindowslider.h"
+#include "ui/panels/controlactionspanel.h"
+#include "animation/animationcontroller.h"
 #include "ui/dialogs/cleanuphistorydialog.h"
 #include "ui/dialogs/combineintodialog.h"
 #include "ui/dialogs/commitrevisiondialog.h"
@@ -82,6 +88,7 @@
 #include <QRadioButton>
 #include <QSettings>
 #include <QStatusBar>
+#include <QTableView>
 #include <QTimer>
 #include <QToolButton>
 #include <QtTest>
@@ -172,6 +179,7 @@ private slots:
     void aSwitchKeepsTheCurrentView();
     void followersMoveWithBaseline();
     void cleanUpFreesOldRevisionsAndRuns();
+    void controlActionsFollowTheRunAndTheTimeSlider();
     void cleanupTestCase();
 
 private:
@@ -273,7 +281,8 @@ void TestScenarioAppWiring::scenarioManagerClosesAndReopensThePanes()
         return mWin->findChild<QDockWidget *>(QLatin1String(name));
     };
     const QList<QDockWidget *> panes = {dock("dockWidgetScenarios"), dock("dockWidgetChanges"),
-                                        dock("dockWidgetChangeDetails")};
+                                        dock("dockWidgetChangeDetails"),
+                                        dock("dockWidgetControlActions")};
     auto *logs = dock("dockWidgetLogs");
     QVERIFY(logs && !panes.contains(nullptr));
     const auto shown = [&panes] {
@@ -299,7 +308,11 @@ void TestScenarioAppWiring::scenarioManagerClosesAndReopensThePanes()
     // The layout that comes back is the one from before it was turned on.
     logs->hide();
     manager->trigger();
-    QCOMPARE(shown(), 3);
+    QCOMPARE(shown(), 4);
+    QVERIFY(mWin->tabifiedDockWidgets(panes[1]).contains(panes[3]));
+    // Control actions is the tab behind Changes; Qt keeps such a tab visible, off the window.
+    QTRY_VERIFY(mWin->rect().contains(panes[1]->geometry()));
+    QTRY_VERIFY(!mWin->rect().intersects(panes[3]->geometry()));
     QCOMPARE(mWin->dockWidgetArea(panes[0]), Qt::LeftDockWidgetArea);
     QCOMPARE(mWin->dockWidgetArea(panes[1]), Qt::BottomDockWidgetArea);
     QCOMPARE(mWin->dockWidgetArea(panes[2]), Qt::RightDockWidgetArea);
@@ -313,7 +326,11 @@ void TestScenarioAppWiring::scenarioManagerClosesAndReopensThePanes()
 
     logs->show();
     manager->trigger();
-    QCOMPARE(shown(), 3);
+    QCOMPARE(shown(), 4);
+    QVERIFY(mWin->tabifiedDockWidgets(panes[1]).contains(panes[3]));
+    // Control actions is the tab behind Changes; Qt keeps such a tab visible, off the window.
+    QTRY_VERIFY(mWin->rect().contains(panes[1]->geometry()));
+    QTRY_VERIFY(!mWin->rect().intersects(panes[3]->geometry()));
     auto *tabs = mWin->findChild<openswmmvis::ui::CompactToolbarController *>();
     QVERIFY(tabs);
     tabs->setCurrentTab(QStringLiteral("history"));
@@ -322,6 +339,7 @@ void TestScenarioAppWiring::scenarioManagerClosesAndReopensThePanes()
     // Properties stays, in a tab behind Change details.
     QVERIFY(mWin->tabifiedDockWidgets(panes[2]).contains(
         mWin->findChild<QDockWidget *>(QStringLiteral("dockWidgetPropertiesPanel"))));
+    panes[3]->hide();
     panes[1]->hide(); // as the test before left it
 }
 
@@ -1777,6 +1795,114 @@ void TestScenarioAppWiring::cleanUpFreesOldRevisionsAndRuns()
     // The clean up is no edit: the window neither reloads nor says the project changed.
     QVERIFY(mPw && !mPw->hasChanges() && !service->isChangedOutside());
     QVERIFY(service->state().changes.isEmpty());
+}
+
+void TestScenarioAppWiring::controlActionsFollowTheRunAndTheTimeSlider()
+{
+    using openswmmvis::history::ControlActionsModel;
+    using openswmmvis::ui::ControlActionsPanel;
+    using openswmmvis::ui::CursorWindowSlider;
+    // Run A was driven through the API and got a rule on the way; run B is made here.
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/control_actions"),
+                                QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(b.save(pinnedDepths() + control_actions_fixture::controls(true)),
+             qPrintable(b.error()));
+    QVERIFY2(!b.commit(QStringLiteral("Rules for the pump")).isEmpty(), qPrintable(b.error()));
+    QVERIFY2(b.run(true, control_actions_fixture::drive), qPrintable(b.error()));
+    const QString path = QFileInfo(b.project()).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto window = [this, path](int runs) -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path &&
+                pw->scenarioService()->isAvailable() && !pw->scenarioService()->isBusy() &&
+                pw->scenarioService()->state().runs.size() == runs)
+                return pw;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(window(1), 60000);
+    mPw = window(1);
+    const QString runA = mPw->scenarioService()->state().runs.first().id;
+
+    auto *action = mWin->findChild<QAction *>(QStringLiteral("actionControlActions"));
+    auto *dock = mWin->findChild<QDockWidget *>(QStringLiteral("dockWidgetControlActions"));
+    auto *model = mWin->findChild<ControlActionsModel *>();
+    auto *panel = mWin->findChild<ControlActionsPanel *>();
+    auto *slider = mWin->findChild<CursorWindowSlider *>();
+    auto *ticks = mWin->findChild<QLabel *>(QStringLiteral("animationMarks"));
+    QVERIFY(action && dock && model && panel && slider && ticks);
+    QTRY_VERIFY(action->isEnabled());
+    action->trigger();
+    QVERIFY(dock->isVisible());
+    QTRY_COMPARE(model->runId(), runA);
+    QCOMPARE(model->ruleChanges().size(), 1);
+
+    const auto rowOf = [model](const QString &rule) {
+        for (int row = 0; row < model->rowCount(); ++row)
+            if (model->index(row, ControlActionsModel::Rule).data().toString() == rule)
+                return row;
+        return -1;
+    };
+    const auto pick = [&](const QString &rule) {
+        auto *view = panel->findChild<QTableView *>();
+        const QModelIndex i = model->index(rowOf(rule), ControlActionsModel::Rule);
+        view->scrollTo(i);
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, view->visualRect(i).center());
+    };
+    const auto label = [this]() -> QString {
+        for (const MapOverlay *o : mPw->canvas()->overlays())
+            if (const auto *l = dynamic_cast<const ControlActionLabel *>(o))
+                return l->text();
+        return {};
+    };
+    pick(QStringLiteral("PUMP1-ON"));
+    QCOMPARE(describe(mPw->selectionManager()->selection()),
+             describe({SWMMObjectRef(SWMMObjectRef::Link, QStringLiteral("PUMP1"))}));
+    QCOMPARE(label(), QStringLiteral("PUMP1: 0 → 1"));
+    // Selecting something else takes the label away.
+    mPw->selectionManager()->select(SWMMObjectRef(SWMMObjectRef::Node, QStringLiteral("J1")));
+    QVERIFY(label().isEmpty());
+
+    // A run made here: the tab goes to it, its actions are ticks on the time slider, and a row
+    // moves the slider to the report step nearest its time.
+    auto *execute = mWin->findChild<QAction *>(QStringLiteral("actionExecute"));
+    QTRY_VERIFY(execute->isEnabled());
+    execute->trigger();
+    QVERIFY(QTest::qWaitFor([&] { return window(2) != nullptr; }, 20000));
+    QTRY_VERIFY_WITH_TIMEOUT(!model->runId().isEmpty() && model->runId() != runA, 10000);
+    QCOMPARE(model->runLabel(), QStringLiteral("Run B"));
+    QVERIFY(model->ruleChanges().isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(!slider->marks().isEmpty(), 10000);
+    QVERIFY(ticks->isVisible());
+    auto *clock = mWin->findChild<AnimationController *>();
+    QVERIFY(clock);
+    pick(QStringLiteral("PUMP1-ON"));
+    const QDateTime at = clock->currentDateTime();
+    QVERIFY2(qAbs(at.secsTo(QDateTime(QDate(1998, 1, 1), QTime(2, 15), Qt::UTC))) <= 300,
+             qPrintable(at.toString(Qt::ISODate)));
+    QVERIFY(mWin->statusBar()->currentMessage().isEmpty());
+    dock->raise(); // the run brought its status forward
+    QTest::qWait(300);
+    QVERIFY(mWin->grab().save(kOutput + QStringLiteral("/22c-control-actions.png")));
+
+    // Run A's menu brings its record back, also after the history is read again.
+    auto *scenarios = mWin->findChild<openswmmvis::ui::ScenariosPanel *>();
+    std::unique_ptr<QMenu> menu(scenarios->createRunMenu(runA, nullptr));
+    const auto entries = menu->actions();
+    const auto entry = std::find_if(entries.cbegin(), entries.cend(), [](const QAction *a) {
+        return a->text() == QStringLiteral("Control actions…");
+    });
+    QVERIFY(entry != entries.cend());
+    (*entry)->trigger();
+    QTRY_COMPARE(model->runId(), runA);
+    mPw->scenarioService()->refresh();
+    QTRY_VERIFY(!mPw->scenarioService()->isBusy());
+    QCOMPARE(model->runId(), runA);
+
+    // Closing the tab takes the ticks away.
+    dock->hide();
+    QVERIFY(slider->marks().isEmpty());
+    QTRY_VERIFY(!ticks->isVisible()); // the toolbar hides it when it lays itself out
 }
 
 void TestScenarioAppWiring::cleanupTestCase()

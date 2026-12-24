@@ -115,16 +115,6 @@ QString humanized(QString column)
     return column;
 }
 
-QString csvField(const QString &s)
-{
-    if (!s.contains(QLatin1Char(',')) && !s.contains(QLatin1Char('"')) &&
-        !s.contains(QLatin1Char('\n')))
-        return s;
-    QString q = s;
-    q.replace(QLatin1Char('"'), QLatin1String("\"\""));
-    return QLatin1Char('"') + q + QLatin1Char('"');
-}
-
 QString markdownField(QString s)
 {
     s.replace(QLatin1Char('|'), QLatin1String("\\|"));
@@ -194,6 +184,16 @@ QString compassDirection(const QPointF &d)
 }
 
 } // namespace
+
+QString csvField(const QString &s)
+{
+    if (!s.contains(QLatin1Char(',')) && !s.contains(QLatin1Char('"')) &&
+        !s.contains(QLatin1Char('\n')))
+        return s;
+    QString q = s;
+    q.replace(QLatin1Char('"'), QLatin1String("\"\""));
+    return QLatin1Char('"') + q + QLatin1Char('"');
+}
 
 ChangeSetModel::ChangeSetModel(QObject *parent) : QAbstractTableModel(parent) {}
 
