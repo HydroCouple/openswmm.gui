@@ -802,9 +802,8 @@ QString handOverRun(HandOverRun kind)
 // D5-O3 (2026-12-24): 320 x 240 unit quads (76,800 cells, 77,441 vertices: each of the scene build's loops spans
 // several blocks of 65,536) at integer coordinates; every seventh cell a triangle (its fourth vertex dropped);
 // with \p collapsed, cell 70,000 a zero-area triangle along its row (collapsed, in the second block); the bed
-// 10 m plus multiples of 1/8 m. No libm in its values. Written to tests/output. A collapsed triangle's empty box
-// sits at (0, 0), so the grids of a run with one reach the origin (capped at 1024 x 1024 cells); the run without
-// it builds the grids a mesh gets.
+// 10 m plus multiples of 1/8 m. No libm in its values. Written to tests/output. The scene build leaves the
+// collapsed triangle out of both grids (C-5).
 QString largeMixedRun(bool collapsed)
 {
     const QDir dir(QFileInfo(QString::fromUtf8(__FILE__))
@@ -1150,6 +1149,9 @@ private slots:
     // D5-O3 (2026-12-24): the scene build spread over the pool builds what the serial build built
     void aSavedRunsSceneIsTheOneTheSerialBuildMade_data();
     void aSavedRunsSceneIsTheOneTheSerialBuildMade();
+    // C-5 (2026-12-24): a triangle the scene build skips stays out of both grids
+    void aSkippedTriangleKeepsTheGridsOnTheMesh_data();
+    void aSkippedTriangleKeepsTheGridsOnTheMesh();
     /**
      * @brief Verify seeking a live source to an earlier timestamp clears follow-live and
      * subsequent time-range refresh preserves the user-selected frame.
@@ -5091,8 +5093,9 @@ void Test2DResultsVizFixes::aSavedRunsSceneIsTheOneTheSerialBuildMade_data()
 void Test2DResultsVizFixes::aSavedRunsSceneIsTheOneTheSerialBuildMade()
 {
     // D5-O3 (2026-12-24): the scene build, spread over the thread pool, builds what the serial build built,
-    // product by product: each product's digest equals the one recorded from the serial build (HEAD 61d7d7455)
-    // in scene_build_digests.json, in setSource (the GUI thread) and on the worker of a saved run's open.
+    // product by product: each product's digest equals the one recorded from the serial build (HEAD 61d7d7455;
+    // the grids of the three runs with a skipped triangle re-recorded after C-5, from the fixed build forced
+    // serial) in scene_build_digests.json, in setSource (the GUI thread) and on the worker of a saved run's open.
     // SWMMVIS_RECORD_SCENE_DIGESTS names a file to record into instead; both opens of a run must then agree.
     QFETCH(int, run);
     QFETCH(bool, onWorker);
@@ -5136,6 +5139,56 @@ void Test2DResultsVizFixes::aSavedRunsSceneIsTheOneTheSerialBuildMade()
     for (auto it = got.cbegin(); it != got.cend(); ++it)
         QVERIFY2(want.value(it.key()).toString() == it.value(),
                  qPrintable(it.key() + QStringLiteral(" differs from the serial build's")));
+}
+
+void Test2DResultsVizFixes::aSkippedTriangleKeepsTheGridsOnTheMesh_data()
+{
+    QTest::addColumn<int>("run");
+    QTest::addColumn<bool>("onWorker");
+    for (const bool worker : {false, true})
+        for (const SceneRun run : {SceneRun::DegenerateTriangle, SceneRun::LargeMixed})
+            QTest::newRow(
+                qPrintable(sceneRunName(run) + (worker ? QStringLiteral(", worker open")
+                                                       : QStringLiteral(", in setSource"))))
+                << int(run) << worker;
+}
+
+void Test2DResultsVizFixes::aSkippedTriangleKeepsTheGridsOnTheMesh()
+{
+    // C-5 (2026-12-24): the scene build leaves a triangle it skips (here one of zero area) out of both grids,
+    // so the grids cover the mesh alone. Before, the skipped triangle's empty box sat at (0, 0): the grids of
+    // a mesh at x 500,000 m reached the origin, hit their 1024 x 1024 cap, and a point pick scanned every
+    // triangle.
+    QFETCH(int, run);
+    QFETCH(bool, onWorker);
+    const QString path = sceneRun(SceneRun(run));
+    QVERIFY(!path.isEmpty());
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(onWorker);
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(path));
+    layer.setSource(std::move(file));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 60000);
+    QVERIFY(layer.cellCount() > 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 60000);
+
+    const QRectF mesh = layer.m_sceneBBox;
+    QVERIFY(mesh.left() > 1000.0); // the fixture lies far from the origin
+    for (const MeshSpatialGrid *grid : {&layer.m_triGrid, &layer.m_pickGrid}) {
+        QVERIFY(!grid->isEmpty());
+        const QRectF e = grid->extent;
+        QVERIFY2(e.left() >= mesh.left() && e.right() <= mesh.right() && e.top() >= mesh.top() &&
+                     e.bottom() <= mesh.bottom(),
+                 qPrintable(QStringLiteral("a grid reaches (%1, %2), outside the mesh")
+                                .arg(e.left())
+                                .arg(e.top())));
+    }
+    // A pick at the mesh's center scans a few dozen candidates, not every triangle.
+    const int *begin = nullptr, *end = nullptr;
+    layer.m_pickGrid.candidatesAtPoint(mesh.center().x(), mesh.center().y(), begin, end);
+    QVERIFY(end - begin > 0);
+    QVERIFY2(end - begin <= 64, qPrintable(QStringLiteral("%1 candidates").arg(end - begin)));
 }
 
 // Issue 2 — scrubbing a live source to an earlier frame clears follow-live, so

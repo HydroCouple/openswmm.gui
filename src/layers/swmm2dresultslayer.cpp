@@ -5600,7 +5600,7 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
             const SceneTri &t = builtTris[qsizetype(i)];
             if (!triIndicesInRange(build.tris[i], nVerts) ||
                 !(std::abs(twiceSignedArea(t.a, t.b, t.c)) > 1e-18)) {
-                boxes[i] = QRectF();
+                boxes[i] = QRectF(0.0, 0.0, -1.0, -1.0); // a negative size: both grids skip it
                 continue;
             }
             const double bMinX = std::min({t.a.x(), t.b.x(), t.c.x()});

@@ -106,7 +106,8 @@ NodeMapIndex buildNodeMapIndex(const MeshResult &mesh, double tol)
     const int nv = mesh.vertices.size();
     for (const MeshTriangle &t : mesh.triangles) {
         if (!cellValid(t, nv)) {
-            tboxes.append(QRectF()); // keep indices aligned; never matches
+            // Keep indices aligned; a negative size: the grid skips it, so it never matches.
+            tboxes.append(QRectF(0.0, 0.0, -1.0, -1.0));
             continue;
         }
         double xmin = std::numeric_limits<double>::max(), xmax = -xmin;
