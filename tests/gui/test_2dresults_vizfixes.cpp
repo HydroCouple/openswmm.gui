@@ -1146,6 +1146,8 @@ private slots:
     void aSavedRunHandsThe3DViewItsTopologyBeforeItsAdoption();
     void aSavedRunHandsOverNoTopologyUnaskedOrWithoutItsScene();
     void aSourceReplacedWhileItBuildsHandsOverOnlyTheNewOnes();
+    // C-6 M1 (2026-12-24): a built scene is allocated at the size it holds
+    void aBuiltSceneTakesTheMemoryItUses();
     // D5-O3 (2026-12-24): the scene build spread over the pool builds what the serial build built
     void aSavedRunsSceneIsTheOneTheSerialBuildMade_data();
     void aSavedRunsSceneIsTheOneTheSerialBuildMade();
@@ -5075,6 +5077,36 @@ QMap<QString, QString> Test2DResultsVizFixes::sceneDigests(const SWMM2DResultsLa
     digest("triGrid", [&](ProductDigest &d) { grid(d, layer.m_triGrid); });
     digest("pickGrid", [&](ProductDigest &d) { grid(d, layer.m_pickGrid); });
     return out;
+}
+
+void Test2DResultsVizFixes::aBuiltSceneTakesTheMemoryItUses()
+{
+    // C-6 M1 (2026-12-24): a built scene's per-triangle
+    // records, its smoothing topology's edges, its search
+    // grids' memberships and the edges handed to the 3D
+    // view are allocated at the size they hold. A growing
+    // vector rounds up to a power of two; on Windows the
+    // whole block is committed (about 2 GB at 10M cells).
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTopologyHandOver(true);
+    std::shared_ptr<const openswmmvis::scene::MeshTopology> handed;
+    connect(&layer, &SWMM2DResultsLayer::topologyHandedOver, &layer,
+            [&] { handed = layer.handedOverTopology(); });
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(handOverRun(HandOverRun::Quads)));
+    layer.setSource(std::move(file));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QVERIFY(handed);
+    QCOMPARE(layer.m_sceneTris.capacity(), layer.m_sceneTris.size());
+    const auto &smoothing = layer.surfaceTopology_.edges;
+    QVERIFY(!smoothing.empty());
+    QCOMPARE(smoothing.capacity(), smoothing.size());
+    QVERIFY(!layer.m_triGrid.isEmpty() && !layer.m_pickGrid.isEmpty());
+    QCOMPARE(layer.m_triGrid.cellIndices.capacity(), layer.m_triGrid.cellIndices.size());
+    QCOMPARE(layer.m_pickGrid.cellIndices.capacity(), layer.m_pickGrid.cellIndices.size());
+    QCOMPARE(handed->edges.capacity(), handed->edges.size());
 }
 
 void Test2DResultsVizFixes::aSavedRunsSceneIsTheOneTheSerialBuildMade_data()

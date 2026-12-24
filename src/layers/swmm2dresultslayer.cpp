@@ -5501,10 +5501,14 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
             build.maxEdgeSlope = std::max(build.maxEdgeSlope, e.slope);
             build.sceneEdges.append(e);
         });
-        if (handingOver)
+        if (handingOver) {
+            handOverEdges.shrink_to_fit(); // C-6 M1: the 3D view keeps it; a grown one is up to 2x
             handOverIndex = walk.finish();
+        }
     });
 
+    // C-6 M1 (2026-12-24): reserved first, a resize of an empty QVector rounds up to a power of two.
+    build.sceneTris.reserve(static_cast<int>(build.tris.size()));
     build.sceneTris.resize(static_cast<int>(build.tris.size()));
     SceneTri *const sceneTris = build.sceneTris.data();
     std::atomic<int> badTris{0};

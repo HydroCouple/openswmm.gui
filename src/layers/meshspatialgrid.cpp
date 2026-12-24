@@ -146,6 +146,7 @@ void MeshSpatialGrid::rebuild(const QVector<QRectF> &bboxes, double cellsPerDiag
     // insertion. Insertion order within a cell is preserved (smaller bbox
     // indices appear before larger ones), which makes the test fixtures
     // deterministic.
+    cellIndices.reserve(totalMemberships); // C-6 M1: else the resize rounds up to a power of two
     cellIndices.resize(totalMemberships);
     QVector<int> writePos = cellOffsets;
     writePos.resize(nCells); // drop the sentinel — only need starts
