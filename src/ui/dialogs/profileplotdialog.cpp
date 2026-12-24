@@ -2195,12 +2195,31 @@ void ProfilePlotDialog::rebuildGroundwaterStations()
 {
     disconnect(m_gwTimeConnection);
     disconnect(m_gwRowConnection);
+    disconnect(m_gwLateConnection);
     m_gwLayer = nullptr;
     m_gwChainage.clear();
     m_gwCells.clear();
     m_gwBreaks.clear();
     SWMM2DResultsLayer *results =
         m_projectWindow && m_model && m_canvas ? m_projectWindow->active2DResultsLayer() : nullptr;
+    m_gwGeneration = results && results->source() ? results->source()->resultGeneration() : -1;
+    if (results) {
+        // A live run publishes groundwater after its tick's depths are shown, and its first
+        // payload after a profile that was already open: look again when the results moved
+        // without a frame change.
+        m_gwLateConnection =
+            connect(results, &SWMM2DResultsLayer::repaintRequested, this, [this, results] {
+                IMesh2DSource *source = results->source();
+                const int generation = source ? source->resultGeneration() : -1;
+                if (generation == m_gwGeneration)
+                    return;
+                m_gwGeneration = generation;
+                if (m_gwLayer)
+                    refreshGroundwater();
+                else if (openswmmvis::results::SigmaColumnModel(source).hasGroundwater())
+                    rebuildGroundwaterStations();
+            });
+    }
     if (results && results->source() &&
         openswmmvis::results::SigmaColumnModel(results->source()).hasGroundwater()) {
         // The path in the results' scene, its geometric chainage mapped back to link lengths.
@@ -2251,6 +2270,8 @@ void ProfilePlotDialog::rebuildGroundwaterStations()
 void ProfilePlotDialog::refreshGroundwater()
 {
     m_gwStations.clear();
+    if (m_gwLayer && m_gwLayer->source())
+        m_gwGeneration = m_gwLayer->source()->resultGeneration();
     if (m_gwLayer && m_gwLayer->source() && !m_gwCells.isEmpty()) {
         openswmmvis::results::SigmaColumnModel model(m_gwLayer->source());
         // The profile's elevations are in the model's units.

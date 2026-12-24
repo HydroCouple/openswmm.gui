@@ -532,6 +532,8 @@ private:
     QPointer<class SWMM2DResultsLayer> m_gwLayer;
     QMetaObject::Connection m_gwTimeConnection;
     QMetaObject::Connection m_gwRowConnection;
+    QMetaObject::Connection m_gwLateConnection; ///< results that moved without a frame change
+    int m_gwGeneration = -1; ///< the results' generation the groundwater was last read at
     QVector<double> m_gwChainage; ///< real path chainage of each aquifer station
     QVector<int> m_gwCells;       ///< its 2D cell, -1 off the mesh
     QVector<bool> m_gwBreaks;     ///< no groundwater from the previous station

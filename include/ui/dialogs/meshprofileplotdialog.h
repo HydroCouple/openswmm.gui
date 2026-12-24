@@ -353,6 +353,7 @@ private:
     bool m_applyingView = false;              ///< showing a saved view: not the user's choice
     QPointer<class GroundwaterDisplayPopup> m_gwPopup;
     QVector<GroundwaterSection::Station> m_gwStations; ///< what the plot draws, axis units
+    int m_gwGeneration = -1; ///< the results' generation the groundwater was last read at
     QToolButton *m_scalarButton = nullptr; ///< "Add scalar ▾"
     QPointer<class ScalarPickerPopup> m_scalarPopup;
     std::unique_ptr<class MeshAttributeSource> m_attributeSource; ///< the aquifer's inputs

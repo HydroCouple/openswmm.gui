@@ -12933,7 +12933,7 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                 const auto it = self->mActive2DResultsLayers.constFind(jobId);
                 if (it == self->mActive2DResultsLayers.constEnd() || !it.value())
                     return;
-                auto *layer = it.value().data();
+                const QPointer<SWMM2DResultsLayer> layer = it.value();
                 auto *source = dynamic_cast<EngineMesh2DSource *>(layer->source());
                 if (!source)
                     return;
@@ -12942,8 +12942,15 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                         tr("Live mesh process frame rejected: its mesh or metadata changed."));
                     return;
                 }
-                if (layer->isVisible())
+                // This payload is captured last, so its tick's depths are usually shown
+                // already: show that frame again, or the rows and the profiles that read these
+                // variables stay without them until the next tick.
+                if (layer->isVisible()) {
                     layer->refreshTimeRange();
+                    if (!layer || !attemptCurrent())
+                        return;
+                    layer->refreshCurrentFrame();
+                }
             });
 
     // Per-tick cumulative maxima — the live ENVELOPES the mid-run export's

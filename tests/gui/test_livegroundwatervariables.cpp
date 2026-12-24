@@ -11,7 +11,19 @@
 #include "io/mesh2dvariableexport.h"
 #include "io/mesh2dresultsexport.h"
 #include "layers/swmm2dresultslayer.h"
+#include "map/mapcanvas.h"
+#include "map/spatialreferencesystem.h"
+#include "plot/groundwatersectionpainter.h"
+#include "plot/meshprofileplotwidget.h"
+#include "plot/profileplotwidget.h"
+#include "plot/profilerouter.h"
+#include "project/modelannotations.h"
+#include "project/openswmmvisworkspace.h"
+#include "results/sigmacolumnmodel.h"
 #include "simulation/simulationrunner.h"
+#include "swmmvisprojectwindow.h"
+#include "ui/dialogs/meshprofileplotdialog.h"
+#include "ui/dialogs/profileplotdialog.h"
 #include <openswmm/engine/openswmm_gw2d.h>
 #include <QDir>
 #include <QFile>
@@ -263,6 +275,71 @@ const Mesh2DLiveVariable *find(const Mesh2DLiveVariablesPtr &f, const QString &s
             if (v.descriptor.species == species && v.descriptor.zone == zone)
                 return &v;
     return nullptr;
+}
+/**
+ *
+ * @brief Build a detached two-cell groundwater payload shaped like the live capture's.
+ * @param table Water table elevation of both cells in meters, reported per tick.
+ * @return Shared owned payload: the water table, the static aquifer base at 8 m and
+ * the static cell bed at 10 m. Does not publish a hydraulic tick or modify a source.
+ *
+ */
+Mesh2DLiveVariablesPtr tableFrame(float table)
+{
+    using V = Mesh2DResultVariable;
+    auto f = std::make_shared<Mesh2DLiveVariables>();
+    f->cellCount = 2;
+    const auto add = [&](const char *dataset, float value, V::Domain domain, V::Temporal temporal) {
+        Mesh2DLiveVariable v;
+        v.descriptor.dataset = QString::fromLatin1(dataset);
+        v.descriptor.domain = domain;
+        v.descriptor.temporal = temporal;
+        v.descriptor.units = QStringLiteral("m");
+        v.descriptor.unitsKnown = true;
+        v.values = {value, value};
+        v.status = {Mesh2DValueStatus::Valid, Mesh2DValueStatus::Valid};
+        f->variables.append(v);
+    };
+    add("Mesh2_face_gw_table_elev", table, V::Domain::Groundwater, V::Temporal::Reported);
+    add("Mesh2_face_gw_bed_elev", 8.f, V::Domain::Groundwater, V::Temporal::Static);
+    add("Mesh2_face_z", 10.f, V::Domain::Surface, V::Temporal::Static);
+    return f;
+}
+/**
+ *
+ * @brief Deliver a process payload the way the application's handler of
+ * SimulationRunner::twoDVariablesAvailable does (src/swmmvis.cpp); keep the two alike.
+ * @param layer Live results layer that owns src.
+ * @param src Its live source.
+ * @param f Payload of the tick at simTime/elapsed.
+ * @return False when the source refused the payload.
+ *
+ */
+bool deliverVariables(SWMM2DResultsLayer &layer, EngineMesh2DSource &src, Mesh2DLiveVariablesPtr f,
+                      const QDateTime &simTime, double elapsed)
+{
+    if (!src.pushFaceVariables(std::move(f), simTime, elapsed))
+        return false;
+    layer.refreshTimeRange();
+    layer.refreshCurrentFrame();
+    return true;
+}
+/**
+ *
+ * @brief Whether a profile draws the water table at one elevation.
+ * @param stations Borrowed drawn groundwater stations of a profile plot.
+ * @param table Expected water table in the plot's elevation units.
+ * @return True with at least two stations, each holding that table within 1e-4.
+ *
+ */
+bool tableDrawn(const QVector<GroundwaterSection::Station> &stations, double table)
+{
+    if (stations.size() < 2)
+        return false;
+    for (const auto &s : stations)
+        if (!s.column.hasTable() || std::abs(s.column.table - table) > 1e-4)
+            return false;
+    return true;
 }
 }
 class TestLiveGroundwaterVariables : public QObject
@@ -636,6 +713,188 @@ private slots:
         QFile f(path);
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(f.readAll(), QByteArray("sentinel"));
+    }
+    /**
+     *
+     * @brief Register the synchronous surface and the worker surface the application uses live.
+     *
+     */
+    void lateGroundwaterReachesTheMeshProfile_data()
+    {
+        QTest::addColumn<bool>("async");
+        QTest::newRow("synchronous-surface") << false;
+        QTest::newRow("worker-surface") << true;
+    }
+    /**
+     *
+     * @brief Require a 2D profile on a live layer to draw each tick's water table although the
+     * groundwater payload arrives after the tick's depths are already shown.
+     * Consumes async. The worker captures groundwater last, so every tick is first shown
+     * without it; the profile must redraw when the payload lands, without a new tick.
+     *
+     */
+    void lateGroundwaterReachesTheMeshProfile()
+    {
+        QFETCH(bool, async);
+        SWMM2DResultsLayer layer;
+        layer.setAsyncSurface(async);
+        auto live = source();
+        auto *raw = live.get();
+        layer.setSource(std::move(live));
+        const QDateTime start = QDateTime::fromSecsSinceEpoch(100);
+        const auto showDepths = [&](int tick) {
+            raw->pushDepths({0.2f, 0.2f}, start.addSecs(tick), tick);
+            layer.refreshTimeRange();
+            return QTest::qWaitFor(
+                [&] { return layer.currentTimeIndex() == tick && !layer.surfaceBusy(); }, 5000);
+        };
+        QVERIFY(showDepths(0));
+        // Scene y is map y flipped: the section crosses both cells of the unit square.
+        MeshProfilePlotDialog dialog(nullptr, &layer, nullptr, {{0.1, -0.8}, {0.9, -0.2}}, nullptr);
+        dialog.setPlotActive(true); // no dock host in this test
+        QVERIFY(dialog.section().samples.size() >= 2);
+        auto *plot = dialog.findChild<MeshProfilePlotWidget *>();
+        QVERIFY(plot);
+        QVERIFY(plot->drawnGroundwater().isEmpty());
+        for (int tick = 0; tick < 3; ++tick) {
+            if (tick > 0)
+                QVERIFY(showDepths(tick));
+            const double table = 9.0 + 0.25 * tick;
+            QVERIFY(
+                deliverVariables(layer, *raw, tableFrame(float(table)), start.addSecs(tick), tick));
+            QVERIFY2(
+                QTest::qWaitFor([&] { return tableDrawn(plot->drawnGroundwater(), table); }, 2000),
+                qPrintable(QStringLiteral("tick %1: %2 stations drawn")
+                               .arg(tick)
+                               .arg(plot->drawnGroundwater().size())));
+        }
+    }
+    /**
+     *
+     * @brief Require a network profile opened before the run publishes groundwater to draw the
+     * water table once it arrives, and to follow it on later ticks.
+     * The live layer is the project's active 2D results before its first payload, as it is
+     * when a run starts with the profile already open. Writes the model under network-profile.
+     *
+     */
+    void groundwaterArrivingAfterOpenReachesTheNetworkProfile()
+    {
+        const QString root = reviewDir() + "/network-profile";
+        QVERIFY(QDir().mkpath(root));
+        // The conduit crosses both cells instead of running along their shared edge.
+        QByteArray text(deck);
+        text.replace("J1 500005.0 4500005.0", "J1 500002.0 4500005.0");
+        text.replace("O1 500040.0 4500040.0", "O1 500040.0 4500006.0");
+        const QString inp = root + "/model.inp";
+        QVERIFY(writeFile(inp, text));
+        std::unique_ptr<OpenSWMMVisWorkspace> workspace(
+            OpenSWMMVisWorkspace::newInstance({}, nullptr));
+        QVERIFY(workspace);
+        SWMMVisProjectWindow window(workspace.get(), inp);
+        QList<QString> warnings, errors;
+        QVERIFY2(window.loadModel(warnings, errors), qPrintable(errors.join("; ")));
+        QVERIFY(window.canvas());
+        QVERIFY(window.canvas()->setCanvasSRSByCode("EPSG", 32618));
+        auto *layer = new SWMM2DResultsLayer("Live groundwater", workspace.get());
+        layer->setSRS(new SpatialReferenceSystem("EPSG", 32618), true);
+        layer->setAsyncSurface(true); // the application's live setting
+        auto live = std::make_unique<EngineMesh2DSource>(
+            std::vector<double>{500000, 500010, 500010, 500000},
+            std::vector<double>{4500000, 4500000, 4500010, 4500010},
+            std::vector<double>{10, 10, 10, 10},
+            std::vector<std::array<int, 3>>{{0, 1, 2}, {0, 2, 3}});
+        auto *raw = live.get();
+        layer->setSource(std::move(live));
+        window.canvas()->addLayer(layer, false);
+        window.setActive2DResultsLayer(layer);
+        QCOMPARE(window.active2DResultsLayer(), layer);
+        ProfileRouter::Path path;
+        QString error;
+        QVERIFY2(openswmmvis::project::profilePath(window.modelLayer()->engine(),
+                                                   {QStringLiteral("C1")}, &path.nodes,
+                                                   &path.linkIds, &error),
+                 qPrintable(error));
+        ProfilePlotDialog dialog(window.modelLayer(), nullptr, path, &window);
+        dialog.setPlotActive(true); // no dock host in this test
+        auto *plot = dialog.findChild<ProfilePlotWidget *>();
+        QVERIFY(plot);
+        const QDateTime start = QDateTime::fromSecsSinceEpoch(100);
+        for (int tick = 0; tick < 2; ++tick) {
+            raw->pushDepths({0.2f, 0.2f}, start.addSecs(tick), tick);
+            layer->refreshTimeRange();
+            QVERIFY(QTest::qWaitFor(
+                [&] { return layer->currentTimeIndex() == tick && !layer->surfaceBusy(); }, 5000));
+            const double table = 9.0 + 0.25 * tick;
+            QVERIFY(deliverVariables(*layer, *raw, tableFrame(float(table)), start.addSecs(tick),
+                                     tick));
+            QVERIFY2(
+                QTest::qWaitFor([&] { return tableDrawn(plot->drawnGroundwater(), table); }, 2000),
+                qPrintable(QStringLiteral("tick %1: %2 stations drawn")
+                               .arg(tick)
+                               .arg(plot->drawnGroundwater().size())));
+        }
+    }
+    /**
+     *
+     * @brief Require the live capture of a sigma-closure aquifer to publish every layer's water
+     * content, equal to the engine's column, so live profiles shade the unsaturated zone.
+     * Writes model/report/output files under sigma-layers.
+     *
+     */
+    void captureCarriesTheSigmaLayers()
+    {
+        const QString root = reviewDir() + "/sigma-layers";
+        QVERIFY(QDir().mkpath(root));
+        QByteArray text(deck);
+        text.replace("CLOSURE CLOSED_FORM", "CLOSURE SIGMA\nM_LAYERS 4");
+        const QString inp = root + "/model.inp";
+        QVERIFY(writeFile(inp, text));
+        Engine engine;
+        QVERIFY2(swmm_engine_open(engine.handle, inp.toUtf8().constData(),
+                                  (root + "/model.rpt").toUtf8().constData(),
+                                  (root + "/model.out").toUtf8().constData(), nullptr) == SWMM_OK,
+                 qPrintable(engine.error()));
+        QVERIFY2(swmm_engine_initialize(engine.handle) == SWMM_OK, qPrintable(engine.error()));
+        QCOMPARE(swmm_engine_start(engine.handle, 1), SWMM_OK);
+        engine.started = true;
+        double elapsed = 0;
+        for (int i = 0; i < 4; ++i)
+            QCOMPARE(swmm_engine_step(engine.handle, &elapsed), SWMM_OK);
+        int layers = 0;
+        QCOMPARE(swmm_gw2d_get_dimensions(engine.handle, nullptr, &layers), SWMM_OK);
+        QCOMPARE(layers, 4);
+        QString error;
+        const auto captured = captureGroundwaterVariables(engine.handle, 2, &error);
+        QVERIFY2(captured, qPrintable(error));
+        std::vector<double> column(size_t(layers), 0.0);
+        int found = 0;
+        for (const auto &v : captured->variables) {
+            if (v.descriptor.dataset != "Mesh2_face_gw_theta_sigma")
+                continue;
+            ++found;
+            QCOMPARE(v.descriptor.zone, Mesh2DResultVariable::Zone::Sigma);
+            QCOMPARE(v.descriptor.domain, Mesh2DResultVariable::Domain::Groundwater);
+            QCOMPARE(v.descriptor.units, QString("1"));
+            QVERIFY(v.descriptor.layer >= 0 && v.descriptor.layer < layers);
+            for (int cell = 0; cell < 2; ++cell) {
+                QCOMPARE(swmm_gw2d_get_column(engine.handle, cell, column.data(), layers, nullptr),
+                         SWMM_OK);
+                QCOMPARE(v.status[size_t(cell)], Mesh2DValueStatus::Valid);
+                QCOMPARE(v.values[size_t(cell)], float(column[size_t(v.descriptor.layer)]));
+            }
+        }
+        QCOMPARE(found, layers);
+        // The profiles' column model finds the layers on a live source.
+        auto live = source();
+        live->pushDepths({0, 0}, QDateTime::fromSecsSinceEpoch(0), 0);
+        QVERIFY(live->pushFaceVariables(captured, QDateTime::fromSecsSinceEpoch(0), 0));
+        const openswmmvis::results::SigmaColumnModel model(live.get());
+        QCOMPARE(model.layerCount(), layers);
+        QVector<openswmmvis::results::SigmaColumn> columns;
+        QVERIFY2(model.read({0, 1}, QDateTime::fromSecsSinceEpoch(0), columns, &error),
+                 qPrintable(error));
+        QCOMPARE(columns[0].theta.size(), layers);
+        QVERIFY(columns[0].theta[0] > 0.0);
     }
     /**
      *

@@ -159,6 +159,16 @@ MeshProfilePlotDialog::MeshProfilePlotDialog(SWMM2DMeshLayer *mesh, SWMM2DResult
             if (m_results->source() && m_results->source()->isLive())
                 requestEnvelope();
         });
+        // A live run's groundwater lands after its tick's depths are shown, and a layer that
+        // already shows the frame only asks for a repaint then: read again when the results
+        // moved without a frame change.
+        connect(m_results, &SWMM2DResultsLayer::repaintRequested, this, [this] {
+            const IMesh2DSource *source = m_results ? m_results->source() : nullptr;
+            if (!source || !isPlotActive() || source->resultGeneration() == m_gwGeneration)
+                return;
+            refreshGroundwater();
+            refreshSectionSeries();
+        });
 
         // Drive our own layer from the global animation clock so the profile
         // animates even when the layer is hidden. The canvas only advances
@@ -776,6 +786,7 @@ void MeshProfilePlotDialog::refreshGroundwater()
 {
     m_gwStations.clear();
     IMesh2DSource *source = m_results ? m_results->source() : nullptr;
+    m_gwGeneration = source ? source->resultGeneration() : -1;
     openswmmvis::results::SigmaColumnModel model(source);
     const bool has = source && model.hasGroundwater();
     if (m_gwButton) {
