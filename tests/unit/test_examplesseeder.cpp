@@ -316,6 +316,20 @@ TEST(ExamplesSeeder, DiscoveryOpensFirstInpByName)
     EXPECT_TRUE(found[0].openPath.endsWith(QStringLiteral("1d_dynwave.inp")));
 }
 
+TEST(ExamplesSeeder, DiscoveryOpensAGeoPackageWhenThereIsNoDeck)
+{
+    QTemporaryDir tmp;
+    const QString root = tmp.filePath("examples");
+    ASSERT_TRUE(writeFile(root + "/history/project.gpkg", "G"));
+    ASSERT_TRUE(writeFile(root + "/mixed/a.gpkg", "G"));
+    ASSERT_TRUE(writeFile(root + "/mixed/model.inp", "I"));
+
+    const QVector<ExampleInfo> found = discoverExamples(root);
+    ASSERT_EQ(found.size(), 2);
+    EXPECT_TRUE(found[0].openPath.endsWith(QStringLiteral("project.gpkg")));
+    EXPECT_TRUE(found[1].openPath.endsWith(QStringLiteral("model.inp")));
+}
+
 TEST(ExamplesSeeder, DiscoveryOfMissingDirIsEmpty)
 {
     EXPECT_TRUE(discoverExamples(QStringLiteral("/no/such/dir")).isEmpty());

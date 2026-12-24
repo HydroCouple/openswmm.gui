@@ -21,6 +21,7 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "project/examplesseeder.h"
 #include "history/changesetmodel.h"
 #include "history/resultdeltamodel.h"
 #include "history/scenarioservice.h"
@@ -180,6 +181,7 @@ private slots:
     void followersMoveWithBaseline();
     void cleanUpFreesOldRevisionsAndRuns();
     void controlActionsFollowTheRunAndTheTimeSlider();
+    void theHistoryExampleOpensWithItsScenarios();
     void cleanupTestCase();
 
 private:
@@ -1903,6 +1905,51 @@ void TestScenarioAppWiring::controlActionsFollowTheRunAndTheTimeSlider()
     dock->hide();
     QVERIFY(slider->marks().isEmpty());
     QTRY_VERIFY(!ticks->isVisible()); // the toolbar hides it when it lays itself out
+}
+
+void TestScenarioAppWiring::theHistoryExampleOpensWithItsScenarios()
+{
+    // The Welcome page's example, built by scripts/build_history_example.py: a file from an
+    // older project schema would show here first.
+    const QString dir = QFileInfo(QStringLiteral(SCENARIO_APP_MODEL)).absolutePath() +
+                        QStringLiteral("/../site_drainage_scenarios");
+    const auto found = openswmmvis::project::examples::discoverExamples(dir + "/..");
+    const auto it = std::find_if(found.cbegin(), found.cend(), [](const auto &e) {
+        return e.openPath.endsWith(QStringLiteral("site_drainage_scenarios.gpkg"));
+    });
+    QVERIFY(it != found.cend());
+    QVERIFY(!it->description.isEmpty());
+
+    const QString out = kOutput + QStringLiteral("/history_example");
+    QDir(out).removeRecursively();
+    QString error;
+    QVERIFY2(openswmmvis::project::examples::copyDirectoryRecursively(it->sourceRoot, out, &error),
+             qPrintable(error));
+    const QString path =
+        QFileInfo(out + QStringLiteral("/site_drainage_scenarios.gpkg")).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto opened = [this, path]() -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path &&
+                pw->scenarioService()->isAvailable() && !pw->scenarioService()->isBusy())
+                return pw;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(opened(), 60000);
+    mPw = opened();
+    const auto &state = mPw->scenarioService()->state();
+    QCOMPARE(state.status.scenario, QStringLiteral("Baseline"));
+    QVERIFY(!state.status.dirty);
+    QCOMPARE(state.revisions.size(), 6);
+    QCOMPARE(state.runs.size(), 3);
+    QStringList refs;
+    for (const auto &r : state.refs)
+        refs << r.name;
+    refs.sort();
+    QCOMPARE(refs, (QStringList{"Alt A", "Alt B", "Baseline", "Permit submittal"}));
+    QTest::qWait(500);
+    QVERIFY(mWin->grab().save(kOutput + QStringLiteral("/history-example.png")));
 }
 
 void TestScenarioAppWiring::cleanupTestCase()

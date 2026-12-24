@@ -2581,7 +2581,7 @@ endif()
 # Two kinds of example land in the examples dir the launcher scans
 # (ExamplesSeeder::discoverExamples — src/project/examplesseeder.cpp):
 #   - flat top-level .inp files (legacy single-file examples), and
-#   - one SUBDIRECTORY per full example project (.inp + .oswp + data
+#   - one SUBDIRECTORY per full example project (.inp + .oswp or .gpkg + data
 #     sidecars + optional example.json manifest for display name/description).
 # The seeder mirrors this payload into the per-user app-data dir at startup,
 # and the Welcome page always copies an example elsewhere before opening it.
@@ -2593,6 +2593,8 @@ set(_SWMMVIS_EXAMPLE_DIRS
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/bellinge_2d"
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/channel_burn_boundary"
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/rubinato2017"
+    # Built by scripts/build_history_example.py.
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/site_drainage_scenarios"
 )
 # Curated SWASHES analytical-verification cases (example.json groups them
 # under their own Welcome-page category). Decks are regenerated from the QA

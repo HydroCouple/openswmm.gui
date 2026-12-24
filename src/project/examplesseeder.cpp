@@ -37,20 +37,19 @@ QString prettifyBaseName(QString base)
     return base.simplified();
 }
 
-// First .oswp (preferred) else first .inp in \a dir, empty when neither.
+// First .oswp (preferred), else first .inp, else first .gpkg in \a dir, empty when none.
 /**
- * @brief Choose the first alphabetic .oswp, otherwise the first .inp in one example directory.
+ * @brief Choose the first alphabetic .oswp, else .inp, else .gpkg in one example directory.
  * @param[in] dir Example directory; only immediate regular files are examined.
  * @return Absolute chosen path or empty when no supported target exists.
  */
 QString openTargetIn(const QDir &dir)
 {
-    const QStringList oswp = dir.entryList({QStringLiteral("*.oswp")}, QDir::Files, QDir::Name);
-    if (!oswp.isEmpty())
-        return dir.absoluteFilePath(oswp.first());
-    const QStringList inp = dir.entryList({QStringLiteral("*.inp")}, QDir::Files, QDir::Name);
-    if (!inp.isEmpty())
-        return dir.absoluteFilePath(inp.first());
+    for (const char *pattern : {"*.oswp", "*.inp", "*.gpkg"}) {
+        const QStringList found = dir.entryList({QLatin1String(pattern)}, QDir::Files, QDir::Name);
+        if (!found.isEmpty())
+            return dir.absoluteFilePath(found.first());
+    }
     return {};
 }
 

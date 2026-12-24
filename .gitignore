@@ -132,6 +132,10 @@ examples/demo_road_culvert/*
 !examples/site_drainage/
 examples/site_drainage/*
 !examples/site_drainage/site_drainage_model.inp
+!examples/site_drainage_scenarios/
+examples/site_drainage_scenarios/*
+!examples/site_drainage_scenarios/example.json
+!examples/site_drainage_scenarios/site_drainage_scenarios.gpkg
 .idea/
 .DS_Store
 
