@@ -18,6 +18,13 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **The macOS packages state the lowest macOS they run on: 14 (2026-12-24).** Nothing set a
+  deployment target, so every binary was stamped with the build runner's own macOS version and
+  the package would not open on anything older. The build workflow now builds SWMMVis, the
+  engine, the plug-ins and every vcpkg dependency for macOS 14.0 (`MACOS_MINIMUM`, and the
+  triplets in `packaging/macos/vcpkg-triplets`), and a new step,
+  `scripts/check_macos_minimum.py`, reads the stamp of every executable and library in the
+  package and fails on one that needs anything newer. 14 is what the bundled NumPy needs.
 - **Rainfall by region of the 2D mesh (HydroCouple/openswmm.engine#411).** Simulation Options, 2D
   Surface Routing, Processes: **By region…** beside **Rainfall mode** gives the cells of a region
   tag their own rain gage and factor (`[2D_RAINFALL]`). Other cells follow the rainfall mode. The

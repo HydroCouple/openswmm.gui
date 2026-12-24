@@ -55,6 +55,11 @@ env:
   # the release of vcpkg.json's builtin-baseline (also the engine's baseline), so the port scripts
   # and the vcpkg tool come from the release the ports do.
   VCPKG_REF: "2026.07.29"
+  # The lowest macOS the packages run on. A Mach-O file built without a target is stamped with
+  # the runner's own version, and macOS refuses to load it on anything older. 14.0 is what the
+  # bundled NumPy wheel (macosx_14_0, pinned by the Automation plug-in) needs; Qt 6.9 would allow
+  # 12. Keep it equal to VCPKG_OSX_DEPLOYMENT_TARGET in packaging/macos/vcpkg-triplets.
+  MACOS_MINIMUM: "14.0"
   # The engine's vcpkg features, for the same reason: the build job's engine build and the
   # seed-vcpkg job must request the same set.
   OPENSWMM_ENGINE_VCPKG_FEATURES: "2d;gpu"
@@ -166,6 +171,16 @@ jobs:
       # ── Source repos ────────────────────────────────────────────────────────
       - name: Checkout openswmm.gui
         uses: actions/checkout@v4
+
+      # Before anything is compiled: the compilers and CMake read MACOSX_DEPLOYMENT_TARGET, and
+      # vcpkg takes its macOS triplets, which carry the same version, from the overlay folder.
+      # A triplet is part of every archive's ABI hash, so archives built for another version
+      # miss and are rebuilt.
+      - name: Set the minimum macOS
+        if: runner.os == 'macOS'
+        run: |
+          echo "MACOSX_DEPLOYMENT_TARGET=$MACOS_MINIMUM" >> "$GITHUB_ENV"
+          echo "VCPKG_OVERLAY_TRIPLETS=$GITHUB_WORKSPACE/packaging/macos/vcpkg-triplets" >> "$GITHUB_ENV"
 
       - name: Checkout vcpkg
         uses: actions/checkout@v4
@@ -435,11 +450,11 @@ jobs:
       # AppleClang ships no libomp, and the engine's Kokkos-OpenMP host backend
       # links OpenMP::OpenMP_CXX, which cmake/FindOpenMP.cmake resolves from the
       # Homebrew opt prefix (/opt/homebrew/opt/libomp, /usr/local/opt/libomp on
-      # Intel). Build libomp from source at MACOSX_DEPLOYMENT_TARGET (11.0) into
-      # that prefix instead of `brew install libomp` (whose bottle is min-target
-      # 15.0) so the bundled runtime loads on macOS 11+. Mirrors the engine
+      # Intel). Build libomp from source at MACOSX_DEPLOYMENT_TARGET (MACOS_MINIMUM,
+      # set above) into that prefix instead of `brew install libomp` (whose bottle
+      # is min-target 15.0) so the bundled runtime loads on that macOS. Mirrors the engine
       # repo's deployment.yml; must run before the engine build below.
-      - name: Build libomp for the macOS target (11.0)
+      - name: Build libomp for the minimum macOS
         if: runner.os == 'macOS'
         working-directory: ${{ github.workspace }}/openswmm.engine
         run: bash scripts/build_macos_libomp.sh
@@ -660,7 +675,7 @@ jobs:
           path: openswmm.engine/install/${{ matrix.cmake_preset }}
           # No restore-keys: a partial/stale engine tree is worse than no tree —
           # it would be silently linked into the GUI. Exact match or rebuild.
-          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}${{ steps.cuda.outputs.preset && format('.cuda{0}', env.CUDA_VERSION) || '' }}
+          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}${{ steps.cuda.outputs.preset && format('.cuda{0}', env.CUDA_VERSION) || '' }}${{ runner.os == 'macOS' && format('-macos{0}', env.MACOS_MINIMUM) || '' }}
 
       # Skipped entirely on an engine-cache hit (see "Restore engine install tree").
       # NOTE what is deliberately NOT guarded by this condition:
@@ -1570,6 +1585,16 @@ jobs:
           fi
           echo "Bundled QML modules: $(dirname "$(dirname "$QMLDIR")")"
 
+      # Every executable and library in the install tree, the bundled Python and its packages
+      # included, and the static libraries vcpkg built for it.
+      - name: Verify the package's minimum macOS
+        if: runner.os == 'macOS'
+        run: >-
+          python3 scripts/check_macos_minimum.py --max "$MACOS_MINIMUM"
+          --output "minimum-macos-${{ matrix.vcpkg_triplet }}.json"
+          "dist/${{ matrix.build_subdir }}"
+          "build/${{ matrix.build_subdir }}/vcpkg_installed/${{ matrix.vcpkg_triplet }}/lib"
+
       # ── Package (CPack) ───────────────────────────────────────────────────
       # CPack reads the install tree and produces a platform-appropriate archive
       # (.dmg on macOS, .zip on Windows, .tar.gz on Linux).
@@ -1871,7 +1896,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: openswmm.engine/install/${{ matrix.cmake_preset }}
-          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}${{ steps.cuda.outputs.preset && format('.cuda{0}', env.CUDA_VERSION) || '' }}
+          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}${{ steps.cuda.outputs.preset && format('.cuda{0}', env.CUDA_VERSION) || '' }}${{ runner.os == 'macOS' && format('-macos{0}', env.MACOS_MINIMUM) || '' }}
 
       # Skipped while COMPILER_CACHE_BYPASS is on: with ccache inert, the dir holds
       # nothing new, and saving it would write a near-empty cache under a fresh key
@@ -2123,6 +2148,16 @@ jobs:
       - name: Checkout openswmm.gui
         uses: actions/checkout@v4
 
+      # Before anything is compiled: the compilers and CMake read MACOSX_DEPLOYMENT_TARGET, and
+      # vcpkg takes its macOS triplets, which carry the same version, from the overlay folder.
+      # A triplet is part of every archive's ABI hash, so archives built for another version
+      # miss and are rebuilt.
+      - name: Set the minimum macOS
+        if: runner.os == 'macOS'
+        run: |
+          echo "MACOSX_DEPLOYMENT_TARGET=$MACOS_MINIMUM" >> "$GITHUB_ENV"
+          echo "VCPKG_OVERLAY_TRIPLETS=$GITHUB_WORKSPACE/packaging/macos/vcpkg-triplets" >> "$GITHUB_ENV"
+
       - name: Checkout vcpkg
         uses: actions/checkout@v4
         with:
@@ -2181,7 +2216,7 @@ jobs:
           echo "files=$n" >> "$GITHUB_OUTPUT"
           echo "vcpkg archives restored: $n"
 
-      - name: Build libomp for the macOS target (11.0)
+      - name: Build libomp for the minimum macOS
         if: runner.os == 'macOS'
         working-directory: ${{ github.workspace }}/openswmm.engine
         run: bash scripts/build_macos_libomp.sh

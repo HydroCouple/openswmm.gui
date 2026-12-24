@@ -38,7 +38,7 @@ release lists a `SHA256SUMS` file for checking a download.
 
 | Platform | File | Install |
 |---|---|---|
-| macOS (Apple Silicon or Intel) | `.dmg` | Open it and drag SWMMVis to Applications. Pick the file for your processor. |
+| macOS 14 or later (Apple Silicon or Intel) | `.dmg` | Open it and drag SWMMVis to Applications. Pick the file for your processor. |
 | Windows 10 and 11 (64-bit) | `.exe` | Run the installer. See the note below. |
 | Linux (x86-64) | `.AppImage` or `.tar.gz` | Make the AppImage executable (`chmod +x`) and run it, or unpack the archive and run `bin/SWMMVis`. |
 
