@@ -427,6 +427,8 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
      "history", "Scenario Manager", NoTags},
     {"history.plotVsBaseline", "actionPlotVsBaseline", "Scenario Manager", "", "PlotVsBaseline",
      "history", "Scenario Manager", NoTags},
+    {"history.cleanUp", "actionCleanUpHistory", "Scenario Manager", "", "CleanUpHistory", "history",
+     "Scenario Manager", NoTags},
     {"view.dock.toolbox", "actionToggleDockToolbox", "Panels", "", "DockToolbox", "analysis",
      "View/Panels", NoTags},
     {"view.dock.layers", "actionToggleDockLayers", "Panels", "", "DockLayers", "", "View/Panels",

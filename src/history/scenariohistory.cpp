@@ -1055,6 +1055,55 @@ Result setFollow(const QString &path, const QString &scenario, const QString &so
     return {};
 }
 
+namespace
+{
+Result pruneWith(const QString &path, const PruneOptions &options, PruneReport *report,
+                 decltype(&swmm_scn_prune) call)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    SWMM_ScnPruneOptions o{};
+    o.runs_older_than_days = options.runsOlderThanDays;
+    o.keep_latest_run = options.keepLatestRun ? 1 : 0;
+    o.compact = options.compact ? 1 : 0;
+    o.keep_models = options.keepModels ? 1 : 0;
+    SWMM_ScnPruneReport out = nullptr;
+    const int rc = call(p.get(), &o, &out);
+    if (rc < 0)
+        return p.fail(rc);
+    SWMM_ScnPruneSummary s{};
+    SWMM_ScnPruneKept k{};
+    swmm_scn_prune_summary(out, &s);
+    swmm_scn_prune_kept(out, &k);
+    report->revisions = s.revisions;
+    report->modelBytes = s.model_bytes;
+    report->fileBytes = s.file_bytes;
+    report->freeBytes = s.free_bytes;
+    report->compactedBytes = s.compacted_bytes;
+    report->kept = {k.heads,       k.milestones, k.runs,  k.patches, k.update,
+                    k.attachments, k.merge,      k.forks, k.shared,  k.pruned};
+    for (int i = 0; i < swmm_scn_prune_run_count(out); ++i) {
+        SWMM_ScnPruneRun run{};
+        swmm_scn_prune_run_get(out, i, &run);
+        report->runs.push_back({QString::fromUtf8(run.run_id), QString::fromUtf8(run.revision_id),
+                                utc(run.created_at), run.removed != 0, run.bytes});
+    }
+    swmm_scn_prune_free(out);
+    return {};
+}
+} // namespace
+
+Result checkPrune(const QString &path, const PruneOptions &options, PruneReport *report)
+{
+    return pruneWith(path, options, report, &swmm_scn_prune_check);
+}
+
+Result prune(const QString &path, const PruneOptions &options, PruneReport *report)
+{
+    return pruneWith(path, options, report, &swmm_scn_prune);
+}
+
 Result merge(const QString &path, const QString &theirs, MergeState *merge)
 {
     Project p(path);

@@ -507,6 +507,9 @@ private:
     /// The status bar's Reload: open the project again with the changes something else made to
     /// its file. Unsaved edits would write over them, so they are discarded, after asking.
     void reloadChangedProject();
+    /// Scenario Manager › Clean up… (screen 20): a dry run of what can go from the project file,
+    /// then the clean up itself.
+    void cleanUpHistory();
     /// @p report is the first dry run's (rebase, everything missing, children included).
     void openUpdateDialog(SWMMVisProjectWindow *pw,
                           const openswmmvis::history::UpdateReport &report, const QString &source,

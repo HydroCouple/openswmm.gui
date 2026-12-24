@@ -15,6 +15,7 @@
 #include "ui_swmmvis.h"
 
 #include "history/changesetmodel.h"
+#include "history/cleanupmodel.h"
 #include "history/combineplanmodel.h"
 #include "history/engineobjectdescriber.h"
 #include "history/exportseriesmodel.h"
@@ -37,6 +38,7 @@
 #include "selection/selectionmanager.h"
 #include "ui/actionregistry.h"
 #include "ui/dialogs/applypatchdialog.h"
+#include "ui/dialogs/cleanuphistorydialog.h"
 #include "ui/dialogs/combineintodialog.h"
 #include "ui/dialogs/commitrevisiondialog.h"
 #include "ui/dialogs/comparisonplotdialog.h"
@@ -87,6 +89,7 @@
 #include <QSizeGrip>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QStorageInfo>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -157,6 +160,10 @@ const HistoryCommand kHistoryCommands[] = {
     {"history.plotVsBaseline", "actionPlotVsBaseline",
      QT_TRANSLATE_NOOP("SWMMVis", "Plot vs baseline"),
      QT_TRANSLATE_NOOP("SWMMVis", "Plot the selected objects against the baseline run")},
+    {nullptr, nullptr, nullptr, nullptr},
+    {"history.cleanUp", "actionCleanUpHistory", QT_TRANSLATE_NOOP("SWMMVis", "Clean up…"),
+     QT_TRANSLATE_NOOP("SWMMVis",
+                       "Free the space old revisions and runs take in the project file")},
 };
 
 /// The scenario Update from Baseline… takes from (C3-38).
@@ -420,6 +427,10 @@ void SWMMVis::initializeHistory()
     if (auto *plot = findChild<QAction *>(QStringLiteral("actionPlotVsBaseline"))) {
         plot->setProperty("historyWired", true);
         connect(plot, &QAction::triggered, this, &SWMMVis::plotVsBaseline);
+    }
+    if (auto *clean = findChild<QAction *>(QStringLiteral("actionCleanUpHistory"))) {
+        clean->setProperty("historyWired", true);
+        connect(clean, &QAction::triggered, this, &SWMMVis::cleanUpHistory);
     }
 
     updateHistoryStatus();
@@ -1835,6 +1846,108 @@ void SWMMVis::updateFromBaseline(const QString &from, const QStringList &only)
                              }
                              openUpdateDialog(owner, report, source, only);
                          });
+}
+
+void SWMMVis::cleanUpHistory()
+{
+    using namespace openswmmvis::history;
+    using openswmmvis::ui::CleanUpHistoryDialog;
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing())
+        return;
+    if (!mActiveRunners.isEmpty()) {
+        statusBar()->showMessage(
+            tr("Wait for the run to finish: it writes its results into the project."), 8000);
+        return;
+    }
+    const State &state = service->state();
+    auto *model = new CleanUpModel(this);
+    model->setSource(state);
+    QHash<QString, QString> baselines;
+    for (const ScenarioRef &ref : state.refs)
+        if (const QString run = ref.isScenario() ? service->baselineRun(ref.name) : QString();
+            !run.isEmpty())
+            baselines.insert(run, ref.name);
+    model->setBaselineRuns(baselines);
+    model->setDiskFree(QStorageInfo(QFileInfo(service->projectPath()).path()).bytesAvailable());
+
+    // The dialog opens with the first dry run's numbers.
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    const int runs = int(state.runs.size());
+    service->checkPrune(model->checkOptions(), [this, owner, model,
+                                                runs](const Result &r, const PruneReport &all,
+                                                      const PruneReport &runsKept) {
+        if (!r.ok() || !owner || owner->isClosing()) {
+            model->deleteLater();
+            if (!r.ok())
+                statusBar()->showMessage(
+                    tr("Could not check what can be cleaned up: %1").arg(r.error), 15000);
+            return;
+        }
+        model->setReports(all, runsKept);
+        ScenarioService *service = owner->scenarioService();
+        auto *dialog = new CleanUpHistoryDialog(model, QFileInfo(service->projectPath()).fileName(),
+                                                runs, this);
+        model->setParent(dialog);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        const QPointer<CleanUpHistoryDialog> card(dialog);
+
+        // New run rules: a new dry run; only the newest one counts.
+        auto generation = std::make_shared<int>(0);
+        const auto check = [card, model, owner, generation] {
+            if (!card || !owner)
+                return;
+            const int mine = ++*generation;
+            card->setChecking(true);
+            owner->scenarioService()->checkPrune(
+                model->checkOptions(),
+                [card, model, generation, mine](const Result &r, const PruneReport &all,
+                                                const PruneReport &runsKept) {
+                    if (!card || mine != *generation)
+                        return;
+                    if (r.ok())
+                        model->setReports(all, runsKept);
+                    card->setChecking(false);
+                    if (!r.ok())
+                        card->setFailure(
+                            tr("Could not check what can be cleaned up: %1").arg(r.error));
+                });
+        };
+        connect(model, &CleanUpModel::checkNeeded, dialog, check);
+        connect(dialog, &CleanUpHistoryDialog::freeRequested, dialog,
+                [this, card, model, owner, check] {
+                    if (!owner || owner->isClosing())
+                        return;
+                    card->setFreeing(true);
+                    const PruneOptions options = model->options();
+                    const qint64 unused = model->unusedBytes();
+                    owner->scenarioService()->prune(
+                        options, [this, card, check, options, unused](const Result &r,
+                                                                      const PruneReport &done) {
+                            if (card)
+                                card->setFreeing(false);
+                            if (!r.ok()) { // compacting can fail after the rest was freed
+                                check();
+                                if (card)
+                                    card->setFailure(r.error);
+                                return;
+                            }
+                            const auto size = &CleanUpModel::sizeText;
+                            statusBar()->showMessage(
+                                options.compact
+                                    ? tr("Cleaned up the history: the file went from %1 to %2.")
+                                          .arg(size(done.fileBytes), size(done.compactedBytes))
+                                    : tr("Cleaned up the history: %1 more is free inside the "
+                                         "file.")
+                                          .arg(size(done.freeBytes - unused)),
+                                15000);
+                            if (card)
+                                card->accept();
+                        });
+                });
+        dialog->open();
+    });
 }
 
 void SWMMVis::openUpdateDialog(SWMMVisProjectWindow *pw,

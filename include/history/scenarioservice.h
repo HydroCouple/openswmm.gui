@@ -45,6 +45,7 @@ public:
     using PatchDone = std::function<void(const Result &, const PatchReport &)>;
     using UpdateDone = std::function<void(const Result &, const UpdateReport &)>;
     using CombineDone = std::function<void(const Result &, const CombinePlan &)>;
+    using PruneDone = std::function<void(const Result &, const PruneReport &)>;
     using SeriesDone = std::function<void(const Result &, const SeriesReport &)>;
 
     explicit ScenarioService(QObject *parent = nullptr);
@@ -196,6 +197,14 @@ public:
     /// Make @p scenario follow @p source from its next revision on, or none when it is empty.
     /// Nothing moves now.
     void setFollow(const QString &scenario, const QString &source, Done done = {});
+    /// What a clean up with @p options would free and, in @p runsKept, what it would with every
+    /// run kept: a dry run, nothing is written.
+    void checkPrune(
+        const PruneOptions &options,
+        std::function<void(const Result &, const PruneReport &, const PruneReport &runsKept)> done);
+    /// Clean up the history (engine::prune). The history is read again also when it fails: a
+    /// compaction without room for it leaves what was freed before it.
+    void prune(const PruneOptions &options, PruneDone done);
     /// Combine into…: switch the working copy to @p target (uncommitted changes: @p onDirty),
     /// combine @p source into it and compare their common ancestor with each side.
     /// SWMM_SCN_ERR_CONFLICT (a conflict waits for an answer), SWMM_SCN_ERR_MODEL (the combined

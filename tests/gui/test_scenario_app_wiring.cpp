@@ -38,6 +38,7 @@
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/applypatchdialog.h"
+#include "ui/dialogs/cleanuphistorydialog.h"
 #include "ui/dialogs/combineintodialog.h"
 #include "ui/dialogs/commitrevisiondialog.h"
 #include "ui/dialogs/comparisonplotdialog.h"
@@ -170,6 +171,7 @@ private slots:
     void aViewSavedWithARevisionIsRestored();
     void aSwitchKeepsTheCurrentView();
     void followersMoveWithBaseline();
+    void cleanUpFreesOldRevisionsAndRuns();
     void cleanupTestCase();
 
 private:
@@ -1718,6 +1720,63 @@ void TestScenarioAppWiring::followersMoveWithBaseline()
     QCOMPARE(x, 853.598);
     QCOMPARE(y, 722.435);
     QVERIFY(!mPw->scenarioService()->state().changes.isEmpty());
+}
+
+void TestScenarioAppWiring::cleanUpFreesOldRevisionsAndRuns()
+{
+    using openswmmvis::ui::CleanUpHistoryDialog;
+    // R1 with a run, R2 (the head) with another; the project open here has the run of R2 only
+    // after the clean up, and its file is smaller.
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/clean_up"),
+                                QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(b.save(b.outputToProject() + pinnedDepths()), qPrintable(b.error()));
+    const QString r1 = b.commit(QStringLiteral("Imported site_drainage_model.inp"));
+    QVERIFY2(b.run() && b.save(workingCopyEdits()), qPrintable(b.error()));
+    QVERIFY2(!b.commit(QStringLiteral("Edits")).isEmpty() && b.run(), qPrintable(b.error()));
+    const QString path = QFileInfo(b.project()).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto window = [this, path]() -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path &&
+                pw->scenarioService()->isAvailable() && !pw->scenarioService()->isBusy() &&
+                pw->scenarioService()->state().runs.size() == 2)
+                return pw;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(window(), 60000);
+    mPw = window();
+    ScenarioService *service = mPw->scenarioService();
+    auto *action = mWin->findChild<QAction *>(QStringLiteral("actionCleanUpHistory"));
+    QVERIFY(action);
+    QTRY_VERIFY(action->isEnabled());
+
+    action->trigger();
+    const auto shown = [this]() -> CleanUpHistoryDialog * {
+        auto *d = mWin->findChild<CleanUpHistoryDialog *>();
+        return d && d->isVisible() ? d : nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(shown(), 30000);
+    CleanUpHistoryDialog *dialog = shown();
+    auto *total = dialog->findChild<QLabel *>(QStringLiteral("cleanUpRunsTotal"));
+    auto *free = dialog->findChild<QPushButton *>(QStringLiteral("cleanUpFree"));
+    QVERIFY(total && free);
+    QCOMPARE(total->text(), QStringLiteral("none")); // no run is 30 days old
+    dialog->findChild<QCheckBox *>(QStringLiteral("cleanUpOlder"))->click();
+    dialog->findChild<QCheckBox *>(QStringLiteral("cleanUpNewest"))->click();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        total->text().startsWith(QStringLiteral("1 run ·")) && free->isEnabled(), 30000);
+    QVERIFY(mWin->grab().save(kOutput + QStringLiteral("/20-clean-up.png")));
+    const qint64 before = QFileInfo(path).size();
+    free->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!shown() && !service->isBusy(), 60000);
+    QVERIFY2(QFileInfo(path).size() < before, "the file was compacted");
+    QVERIFY(mWin->statusBar()->currentMessage().contains(QStringLiteral("the file went from")));
+    QTRY_COMPARE(service->state().runs.size(), 1);
+    QCOMPARE(service->state().revisions.size(), 2);
+    // The clean up is no edit: the window neither reloads nor says the project changed.
+    QVERIFY(mPw && !mPw->hasChanges() && !service->isChangedOutside());
+    QVERIFY(service->state().changes.isEmpty());
 }
 
 void TestScenarioAppWiring::cleanupTestCase()

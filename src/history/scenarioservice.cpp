@@ -842,6 +842,33 @@ void ScenarioService::setFollow(const QString &scenario, const QString &source, 
         std::move(done));
 }
 
+void ScenarioService::checkPrune(
+    const PruneOptions &options,
+    std::function<void(const Result &, const PruneReport &, const PruneReport &)> done)
+{
+    const QString path = mPath;
+    auto reports = std::make_shared<std::pair<PruneReport, PruneReport>>();
+    enqueue(
+        [path, options, reports] {
+            const Result r = engine::checkPrune(path, options, &reports->first);
+            return r.ok() ? engine::checkPrune(path, {}, &reports->second) : r;
+        },
+        [done, reports](const Result &r) { done(r, reports->first, reports->second); });
+}
+
+void ScenarioService::prune(const PruneOptions &options, PruneDone done)
+{
+    const QString path = mPath;
+    auto report = std::make_shared<PruneReport>();
+    enqueue([path, options, report] { return engine::prune(path, options, report.get()); },
+            [this, done, report](const Result &r) {
+                if (!r.ok())
+                    emit operationFailed(tr("Clean up history"), r.error);
+                done(r, *report);
+                refresh();
+            });
+}
+
 void ScenarioService::startCombine(const QString &source, const QString &target, int onDirty,
                                    CombineDone done)
 {

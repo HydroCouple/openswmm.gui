@@ -498,6 +498,7 @@ void SWMMVis::initializeCompactToolbar()
         {"actionCombineInto", QT_TR_NOOP("Combine\ninto…")},
         {"actionExportPatch", QT_TR_NOOP("Export\npatch")},
         {"actionApplyPatch", QT_TR_NOOP("Apply\npatch…")},
+        {"actionCleanUpHistory", QT_TR_NOOP("Clean\nup…")},
         {"actionResultDeltas", QT_TR_NOOP("Result\ndeltas")},
         {"actionPlotVsBaseline", QT_TR_NOOP("Plot vs\nbaseline")},
         // View — large faces and stacked rows (owner 2026-12-09)
@@ -776,6 +777,7 @@ void SWMMVis::initializeCompactToolbar()
     addGroup(mToolBarHistory, tr("Compare"), {"actionCompareWith", "actionCombineInto"});
     addGroup(mToolBarHistory, tr("Patch"), {"actionExportPatch", "actionApplyPatch"});
     addGroup(mToolBarHistory, tr("Results"), {"actionResultDeltas", "actionPlotVsBaseline"});
+    addGroup(mToolBarHistory, tr("File"), {"actionCleanUpHistory"});
 
     // Left-pack (iteration 3): groups are horizontally Fixed, so an
     // Expanding zero-min trailing spacer absorbs the leftover row width
@@ -896,7 +898,7 @@ void SWMMVis::initializeCompactToolbar()
     for (QToolBar *bar :
          {mToolBarHome, static_cast<QToolBar *>(mViewToolbar), mToolBarModel, mToolBarData,
           static_cast<QToolBar *>(mTerrainToolbar), static_cast<QToolBar *>(mMeshEditingToolbar),
-          mToolBarAnalysis, mToolBarFeatures}) {
+          mToolBarAnalysis, mToolBarFeatures, mToolBarHistory}) {
         const auto groups = bar->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly);
         if (!groups.isEmpty())
             new openswmmvis::ui::RibbonCompactor(bar, groups);

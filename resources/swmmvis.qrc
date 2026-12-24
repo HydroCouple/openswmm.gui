@@ -137,6 +137,7 @@
         <file alias="Milestone">images/history_milestone.svg</file>
         <file alias="UpdateFromBaseline">images/history_update_from_baseline.svg</file>
         <file alias="FollowBaseline">images/history_follow_baseline.svg</file>
+        <file alias="CleanUpHistory">images/history_clean_up.svg</file>
         <file alias="Commit">images/history_commit.svg</file>
         <file alias="UndoRevision">images/history_undo_revision.svg</file>
         <file alias="CompareWith">images/history_compare.svg</file>

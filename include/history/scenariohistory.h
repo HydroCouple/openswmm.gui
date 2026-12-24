@@ -441,6 +441,48 @@ struct FileMark {
     bool operator==(const FileMark &o) const;
 };
 
+/// What a clean up may take (swmm_scn_prune): the engine's defaults delete no run.
+struct PruneOptions {
+    double runsOlderThanDays = -1.0; ///< Delete runs at least this old; negative keeps every run.
+    bool keepLatestRun = false;      ///< Keep the newest run of each revision.
+    bool compact = false;            ///< Rewrite the file without its free space.
+    bool keepModels = false;         ///< Free no revision's model data.
+};
+
+/// A run whose revision is not a scenario head or a milestone.
+struct PruneRun {
+    QString id;
+    QString revisionId; ///< Empty when it has none.
+    QDateTime createdAt;
+    bool removed = false; ///< Deleted, or to be deleted under the options.
+    qint64 bytes = 0;     ///< About how much of the file it takes.
+};
+
+/// How many revisions keep their model data, each under its first reason in this order.
+struct PruneKept {
+    int heads = 0; ///< Scenario heads and the working copy's base.
+    int milestones = 0;
+    int runs = 0;        ///< Revisions of kept runs.
+    int patches = 0;     ///< Revisions applied patches made.
+    int update = 0;      ///< The latest update's, so it can be undone.
+    int attachments = 0; ///< Revisions with a saved map view.
+    int merge = 0;       ///< The merge in progress.
+    int forks = 0;       ///< Where two scenarios branch.
+    int shared = 0;      ///< The same model as a kept revision or run.
+    int pruned = 0;      ///< An earlier clean up freed theirs already.
+};
+
+/// What a clean up frees, or would free. Byte counts of models and runs are estimates.
+struct PruneReport {
+    int revisions = 0;     ///< Revisions whose model data goes.
+    qint64 modelBytes = 0; ///< About how much of the file it takes.
+    PruneKept kept;
+    QVector<PruneRun> runs;
+    qint64 fileBytes = 0;       ///< The file before.
+    qint64 freeBytes = 0;       ///< Unused space inside it: now for a check, else afterwards.
+    qint64 compactedBytes = -1; ///< The file after compacting; -1 when it was not.
+};
+
 /// Synchronous calls into the engine. Each opens @p path, works and closes it again.
 namespace engine
 {
@@ -523,6 +565,11 @@ Result updateFrom(const QString &path, const QString &source, const QStringList 
 Result undoUpdate(const QString &path, const QString &batch);
 /// Make @p scenario follow @p source, or none when it is empty (swmm_scn_set_follow).
 Result setFollow(const QString &path, const QString &scenario, const QString &source);
+/// What prune() would free with @p options; nothing is written.
+Result checkPrune(const QString &path, const PruneOptions &options, PruneReport *report);
+/// Free the model data of revisions nothing needs, delete runs and compact as @p options says.
+/// The revisions' messages, authors and recorded changes stay.
+Result prune(const QString &path, const PruneOptions &options, PruneReport *report);
 /// Combine @p theirs (a scenario, revision, milestone or run) into the working copy; an empty
 /// @p theirs checks the merge in progress again, which writes the combined model once every
 /// conflict has an answer. @p merge is filled whenever there is a merge: also on
