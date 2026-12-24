@@ -1902,6 +1902,193 @@ jobs:
               done
           done
 
+  # The whole test suite, on Linux, apart from the packages. The build job compiles and runs only
+  # the 105 tests of tests/ci_fast_gui_tests.txt; the other 480 or so had not run in CI since
+  # 2026-08-21. A separate job, so that a slow or failing test build never delays or blocks an
+  # installer. Measured on macOS on 2026-12-24: 592 tests, 547 executables, 20 GB of them.
+  #
+  # Linux only: its runners are the ones that are available (macOS arm64 jobs are being cancelled
+  # for want of a runner) and Windows is the slowest leg.
+  #
+  # What differs from the Linux leg of the build job, and why:
+  #   - No compiler cache is restored or saved. The repository holds 8.7 of GitHub's 10 GB of
+  #     caches and the build job's 1 GB compiler cache is full with the packages alone; this
+  #     build is several times that. ccache still runs, inside the run only: most tests compile
+  #     the application sources they use themselves, so one source is compiled many times.
+  #   - No -flto. The preset's link-time optimization would run once for each of the 547
+  #     executables. The build job's fast list keeps running the tests on optimized objects.
+  #   - The vcpkg archives and the engine install tree are restored, never saved. A new engine
+  #     commit is built here, without its CUDA plugin, which no test loads.
+  #   - SWMMVis Automation is not bundled; test_automation_dependency does not need it built.
+  #
+  # continue-on-error until one run has been read: most of the suite has never run on Linux, and
+  # what fails there is not known. The job's own page, its log and the uploaded JUnit file name
+  # each failure; the run stays green. Remove the line to make the suite gate.
+  full-tests:
+    name: Full test suite (Linux)
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    continue-on-error: true
+    timeout-minutes: 330
+    runs-on: ubuntu-latest
+    env:
+      TRIPLET: x64-linux
+
+    steps:
+      - name: Checkout openswmm.gui
+        uses: actions/checkout@v4
+
+      # The test executables link GDAL, PROJ and HDF5 statically: 20 GB on macOS. The image's
+      # .NET, Android and Haskell toolchains are not used here.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          df -h /
+
+      - name: Checkout vcpkg
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ env.VCPKG_REF }}
+          fetch-depth: 0
+          path: vcpkg
+
+      - name: Bootstrap vcpkg
+        working-directory: ${{ env.VCPKG_ROOT }}
+        run: |
+          bash "${{ github.workspace }}/scripts/ci_configure_retry.sh" ./bootstrap-vcpkg.sh
+          chmod +x vcpkg
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libcups2-dev patchelf ccache
+
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.9.3'
+          arch: linux_gcc_64
+          modules: 'qtcharts qtshadertools'
+          cache: true
+
+      - name: Checkout openswmm.engine
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.OPENSWMM_ENGINE_REPO }}
+          ref: ${{ env.OPENSWMM_ENGINE_REF }}
+          path: openswmm.engine
+          fetch-depth: 0
+
+      - name: Configure OSGeo download mirror
+        run: python3 scripts/ci_osgeo_mirror.py --configure
+
+      - name: Checkout EPA SWMM 5.2.4 sources
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.OPENSWMM_ENGINE_REPO }}
+          ref: ${{ env.OPENSWMM_ENGINE_524_REF }}
+          path: openswmm.engine.v524
+          fetch-depth: 1
+
+      # The build job's keys, so its newest archives serve this job. Restore only.
+      - name: Restore vcpkg binary cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-bin-${{ runner.os }}-${{ env.TRIPLET }}-${{ hashFiles('vcpkg.json', 'openswmm.engine/vcpkg.json', 'openswmm.engine/vcpkg-configuration.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            vcpkg-bin-${{ runner.os }}-${{ env.TRIPLET }}-${{ hashFiles('vcpkg.json', 'openswmm.engine/vcpkg.json', 'openswmm.engine/vcpkg-configuration.json') }}-
+            vcpkg-bin-${{ runner.os }}-${{ env.TRIPLET }}-
+
+      - name: Set up the compiler cache for this run
+        run: |
+          mkdir -p "${{ env.VCPKG_DEFAULT_BINARY_CACHE }}" "${{ github.workspace }}/.ccache"
+          echo "CCACHE_DIR=${{ github.workspace }}/.ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=4G"                          >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=${{ github.workspace }}"     >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content"               >> "$GITHUB_ENV"
+
+      - name: Resolve engine commit
+        id: engine_rev
+        run: echo "sha=$(git -C openswmm.engine rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # The key the build job's Linux leg saves under when the engine carries its CUDA plugin.
+      # Exact match or build: a tree from another engine commit must not be linked.
+      - name: Restore engine install tree
+        id: engine_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: openswmm.engine/install/Linux
+          key: engine-${{ runner.os }}-${{ env.TRIPLET }}--${{ steps.engine_rev.outputs.sha }}-2d.gpu.cuda${{ env.CUDA_VERSION }}
+
+      - name: Build and install openswmm.engine
+        if: steps.engine_cache.outputs.cache-hit != 'true'
+        working-directory: ${{ github.workspace }}/openswmm.engine
+        run: |
+          bash "${{ github.workspace }}/scripts/ci_configure_retry.sh" cmake --preset=Linux \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install/Linux" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DVCPKG_MANIFEST_FEATURES="$OPENSWMM_ENGINE_VCPKG_FEATURES" \
+            -DOPENSWMM_BUILD_GPU_PLUGIN=ON \
+            -DOPENSWMM_GPU_BACKEND=omp \
+            -DOPENSWMM_BUILD_TESTS=OFF \
+            -DOPENSWMM_BUILD_UNIT_TESTS=OFF \
+            -DOPENSWMM_BUILD_REGRESSION_TESTS=OFF \
+            -DOPENSWMM_BUILD_BENCHMARKS=OFF
+          cmake --build   build/linux --config Release
+          cmake --install build/linux --config Release
+
+      # The preset's flags without -flto (see the note above the job).
+      - name: Configure
+        run: |
+          FLAGS="-O2 -fdata-sections -ffunction-sections -fipa-icf -fno-fast-math -Wall -Wextra -ffloat-store"
+          bash scripts/ci_configure_retry.sh cmake --preset=Linux \
+            -DSWMMVIS_BUILD_TESTS=ON \
+            -DOPENSWMMENGINE_INSTALL_DIR="${{ github.workspace }}/openswmm.engine/install/Linux" \
+            -DSWMMVIS_BUNDLE_PYTHON_PLUGIN=OFF \
+            -DSWMMVIS_ENABLE_ENGINE_524=ON \
+            -DMESHKIT_REQUIRE_PINNED=ON \
+            -DFETCHCONTENT_SOURCE_DIR_OPENSWMM_ENGINE_524="${{ github.workspace }}/openswmm.engine.v524" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_FLAGS="$FLAGS -fvisibility=hidden" \
+            -DCMAKE_CXX_FLAGS="$FLAGS -fvisibility=hidden" \
+            -DCMAKE_C_FLAGS_RELEASE="$FLAGS" \
+            -DCMAKE_CXX_FLAGS_RELEASE="$FLAGS" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,--gc-sections"
+
+      # `all`, not the preset's `package` target. -k 0: one target that does not build must
+      # not hide the rest; the step still fails, and the tests of what did build still run.
+      - name: Build the application and every test
+        id: build
+        timeout-minutes: 240
+        run: |
+          cmake --build build/linux --target all --parallel 4 -- -k 0
+          ccache --show-stats
+          df -h /
+
+      # The `capture` label marks measurements and checks against live services, which are not
+      # tests of the code. --timeout is for a test with no TIMEOUT of its own; the slowest one
+      # on macOS without its own took 118 s.
+      - name: Run the suite
+        if: ${{ !cancelled() && steps.build.conclusion != 'skipped' }}
+        timeout-minutes: 60
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          ctest --test-dir build/linux -C Release -LE capture --parallel 4 --timeout 300 \
+                --output-on-failure --output-junit "${{ github.workspace }}/full-suite-linux.junit.xml"
+
+      - name: Upload the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-suite-linux
+          if-no-files-found: ignore
+          path: |
+            full-suite-linux.junit.xml
+            build/linux/Testing/Temporary/LastTest.log
+
   # Saves the vcpkg archives in swmm6_gui's cache scope on each push to swmm6_gui. Its pushes run
   # no build (see the push trigger), so the branch held no cache entries, and a new pull request
   # into it, which restores only its own, its base branch's and the default branch's entries,
