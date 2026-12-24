@@ -6593,7 +6593,9 @@ void SWMMVis::initializeSettings()
     // Version 2 (UI redesign P6): the stacked toolBarMain/toolBarEdit rows
     // gave way to the compact-toolbar layout — v1 blobs no longer apply and
     // fail gracefully into the default layout.
-    restoreState(mSettings.value("SWMMVis::WindowState", saveState(2)).toByteArray(), 2);
+    restoreState(
+        mSettings.value("SWMMVis::WindowState", saveState(kWindowStateVersion)).toByteArray(),
+        kWindowStateVersion);
     if (mCompactToolbar)
         mCompactToolbar->restoreLayout();
     setWindowState(static_cast<Qt::WindowState>(
@@ -6617,7 +6619,7 @@ void SWMMVis::saveSettings()
         if (dock)
             dock->saveLayouts();
     mSettings.beginGroup("SWMMVis::MainWindow");
-    mSettings.setValue("SWMMVis::WindowState", saveState(2));
+    mSettings.setValue("SWMMVis::WindowState", saveState(kWindowStateVersion));
     mSettings.setValue("SWMMVis::WindowStateEnum", static_cast<int>(windowState()));
     mSettings.setValue("SWMMVis::Geometry", geometry());
     mSettings.setValue("SWMMVis::RecentFiles", mRecentFiles);

@@ -130,7 +130,8 @@
         <file alias="DockScenarios">images/dock_scenarios.svg</file>
         <file alias="DockChanges">images/dock_changes.svg</file>
         <file alias="DockChangeDetails">images/dock_change_details.svg</file>
-        <!-- Scenario management: the History tab. -->
+        <!-- Scenario management: the Scenario Manager tab. -->
+        <file alias="ScenarioManager">images/history_workspace.svg</file>
         <file alias="ScenarioNew">images/history_new_scenario.svg</file>
         <file alias="ScenarioSwitch">images/history_switch.svg</file>
         <file alias="Milestone">images/history_milestone.svg</file>

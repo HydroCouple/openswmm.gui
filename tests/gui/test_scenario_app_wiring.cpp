@@ -47,6 +47,7 @@
 #include "ui/panels/scenariocomparebar.h"
 #include "ui/panels/scenariospanel.h"
 #include "ui/panels/sidebysideview.h"
+#include "ui/toolbars/compacttoolbarcontroller.h"
 
 #include <QAbstractSlider>
 #include <QAccessible>
@@ -139,6 +140,7 @@ class TestScenarioAppWiring : public QObject
 private slots:
     void initTestCase();
     void firstProjectWithHistoryArrangesThePanes();
+    void scenarioManagerClosesAndReopensThePanes();
     void compareShowsBarOverlayAndDock();
     void mapAndChangesShareSelection();
     void zoomFramesAChange();
@@ -241,6 +243,69 @@ void TestScenarioAppWiring::firstProjectWithHistoryArrangesThePanes()
     mPw->scenarioService()->refresh();
     QTRY_VERIFY_WITH_TIMEOUT(read.count() > 0 && !mPw->scenarioService()->isBusy(), 30000);
     QVERIFY(!changes->isVisible());
+}
+
+void TestScenarioAppWiring::scenarioManagerClosesAndReopensThePanes()
+{
+    // Screen 22: one button puts the scenario panes away with the layout they replaced, and
+    // brings them back.
+    auto *manager = mWin->findChild<QAction *>(QStringLiteral("actionScenarioManager"));
+    QVERIFY(manager && manager->isEnabled());
+    QVERIFY(manager->isChecked()); // the first project with history turned it on
+    const auto dock = [this](const char *name) {
+        return mWin->findChild<QDockWidget *>(QLatin1String(name));
+    };
+    const QList<QDockWidget *> panes = {dock("dockWidgetScenarios"), dock("dockWidgetChanges"),
+                                        dock("dockWidgetChangeDetails")};
+    auto *logs = dock("dockWidgetLogs");
+    QVERIFY(logs && !panes.contains(nullptr));
+    const auto shown = [&panes] {
+        return std::count_if(panes.cbegin(), panes.cend(),
+                             [](const QDockWidget *d) { return d->isVisible(); });
+    };
+
+    manager->trigger();
+    QCOMPARE(shown(), 0);
+    QCOMPARE(mWin->corner(Qt::BottomLeftCorner), Qt::BottomDockWidgetArea);
+    QCOMPARE(mWin->corner(Qt::BottomRightCorner), Qt::BottomDockWidgetArea);
+    // Reading the history again does not bring them back, and a new window remembers it.
+    QSignalSpy read(mPw->scenarioService(), &ScenarioService::stateChanged);
+    mPw->scenarioService()->refresh();
+    QTRY_VERIFY_WITH_TIMEOUT(read.count() > 0 && !mPw->scenarioService()->isBusy(), 30000);
+    QCOMPARE(shown(), 0);
+    QVERIFY(manager->isEnabled());
+    {
+        SWMMVis next(nullptr);
+        QVERIFY(!next.findChild<QAction *>(QStringLiteral("actionScenarioManager"))->isChecked());
+    }
+
+    // The layout that comes back is the one from before it was turned on.
+    logs->hide();
+    manager->trigger();
+    QCOMPARE(shown(), 3);
+    QCOMPARE(mWin->dockWidgetArea(panes[0]), Qt::LeftDockWidgetArea);
+    QCOMPARE(mWin->dockWidgetArea(panes[1]), Qt::BottomDockWidgetArea);
+    QCOMPARE(mWin->dockWidgetArea(panes[2]), Qt::RightDockWidgetArea);
+    QCOMPARE(mWin->corner(Qt::BottomLeftCorner), Qt::LeftDockWidgetArea);
+    logs->show();
+    manager->trigger();
+    QCOMPARE(shown(), 0);
+    QVERIFY(!logs->isVisible());
+    QVERIFY(QDir().mkpath(kOutput));
+    QVERIFY(mWin->grab().save(kOutput + QStringLiteral("/scenario-manager-off.png")));
+
+    logs->show();
+    manager->trigger();
+    QCOMPARE(shown(), 3);
+    auto *tabs = mWin->findChild<openswmmvis::ui::CompactToolbarController *>();
+    QVERIFY(tabs);
+    tabs->setCurrentTab(QStringLiteral("history"));
+    QTest::qWait(200);
+    QVERIFY(mWin->grab().save(kOutput + QStringLiteral("/scenario-manager-on.png")));
+    // Properties stays, in a tab behind Change details.
+    QVERIFY(mWin->tabifiedDockWidgets(panes[2]).contains(
+        mWin->findChild<QDockWidget *>(QStringLiteral("dockWidgetPropertiesPanel"))));
+    panes[1]->hide(); // as the test before left it
 }
 
 void TestScenarioAppWiring::compareShowsBarOverlayAndDock()

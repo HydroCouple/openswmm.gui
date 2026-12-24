@@ -485,7 +485,8 @@ void SWMMVis::initializeCompactToolbar()
         {"actionLayerStylingDock", QT_TR_NOOP("Layer Styling")},
         {"actionStyleManager", QT_TR_NOOP("Styles")},
         {"actionShowWelcome", QT_TR_NOOP("Welcome")},
-        // History — large faces (design screen 01)
+        // Scenario Manager — large faces (design screens 01 and 22)
+        {"actionScenarioManager", QT_TR_NOOP("Scenario\nManager")},
         {"actionNewScenario", QT_TR_NOOP("New\nscenario")},
         {"actionSwitchScenario", QT_TR_NOOP("Switch")},
         {"actionMilestone", QT_TR_NOOP("Milestone")},
@@ -765,7 +766,8 @@ void SWMMVis::initializeCompactToolbar()
     addGroup(mToolBarAnalysis, tr("Export"), {"actionExport2DResults"});
     addGroup(mToolBarAnalysis, tr("Toolbox"), {"actionToggleDockToolbox"});
 
-    // History (scenario management, design screen 01).
+    // Scenario Manager (design screens 01 and 22).
+    addGroup(mToolBarHistory, tr("Workspace"), {"actionScenarioManager"});
     addGroup(mToolBarHistory, tr("Scenario"),
              {"actionNewScenario", "actionSwitchScenario", "actionMilestone",
               "actionUpdateFromBaseline"});
@@ -811,7 +813,7 @@ void SWMMVis::initializeCompactToolbar()
     // Its actions are still project-gated by applyProjectOpenToActions.
     mCompactToolbar->addTab(QStringLiteral("features"), tr("Features"), {mToolBarFeatures});
     mCompactToolbar->addTab(QStringLiteral("analysis"), tr("Analysis"), {mToolBarAnalysis});
-    mCompactToolbar->addTab(QStringLiteral("history"), tr("History"), {mToolBarHistory});
+    mCompactToolbar->addTab(QStringLiteral("history"), tr("Scenario Manager"), {mToolBarHistory});
 
     // Undo and Redo sit at the right end of the tab strip, before the command palette launcher,
     // on every tab (Map tools plan D1). Explicit buttons, unlike QToolBar::addAction faces, keep

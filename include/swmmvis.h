@@ -426,8 +426,8 @@ private:
      */
     void initializeObjectBrowserDockWidget();
     /**
-     * @brief Create the scenario management surfaces (HydroCouple/openswmm.gui#20): the History
-     * actions and ribbon bar, the History menu and the Scenarios dock beside the Object Browser.
+     * @brief Create the scenario management surfaces (HydroCouple/openswmm.gui#20): the Scenario
+     * Manager actions, ribbon bar and menu, and the Scenarios dock beside the Object Browser.
      * Call once, after the docks and before the menus and the catalog sweep.
      */
     void initializeHistory();
@@ -435,9 +435,15 @@ private:
     void bindHistory(SWMMVisProjectWindow *pw);
     /// The status bar's Scenario item and the History actions follow the bound history.
     void updateHistoryStatus();
-    /// The first time a project with history opens, show Scenarios, Changes and Change details
-    /// as the design's screen 01 does; the user's layout stands after that.
+    /// The first time a project with history opens, turn the Scenario Manager on; it stays as
+    /// the user leaves it after that.
     void arrangeScenarioDocksOnce();
+    /// Scenario Manager › Scenario Manager (screen 22). On: keep the layout, then show Scenarios,
+    /// Changes and Change details as the design's screen 01 does. Off: close them and put the
+    /// layout back.
+    void setScenarioManagerShown(bool shown);
+    /// The version of saveState(): it changes when the toolbars no longer fit older layouts.
+    static constexpr int kWindowStateVersion = 2;
     /// The bound project's history service, or null.
     openswmmvis::history::ScenarioService *activeScenarioService() const;
     /// History › Commit… (screen 03): save the edits, then record them as a revision.
@@ -2219,7 +2225,7 @@ private:
     // Iteration 2 (R3) — the formerly .ui-authored Analysis bar, rebuilt in
     // code with the SAME objectName so saved window state keeps working.
     class QToolBar *mToolBarAnalysis = nullptr;
-    class QToolBar *mToolBarHistory = nullptr; ///< The History tab (scenario management).
+    class QToolBar *mToolBarHistory = nullptr; ///< The Scenario Manager tab.
     openswmmvis::ui::ScenariosPanel *mScenariosPanel = nullptr;
     class QDockWidget *mScenariosDock = nullptr;
     openswmmvis::ui::ScenarioChangesPanel *mChangesPanel = nullptr;

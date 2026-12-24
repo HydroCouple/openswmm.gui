@@ -56,6 +56,8 @@
 #include "ui/panels/scenariospanel.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
+#include "ui/toolbars/compacttoolbarcontroller.h"
+#include "ui/widgets/playbackstrip.h"
 
 #include <openswmm/engine/openswmm_scenario.h>
 
@@ -97,10 +99,13 @@ namespace
 
 /// Set once the scenario panes were arranged as screen 01 (HydroCouple/openswmm.gui#23).
 constexpr char kScenarioDocksArranged[] = "SWMMVis::History/ScenarioDocksArranged";
+/// Whether the Scenario Manager workspace is on (screen 22), and the layout it replaced.
+constexpr char kScenarioManagerShown[] = "SWMMVis::History/ScenarioManagerShown";
+constexpr char kLayoutBeforeScenarioManager[] = "SWMMVis::History/LayoutBeforeScenarioManager";
 /// The last choice of "Save the current view with this revision" (G16).
 constexpr char kSaveViewWithRevision[] = "SWMMVis::History/SaveViewWithRevision";
 
-/// The History commands, in ribbon order; a null name starts a new menu section.
+/// The Scenario Manager commands, in ribbon order; a null name starts a new menu section.
 struct HistoryCommand {
     const char *id;
     const char *name;
@@ -109,6 +114,9 @@ struct HistoryCommand {
 };
 
 const HistoryCommand kHistoryCommands[] = {
+    {"history.workspace", "actionScenarioManager", QT_TRANSLATE_NOOP("SWMMVis", "Scenario Manager"),
+     QT_TRANSLATE_NOOP("SWMMVis", "Show the scenario panes together, or put your layout back")},
+    {nullptr, nullptr, nullptr, nullptr},
     {"history.newScenario", "actionNewScenario", QT_TRANSLATE_NOOP("SWMMVis", "New scenario…"),
      QT_TRANSLATE_NOOP("SWMMVis", "Start a scenario from a revision or a run")},
     {"history.switchScenario", "actionSwitchScenario",
@@ -230,10 +238,10 @@ bool writeViewInto(const QString &path, const QJsonObject &view, QString *error)
 
 void SWMMVis::initializeHistory()
 {
-    mToolBarHistory = new QToolBar(tr("History"), this);
+    mToolBarHistory = new QToolBar(tr("Scenario Manager"), this);
     mToolBarHistory->setObjectName(QStringLiteral("toolBarHistory"));
 
-    auto *menu = new QMenu(tr("Histor&y"), this);
+    auto *menu = new QMenu(tr("S&cenario Manager"), this);
     menu->setObjectName(QStringLiteral("menuHistory"));
     for (const HistoryCommand &c : kHistoryCommands) {
         if (!c.name) {
@@ -299,11 +307,20 @@ void SWMMVis::initializeHistory()
     if (mPropertiesPanel)
         tabifyDockWidget(mPropertiesPanel, mChangeDetailsDock);
     mChangeDetailsDock->hide();
-    // Once arranged as screen 01 (arrangeScenarioDocksOnce), the side panes keep the full height:
-    // the window state does not hold the corners.
-    if (mSettings.value(QLatin1String(kScenarioDocksArranged)).toBool()) {
-        setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
-        setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
+    // While the Scenario Manager is on, the side panes keep the full height: the window state does
+    // not hold the corners. A layout arranged before the toggle existed counts as on.
+    if (auto *manager = findChild<QAction *>(QStringLiteral("actionScenarioManager"))) {
+        manager->setProperty("historyWired", true);
+        manager->setCheckable(true);
+        manager->setChecked(mSettings
+                                .value(QLatin1String(kScenarioManagerShown),
+                                       mSettings.value(QLatin1String(kScenarioDocksArranged)))
+                                .toBool());
+        if (manager->isChecked()) {
+            setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+            setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
+        }
+        connect(manager, &QAction::toggled, this, &SWMMVis::setScenarioManagerShown);
     }
 
     connect(mChangesPanel, &openswmmvis::ui::ScenarioChangesPanel::objectActivated, this, [this] {
@@ -639,16 +656,38 @@ void SWMMVis::arrangeScenarioDocksOnce()
         mSettings.value(QLatin1String(kScenarioDocksArranged)).toBool())
         return;
     mSettings.setValue(QLatin1String(kScenarioDocksArranged), true);
-    // Scenarios down the left, Change details down the right with its tabs, Changes under the
-    // map; another pane on the right would halve Change details, so it is hidden.
+    if (auto *manager = findChild<QAction *>(QStringLiteral("actionScenarioManager")))
+        manager->setChecked(true);
+}
+
+void SWMMVis::setScenarioManagerShown(bool shown)
+{
+    mSettings.setValue(QLatin1String(kScenarioManagerShown), shown);
+    const QList<QDockWidget *> panes = {mScenariosDock, mChangesDock, mChangeDetailsDock};
+    if (!shown) {
+        setCorner(Qt::BottomLeftCorner, Qt::BottomDockWidgetArea);
+        setCorner(Qt::BottomRightCorner, Qt::BottomDockWidgetArea);
+        restoreState(mSettings.value(QLatin1String(kLayoutBeforeScenarioManager)).toByteArray(),
+                     kWindowStateVersion);
+        // The state also holds the ribbon rows and the playback strip, which follow the project.
+        if (mCompactToolbar)
+            mCompactToolbar->restoreLayout();
+        if (mPlaybackStrip)
+            mPlaybackStrip->refresh();
+        for (QDockWidget *dock : panes)
+            dock->hide();
+        return;
+    }
+    mSettings.setValue(QLatin1String(kLayoutBeforeScenarioManager), saveState(kWindowStateVersion));
+    // Scenarios down the left, Change details down the right in a tab beside Properties, Changes
+    // under the map; another pane on the right would halve Change details, so it is hidden.
     setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
-    const QList<QDockWidget *> withDetails = tabifiedDockWidgets(mChangeDetailsDock);
     for (QDockWidget *dock : findChildren<QDockWidget *>())
         if (dock->isVisible() && dockWidgetArea(dock) == Qt::RightDockWidgetArea &&
-            dock != mChangeDetailsDock && !withDetails.contains(dock))
+            dock != mChangeDetailsDock && dock != mPropertiesPanel)
             dock->hide();
-    for (QDockWidget *dock : {mScenariosDock, mChangesDock, mChangeDetailsDock}) {
+    for (QDockWidget *dock : panes) {
         dock->show();
         dock->raise();
     }
@@ -707,6 +746,9 @@ void SWMMVis::updateHistoryStatus()
                 why = tr("Needs two scenarios: one is combined into the other.");
         } else if (!wired && why.isEmpty())
             why = tr("Not available yet.");
+        // The panes can be closed whatever the project.
+        if (act->isCheckable() && act->isChecked())
+            why.clear();
         act->setEnabled(why.isEmpty());
         registry->setDisabledReason(QLatin1String(c.id), why);
     }
