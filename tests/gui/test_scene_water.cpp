@@ -620,6 +620,9 @@ private slots:
     void theGustsShadeOnlyFarWater();
     void farWaterMirrorsTheSkyInStreaks();
     void farWaterHidesMoreOfItsBed();
+    void rippledWaterIsGlossyByDay();
+    void theCurrentCarriesTheRipplesWithoutAJump();
+    void theCellsEdgesDrawNoLines();
     // Owner look R37: the boundary
     void theLookCarriesTheStyle();
     void theWaterEndsAtTheMinimumDepth();
@@ -1696,15 +1699,19 @@ void TestSceneWater::grazingWaterMirrorsTheSky()
     const QImage image = offscreen.draw(scene.renderer, inputFor(scene.camera));
     QVERIFY(!image.isNull());
     image.save(outputDir() + QStringLiteral("/fresnel.png"));
-    // About 12 degrees down near, 4 far.
-    const QColor nearby = image.pixelColor(
-        pixelOf(scene.camera, worldAt(scene.frame, 45.0, 20.0, kBaseHeight + 1.0)));
+    // About 4 degrees down there; 45 at the middle of the second view.
     const QColor far = image.pixelColor(
         pixelOf(scene.camera, worldAt(scene.frame, 45.0, 85.0, kBaseHeight + 1.0)));
+    scene.camera.lookAt(worldAt(scene.frame, 45.0, 45.0, kBaseHeight + 1.0), 60.0, 0.0, 45.0);
+    const QImage tilted = offscreen.draw(scene.renderer, inputFor(scene.camera));
+    QVERIFY(!tilted.isNull());
+    tilted.save(outputDir() + QStringLiteral("/fresnel_tilted.png"));
+    const QColor middling = tilted.pixelColor(200, 150);
+    scene.camera.lookAt(worldAt(scene.frame, 45.0, 45.0, kBaseHeight + 1.0), 60.0, 0.0, 80.0);
     // Owner 2026-12-25: by day the sky it mirrors is the daylight's, pale at the horizon, so the
     // far water gains green and blue (its red hardly falls).
-    QVERIFY2(far.blue() > nearby.blue() + 30 && far.green() > nearby.green() + 30,
-             qPrintable(QStringLiteral("near %1, far %2").arg(nearby.name(), far.name())));
+    QVERIFY2(far.blue() > middling.blue() + 60 && far.green() > middling.green() + 60,
+             qPrintable(QStringLiteral("middling %1, far %2").arg(middling.name(), far.name())));
     // With the sun down it mirrors the backdrop's sky: darker, and bluer than it is green.
     GlobeRenderer::FrameInput night = inputFor(scene.camera);
     night.sunAltitude = -10.0;
@@ -1715,8 +1722,11 @@ void TestSceneWater::grazingWaterMirrorsTheSky()
     QVERIFY2(luminance(far) > luminance(farNight) + 50 && farNight.blue() > farNight.green() + 10,
              qPrintable(QStringLiteral("day %1, night %2").arg(far.name(), farNight.name())));
     // By day the sky is far brighter than the display's white, so a middling tilt mirrors a good
-    // share of it (Schlick's third power, not the fifth): a third of the near water's blue range.
-    QVERIFY2(nearby.blue() > 60, qPrintable(QStringLiteral("near %1").arg(nearby.name())));
+    // share of it (Schlick's second power, not the fifth, and at the daylight's strength): blue
+    // over 56; 18 by the fifth, 30 at the display's strength. The body under it is darker (red
+    // under 200, not 255).
+    QVERIFY2(middling.blue() > 38 && middling.red() < 220,
+             qPrintable(QStringLiteral("middling %1").arg(middling.name())));
 }
 
 namespace
@@ -1897,32 +1907,29 @@ void TestSceneWater::theSunGlowsInTheSky()
 
 void TestSceneWater::theWaterMirrorsTheSunsGlow()
 {
-    // The water's sky (skySeen) carries the same glow as globe_sky.frag's: a mirror pool seen at
-    // a grazing angle toward a low sun is warmer where the sun's glow is mirrored than with the
-    // sun behind the eye. Opaque red water without glint, so the glow is all that changes (the
-    // body's sunlight is the same at either azimuth).
+    // The water's sky (skySeen) carries the same glow as globe_sky.frag's: a mirror pool seen
+    // toward the sun is warmer where the sun's glow is mirrored than with the sun behind the eye. Opaque black water without glint, so the glow is all that changes.
     Device device = openDevice();
     if (!device.rhi)
         QSKIP("No QRhi device with texture arrays");
     WaterScene scene(grid(30, 30, kSpacing, flatBed), {std::vector<float>(1800, 1.0f)});
     WaterLook look;
-    look.shallow = look.deep = QColor(255, 0, 0);
+    look.shallow = look.deep = QColor(0, 0, 0);
     look.clarity = 0.05;
     look.waves = 0.0;
     look.glint = 0.0;
     look.shoreline = false;
     look.edgeWidth = 0.0;
     scene.water->setLook(look);
-    // 600 m from the pool's middle, 8 degrees over the water, facing north; the far end of the
-    // pool mirrors the sky about 8 degrees over the northern horizon, where the sun stands.
+    // 60 m from the pool's middle, 40 degrees over the water, facing north; the middle mirrors the
+    // sky 40 degrees over the northern horizon, where the sun stands (lower down the mirrored
+    // daylight is near the display's white, and the glow with it).
     scene.camera.setMode(SceneCameraModel::Mode::Perspective);
-    scene.camera.lookAt(worldAt(scene.frame, 150.0, 150.0, kBaseHeight + 1.0), 600.0, 0.0, 82.0);
+    scene.camera.lookAt(worldAt(scene.frame, 150.0, 150.0, kBaseHeight + 1.0), 60.0, 0.0, 50.0);
     Offscreen offscreen(*device.rhi, QSize(400, 300));
     QVERIFY(offscreen.ok);
     GlobeRenderer::FrameInput input = inputFor(scene.camera);
-    input.sunAltitude = 8.0;
-    const QPoint far = pixelOf(scene.camera, worldAt(scene.frame, 150.0, 260.0, kBaseHeight + 1.0));
-    QVERIFY(QRect(0, 0, 400, 300).contains(far));
+    input.sunAltitude = 40.0;
     input.sunAzimuth = 180.0;
     const QImage behind = offscreen.draw(scene.renderer, input);
     QVERIFY(!behind.isNull());
@@ -1930,7 +1937,7 @@ void TestSceneWater::theWaterMirrorsTheSunsGlow()
     const QImage ahead = offscreen.draw(scene.renderer, input);
     behind.save(outputDir() + QStringLiteral("/glow_sun_behind.png"));
     ahead.save(outputDir() + QStringLiteral("/glow_sun_ahead.png"));
-    const QColor warm = ahead.pixelColor(far), cool = behind.pixelColor(far);
+    const QColor warm = ahead.pixelColor(200, 150), cool = behind.pixelColor(200, 150);
     QVERIFY2(luminance(warm) > luminance(cool) + 8 &&
                  warm.red() - warm.blue() > cool.red() - cool.blue() + 5,
              qPrintable(QStringLiteral("sun ahead %1, behind %2").arg(warm.name(), cool.name())));
@@ -2376,8 +2383,8 @@ void TestSceneWater::theGustsShadeOnlyFarWater()
 void TestSceneWater::farWaterMirrorsTheSkyInStreaks()
 {
     // Owner 2026-12-25 ("further away it doesn't look like water"): with every ripple under a
-    // pixel, far water was one flat tint. At a middling tilt it mirrors more of the day's sky than
-    // near water does, in the streaks the wind draws; a mirror has neither.
+    // pixel, far water was one flat tint. At a middling tilt it mirrors a good share of the day's
+    // sky, in the streaks the wind draws; a mirror has no streaks (but the clouds).
     Device device = openDevice();
     if (!device.rhi)
         QSKIP("No QRhi device with texture arrays");
@@ -2399,12 +2406,11 @@ void TestSceneWater::farWaterMirrorsTheSkyInStreaks()
         image.save(outputDir() + QStringLiteral("/far_sky_%1.png").arg(QLatin1String(name)));
         return image;
     };
-    const QImage nearby = draw(40.0, "near");
     const QImage far = draw(600.0, "far");
     look.waves = 0.0;
     scene.water->setLook(look);
     const QImage mirror = draw(600.0, "mirror");
-    QVERIFY(!nearby.isNull() && !far.isNull() && !mirror.isNull());
+    QVERIFY(!far.isNull() && !mirror.isNull());
     // The texture across the view (along it the sky pales toward the horizon): how much pixels
     // six apart, 10 m, differ. The gusts' 45 m patches alone hardly do.
     const auto texture = [&area](const QImage &image) {
@@ -2417,15 +2423,142 @@ void TestSceneWater::farWaterMirrorsTheSkyInStreaks()
             }
         return std::sqrt(squares / (area.height() * (area.width() - 6)));
     };
-    const double nearSky = meanLuminance(nearby, area);
     const double farSky = meanLuminance(far, area);
-    QVERIFY2(farSky > nearSky + 10.0,
-             qPrintable(QStringLiteral("sky near %1, far %2").arg(nearSky).arg(farSky)));
+    // 87; 71 at the near water's share of it, 77 at the display's strength.
+    QVERIFY2(farSky > 80.0, qPrintable(QStringLiteral("far sky %1").arg(farSky)));
     // 3.3; without the streaks 2.3, without the sky's or the body's share of them 1.4 and 2.1.
     const double streaked = texture(far);
     const double still = texture(mirror);
-    QVERIFY2(streaked > 2.8 && still < 0.5,
+    QVERIFY2(streaked > 2.8 && still < 1.8,
              qPrintable(QStringLiteral("texture %1, a mirror's %2").arg(streaked).arg(still)));
+}
+
+void TestSceneWater::rippledWaterIsGlossyByDay()
+{
+    // Owner 2026-12-25 ("missing the plastic and reflective look real water demonstrates"): tilted
+    // and up close, by day, the water mirrors white clouds on a deep blue, and its ripples break
+    // them into bright and dark flecks. Not from above (the map keeps its colors), not at night.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    WaterScene scene(grid(30, 30, kSpacing, flatBed), {std::vector<float>(1800, 1.0f)});
+    // Opaque black water: all there is to see is what it mirrors.
+    WaterLook look = plainLook();
+    look.shallow = look.deep = QColor(0, 0, 0);
+    scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const QRect area(50, 50, 300, 200);
+    const Vec3d middle = worldAt(scene.frame, 150.0, 150.0, kBaseHeight + 1.0);
+    const auto draw = [&](double waves, double range, double tilt, double altitude,
+                          const char *name) {
+        look.waves = waves;
+        scene.water->setLook(look);
+        scene.camera.lookAt(middle, range, 0.0, tilt);
+        GlobeRenderer::FrameInput input = inputFor(scene.camera);
+        input.sunAzimuth = 180.0; // behind the eye: no glow in the mirrored sky
+        input.sunAltitude = altitude;
+        const QImage image = offscreen.draw(scene.renderer, input);
+        image.save(outputDir() + QStringLiteral("/gloss_%1.png").arg(QLatin1String(name)));
+        return image;
+    };
+    const QImage mirror = draw(0.0, 30.0, 60.0, 45.0, "mirror");
+    const QImage rippled = draw(1.0, 30.0, 60.0, 45.0, "rippled");
+    const QImage closest = draw(1.0, 6.0, 60.0, 45.0, "closest");
+    const QImage above = draw(1.0, 30.0, 0.0, 45.0, "above");
+    const QImage night = draw(0.0, 30.0, 60.0, -10.0, "night");
+    // How much neighbors two pixels apart differ: at 6 m that is the finest ripples.
+    const auto fine = [&area](const QImage &image) {
+        double squares = 0.0;
+        for (int y = area.top(); y <= area.bottom(); ++y)
+            for (int x = area.left(); x <= area.right() - 2; ++x) {
+                const double d =
+                    luminance(image.pixelColor(x, y)) - luminance(image.pixelColor(x + 2, y));
+                squares += d * d;
+            }
+        return std::sqrt(squares / (area.height() * (area.width() - 2)));
+    };
+    // Without the clouds 88 and 66, at the display's strength 61 and 46.
+    QVERIFY2(meanLuminance(mirror, area) > 108.0 && meanLuminance(rippled, area) > 80.0,
+             qPrintable(QStringLiteral("mirror %1 (127), rippled %2 (93)")
+                            .arg(meanLuminance(mirror, area))
+                            .arg(meanLuminance(rippled, area))));
+    QVERIFY2(luminanceSpread(rippled, area) > 14.0, // 17.5; at the display's strength 10.6
+             qPrintable(QStringLiteral("flecks %1").arg(luminanceSpread(rippled, area))));
+    QVERIFY2(fine(closest) > 6.5, // 7.4; without the finest ripples 5.7
+             qPrintable(QStringLiteral("finest ripples %1").arg(fine(closest))));
+    // From above 3; with all of the gloss 13. At night 3; with the clouds 33.
+    QVERIFY2(meanLuminance(above, area) < 7.0,
+             qPrintable(QStringLiteral("from above %1").arg(meanLuminance(above, area))));
+    QVERIFY2(luminanceSpread(night, area) < 8.0,
+             qPrintable(QStringLiteral("at night %1").arg(luminanceSpread(night, area))));
+}
+
+void TestSceneWater::theCurrentCarriesTheRipplesWithoutAJump()
+{
+    // The flow map's two phases take turns: the one that starts over (every kFlowPeriod) weighs
+    // nothing then, so 0.02 s move the ripples hardly at all, whenever they are.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    WaterScene scene(grid(9, 9, kSpacing, flatBed), {std::vector<float>(162, 1.0f)});
+    scene.water->setLook(plainLook());
+    flowEast(scene, 1.0f);
+    scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+    scene.camera.lookAt(worldAt(scene.frame, 45.0, 45.0, kBaseHeight + 1.0), 30.0, 0.0, 55.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    const auto draw = [&](double time) {
+        scene.water->setTime(time);
+        return offscreen.draw(scene.renderer, input);
+    };
+    const QRect area(50, 50, 300, 200);
+    constexpr double kTurn = WaterPass::kFlowPeriod;
+    const double turn = meanLuminanceDifference(draw(kTurn - 0.01), draw(kTurn + 0.01), area);
+    const double second = meanLuminanceDifference(draw(kTurn), draw(kTurn + 1.0), area);
+    // 2.3 and 12; 13 where the phase that starts over is all there is.
+    QVERIFY2(
+        turn < 0.4 * second,
+        qPrintable(QStringLiteral("0.02 s move it by %1, a second by %2").arg(turn).arg(second)));
+}
+
+void TestSceneWater::theCellsEdgesDrawNoLines()
+{
+    // The surface is flat facets: where two of unlike slopes meet, the pixel's size on them jumps,
+    // and with it the share of the ripples it resolves. On level water it does not (2026-12-25).
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    // A crease across the view: level to the south, rising 8 % to the north.
+    std::vector<float> depths;
+    for (int row = 0; row < 30; ++row)
+        for (int column = 0; column < 60; ++column)
+            depths.push_back(float(1.0 + 0.08 * kSpacing * std::max(0, row - 14)));
+    WaterScene scene(grid(30, 30, kSpacing, flatBed), {depths});
+    WaterLook look = plainLook();
+    look.shallow = look.deep = QColor(0, 0, 0);
+    scene.water->setLook(look);
+    scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+    scene.camera.lookAt(worldAt(scene.frame, 150.0, 150.0, kBaseHeight + 1.0), 90.0, 0.0, 66.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const QImage image = offscreen.draw(scene.renderer, inputFor(scene.camera));
+    QVERIFY(!image.isNull());
+    image.save(outputDir() + QStringLiteral("/facet_edges.png"));
+    // A line across the view steps the same way all along its row (the ripples do not).
+    double line = 0.0;
+    for (int y = 60; y < 260; ++y) {
+        std::vector<double> steps;
+        for (int x = 50; x < 350; ++x) {
+            const auto l = [&](int row) { return luminance(image.pixelColor(x, row)); };
+            steps.push_back(l(y + 1) - l(y) - 0.5 * (l(y) - l(y - 1) + l(y + 2) - l(y + 1)));
+        }
+        std::nth_element(steps.begin(), steps.begin() + 150, steps.end());
+        line = std::max(line, std::abs(steps[150]));
+    }
+    // 0.1; by the facets' own pixel size 3.8.
+    QVERIFY2(line < 1.0, qPrintable(QStringLiteral("a line steps by %1").arg(line)));
 }
 
 void TestSceneWater::farWaterHidesMoreOfItsBed()
@@ -3035,9 +3168,9 @@ void TestSceneWater::shallowWaterShowsOverItsCells()
                 if (!image.rect().contains(pixel))
                     continue;
                 ++samples;
-                // Red but for the daylight it mirrors at the tilt (2026-12-25): a few steps of
-                // its 255; a cell showing through is gray, 127 away.
-                if (colorDistance(image.pixelColor(pixel), QColor(255, 0, 0)) > 24 && lost++ == 0)
+                // Red, if a darker one under the daylight it mirrors at the tilt (2026-12-25); a
+                // cell showing through is gray, its green 128.
+                if (image.pixelColor(pixel).green() > 80 && lost++ == 0)
                     first = QStringLiteral("(%1, %2) at %3,%4: %5")
                                 .arg(x)
                                 .arg(y)

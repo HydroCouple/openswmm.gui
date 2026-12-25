@@ -44,7 +44,7 @@ struct Wave {
  *        slope variance with the chop's is about a light breeze's (Cox and Munk: 0.003 + 0.005 U).
  */
 constexpr Wave kWaves[4] = {
-    {3.4, 49.0, 0.055}, {2.6, 13.0, 0.065}, {1.5, 67.0, 0.04}, {1.1, -1.0, 0.035}};
+    {3.4, 38.0, 0.055}, {2.6, 20.0, 0.065}, {1.5, 48.0, 0.04}, {1.1, 12.0, 0.035}};
 constexpr double kChopLength = 0.7;            ///< The chop's noise cell, meters.
 constexpr double kChopSlope = 0.072;           ///< The chop's slope per unit noise gradient.
 constexpr double kChopDrift[2] = {0.35, 0.2};  ///< The chop's drift, m/s east and north.

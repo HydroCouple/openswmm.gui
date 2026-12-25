@@ -18,7 +18,11 @@
 //   grazing Fresnel (a rough surface shades and masks itself), so far water is no mirror and the
 //   gusts show on it. Far water by day (owner 2026-12-25: "further away it doesn't look like
 //   water") takes more of the sky at a middling tilt, in the streaks the wind draws: true-size
-//   patches and streaks 45, 14 and 5 m across, slicks paler and ruffled water darker;
+//   patches and streaks 45, 14 and 5 m across, slicks paler and ruffled water darker. Up close
+//   (owner 2026-12-25: "missing the reflective look real water demonstrates") the ripples bend a
+//   sky worth mirroring: white clouds on a deep blue, at daylight's strength against the body,
+//   with a soft shoulder. Straight down, where water mirrors next to nothing, the map keeps its
+//   colors;
 // - the body: the bed shows through the transmittance T = exp(-depth / clarity); the rest scatters
 //   the shallow color tending to the deep one with depth, lit by the R30 sun through the tiles'
 //   hillshade normalization (level water keeps its color), its turbidity varying along the flow
@@ -75,9 +79,13 @@ const vec3 SKY_TOP = vec3(0x07, 0x13, 0x20) / 255.0;
 const vec3 SKY_MID = vec3(0x12, 0x30, 0x4b) / 255.0;
 const vec3 SKY_HORIZON = vec3(0x3b, 0x6f, 0x9c) / 255.0;
 // The daylight the water mirrors while the sun is up: overhead, 25 degrees up, the horizon.
-const vec3 DAY_TOP = vec3(0.22, 0.42, 0.78);
-const vec3 DAY_MID = vec3(0.52, 0.70, 0.90);
+const vec3 DAY_TOP = vec3(0.14, 0.32, 0.68);
+const vec3 DAY_MID = vec3(0.42, 0.64, 0.90);
 const vec3 DAY_HORIZON = vec3(0.82, 0.88, 0.94);
+const vec3 CLOUD = vec3(1.4);     // a sunlit cloud, over the display's white
+const float CLOUD_COVER = 0.62;  // the cloud noise's value at a cloud's edge
+const vec2 DAYLIGHT = vec2(2.6, 1.3); // the mirrored day's strength where ripples show, and far off
+const float GLOSS = 0.35;        // the body is this much darker under a glossy reflection
 const vec3 SUN = vec3(1.0, 0.96, 0.88);
 const vec3 FOAM = vec3(0.93, 0.95, 0.95);
 const vec3 SUN_GLOW = vec3(1.0, 0.86, 0.62); // globe_sky.frag's
@@ -86,8 +94,11 @@ const float SLICK = 0.35;      // a slick mirrors this much more of the sky, ruf
 const vec2 STREAKS = vec2(14.0, 5.0); // the wind's streaks' widths, meters (three times as long)
 const float CAPILLARY = 0.002; // the slope variance of the capillary waves no view resolves
 const float SUN_POWER = 2.0;   // the mirrored sun's strength over the display's white
-const float RELIEF = 1.2;      // the body's shade per unit a facet turns to the sun
+const vec2 RELIEF = vec2(1.2, 0.4); // the body's shade per unit a facet turns to the sun: seen
+                                    // from above, and under a glossy reflection
 const float CHOP_STRETCH = 2.2; // the chop's crests are this much longer across the wind
+const float FINE_CELL = 0.19;   // the finest ripples' noise cell, meters
+const float FINE_SLOPE = 0.045; // their slope per unit noise gradient
 const float PI = 3.14159265358979;
 
 // A lattice point's random bits; the lattice repeats every 4,096 cells (integer arithmetic, the
@@ -147,17 +158,18 @@ vec3 noise(vec2 p)
 }
 
 // The ripples' slope (east, north) at planar position p, meters, and the wander's value there
-// (0 to 1, the turbidity's). fades is the share of each wave the pixel resolves and chopFade the
-// chop's (main's). The wander (value noise at the turbidity's cell) shifts each wave along its
-// heading (SHIFT, meters, neighbors opposite ways: under the wander's cell over its steepest
-// slope, so a crest never closes into a ring) and gathers the waves into groups (GROUP scales a
-// wave's height about 1, neighbors opposite ways: where one train is high the one crossing it is
-// low), and the chop breaks the crests, the short waves' the most (BREAK). Without the groups and
-// the breaks the four trains cross as a weave.
+// (0 to 1, the turbidity's). fades is the share of each wave the pixel resolves, chopFade the
+// chop's and fineFade the finest ripples' (main's), which break the glitter up at close range. The
+// wander (value noise at the turbidity's cell) shifts each wave along its heading (SHIFT, meters,
+// neighbors opposite ways: under the wander's cell over its steepest slope, so a crest never closes
+// into a ring) and gathers the waves into groups (GROUP scales a wave's height about 1, neighbors
+// opposite ways: where one train is high the one crossing it is low), and the chop breaks the
+// crests, the short waves' the most (BREAK). Without the groups and the breaks the four trains
+// cross as a weave.
 const vec4 SHIFT = vec4(0.6, -0.55, 0.5, -0.45);
 const vec4 GROUP = vec4(1.6, -1.6, 1.3, -1.3);
 const vec4 BREAK = vec4(1.3, -1.3, 4.6, -4.6);
-vec3 rippleSlope(vec2 p, vec4 fades, float chopFade)
+vec3 rippleSlope(vec2 p, vec4 fades, float chopFade, float fineFade)
 {
     float wander = noiseValue(p / water.flowRough.z + 3.0);
     float group = 2.0 * wander - 1.0;
@@ -171,6 +183,8 @@ vec3 rippleSlope(vec2 p, vec4 fades, float chopFade)
         vec3 chop = noise(vec2(dot(q, wind), dot(q, across) / CHOP_STRETCH) / water.chop.z);
         fine = chopFade * chop.x;
         slope = chopFade * water.chop.w * (chop.y * wind + chop.z / CHOP_STRETCH * across);
+        if (fineFade > 0.0)
+            slope += fineFade * FINE_SLOPE * noise(q / FINE_CELL + 31.0).yz;
     }
     // The four waves at once.
     vec4 height = clamp(1.0 + GROUP * group + BREAK * fine, 0.0, 2.5);
@@ -192,17 +206,28 @@ vec3 skyAt(float elevation, mat3 stops)
 // The sky seen along a reflected ray by a surface of slope deviation sigma: daylight while the sun
 // is up, the backdrop's sky (globe_sky.frag's) with it down; the gradient spread over the slopes
 // (three samples two sigmas apart; one where the pixel resolves the ripples: a narrow spread of a
-// gradient of straight pieces changes nothing), plus the sun's glow (globe_sky.frag's).
-vec3 skySeen(vec3 reflected, vec3 up, vec3 sun, float sunUp, float sigma)
+// gradient of straight pieces changes nothing), plus the sun's glow (globe_sky.frag's). clouds (0
+// to 1) is the clouds' share: soft patches on a level layer that drifts with the gusts, blurred by
+// the same slopes (an octave of finer ones would outline the ripples' flecks).
+vec3 skySeen(vec3 reflected, vec3 up, vec3 sun, float sunUp, float sigma, float clouds)
 {
     mat3 stops = mat3(mix(SKY_HORIZON, DAY_HORIZON, sunUp), mix(SKY_MID, DAY_MID, sunUp),
                       mix(SKY_TOP, DAY_TOP, sunUp));
     float elevation = asin(clamp(dot(reflected, up), -1.0, 1.0));
     vec3 sky = skyAt(elevation, stops);
     if (sigma > 0.02) {
-        float spread = 2.0 * sigma;
+        float spread = 2.5 * (sigma - 0.02); // from none, or the switch shows as a line
         sky = 0.5 * sky +
               0.25 * (skyAt(elevation + spread, stops) + skyAt(elevation - spread, stops));
+    }
+    if (clouds > 0.0) {
+        vec2 q = vec2(dot(reflected, water.eastEye.xyz), dot(reflected, water.northEye.xyz)) * 1.4 /
+                     (max(dot(reflected, up), 0.0) + 0.15) +
+                 water.gust.xy / 500.0;
+        float soft = 0.3 + 1.2 * sigma;
+        sky = mix(sky, CLOUD,
+                  0.85 * clouds *
+                      smoothstep(CLOUD_COVER - soft, CLOUD_COVER + soft, noiseValue(q + 11.0)));
     }
     return sky + SUN_GLOW * sunUp * 0.35 * pow(max(dot(reflected, sun), 0.0), 40.0);
 }
@@ -246,7 +271,15 @@ void main()
 {
     // Before any discard: the derivatives need the whole quad.
     vec2 footprint = vec2(length(dFdx(planar)), length(dFdy(planar)));
-    float pixelMeters = max(max(footprint.x, footprint.y), 1e-4);
+    // A pixel's size on level water: by the facet's own slope it would jump at the cells' edges and
+    // draw them as lines.
+    float pixelMeters = max(footprint.x, footprint.y);
+    if (water.viewport.w < 0.5) {
+        vec3 ray = normalize(eyePosition);
+        pixelMeters = length(eyePosition) * max(length(dFdx(ray)), length(dFdy(ray))) /
+                      max(abs(dot(ray, water.upEye.xyz)), 0.02);
+    }
+    pixelMeters = max(pixelMeters, 1e-4);
     float depthPerPixel = length(vec2(dFdx(depth), dFdy(depth)));
     // Device pixels from the boundary (the minimum depth's contour), positive in the water; the
     // pixel's share of water is the box filter's.
@@ -274,21 +307,26 @@ void main()
     // a woven cloth) and of the noises six.
     vec4 fades = vec4(0.0);
     float chopFade = 0.0;
+    float fineFade = 0.0;
     float turbidFade = 0.0;
     if (strength > 0.0) {
         fades = clamp(2.0 * PI / water.waves[2] / (6.0 * pixelMeters) - 0.5, 0.0, 1.0);
         chopFade = clamp(water.chop.z / (3.0 * pixelMeters) - 1.0, 0.0, 1.0);
+        fineFade = clamp(FINE_CELL / (3.0 * pixelMeters) - 1.0, 0.0, 1.0);
         turbidFade = clamp(water.flowRough.z / (3.0 * pixelMeters) - 1.0, 0.0, 1.0);
     }
 
-    // The ripples and their wander, carried along the flow by two phases that take turns; none of
-    // it where the pixel resolves none (a far view).
+    // The ripples and their wander, carried along the flow by two phases that take turns (one where
+    // the water moves them under a tenth of a pixel); none of it where the pixel resolves none (a
+    // far view).
     vec2 slope = vec2(0.0);
     float wander = 0.5;
     if (chopFade > 0.0 || turbidFade > 0.0 || any(greaterThan(fades, vec4(0.0)))) {
-        vec3 ripples =
-            water.flow.z * rippleSlope(planar - velocity * water.flow.x, fades, chopFade) +
-            water.flow.w * rippleSlope(planar - velocity * water.flow.y, fades, chopFade);
+        vec3 ripples = rippleSlope(planar - velocity * water.flow.x, fades, chopFade, fineFade);
+        if (speed * max(abs(water.flow.x), abs(water.flow.y)) > 0.1 * pixelMeters)
+            ripples = water.flow.z * ripples +
+                      water.flow.w * rippleSlope(planar - velocity * water.flow.y, fades, chopFade,
+                                                 fineFade);
         slope = strength * ripples.xy;
         wander = ripples.z;
     }
@@ -312,17 +350,21 @@ void main()
     float sigma = sqrt(variance);
     float rough = smoothstep(0.0, 0.05, sigma);
     float cosine = max(dot(normal, toEye), 0.0);
-    // Schlick's fifth power; by day the third: the daylight sky is far brighter than the display's
+    // Schlick's fifth power; by day the second: the daylight sky is far brighter than the display's
     // white, so its mirror image weighs more at a middling tilt (straight down it stays F0), and
     // the first where the pixel resolves no ripple, or far water is but a tint over its bed.
     float away = 1.0 - cosine;
-    float away3 = away * away * away;
-    float byDay = mix(away3, away, unresolved);
-    float fresnel = 0.02 + 0.98 * mix(away3 * away * away, byDay, sunUp) * (1.0 - 0.4 * rough);
+    float away2 = away * away;
+    float byDay = mix(away2, away, unresolved);
+    float fresnel = 0.02 + 0.98 * mix(away2 * away2 * away, byDay, sunUp) * (1.0 - 0.4 * rough);
     float ruffled = unresolved > 0.0 ? unresolved * windStreaks(planar, gust, pixelMeters) : 0.0;
     fresnel = min(fresnel * (1.0 - SLICK * ruffled), 1.0);
     vec3 reflected = reflect(-toEye, normal);
-    vec3 sky = skySeen(reflected, up, sun, sunUp, sigma);
+    // By day the reflection takes over with the view's tilt, all of it from about 40 degrees.
+    float byTilt = sunUp * clamp(4.0 * (1.0 - dot(up, toEye)), 0.0, 1.0);
+    float gloss = byTilt * (1.0 - unresolved);
+    float daylight = mix(1.0, mix(DAYLIGHT.x, DAYLIGHT.y, unresolved), byTilt);
+    vec3 sky = skySeen(reflected, up, sun, sunUp, sigma, gloss);
 
     // The body: what is under the water fades with depth into its own color (twice as fast in a far
     // view); its turbidity (the wander's value) varies along the flow at the turbidity cell (fading
@@ -341,7 +383,8 @@ void main()
     float lit = ((1.0 - s) + s * max(facing, 0.0)) / max((1.0 - s) + s * max(level, 0.0), 1e-3);
     // The ripples' relief, whatever the hillshade: a facet turned to the sun is lighter, one turned
     // away darker (level water keeps its color).
-    lit *= max(1.0 + RELIEF * sunUp * (facing - level), 0.0);
+    lit *= max(1.0 + mix(RELIEF.x, RELIEF.y, gloss) * sunUp * (facing - level), 0.0) *
+           (1.0 - GLOSS * gloss);
 
     // The sun mirrored into the eye: the probability of the facet that mirrors it (the capillary
     // waves spread it on rippled water, so a fleck is graded), its Fresnel, and the sun's
@@ -366,7 +409,8 @@ void main()
     // R37: the body hides at least the least opacity, so shallow water reads (far water half as
     // much again).
     float absorbed = max(1.0 - transmittance, min(water.edge.z * (1.0 + 0.45 * unresolved), 1.0));
-    vec3 color = fresnel * sky + (1.0 - fresnel) * absorbed * body * lit * water.exposure.x +
+    vec3 color = 1.0 - exp(-daylight * fresnel * sky) +
+                 (1.0 - fresnel) * absorbed * body * lit * water.exposure.x +
                  glint * SUN; // R38: the sun's brightness on the lit body, not its mirror image
     float alpha = 1.0 - (1.0 - fresnel) * (1.0 - absorbed);
 
