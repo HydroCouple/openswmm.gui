@@ -414,6 +414,7 @@ bool FigureCapture::loadManifest(QString *error)
             spec.uncheck << value.toString();
         spec.hostSelect = o.value(QStringLiteral("hostSelect")).toString();
         spec.hostSelectIn = o.value(QStringLiteral("hostSelectIn")).toString();
+        spec.hostSelectFirst = o.value(QStringLiteral("hostSelectFirst")).toBool(false);
         for (const auto &value : o.value(QStringLiteral("hostSelectMore")).toArray())
             spec.hostSelectMore << value.toString();
         for (const auto &value : o.value(QStringLiteral("prepareActions")).toArray())
@@ -576,8 +577,11 @@ void FigureCapture::captureSpec(const FigureSpec &spec)
     // are scoped to the layer selected in the Layers panel. A WIDGET row is
     // the other way round — its "page" switches the Attribute Table's
     // category, which resets the model, so selecting a row first selects in
-    // the wrong category. That one is applied in grabInto(), after the page.
-    if (spec.widget.isEmpty() && !spec.wholeWindow && !applyHostSelect(spec))
+    // the wrong category. That one is applied in grabInto(), after the page,
+    // unless the row's action needs the selection itself: Plot Profile opens a
+    // tab in the profile dock only for the objects selected when it fires.
+    if ((spec.widget.isEmpty() || spec.hostSelectFirst) && !spec.wholeWindow &&
+        !applyHostSelect(spec))
         return;
 
     // --- whole main window -------------------------------------------------
@@ -749,7 +753,8 @@ void FigureCapture::grabInto(QWidget *target, const FigureSpec &spec)
 
     // A category page must exist before selecting its object. In turn, that
     // selection can reveal controls such as the Section View's V:H combo.
-    if ((!spec.widget.isEmpty() || spec.wholeWindow) && !applyHostSelect(spec))
+    if ((!spec.widget.isEmpty() || spec.wholeWindow) && !spec.hostSelectFirst &&
+        !applyHostSelect(spec))
         return;
 
     // A sidebar page often carries its own tab strip: let the page switch lay

@@ -7660,3 +7660,14 @@ target_compile_definitions(test_run_recording PRIVATE
     SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
     RUN_RECORDING_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/run_recording")
 set_tests_properties(test_run_recording PROPERTIES TIMEOUT 300)
+
+# The manual-figure driver selects before a dock's action when a row asks for it
+# ("hostSelectFirst": profiles open in a dock tab). Output in tests/output/figurecapture_dockselect.
+add_swmmvis_gui_test(test_figurecapture_dockselect
+    test_figurecapture_dockselect.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc)
+swmmvis_link_full_app_deps(test_figurecapture_dockselect)
+target_compile_definitions(test_figurecapture_dockselect PRIVATE
+    FIGCAP_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/figurecapture_dockselect")
