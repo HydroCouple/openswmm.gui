@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace GageAssignment;
 
@@ -610,8 +611,10 @@ private slots:
             const QVector<double> got = idx.areaShares(ring);
             QCOMPARE(got.size(), ref.size());
             const double area = std::abs(EditGeometry::signedRingArea(ring));
+            // The area sums products of map coordinates, which round at x * y's last digit.
+            const double rounding = 8.0 * std::numeric_limits<double>::epsilon() * ox * oy;
             for (int i = 0; i < ref.size(); ++i)
-                QVERIFY2(std::abs(got[i] - ref[i]) <= 1e-9 * area,
+                QVERIFY2(std::abs(got[i] - ref[i]) <= 1e-9 * area + rounding,
                          qPrintable(QStringLiteral("gage %1: %2 vs %3")
                                         .arg(i)
                                         .arg(got[i], 0, 'g', 17)
