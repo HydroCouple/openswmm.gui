@@ -85,6 +85,14 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
+# GCC 15.1 and 15.2 merge a*b±c pairs into fused multiply-adds that read the
+# wrong operands (fixed in 15.3): ProfilePlotWidget::zoomBy drew an empty
+# profile on Ubuntu 26.04, whose amd64v3 GCC may use FMA by default. No fused
+# multiply-adds, as in the engine's builds.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    add_compile_options(-ffp-contract=off)
+endif()
+
 # M_PI and friends are not standard C++; MSVC's <cmath> defines them only when
 # _USE_MATH_DEFINES is set before the header is first pulled in. 16 sources and
 # headers under src/mesh, src/ui, src/plot, src/layers, src/render and src/map
