@@ -10,7 +10,8 @@
 # OPTIONS is a space-separated string, such as "--options runtime --timestamp"
 # for a real identity. ENTITLEMENTS, when given, is applied to the Mach-O
 # executables (the runtime's python3, ruff), not to its libraries.
-# Symbolic links are skipped; their targets are signed.
+# Symbolic links are skipped; their targets are signed. With OPTIONS, the Mach-O
+# files inside wheels are signed too (sign_wheels.py).
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 if(NOT IS_DIRECTORY "${FOLDER}")
@@ -42,4 +43,11 @@ foreach(_file IN LISTS _files)
     endif()
     math(EXPR _signed "${_signed} + 1")
 endforeach()
+# Only a notarized app needs its wheels signed inside (OPTIONS is empty for ad-hoc signing).
+if(_options)
+    find_program(_python NAMES python3 REQUIRED)
+    execute_process(COMMAND "${_python}" "${CMAKE_CURRENT_LIST_DIR}/sign_wheels.py"
+            "${FOLDER}" "${IDENTITY}" ${_options}
+        COMMAND_ERROR_IS_FATAL ANY)
+endif()
 message(STATUS "SignMachOFiles: signed ${_signed} Mach-O files in ${FOLDER} (identity=${IDENTITY})")

@@ -167,6 +167,10 @@ jobs:
 
     runs-on: ${{ matrix.os }}
 
+    # The macOS signing secrets live in the `release` environment, so only the macOS legs of a
+    # tag or a hand-started run can read them, never a pull request. Empty = no environment.
+    environment: ${{ startsWith(matrix.os, 'macos') && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && 'release' || '' }}
+
     steps:
       # ── Source repos ────────────────────────────────────────────────────────
       - name: Checkout openswmm.gui
@@ -297,47 +301,46 @@ jobs:
           echo "SWMMVIS_VERSION=${VERSION}${SUFFIX}" >> $GITHUB_ENV
         shell: bash
 
-      # ── macOS code-signing (commented out — configure secrets to enable) ────
-      # Deliberately disabled: Developer ID certificates require a paid Apple
-      # Developer Program membership ($99/yr), and the nonprofit fee waiver needs
-      # an established legal entity (EIN + D-U-N-S). Until then the build signs
-      # ad-hoc ("-"), which is valid but not notarizable — macOS shows "Apple
-      # cannot check it for malicious software" and users must right-click → Open.
-      #
-      # To enable: set the following repository secrets:
+      # ── macOS code signing ─────────────────────────────────────────────────
+      # Signs with the Developer ID when the `release` environment holds these secrets;
+      # without them the build signs ad-hoc ("-"), and macOS warns about the app.
       #   MACOS_DEVELOPER_ID_CERT_BASE64   — base64-encoded .p12 Developer ID Application cert
       #   MACOS_DEVELOPER_ID_CERT_PASSWORD — password for the .p12
-      # Then uncomment the step below AND the keychain cleanup step further down.
-      #
-      # WHEN UNCOMMENTING: the Configure step's `EXTRA` is a plain string and is
-      # expanded unquoted. A Developer ID identity contains spaces —
-      # "Developer ID Application: Name (TEAMID)" — so it will word-split into
-      # four broken cmake arguments. Convert EXTRA to an array first:
-      #     EXTRA=()
-      #     EXTRA=("-DCODESIGN_IDENTITY=$CODESIGN_IDENTITY")
-      #     ... "${EXTRA[@]}"
-      #
-      # - name: Import macOS Developer ID certificate
-      #   if: runner.os == 'macOS' && env.MACOS_DEVELOPER_ID_CERT_BASE64 != ''
-      #   env:
-      #     MACOS_DEVELOPER_ID_CERT_BASE64:   ${{ secrets.MACOS_DEVELOPER_ID_CERT_BASE64 }}
-      #     MACOS_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_CERT_PASSWORD }}
-      #   run: |
-      #     CERT_PATH=$RUNNER_TEMP/swmmvis_devid.p12
-      #     KEYCHAIN_PATH=$RUNNER_TEMP/swmmvis.keychain-db
-      #     KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
-      #     echo "$MACOS_DEVELOPER_ID_CERT_BASE64" | base64 --decode > "$CERT_PATH"
-      #     security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-      #     security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-      #     security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-      #     security import "$CERT_PATH" -P "$MACOS_DEVELOPER_ID_CERT_PASSWORD" \
-      #         -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-      #     security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
-      #     security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-      #     CODESIGN_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | \
-      #         grep "Developer ID Application" | head -1 | sed 's/.*"\(.*\)".*/\1/')
-      #     echo "CODESIGN_IDENTITY=$CODESIGN_IDENTITY" >> "$GITHUB_ENV"
-      #     rm -f "$CERT_PATH"
+      #   MACOS_NOTARYTOOL_APPLE_ID, MACOS_NOTARYTOOL_TEAM_ID,
+      #   MACOS_NOTARYTOOL_APP_SPECIFIC_PASSWORD — for "Sign and notarize the disk image"
+      - name: Import the Developer ID certificate
+        id: devid
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CERT_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_CERT_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_CERT_PASSWORD }}
+        run: |
+          if [ -z "$CERT_BASE64" ]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::warning::No Developer ID certificate: this release's macOS package will not be signed or notarized."
+            fi
+            exit 0
+          fi
+          CERT_PATH=$RUNNER_TEMP/swmmvis_devid.p12
+          KEYCHAIN_PATH=$RUNNER_TEMP/swmmvis.keychain-db
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
+          trap 'rm -f "$CERT_PATH"' EXIT
+          echo "$CERT_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$CERT_PASSWORD" -T /usr/bin/codesign -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" > /dev/null
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
+            | sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' | head -1)
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::The certificate holds no valid Developer ID Application identity"
+            exit 1
+          fi
+          echo "CODESIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       # Qt is not in vcpkg.json — install via aqtinstall.
       # qtsvg is bundled in the Qt 6 base installation and is NOT an installable
@@ -892,12 +895,12 @@ jobs:
 
       - name: Configure
         run: |
-          EXTRA=""
-          # Inject real signing identity when macOS cert import step is enabled.
-          # Without the cert import step, CODESIGN_IDENTITY is empty and CMake
-          # defaults to ad-hoc ("-") signing for local/CI unsigned builds.
+          # An array: the signing identity contains spaces.
+          EXTRA=()
+          # Set by "Import the Developer ID certificate". When it is empty, CMake
+          # signs ad-hoc ("-").
           if [ -n "$CODESIGN_IDENTITY" ]; then
-            EXTRA="-DCODESIGN_IDENTITY=$CODESIGN_IDENTITY"
+            EXTRA+=("-DCODESIGN_IDENTITY=$CODESIGN_IDENTITY")
           fi
           # Windows packages in C:/p. makensis's File /r fails on paths past
           # about 260 characters, long-path support or not (NSIS bug #1304).
@@ -905,7 +908,7 @@ jobs:
           # SWMMVis Automation's Python runtime (jedi's typeshed stubs, debugpy's
           # vendored pydevd) reaches about 280; under C:/p about 240.
           if [ "${{ runner.os }}" = "Windows" ]; then
-            EXTRA="$EXTRA -DCPACK_PACKAGE_DIRECTORY=C:/p"
+            EXTRA+=("-DCPACK_PACKAGE_DIRECTORY=C:/p")
           fi
           # TEMPORARY (2026-08-21): tests OFF to get the package build green on
           # all four platforms quickly — skips compiling ~130 test targets and
@@ -932,7 +935,7 @@ jobs:
             -DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_osx_arch }} \
             -DCMAKE_C_COMPILER_LAUNCHER=$CMAKE_COMPILER_LAUNCHER \
             -DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_COMPILER_LAUNCHER \
-            $EXTRA
+            "${EXTRA[@]}"
         shell: bash
 
       # Diagnostic — only fires if a prior step (Configure or Build) fails.
@@ -1715,35 +1718,23 @@ jobs:
       #     Remove-Item $certPath -Force
       #   shell: pwsh
 
-      # ── macOS notarization (commented out — configure secrets to enable) ────
-      # To enable: set the following repository secrets:
-      #   MACOS_NOTARYTOOL_APPLE_ID              — Apple ID email
-      #   MACOS_NOTARYTOOL_TEAM_ID               — 10-char Apple Developer Team ID
-      #   MACOS_NOTARYTOOL_APP_SPECIFIC_PASSWORD — app-specific password from appleid.apple.com
-      # Also enable the cert import step above. Then uncomment the step below.
-      # NOTE: Staple must complete before the artifact upload step.
-      #
-      # - name: Notarize and staple macOS DMG
-      #   if: runner.os == 'macOS' && env.MACOS_NOTARYTOOL_APPLE_ID != ''
-      #   env:
-      #     MACOS_NOTARYTOOL_APPLE_ID:              ${{ secrets.MACOS_NOTARYTOOL_APPLE_ID }}
-      #     MACOS_NOTARYTOOL_TEAM_ID:               ${{ secrets.MACOS_NOTARYTOOL_TEAM_ID }}
-      #     MACOS_NOTARYTOOL_APP_SPECIFIC_PASSWORD: ${{ secrets.MACOS_NOTARYTOOL_APP_SPECIFIC_PASSWORD }}
-      #   run: |
-      #     DMG=$(find ${{ github.workspace }}/packages -name "*.dmg" | head -1)
-      #     xcrun notarytool submit "$DMG" \
-      #         --apple-id "$MACOS_NOTARYTOOL_APPLE_ID" \
-      #         --team-id  "$MACOS_NOTARYTOOL_TEAM_ID" \
-      #         --password "$MACOS_NOTARYTOOL_APP_SPECIFIC_PASSWORD" \
-      #         --wait --output-format plist > notarization_result.plist
-      #     STATUS=$(plutil -extract status raw notarization_result.plist)
-      #     [ "$STATUS" = "Accepted" ] || { cat notarization_result.plist; exit 1; }
-      #     xcrun stapler staple "$DMG"
+      # ── macOS: sign, notarize and staple the disk image ────────────────────
+      # CPack does not sign the .dmg; the app inside it was signed by the install rules.
+      # `notarytool submit --wait` succeeds even when Apple rejects the file, so the status
+      # is read from its answer, and a rejection prints Apple's log, which names every file.
+      - name: Sign and notarize the disk image
+        if: steps.devid.outputs.signed == 'true'
+        timeout-minutes: 60
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.MACOS_NOTARYTOOL_APPLE_ID }}
+          TEAM_ID: ${{ secrets.MACOS_NOTARYTOOL_TEAM_ID }}
+          APP_PASSWORD: ${{ secrets.MACOS_NOTARYTOOL_APP_SPECIFIC_PASSWORD }}
+        run: bash scripts/ci_notarize_dmg.sh packages/*.dmg
 
-      # ── macOS keychain cleanup (commented out — uncomment with cert import step) ──
-      # - name: Cleanup macOS keychain
-      #   if: always() && runner.os == 'macOS'
-      #   run: security delete-keychain $RUNNER_TEMP/swmmvis.keychain-db 2>/dev/null || true
+      - name: Remove the signing keychain
+        if: always() && runner.os == 'macOS'
+        run: security delete-keychain "$RUNNER_TEMP/swmmvis.keychain-db" 2>/dev/null || true
 
       # ── Linux: AppImage via linuxdeploy ────────────────────────────────────
       # Produces SWMMVis-<version>-x86_64.AppImage alongside the TGZ in packages/.
