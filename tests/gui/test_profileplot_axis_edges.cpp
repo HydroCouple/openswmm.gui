@@ -348,8 +348,9 @@ bool waterPixel(const QImage &img, int x, int y)
  */
 int lastWaterColumn(const QImage &img)
 {
+    // Inside the plot only: Linux draws the axis text below it with colored edges.
     for (int x = img.width() - 1; x >= 0; --x)
-        for (int y = 0; y < img.height(); ++y)
+        for (int y = 16; y < img.height() - 40; ++y)
             if (waterPixel(img, x, y))
                 return x;
     return -1;
@@ -1044,7 +1045,19 @@ void TestProfilePlotAxisEdges::hydraulicLinesAndFloodGlyphs()
     QImage glyphImage(plot.size(), QImage::Format_ARGB32_Premultiplied);
     glyphImage.fill(Qt::white);
     plot.render(&glyphImage);
-    QVERIFY(countColor(glyphImage, floodColor, glyphImage.rect()) > 20);
+    const int glyphPixels = countColor(glyphImage, floodColor, glyphImage.rect());
+    QVERIFY2(glyphPixels > 20,
+             qPrintable(QStringLiteral("%1 flood pixels; %2 periods, head %3; view x %4..%5, "
+                                       "y %6..%7; rim was at %8, %9")
+                            .arg(glyphPixels)
+                            .arg(derived->hglByPeriod.size())
+                            .arg(derived->hglByPeriod.value(1).value(0), 0, 'g', 17)
+                            .arg(manualRange.left())
+                            .arg(manualRange.right())
+                            .arg(manualRange.top())
+                            .arg(manualRange.bottom())
+                            .arg(rimX)
+                            .arg(rimY)));
     options.setShowFloodingGlyphs(false);
     plot.render(&glyphImage);
     QCOMPARE(countColor(glyphImage, floodColor, glyphImage.rect()), 0);

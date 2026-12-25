@@ -1443,6 +1443,7 @@ private slots:
 
 void TestGlobeMeshView::initTestCase()
 {
+    QVERIFY(QDir().mkpath(QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT))); // the terrain files go there
     QCoreApplication::setOrganizationName(QStringLiteral("OpenSWMMGlobeMeshViewTests"));
     QCoreApplication::setApplicationName(QStringLiteral("GlobeMeshView"));
     QSettings::setDefaultFormat(QSettings::IniFormat);

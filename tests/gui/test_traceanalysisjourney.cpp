@@ -1044,7 +1044,7 @@ private slots:
         QFont big = style->titleFont();
         big.setPixelSize(250);
         style->setTitleFont(big);
-        style->setTitle("Tall legend");
+        style->setTitle("T"); // one letter: a longer title is shortened to the box width
         style->setShowTitle(true);
         style->setAnchor(OpenSWMM::Render::LegendOverlayStyle::Anchor::TopLeft);
         const int natural = QFontMetrics(big).height() + style->titleSpacing() +
