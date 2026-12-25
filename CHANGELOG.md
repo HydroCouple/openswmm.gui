@@ -28,6 +28,8 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   models, which open, save and run as before. The Welcome tab has an example with scenarios.
 - **Export project.** **File, Export project** writes a copy of a GeoPackage project with the
   input files it stores, to send or archive as one file. The dialog lists any file it cannot include.
+- **The Linux packages run on any 64-bit x86 processor.** They are built on Ubuntu 24.04. The newer
+  build machine's compiler and libraries needed AVX2 and FMA and a newer glibc.
 - **The macOS packages state the lowest macOS they run on: 14 (2026-12-24).** Nothing set a
   deployment target, so every binary was stamped with the build runner's own macOS version and
   the package would not open on anything older. The build workflow now builds SWMMVis, the

@@ -113,7 +113,9 @@ jobs:
         run: |
           # windows-latest: Qt 6.9 ships its Windows binaries for MSVC 2022 only. CPack
           #   uses the NSIS generator, so only packages/*.exe is uploaded on this leg.
-          # ubuntu-latest: CPack TGZ (.tar.gz) + the linuxdeploy AppImage.
+          # ubuntu-24.04: CPack TGZ (.tar.gz) + the linuxdeploy AppImage. Not ubuntu-latest: from
+          #   26.04 its GCC targets x86-64-v3, so the package would not run on a processor without
+          #   AVX2 and FMA, nor on a Linux with an older glibc.
           # macos-15 (Apple Silicon): pinned to macos-15, NOT macos-latest. The
           #   macos-latest image has rolled to macOS 26 (Tahoe), whose SDK dropped the
           #   legacy AGL framework that Qt 6.7.x's Gui/OpenGL modules still reference,
@@ -131,7 +133,7 @@ jobs:
             {"os": "windows-latest", "cmake_preset": "Windows", "cuda_preset": "Windows-cuda", "build_subdir": "windows",
              "vcpkg_triplet": "x64-windows", "shell_ext": ".bat", "qt_arch": "win64_msvc2022_64",
              "cmake_osx_arch": "", "artifact_glob": "packages/*.exe\npackages/*.zip\n"},
-            {"os": "ubuntu-latest", "cmake_preset": "Linux", "cuda_preset": "Linux-cuda", "build_subdir": "linux",
+            {"os": "ubuntu-24.04", "cmake_preset": "Linux", "cuda_preset": "Linux-cuda", "build_subdir": "linux",
              "vcpkg_triplet": "x64-linux", "shell_ext": ".sh", "qt_arch": "linux_gcc_64",
              "appimage_arch": "x86_64", "cmake_osx_arch": "",
              "artifact_glob": "packages/*.tar.gz\npackages/*.AppImage\n"},
@@ -145,7 +147,7 @@ jobs:
           JSON
           )
           if [ "$DRAFT" = "true" ]; then
-            legs=$(jq -c '[.[] | select(.os == "ubuntu-latest")]' <<<"$legs")
+            legs=$(jq -c '[.[] | select(.os == "ubuntu-24.04")]' <<<"$legs")
           fi
           echo "matrix=$(jq -c '{include: .}' <<<"$legs")" >> "$GITHUB_OUTPUT"
           echo "Legs: $(jq -r '[.[].os] | join(", ")' <<<"$legs")"
@@ -154,10 +156,10 @@ jobs:
     name: Build and Package (${{ matrix.os }})
     # Hard ceiling for the whole leg. Without this, GitHub's default is 360 min
     # (6h) — a hung Install/Package step once ran ~4h before it was killed by
-    # hand. Set ABOVE the sum of the per-step caps (110+25+15+20 = 170) so those
-    # granular timeouts fire FIRST and name the offending step, rather than the
-    # job ceiling killing the run anonymously. Still 3h instead of 6h.
-    timeout-minutes: 180
+    # hand. The per-step caps fire first and name the offending step. 5h because a
+    # signed macOS leg also packages and notarizes: run 51717667623 reached 180 min
+    # with the app signed and no disk image yet.
+    timeout-minutes: 300
     needs: plan
     # A push to swmm6_gui runs the seed-vcpkg job instead (see the push trigger).
     if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/swmm6_gui') }}
@@ -1610,11 +1612,11 @@ jobs:
       # command once (the loop just succeeds on the first pass).
       # timeout-minutes: the other prime hang suspect. On Windows CPack runs NSIS
       # (makensis), which the leg reaches only now that tests are quarantined. If
-      # makensis blocks, this cap surfaces "Package timed out" in ~20 min. The
+      # makensis blocks, this cap surfaces "Package timed out" in ~40 min. The
       # inner `until` retry loop handles cpack *failing* (hdiutil flake); the step
       # cap handles cpack *hanging* (the loop itself has no timeout).
       - name: Package
-        timeout-minutes: 20
+        timeout-minutes: 40
         shell: bash
         run: |
           # -B takes a RELATIVE path on purpose. The step already runs in the
@@ -1954,7 +1956,8 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     continue-on-error: true
     timeout-minutes: 330
-    runs-on: ubuntu-latest
+    # The build job's image, whose caches this job restores.
+    runs-on: ubuntu-24.04
     env:
       TRIPLET: x64-linux
 
