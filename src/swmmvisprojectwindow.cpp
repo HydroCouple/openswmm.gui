@@ -3633,12 +3633,8 @@ void SWMMVisProjectWindow::setupScenarioCompare()
     mCompareBar->hide();
     mCompareBar->setService(mScenarioService);
     ScenarioChangesOverlay *overlay = mCompareBar->overlay();
+    // Never removed: the bar, a child of the canvas, dies while the canvas is being destroyed.
     mCanvas->addOverlay(overlay);
-    const QPointer<MapCanvas> canvas(mCanvas);
-    connect(mCompareBar, &QObject::destroyed, this, [canvas, overlay] {
-        if (canvas)
-            canvas->removeOverlay(overlay); // compares the pointer only
-    });
     const QPointer<openswmmvis::ui::ScenarioCompareBar> bar(mCompareBar);
     const QPointer<openswmmvis::ui::MapLegendCard> legend = addLegendCard(
         mCanvas, QStringLiteral("scenarioChangesLegend"),
@@ -4003,12 +3999,8 @@ void SWMMVisProjectWindow::setupResultDeltas()
     mDeltasBar->setService(mScenarioService);
     ResultDeltasOverlay *overlay = mDeltasBar->overlay();
     overlay->setGeometry(openswmmvis::history::engineObjectDescriber(engine).geometry);
+    // Never removed: the bar, a child of the canvas, dies while the canvas is being destroyed.
     mCanvas->addOverlay(overlay);
-    const QPointer<MapCanvas> canvas(mCanvas);
-    connect(mDeltasBar, &QObject::destroyed, this, [canvas, overlay] {
-        if (canvas)
-            canvas->removeOverlay(overlay); // compares the pointer only
-    });
     const QPointer<openswmmvis::ui::ResultDeltasBar> bar(mDeltasBar);
     const QPointer<openswmmvis::ui::MapLegendCard> legend = addLegendCard(
         mCanvas, QStringLiteral("resultDeltasLegend"),
