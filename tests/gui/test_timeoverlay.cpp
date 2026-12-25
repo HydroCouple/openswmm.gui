@@ -367,7 +367,7 @@ private slots:
         style->setAnchor(Anchor::Bottom);
         canvas.resize(500, 300);
         QTRY_COMPARE(box->geometry().bottom(), 300 - 12 - 1);
-        QCOMPARE(box->geometry().center().x(), 250 - 1 + (box->width() % 2));
+        QCOMPARE(box->geometry().center().x(), 250 - 1); // for an odd and an even width
     }
 
     /** @brief "Show date/time" shows the active map's box; each map keeps its own; the box
