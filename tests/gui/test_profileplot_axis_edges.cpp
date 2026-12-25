@@ -293,6 +293,7 @@ QImage renderInundation(const QVector<ProfilePlotWidget::Surface2DSample> &sampl
     opts.setInundation2DLinePen(QPen(Qt::NoPen));
     opts.setInundation2DFillBrush(QBrush(QColor(255, 0, 0, 128)));
     opts.setGroundLinePen(QPen(Qt::NoPen)); // the water's own edge is measured, not the line's
+    opts.setShowLinkStrip(false); // Linux draws its text with colored edges, like water
     if (configure)
         configure(opts);
     ProfileBuilder::PathStatic path;
