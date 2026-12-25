@@ -294,6 +294,8 @@ private:
     void toggleScalar(const QString &entryId, bool on);
     /*! \brief Drop the series \p seriesId (a track's Remove button). */
     void removeSeries(const QString &seriesId);
+    /** @brief Rebuild the Display panel's rows when the series or groundwater they show change. */
+    void refreshDisplayRows();
     /*! \brief Repaint the map's overlay, through the 3D view when there is one. */
     void repaintMapOverlay(const QString &reason);
     /**
@@ -343,7 +345,6 @@ private:
 
     QAction *m_markerAction = nullptr; ///< "Marker on map and 3D": shows or hides the marker
     QAction *m_dragAction = nullptr;   ///< "Drag": takes the map tool to drag the marker
-    QToolButton *m_gwButton = nullptr; ///< "Groundwater ▾"
     GroundwaterSectionStyle *m_gwStyle = nullptr; ///< this tab's groundwater display
     openswmmvis::project::SavedProfileBinding *m_binding = nullptr;
     QAction *m_saveAction = nullptr;          ///< "Save ▾": Save as new…, Revert to saved
@@ -354,7 +355,13 @@ private:
     QPointer<class GroundwaterDisplayPopup> m_gwPopup;
     QVector<GroundwaterSection::Station> m_gwStations; ///< what the plot draws, axis units
     int m_gwGeneration = -1; ///< the results' generation the groundwater was last read at
-    QToolButton *m_scalarButton = nullptr; ///< "Add scalar ▾"
+    QToolButton *m_scalarButton = nullptr; ///< "Add scalar ▾", at the Display panel's foot
+    QAction *m_displayAction = nullptr;    ///< "Display": shows the Display panel
+    QSplitter *m_displaySplit = nullptr;   ///< figure | Display panel
+    class ProfileDisplayPanel *m_displayPanel = nullptr;
+    class ProfileElementModel *m_displayRows = nullptr; ///< the panel's rows over the options
+    QStringList m_displayRowsKey; ///< series and groundwater the rows were built for
+    bool m_hasGroundwater = false; ///< the results carry groundwater (the rows offer it)
     QPointer<class ScalarPickerPopup> m_scalarPopup;
     std::unique_ptr<class MeshAttributeSource> m_attributeSource; ///< the aquifer's inputs
     MeshProfileOverlay *m_overlay = nullptr;      // manually owned; canvas borrows

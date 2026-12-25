@@ -488,10 +488,23 @@ public:
     void setStationCursor(double realChainage);
     /** @return The station cursor's real chainage, negative before it is placed. */
     [[nodiscard]] double stationCursor() const { return m_stationReal; }
+
+    /**
+     * @brief The Display panel row drawn under \p pos (P4), topmost first: "colorbar", "legend",
+     * "time", "marker", "nodenames", "pipelabels", "hgl", "egl", "table", "flooding", "nodes",
+     * "surcharge", "arrows", "water", "pipes", "ground", "inundation", "maxinundation", "shade",
+     * "soil"; empty for nothing. Lines count within 4 px, fills under the pointer only.
+     * @param[out] series For a result element ("hgl", "egl", "water", "surcharge", "arrows"),
+     * its series index; else -1. Uses what was last painted (call after a paint).
+     */
+    [[nodiscard]] QString elementAt(const QPointF &pos, int *series = nullptr) const;
     /** @return The readout at the station cursor ("679 m · Ground 28.69 m · …"); empty without one. */
     [[nodiscard]] QString stationReadout() const;
 
 signals:
+    /** @brief A left click (no drag) on an element: elementAt()'s id and series (P4). In Pan or
+     *  Zoom mode only the legend, the time label and the color bar are clickable. */
+    void elementClicked(const QString &id, int series);
     /*!
      * \brief Emitted while the user drags the station cursor or clicks the background with it
      *        shown. \p realChainage is the real path chainage.
@@ -799,7 +812,7 @@ private:
      * @brief Paint physical tubes/rim symbols and virtual-junction break rectangles/inlet markers. Flood indicators examine current HGL bindings including hidden ones, excluding outfalls; LID columns remain schematic in width.
      * @param[in,out] p Active painter in logical widget pixels; data is read only from current snapshots/options, without model/result-source IO.
      */
-    void paintNodes(QPainter &p) const;
+    void paintNodes(QPainter &p, bool floodingOnly = false) const; ///< floodingOnly: the glyphs alone (hit test)
     /*! Truncated stubs of the links a path node connects to that the profile
      *  does NOT follow — drawn behind the manhole tube so the tube caps them.
      *  Model-inflow links go on the upstream side, outflows downstream.
@@ -929,8 +942,10 @@ private:
      */
     void paintNodeHglLine(QPainter &p, int seriesIdx) const;
     /*! \brief The mock's surcharge band (crown to HGL, light red with a red edge) and flow
-     *         chevrons (pointing down the HGL) in each conduit, for HGL series \p seriesIdx. */
-    void paintSurchargeAndFlow(QPainter &p, int seriesIdx) const;
+     *         chevrons (pointing down the HGL) in each conduit, for HGL series \p seriesIdx.
+     *         \p band and \p flow pick the parts (both when painting; one when hit-testing). */
+    void paintSurchargeAndFlow(QPainter &p, int seriesIdx, bool band = true,
+                               bool flow = true) const;
     /*! \brief The ground line along the soil's top, over a white edge, as the options say. */
     void paintGroundLine(QPainter &p) const;
     /*! \brief The node pills' font (options, else 11 px demibold). */
@@ -1098,6 +1113,9 @@ private:
     bool m_zoomActive = false; // zoom-rubberband in progress
     AxisEdge m_pressedAxisEdge = AxisEdge::None;
     QPoint m_lastMousePos;
+    QString m_pressElement;  ///< elementAt() at the left press, before the press acts (P4)
+    int m_pressSeries = -1;  ///< its series
+    QPoint m_pressElementPos;
     QPoint m_zoomAnchor; // start of rubberband
     class QRubberBand *m_rubberBand = nullptr;
 

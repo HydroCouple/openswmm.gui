@@ -452,6 +452,9 @@ set(
         include/plot/profilezoom.h
         include/project/savedprofilesmodel.h
         include/ui/dialogs/savedprofilesdialog.h
+        include/plot/profileelementmodel.h
+        include/plot/profiledisplayrows.h
+        include/ui/widgets/profiledisplaypanel.h
         include/project/modelannotations.h
         include/plot/profilesectionseries.h
         include/plot/meshprofiletrackswidget.h
@@ -1445,6 +1448,9 @@ set(
         src/project/savedprofilebinding.cpp
         src/project/savedprofilesmodel.cpp
         src/ui/dialogs/savedprofilesdialog.cpp
+        src/plot/profileelementmodel.cpp
+        src/plot/profiledisplayrows.cpp
+        src/ui/widgets/profiledisplaypanel.cpp
         src/project/modelannotations.cpp
         src/plot/profilesectionseries.cpp
         src/io/profilesectionio.cpp

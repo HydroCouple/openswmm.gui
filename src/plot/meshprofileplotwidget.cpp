@@ -8,6 +8,9 @@
  */
 
 #include "plot/meshprofileplotwidget.h"
+
+#include <QScopeGuard>
+#include <functional>
 #include "plot/numberformat.h"
 #include "ui/theme/thememanager.h"
 #include "ui/theme/themetokens.h"
@@ -654,8 +657,90 @@ void MeshProfilePlotWidget::paintEvent(QPaintEvent *)
     paintCursor(p);
 }
 
+QString MeshProfilePlotWidget::elementAt(const QPointF &pos) const
+{
+    if (!m_colorBarRect.isNull() && m_colorBarRect.contains(pos))
+        return QStringLiteral("colorbar");
+    if (!m_legendRect.isNull() && m_legendRect.contains(pos))
+        return QStringLiteral("legend");
+    if (!m_timeLabelRect.isNull() && m_timeLabelRect.contains(pos))
+        return QStringLiteral("time");
+    if (m_profile.samples.isEmpty() || !plotRect().contains(pos))
+        return {};
+    // Draw one element alone into a small image centred on pos: a line counts within kPick px,
+    // a fill only under the pointer.
+    constexpr int kPick = 4;
+    QImage image(2 * kPick + 1, 2 * kPick + 1, QImage::Format_ARGB32_Premultiplied);
+    const auto drawn = [&](const std::function<void(QPainter &)> &paint, bool line) {
+        image.fill(Qt::transparent);
+        {
+            QPainter p(&image);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.translate(kPick - pos.x(), kPick - pos.y());
+            paint(p);
+        }
+        const int reach = line ? kPick : 1;
+        for (int y = kPick - reach; y <= kPick + reach; ++y)
+            for (int x = kPick - reach; x <= kPick + reach; ++x)
+                if ((x - kPick) * (x - kPick) + (y - kPick) * (y - kPick) <= reach * reach &&
+                    qAlpha(image.pixel(x, y)) > 0)
+                    return true;
+        return false;
+    };
+    const auto toPixel = [this](double c, double e) { return dataToPixel(c, e); };
+    const bool groundwater = m_gwStyle && hasGroundwater();
+    if (drawn([this](QPainter &p) { paintCursor(p); }, true))
+        return QStringLiteral("marker");
+    for (auto it = m_profile.series.crbegin(); it != m_profile.series.crend(); ++it) {
+        const QString id = it->definition.id;
+        if (it->definition.role == ProfileSection::SeriesRole::Elevation &&
+            drawn([this, id](QPainter &p) { paintAdditionalElevations(p, id); }, true))
+            return QStringLiteral("series:") + id;
+    }
+    if (groundwater && drawn(
+                           [&](QPainter &p) {
+                               GroundwaterSection::paintTable(p, m_gwDrawn, *m_gwStyle, toPixel,
+                                                              plotRect());
+                           },
+                           true))
+        return QStringLiteral("table");
+    if (drawn([this](QPainter &p) { paintCellBoundaryDots(p); }, true))
+        return QStringLiteral("cells");
+    if (drawn([this](QPainter &p) { paintGroundLine(p); }, true))
+        return QStringLiteral("ground");
+    if (m_profile.hasResults) {
+        if (drawn([this](QPainter &p) { paintWseLine(p); }, true))
+            return QStringLiteral("surface");
+        if (drawn([this](QPainter &p) { paintMaxEnvelopeParts(p, false, true); }, true))
+            return QStringLiteral("max");
+        if (drawn([this](QPainter &p) { paintDepthFill(p); }, false))
+            return QStringLiteral("depth");
+        if (drawn([this](QPainter &p) { paintMaxEnvelopeParts(p, true, false); }, false))
+            return QStringLiteral("maxfill");
+    }
+    if (groundwater && drawn(
+                           [&](QPainter &p) {
+                               GroundwaterSection::paintShading(p, m_gwDrawn, *m_gwStyle, toPixel,
+                                                                plotRect());
+                           },
+                           false))
+        return QStringLiteral("shade");
+    if (drawn([this](QPainter &p) { paintSoilFill(p); }, false))
+        return QStringLiteral("soil");
+    return {};
+}
+
 void MeshProfilePlotWidget::mousePressEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::LeftButton) {
+        // Which element a click names is decided here, before the click moves the marker.
+        const QString element = elementAt(event->position());
+        const bool overlay = element == QLatin1String("legend") ||
+                             element == QLatin1String("time") ||
+                             element == QLatin1String("colorbar");
+        m_pressElement = m_mode == Mode::Identify || overlay ? element : QString();
+        m_pressElementPos = event->pos();
+    }
     if (event->button() == Qt::LeftButton && !m_colorBarRect.isNull() &&
         m_colorBarRect.contains(event->position())) {
         emit groundwaterSettingsRequested();
@@ -781,6 +866,17 @@ void MeshProfilePlotWidget::mouseMoveEvent(QMouseEvent *event)
 
 void MeshProfilePlotWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+    QString clicked;
+    if (event->button() == Qt::LeftButton && !m_pressElement.isEmpty()) {
+        if ((event->pos() - m_pressElementPos).manhattanLength() <= 4)
+            clicked = m_pressElement;
+        m_pressElement.clear();
+    }
+    // Announced after the release has done its usual work.
+    const auto announce = qScopeGuard([this, clicked] {
+        if (!clicked.isEmpty())
+            emit elementClicked(clicked);
+    });
     auto restoreCursor = [this] {
         setCursor(m_mode == Mode::Pan       ? Qt::OpenHandCursor
                   : m_mode == Mode::ZoomIn  ? Qt::CrossCursor
@@ -1129,8 +1225,13 @@ void paintWetBand(QPainter &p, const QVector<MeshProfileSampler::Sample> &s, Top
 
 void MeshProfilePlotWidget::paintMaxEnvelope(QPainter &p) const
 {
-    const bool doFill = !m_options || m_options->showMaxEnvelopeFill();
-    const bool doLine = !m_options || m_options->showMaxEnvelopeLine();
+    paintMaxEnvelopeParts(p, true, true);
+}
+
+void MeshProfilePlotWidget::paintMaxEnvelopeParts(QPainter &p, bool fill, bool line) const
+{
+    const bool doFill = fill && (!m_options || m_options->showMaxEnvelopeFill());
+    const bool doLine = line && (!m_options || m_options->showMaxEnvelopeLine());
     if (!doFill && !doLine)
         return;
     const QBrush brush =
@@ -1182,13 +1283,13 @@ void MeshProfilePlotWidget::paintWseLine(QPainter &p) const
         QBrush(Qt::NoBrush), /*doFill=*/false, pen, /*doLine=*/true, toPx);
 }
 
-void MeshProfilePlotWidget::paintAdditionalElevations(QPainter &p) const
+void MeshProfilePlotWidget::paintAdditionalElevations(QPainter &p, const QString &onlyId) const
 {
     p.save();
     p.setClipRect(plotRect());
     p.setBrush(Qt::NoBrush);
     for (const auto &series : m_profile.series) {
-        if (!series.definition.visible ||
+        if ((!onlyId.isEmpty() && series.definition.id != onlyId) || !series.definition.visible ||
             series.definition.role != ProfileSection::SeriesRole::Elevation ||
             !series.error.isEmpty())
             continue;

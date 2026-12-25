@@ -491,8 +491,20 @@ void ProfileAttributeTracksWidget::wheelEvent(QWheelEvent *event)
     emit visibleXRangeChanged(m_vxMin, m_vxMax);
 }
 
+int ProfileAttributeTracksWidget::trackAt(const QPointF &pos) const
+{
+    for (int i = 0; i < m_tracks.size(); ++i)
+        if (trackRect(i).contains(pos))
+            return i;
+    return -1;
+}
+
 void ProfileAttributeTracksWidget::mousePressEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::LeftButton) {
+        m_pressTrack = trackAt(event->position());
+        m_pressTrackPos = event->pos();
+    }
     if (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton) {
         m_panActive = true;
         m_lastMousePos = event->pos();
@@ -521,6 +533,12 @@ void ProfileAttributeTracksWidget::mouseMoveEvent(QMouseEvent *event)
 
 void ProfileAttributeTracksWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::LeftButton && m_pressTrack >= 0) {
+        const int track = m_pressTrack;
+        m_pressTrack = -1;
+        if ((event->pos() - m_pressTrackPos).manhattanLength() <= 4)
+            emit trackClicked(track); // a click, not a pan
+    }
     if (m_panActive && (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton)) {
         m_panActive = false;
         unsetCursor();

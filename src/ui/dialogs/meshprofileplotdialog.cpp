@@ -28,6 +28,9 @@
 #include "project/modelannotations.h"
 #include "plot/profilezoom.h"
 #include "plot/groundwatersectionstyle.h"
+#include "plot/profiledisplayrows.h"
+#include "plot/profileelementmodel.h"
+#include "ui/widgets/profiledisplaypanel.h"
 #include "results/sigmacolumnmodel.h"
 #include "plot/meshattributesource.h"
 #include "ui/widgets/scalarpickerpopup.h"
@@ -39,6 +42,7 @@
 #include "plot/meshprofileserieseditor.h"
 #include "map/spatialreferencesystem.h"
 #include "scene/globeview.h"
+#include <QHBoxLayout>
 #include <QEvent>
 #include <QUuid>
 #include <QScrollArea>
@@ -266,14 +270,6 @@ void MeshProfilePlotDialog::buildLayout()
     modeGroup->addAction(actZoomOut);
     modeGroup->addAction(actPan);
     toolbar->addSeparator();
-    auto *actCells =
-        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("CellBoundaries")),
-                           tr("Cell boundaries"));
-    actCells->setCheckable(true);
-    actCells->setObjectName(QStringLiteral("showCells"));
-    actCells->setChecked(m_options->showCellBoundaries());
-    actCells->setToolTip(tr("Show mesh-cell edge crossings as dots on the ground line"));
-    toolbar->addSeparator();
     auto *actMapMarker =
         toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileMarker")),
                            tr("Marker on map and 3D"));
@@ -292,17 +288,9 @@ void MeshProfilePlotDialog::buildLayout()
     m_dragAction->setCheckable(true);
     m_dragAction->setToolTip(tr("Drag the marker along the section on the map or in the 3D view. "
                                 "While this is on, map clicks away from the section do nothing."));
-    // The water table, the saturation shading and its color bar, styled in a popup.
-    m_gwButton = new QToolButton(toolbar);
-    m_gwButton->setObjectName(QStringLiteral("groundwaterDisplay"));
-    m_gwButton->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("GroundwaterTable")));
-    m_gwButton->setText(tr("Groundwater \u25BE"));
-    m_gwButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_gwButton->setAutoRaise(true);
-    m_gwButton->setToolTip(tr("Water table, degree-of-saturation shading and color bar"));
-    toolbar->addWidget(m_gwButton);
-    // Any result, groundwater quantity or attribute as a track under the section.
-    m_scalarButton = new QToolButton(toolbar);
+    // Any result, groundwater quantity or attribute as a track under the section (at the
+    // Display panel's foot).
+    m_scalarButton = new QToolButton(this);
     m_scalarButton->setObjectName(QStringLiteral("addScalar"));
     m_scalarButton->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("AddScalar")));
     m_scalarButton->setText(tr("Add scalar \u25BE"));
@@ -310,7 +298,6 @@ void MeshProfilePlotDialog::buildLayout()
     m_scalarButton->setAutoRaise(true);
     m_scalarButton->setToolTip(
         tr("Plot any surface result, groundwater quantity or attribute along the section"));
-    toolbar->addWidget(m_scalarButton);
     toolbar->addSeparator();
     // Save keeps the section in the project; once saved it follows its edits, and Revert returns
     // to the last Save.
@@ -335,12 +322,34 @@ void MeshProfilePlotDialog::buildLayout()
         tr("Open, rename, duplicate or delete the profiles saved in the project and the model"));
     toolbar->addWidget(m_savedListButton);
     toolbar->addSeparator();
-    auto *actOptions =
+    // The Display panel styles what the plot draws, one row per element; "All properties…" at
+    // its foot keeps the full options tree.
+    m_displayAction =
         toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ChartProperties")),
-                           tr("Display Options…"));
+                           tr("Display"));
+    m_displayAction->setObjectName(QStringLiteral("showDisplayPanel"));
+    m_displayAction->setCheckable(true);
+    m_displayAction->setToolTip(tr("Show or hide the Display panel: what is drawn, and how"));
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_displayAction)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    auto *actExport =
+        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ExportImage")),
+                           tr("Export"));
+    actExport->setObjectName(QStringLiteral("exportProfile"));
+    auto *exportMenu = new QMenu(this);
+    auto *actExportImage = exportMenu->addAction(tr("Image…"));
+    actExportImage->setObjectName(QStringLiteral("exportImage"));
+    auto *actExportCsv = exportMenu->addAction(tr("CSV…"));
+    actExportCsv->setObjectName(QStringLiteral("exportCsv"));
+    actExport->setMenu(exportMenu);
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(actExport))) {
+        button->setPopupMode(QToolButton::InstantPopup);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    }
+    // The section's title, series table and samples, opened from the Display panel's foot.
     auto *actSectionSettings =
-        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ResultSources")),
-                           tr("Section settings"));
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ResultSources")),
+                    tr("Series and samples"), this);
     // Match the 1D profile's named, persisted show/hide toolbar actions.
     actSectionSettings->setObjectName(QStringLiteral("showSectionSettings"));
     actSectionSettings->setToolTip(tr("Show or hide section title, series, styles and samples"));
@@ -373,7 +382,18 @@ void MeshProfilePlotDialog::buildLayout()
     m_figureSplit->setStretchFactor(0, 1);
     m_figureSplit->setStretchFactor(1, 0);
     figureLayout->addWidget(m_figureSplit);
-    root->addWidget(m_figure, /*stretch=*/1);
+    m_displaySplit = new QSplitter(Qt::Horizontal, this);
+    m_displaySplit->setObjectName(QStringLiteral("displaySplitter"));
+    m_displaySplit->addWidget(m_figure);
+    m_displayPanel = new ProfileDisplayPanel(m_displaySplit);
+    m_displaySplit->addWidget(m_displayPanel);
+    m_displaySplit->setCollapsible(0, false);
+    m_displaySplit->setCollapsible(1, false);
+    m_displaySplit->setStretchFactor(0, 1);
+    m_displaySplit->setStretchFactor(1, 0);
+    root->addWidget(m_displaySplit, /*stretch=*/1);
+    m_displayPanel->setVisible(m_displayAction->isChecked());
+    connect(m_displayAction, &QAction::toggled, m_displayPanel, &QWidget::setVisible);
     connect(m_figureSplit, &QSplitter::splitterMoved, this, [this] { m_tracksPaneDragged = true; });
     auto *sectionSettings = new QWidget(this);
     sectionSettings->setObjectName(QStringLiteral("sectionSettings"));
@@ -383,6 +403,26 @@ void MeshProfilePlotDialog::buildLayout()
     root->addWidget(sectionSettings);
     sectionSettings->setVisible(actSectionSettings->isChecked());
     connect(actSectionSettings, &QAction::toggled, sectionSettings, &QWidget::setVisible);
+    // The panel's foot: what left the toolbar.
+    auto *footer = new QWidget;
+    auto *footerRow = new QHBoxLayout(footer);
+    footerRow->setContentsMargins(0, 0, 0, 0);
+    footerRow->addWidget(m_scalarButton);
+    auto *seriesButton = new QToolButton(footer);
+    seriesButton->setObjectName(QStringLiteral("seriesAndSamples"));
+    seriesButton->setDefaultAction(actSectionSettings);
+    seriesButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    seriesButton->setAutoRaise(true);
+    footerRow->addWidget(seriesButton);
+    footerRow->addStretch(1);
+    m_displayPanel->addFooterWidget(footer);
+    auto *allProperties = new QPushButton(tr("All properties…"));
+    allProperties->setObjectName(QStringLiteral("allProperties"));
+    allProperties->setToolTip(tr("The full list of display settings, for anything not shown here"));
+    m_displayPanel->addFooterWidget(allProperties);
+    connect(allProperties, &QPushButton::clicked, this, &MeshProfilePlotDialog::openDisplayOptions);
+    connect(actExportImage, &QAction::triggered, this, &MeshProfilePlotDialog::exportSectionImage);
+    connect(actExportCsv, &QAction::triggered, this, &MeshProfilePlotDialog::exportSectionTable);
     connect(m_plot, &MeshProfilePlotWidget::viewRangeChanged, m_tracks,
             &MeshProfileTracksWidget::setViewRange);
     // The tracks' zoom and pan move the plot, whose range then comes back to the tracks above.
@@ -398,8 +438,24 @@ void MeshProfilePlotDialog::buildLayout()
             m_gwPopup = new GroundwaterDisplayPopup(m_gwStyle, /*alongPipes=*/false, this);
         return m_gwPopup.data();
     };
-    connect(m_gwButton, &QToolButton::clicked, this, [this, popup] {
-        popup()->popUpBelow(m_gwButton);
+    connect(m_displayPanel, &ProfileDisplayPanel::moreRequested, this,
+            [popup](const QString &id, QWidget *anchor) {
+                if (id == QLatin1String("shade"))
+                    popup()->popUpBelow(anchor);
+            });
+    connect(m_displayPanel, &ProfileDisplayPanel::removeRequested, this, [this](const QString &id) {
+        if (id.startsWith(QLatin1String("series:")))
+            removeSeries(id.mid(7));
+    });
+    // A click on the plot or a track opens its row, while the panel is shown (opening a hidden
+    // panel on every marker click would get in the way).
+    connect(m_plot, &MeshProfilePlotWidget::elementClicked, this, [this](const QString &id) {
+        if (m_displayPanel->isVisible())
+            m_displayPanel->selectElement(id);
+    });
+    connect(m_tracks, &MeshProfileTracksWidget::trackClicked, this, [this](const QString &id) {
+        if (m_displayPanel->isVisible())
+            m_displayPanel->selectElement(QStringLiteral("series:") + id);
     });
     connect(m_plot, &MeshProfilePlotWidget::groundwaterSettingsRequested, this,
             [popup] { popup()->popUpAt(QCursor::pos()); });
@@ -458,8 +514,6 @@ void MeshProfilePlotDialog::buildLayout()
     connect(actPan, &QAction::triggered, this,
             [this] { m_plot->setMode(MeshProfilePlotWidget::Mode::Pan); });
     connect(actFit, &QAction::triggered, this, [this] { m_plot->fitToExtent(); });
-    connect(actCells, &QAction::toggled, this,
-            [this](bool on) { m_options->setShowCellBoundaries(on); });
     connect(actMapMarker, &QAction::toggled, this, [this](bool on) {
         if (!on)
             m_dragAction->setChecked(false); // nothing to drag
@@ -469,7 +523,51 @@ void MeshProfilePlotDialog::buildLayout()
         repaintMapOverlay(QStringLiteral("mesh-profile-marker-shown"));
     });
     connect(m_dragAction, &QAction::toggled, this, [this](bool on) { setMarkerToolActive(on); });
-    connect(actOptions, &QAction::triggered, this, &MeshProfilePlotDialog::openDisplayOptions);
+
+    // The Display panel's rows: a second view on the options, the groundwater style, the series
+    // and the marker button.
+    m_displayRows = new ProfileElementModel(this);
+    m_displayRows->watch(m_options, &MeshProfilePlotOptions::changed);
+    m_displayRows->watch(m_gwStyle, &GroundwaterSectionStyle::changed);
+    m_displayRows->watch(m_markerAction, &QAction::toggled);
+    m_displayRows->watch(this, &MeshProfilePlotDialog::definitionChanged);
+    m_displayPanel->setModel(m_displayRows);
+    QVector<ProfileDisplayPanel::Look> looks;
+    for (const QString &name : ProfileDisplayRows::meshSectionLooks())
+        looks.append({name, ProfileDisplayRows::meshSectionLook(name)});
+    m_displayPanel->setLooks(QStringLiteral("section"), looks,
+                             ProfileDisplayRows::meshSectionDefaults());
+    refreshDisplayRows();
+}
+
+void MeshProfilePlotDialog::refreshDisplayRows()
+{
+    if (!m_displayRows)
+        return;
+    QStringList key{m_hasGroundwater ? QStringLiteral("groundwater") : QString()};
+    for (const auto &s : std::as_const(m_definition.series))
+        key << s.id + QChar(0x1f) + QString::number(int(s.role)) + QChar(0x1f) +
+                   (s.label.isEmpty() ? s.variableKey : s.label);
+    if (key == m_displayRowsKey)
+        return; // the same rows; their values refresh through the watched signals
+    m_displayRowsKey = key;
+    ProfileDisplayRows::MeshSectionAccess access;
+    access.options = m_options;
+    access.groundwater = m_hasGroundwater ? m_gwStyle : nullptr;
+    access.series = [this] { return m_definition.series; };
+    access.setSeries = [this](const QVector<ProfileSection::SeriesDefinition> &series) {
+        m_definition.series = series;
+        if (m_seriesEditor)
+            m_seriesEditor->setDefinition(m_definition);
+        refreshSectionSeries();
+        emit definitionChanged();
+    };
+    access.markerShown = [this] { return m_markerAction && m_markerAction->isChecked(); };
+    access.setMarkerShown = [this](bool on) {
+        if (m_markerAction)
+            m_markerAction->setChecked(on);
+    };
+    m_displayRows->setElements(ProfileDisplayRows::meshSection(access));
 }
 
 void MeshProfilePlotDialog::rebuildProfile()
@@ -789,10 +887,9 @@ void MeshProfilePlotDialog::refreshGroundwater()
     m_gwGeneration = source ? source->resultGeneration() : -1;
     openswmmvis::results::SigmaColumnModel model(source);
     const bool has = source && model.hasGroundwater();
-    if (m_gwButton) {
-        m_gwButton->setEnabled(has);
-        m_gwButton->setToolTip(has ? tr("Water table, degree-of-saturation shading and color bar")
-                                   : tr("These results have no groundwater"));
+    if (has != m_hasGroundwater) {
+        m_hasGroundwater = has; // the panel offers groundwater rows only with groundwater
+        refreshDisplayRows();
     }
     if (has && !m_profile.samples.isEmpty()) {
         model.setElevationUnits(m_definition.elevationUnits);

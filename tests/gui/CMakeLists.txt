@@ -6583,6 +6583,56 @@ add_swmmvis_gui_test(test_savedprofilesmodel
     ${CMAKE_SOURCE_DIR}/src/project/profilesectionstore.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
     ${CMAKE_SOURCE_DIR}/src/io/profilesectionio.cpp)
+# P3: the profile Display panel's rows, a second view on the 2D section's options.
+add_swmmvis_gui_test(test_profileelementmodel
+    test_profileelementmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileelementmodel.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileelementmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profiledisplayrows.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profiledisplayrows.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileattributetrackoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileattributetrackoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/plotattribute.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h)
+# P3: the profile Display panel (rows opened in place, find, looks, Reset).
+add_swmmvis_gui_test(test_profiledisplaypanel
+    test_profiledisplaypanel.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/profiledisplaypanel.h
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/profiledisplaypanel.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileelementmodel.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileelementmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profiledisplayrows.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profiledisplayrows.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileattributetrackoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileattributetrackoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/plotattribute.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h)
 # Saved profiles: the manager window.
 add_swmmvis_gui_test(test_savedprofilesdialog
     test_savedprofilesdialog.cpp
@@ -6688,6 +6738,41 @@ add_swmmvis_gui_test(test_profile_groundwater_render
 target_compile_definitions(test_profile_groundwater_render PRIVATE
     SWMMVIS_PROFILE_GW_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/profile_groundwater_2026-12-21")
 target_link_libraries(test_profile_groundwater_render PRIVATE GDAL::GDAL)
+# P4: the 1D profile names the element under the pointer (Display panel rows).
+add_swmmvis_gui_test(test_profileplot_elementat
+    test_profileplot_elementat.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotwidget.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profilebuilder.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profilebuilder.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotwidget.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileinterp.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofilesampler.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofiletrackswidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofiletrackswidget.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/scalarpickerpopup.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/scalarpickerpopup.h
+)
+target_link_libraries(test_profileplot_elementat PRIVATE GDAL::GDAL)
 
 add_swmmvis_gui_test(test_groundwaterrecipestore
     test_groundwaterrecipestore.cpp
@@ -6736,7 +6821,8 @@ set_property(TEST test_groundwatertransportassignment APPEND PROPERTY ENVIRONMEN
 
 # The result-source interface exposes its coordinate transform type.
 foreach(profile_target test_profilesectionseries test_profilesectionstore test_meshprofile_combined
-                       test_savedprofilebinding test_savedprofilesmodel test_savedprofilesdialog)
+                       test_savedprofilebinding test_savedprofilesmodel test_savedprofilesdialog
+                       test_profileelementmodel test_profiledisplaypanel)
     target_link_libraries(${profile_target} PRIVATE GDAL::GDAL)
 endforeach()
 

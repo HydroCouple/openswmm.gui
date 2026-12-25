@@ -162,7 +162,12 @@ public slots:
      */
     void setCurrentPeriod(int period);
 
+    /** @brief The track drawn at \p pos (its index in setTracks() order), or -1 (P4). */
+    [[nodiscard]] int trackAt(const QPointF &pos) const;
+
 signals:
+    /** @brief A left click (no drag) on track \p trackIdx, for its Display panel row (P4). */
+    void trackClicked(int trackIdx);
     /*! Emitted when THIS pane pans/zooms its x-axis (wheel / drag), so the
      *  profile above can follow. Never emitted from setVisibleXRange().
      * @param[in] vxMin New lower virtual chainage after local drag/wheel interaction.
@@ -265,6 +270,8 @@ private:
 
     bool m_panActive = false;
     QPoint m_lastMousePos;
+    int m_pressTrack = -1;   ///< trackAt() at the left press (P4)
+    QPoint m_pressTrackPos;
 };
 
 #endif // OPENSWMMVIS_PLOT_PROFILEATTRIBUTETRACKSWIDGET_H

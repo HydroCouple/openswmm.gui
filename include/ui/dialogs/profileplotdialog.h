@@ -293,12 +293,11 @@ private:
      *  buildLayout() after the splitter and both widgets exist. */
     /**
      * @brief Install attribute/species menu, master toggle and synchronized track/options routes.
-     * @param[in,out] toolbar Required borrowed owned-toolbar instance receiving new Qt-owned
-     * buttons/actions.
-     * Persists track options app-wide, blocks menu feedback during hydration, links virtual X
-     * ranges bidirectionally and restores expanded splitter proportions.
+     * The "Add track ▾" button (m_tracksButton) and the master toggle go to the Display panel's
+     * foot (P4). Persists track options app-wide, blocks menu feedback during hydration, links
+     * virtual X ranges bidirectionally and restores expanded splitter proportions.
      */
-    void buildAttributeTracksUi(class QToolBar *toolbar);
+    void buildAttributeTracksUi();
 
     /*! Async rebuild of the tracks pane from the checked sources × visible
      *  attributes — mirrors rebindSources() (worker thread, cookie guard,
@@ -508,9 +507,10 @@ private:
     void rebuildGroundwaterStations();
     /*! \brief Read the cells' soil columns at the shown time and hand them to the plot. */
     void refreshGroundwater();
+    /** @brief Rebuild the Display panel's rows when the runs, tracks or groundwater change (P4). */
+    void refreshDisplayRows();
     /*! \brief The water table under the marker, in metres for the 3D view; NaN where none. */
     [[nodiscard]] double markerWaterTableMetres(double real) const;
-    QToolButton *m_gwButton = nullptr; ///< "Groundwater ▾"
     GroundwaterSectionStyle *m_gwStyle = nullptr; ///< this tab's groundwater display
 
     // ── Saved profile (the project's saved profiles and the model's [PROFILES]) ─
@@ -533,7 +533,7 @@ private:
     QMetaObject::Connection m_gwTimeConnection;
     QMetaObject::Connection m_gwRowConnection;
     QMetaObject::Connection m_gwLateConnection; ///< results that moved without a frame change
-    int m_gwGeneration = -1; ///< the results' generation the groundwater was last read at
+    int m_gwGeneration = -1;      ///< the results' generation the groundwater was last read at
     QVector<double> m_gwChainage; ///< real path chainage of each aquifer station
     QVector<int> m_gwCells;       ///< its 2D cell, -1 off the mesh
     QVector<bool> m_gwBreaks;     ///< no groundwater from the previous station
@@ -588,6 +588,16 @@ private:
     QSplitter *m_profileSplit = nullptr;
     QMenu *m_tracksMenu = nullptr;
     QAction *m_actShowTracks = nullptr;
+    QToolButton *m_tracksButton = nullptr; ///< "Add track ▾", at the Display panel's foot (P4)
+    QAction *m_displayAction = nullptr;    ///< "Display": shows the Display panel
+    QSplitter *m_displaySplit = nullptr;   ///< figure | Display panel
+    class ProfileDisplayPanel *m_displayPanel = nullptr;
+    class ProfileElementModel *m_displayRows = nullptr; ///< the panel's rows over the options
+    QStringList m_displayRowsKey; ///< runs, tracks and groundwater the rows were built for
+    bool m_hasGroundwater = false; ///< 2D groundwater results under the path (rows offered)
+    bool m_haveLid = false;        ///< LIDs on the path (LID rows offered)
+    QStringList m_seriesRunIds;    ///< per plot series, its run's results file
+    QStringList m_trackRowIds;     ///< per track shown, its Display panel row
     /*! The "Link attributes" section header — species node-scope entries
      *  are inserted above it so each scope's species sit with its fixed
      *  attributes. */

@@ -19,6 +19,8 @@
 #include "layers/cellwatergeometry.h"
 #include "ui/accessibility/customaccessible.h"
 
+#include <functional>
+#include <QScopeGuard>
 #include <QCoreApplication>
 #include <QFocusEvent>
 #include <QFontMetricsF>
@@ -2160,8 +2162,148 @@ void ProfilePlotWidget::resizeEvent(QResizeEvent *)
     update();
 }
 
+QString ProfilePlotWidget::elementAt(const QPointF &pos, int *series) const
+{
+    if (series)
+        *series = -1;
+    if (!m_colorBarRect.isNull() && m_colorBarRect.contains(pos))
+        return QStringLiteral("colorbar");
+    if (!m_legendRect.isNull() && m_legendRect.contains(pos))
+        return QStringLiteral("legend");
+    if (!m_timeLabelRect.isNull() && m_timeLabelRect.contains(pos))
+        return QStringLiteral("time");
+    if (m_path.nodes.isEmpty())
+        return {};
+    // Draw one element alone into a small image centred on pos: a line counts within kPick px,
+    // a fill only under the pointer. The paint helpers keep this frame's caches as they were.
+    constexpr int kPick = 4;
+    const bool surchargeDrawn = m_surchargeDrawn;
+    const auto restore = qScopeGuard([this, surchargeDrawn] { m_surchargeDrawn = surchargeDrawn; });
+    QImage image(2 * kPick + 1, 2 * kPick + 1, QImage::Format_ARGB32_Premultiplied);
+    const auto drawn = [&](const std::function<void(QPainter &)> &paint, bool line) {
+        image.fill(Qt::transparent);
+        {
+            QPainter p(&image);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.translate(kPick - pos.x(), kPick - pos.y());
+            paint(p);
+        }
+        const int reach = line ? kPick : 1;
+        for (int y = kPick - reach; y <= kPick + reach; ++y)
+            for (int x = kPick - reach; x <= kPick + reach; ++x)
+                if ((x - kPick) * (x - kPick) + (y - kPick) * (y - kPick) <= reach * reach &&
+                    qAlpha(image.pixel(x, y)) > 0)
+                    return true;
+        return false;
+    };
+    // Labels sit at the plot's edges, partly outside it.
+    if (drawn([this](QPainter &p) { paintStationCursor(p); paintNodeCursor(p); }, true))
+        return QStringLiteral("marker");
+    if (drawn([this](QPainter &p) { paintNodeLeaders(p); paintNodePills(p); }, false))
+        return QStringLiteral("nodenames");
+    if (drawn([this](QPainter &p) { paintLinkStrip(p); }, false))
+        return QStringLiteral("pipelabels");
+    if (!plotRect().contains(pos))
+        return {};
+
+    using K = ProfileBuilder::OutputKind;
+    const auto shown = [this](int s, K kind) {
+        const auto &b = m_series[s];
+        return b.visible && b.derived && b.kind == kind;
+    };
+    const auto named = [series](const char *id, int s) {
+        if (series)
+            *series = s;
+        return QString::fromLatin1(id);
+    };
+    // The current lines, HGL over EGL (pass 3).
+    if (!m_options || m_options->currentHglLine())
+        for (int s = int(m_series.size()) - 1; s >= 0; --s)
+            if (shown(s, K::HGL) && drawn(
+                                        [this, s](QPainter &p) {
+                                            paintSeriesCurrentLine(p, s);
+                                            paintNodeHglLine(p, s);
+                                        },
+                                        true))
+                return named("hgl", s);
+    for (int s = int(m_series.size()) - 1; s >= 0; --s)
+        if (shown(s, K::EGL) && drawn([this, s](QPainter &p) { paintSeriesCurrentLine(p, s); }, true))
+            return named("egl", s);
+    const bool groundwater = m_gwStyle && hasGroundwater();
+    if (groundwater && drawn(
+                           [this](QPainter &p) {
+                               GroundwaterSection::paintTable(p, m_gwDrawn, *m_gwStyle,
+                                                              groundwaterToPixel(), plotRect());
+                           },
+                           true))
+        return QStringLiteral("table");
+    if (drawn([this](QPainter &p) { paintNodes(p, true); }, false))
+        return QStringLiteral("flooding");
+    if (drawn([this](QPainter &p) { paintNodes(p); }, true))
+        return QStringLiteral("nodes");
+    for (int s = int(m_series.size()) - 1; s >= 0; --s) {
+        if (!shown(s, K::HGL))
+            continue;
+        if (drawn([this, s](QPainter &p) { paintSurchargeAndFlow(p, s, false, true); }, true))
+            return named("arrows", s);
+        if (drawn([this, s](QPainter &p) { paintSurchargeAndFlow(p, s, true, false); }, false))
+            return named("surcharge", s);
+    }
+    if (!m_options || m_options->currentHglFill())
+        for (int s = int(m_series.size()) - 1; s >= 0; --s)
+            if (shown(s, K::HGL) && drawn(
+                                        [this, s](QPainter &p) {
+                                            paintHglFill(p, s);
+                                            paintNodeFill(p, s);
+                                        },
+                                        false))
+                return named("water", s);
+    if (drawn([this](QPainter &p) { paintBranchStubs(p); paintConduits(p); }, true))
+        return QStringLiteral("pipes");
+    if (drawn([this](QPainter &p) { paintGroundLine(p); }, true))
+        return QStringLiteral("ground");
+    if (m_options && m_options->show2DInundation() &&
+        drawn(
+            [this](QPainter &p) {
+                paintSurface2DLevel(p, &Surface2DSample::wse, m_options->inundation2DLinePen(),
+                                    m_options->inundation2DFillBrush());
+            },
+            false))
+        return QStringLiteral("inundation");
+    if (m_options && m_options->showMax2DInundation() &&
+        drawn(
+            [this](QPainter &p) {
+                paintSurface2DLevel(p, &Surface2DSample::maxWse,
+                                    m_options->maxInundation2DLinePen(),
+                                    m_options->maxInundation2DFillBrush());
+            },
+            false))
+        return QStringLiteral("maxinundation");
+    if (groundwater && drawn(
+                           [this](QPainter &p) {
+                               GroundwaterSection::paintShading(p, m_gwDrawn, *m_gwStyle,
+                                                                groundwaterToPixel(), plotRect());
+                           },
+                           false))
+        return QStringLiteral("shade");
+    if (drawn([this](QPainter &p) { paintSoilFill(p); }, false))
+        return QStringLiteral("soil");
+    return {};
+}
+
 void ProfilePlotWidget::mousePressEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::LeftButton) {
+        // Which element a click names is decided here, before the press moves the cursor.
+        int series = -1;
+        const QString element = elementAt(event->position(), &series);
+        const bool overlay = element == QLatin1String("legend") ||
+                             element == QLatin1String("time") ||
+                             element == QLatin1String("colorbar");
+        m_pressElement = m_mode == Mode::Identify || overlay ? element : QString();
+        m_pressSeries = series;
+        m_pressElementPos = event->pos();
+    }
     if (event->button() == Qt::LeftButton && !m_colorBarRect.isNull() &&
         m_colorBarRect.contains(event->position())) {
         emit groundwaterSettingsRequested();
@@ -2398,6 +2540,18 @@ void ProfilePlotWidget::mouseMoveEvent(QMouseEvent *event)
 
 void ProfilePlotWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+    QString clicked;
+    const int clickedSeries = m_pressSeries;
+    if (event->button() == Qt::LeftButton && !m_pressElement.isEmpty()) {
+        if ((event->pos() - m_pressElementPos).manhattanLength() <= 4)
+            clicked = m_pressElement;
+        m_pressElement.clear();
+    }
+    // Announced after the release has done its usual work.
+    const auto announce = qScopeGuard([this, clicked, clickedSeries] {
+        if (!clicked.isEmpty())
+            emit elementClicked(clicked, clickedSeries);
+    });
     if (m_stationDragging && event->button() == Qt::LeftButton) {
         m_stationDragging = false;
         setCursor(Qt::ArrowCursor);
@@ -3672,7 +3826,7 @@ void ProfilePlotWidget::paintNodeLidLayers(QPainter &p) const
     p.restore();
 }
 
-void ProfilePlotWidget::paintNodes(QPainter &p) const
+void ProfilePlotWidget::paintNodes(QPainter &p, bool floodingOnly) const
 {
     p.save();
     p.setClipRect(plotRect());
@@ -3693,6 +3847,8 @@ void ProfilePlotWidget::paintNodes(QPainter &p) const
         // unbroken, so the rectangle's lower part overlaps a sliver of the
         // conduits either side — that overlap is what shows the split.
         if (m_path.nodes[i].kind == ProfileBuilder::NodeKind::VirtualJunction) {
+            if (floodingOnly)
+                continue; // a virtual junction never floods
             const auto &vn = m_path.nodes[i];
             const QPointF vrim(tube->center().x(), tube->top());
             QPen vjPen = themeVirtualJunctionPen();
@@ -3739,7 +3895,8 @@ void ProfilePlotWidget::paintNodes(QPainter &p) const
         // knockout behind it remain visible through the tube.
         p.setBrush(Qt::NoBrush);
         p.setPen(pen);
-        p.drawRect(*tube);
+        if (!floodingOnly)
+            p.drawRect(*tube);
 
         // Flooding test — outfalls cannot flood (open boundary), so they
         // always render with the normal outfall glyph.  Any other node
@@ -3787,7 +3944,7 @@ void ProfilePlotWidget::paintNodes(QPainter &p) const
             p.setPen(QPen(fillCol.darker(160), 1.2));
             p.drawPie(floodBox, startDeg * 16, sweepDeg * 16);
             p.restore();
-        } else {
+        } else if (!floodingOnly) {
             // Original rim glyph rendering — these were the shapes in
             // place at the start of this conversation, before the
             // centroid-alignment and flooding changes.
@@ -3825,7 +3982,7 @@ void ProfilePlotWidget::paintNodes(QPainter &p) const
 
         // Inline node label above the rim — opt-in, since label-axis row
         // already gives users the same info without crowding the plot.
-        if (m_toggles.inlineNodeLabels) {
+        if (m_toggles.inlineNodeLabels && !floodingOnly) {
             p.setPen(plotTheme().plotNodeLabel);
             p.drawText(QRectF(rim.x() - 40, rim.y() - 18, 80, 14), Qt::AlignCenter, n.name);
         }
@@ -4958,7 +5115,8 @@ void ProfilePlotWidget::paintSeriesCurrentLine(QPainter &p, int seriesIdx) const
     p.restore();
 }
 
-void ProfilePlotWidget::paintSurchargeAndFlow(QPainter &p, int seriesIdx) const
+void ProfilePlotWidget::paintSurchargeAndFlow(QPainter &p, int seriesIdx, bool band,
+                                              bool flow) const
 {
     if (seriesIdx < 0 || seriesIdx >= m_series.size() || !m_series[seriesIdx].derived)
         return;
@@ -4989,39 +5147,40 @@ void ProfilePlotWidget::paintSurchargeAndFlow(QPainter &p, int seriesIdx) const
         if (!l.openTop && l.maxDepth > 0) {
             const double cU = invU + l.maxDepth, cD = invD + l.maxDepth;
             const double dU = hU - cU, dD = hD - cD;
-            if ((dU > 0 || dD > 0) && (!m_options || m_options->showSurchargeBand())) {
-                QPainterPath band;
+            if (band && (dU > 0 || dD > 0) && (!m_options || m_options->showSurchargeBand())) {
+                QPainterPath area;
                 if (dU > 0 && dD > 0) {
-                    band.moveTo(pxU, y(cU));
-                    band.lineTo(pxD, y(cD));
-                    band.lineTo(pxD, y(hD));
-                    band.lineTo(pxU, y(hU));
+                    area.moveTo(pxU, y(cU));
+                    area.lineTo(pxD, y(cD));
+                    area.lineTo(pxD, y(hD));
+                    area.lineTo(pxU, y(hU));
                 } else {
                     const double t = dU / (dU - dD);
                     const QPointF cross(pxU + t * (pxD - pxU), y(cU + t * (cD - cU)));
                     if (dU > 0) {
-                        band.moveTo(pxU, y(cU));
-                        band.lineTo(cross);
-                        band.lineTo(pxU, y(hU));
+                        area.moveTo(pxU, y(cU));
+                        area.lineTo(cross);
+                        area.lineTo(pxU, y(hU));
                     } else {
-                        band.moveTo(cross);
-                        band.lineTo(pxD, y(cD));
-                        band.lineTo(pxD, y(hD));
+                        area.moveTo(cross);
+                        area.lineTo(pxD, y(cD));
+                        area.lineTo(pxD, y(hD));
                     }
                 }
-                band.closeSubpath();
+                area.closeSubpath();
                 p.setPen(m_options ? m_options->surchargeEdgePen()
                                    : QPen(QColor(0xD1, 0x24, 0x2F), 1.0));
                 p.setBrush(m_options ? m_options->surchargeFillBrush()
                                      : QBrush(QColor(0xF4, 0xB6, 0xB9, 90)));
-                p.drawPath(band);
+                p.drawPath(area);
                 m_surchargeDrawn = true;
             }
         }
 
         // Flow: two chevrons mid-pipe, down the HGL, where the water is deep enough to hold them.
         const double fall = hU - hD;
-        if (std::abs(fall) < 1e-4 || pxD - pxU < 36 || (m_options && !m_options->showFlowChevrons()))
+        if (!flow || std::abs(fall) < 1e-4 || pxD - pxU < 36 ||
+            (m_options && !m_options->showFlowChevrons()))
             continue;
         const double invMid = 0.5 * (invU + invD);
         double level = 0.5 * (hU + hD);

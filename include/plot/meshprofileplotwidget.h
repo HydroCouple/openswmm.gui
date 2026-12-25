@@ -203,6 +203,16 @@ public:
      * @note Schedules repaint without resampling data or immediately emitting viewRangeChanged(). Future setProfile() updates follow auto bounds.
      */
     void fitToExtent();
+    /**
+     * @brief The drawn element under \p pos, named as the Display panel's rows.
+     * @param[in] pos Widget position.
+     * @return "colorbar", "legend", "time", "marker", "series:<id>", "table", "cells", "ground",
+     * "surface", "max", "depth", "maxfill", "shade" or "soil", topmost first: lines within 4 px win
+     * over fills under the pointer. Empty when nothing drawn is there or \p pos is outside the plot.
+     * @note Draws each element alone into a small image around \p pos, so it finds exactly what
+     * is painted, hidden elements excluded.
+     */
+    [[nodiscard]] QString elementAt(const QPointF &pos) const;
 
 signals:
     /*! \brief Emitted while the user drags the position cursor on the chart.
@@ -227,6 +237,12 @@ signals:
     void rightMarginChanged(int px);
     /*! \brief The color bar was clicked: open the groundwater settings. */
     void groundwaterSettingsRequested();
+    /**
+     * @brief A left click (no drag) on a drawn element, named as by elementAt() at the press.
+     * @note In Select mode any element; in the other modes only the legend, time label and color
+     * bar. The click's usual effect (the marker moving, the color bar's popup) still happens.
+     */
+    void elementClicked(const QString &id);
 
 protected:
     /**
@@ -321,6 +337,8 @@ private:
      * @param[in,out] p Active widget painter. This pass reads cached samples/options only and never queries result sources; individual passes preserve state where needed by their drawing sequence.
      */
     void paintMaxEnvelope(QPainter &p) const;
+    /** @brief The maximum envelope's fill and/or line alone (elementAt() tells them apart). */
+    void paintMaxEnvelopeParts(QPainter &p, bool fill, bool line) const;
     /**
      * @brief Paint option-enabled current wet fill using exact signed intervals or the legacy bridged surface.
      * @param[in,out] p Active widget painter. This pass reads cached samples/options only and never queries result sources; individual passes preserve state where needed by their drawing sequence.
@@ -340,7 +358,7 @@ private:
      * @brief Draw visible, error-free Elevation-role series with per-series pen/opacity, clipped to the data rectangle and broken at invalid status or interval boundaries.
      * @param[in,out] p Active widget painter. This pass reads cached samples/options only and never queries result sources; individual passes preserve state where needed by their drawing sequence.
      */
-    void paintAdditionalElevations(QPainter &p) const;
+    void paintAdditionalElevations(QPainter &p, const QString &onlyId = QString()) const;
     /**
      * @brief Draw option-enabled three-pixel crossing markers near the visible plot rectangle.
      * @param[in,out] p Active widget painter. This pass reads cached samples/options only and never queries result sources; individual passes preserve state where needed by their drawing sequence.
@@ -396,6 +414,8 @@ private:
     QPoint m_overlayDragLastPos;
 
     // Position cursor (a draggable vertical line synced with the map arrow).
+    QString m_pressElement;  ///< elementAt() at the last left press, for elementClicked()
+    QPoint m_pressElementPos;
     bool m_hasCursor = false;
     double m_cursorChainage = 0.0;
     bool m_cursorDragging = false;

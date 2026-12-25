@@ -31,6 +31,8 @@
 #include "map/swmm2dmeshqsgrenderer.h"
 #include "map/swmm2dresultsqsgrenderer.h"
 #include "layers/swmmresultslayer.h"
+#include "plot/profileattributetrackoptions.h"
+#include "plot/profiledisplayrows.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmm2dresultslayer.h"
 #include "layers/gisrasterlayer.h"
@@ -48,6 +50,8 @@
 #include "project/savedprofilebinding.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/profileplotdialog.h"
+#include "plot/profileplotoptions.h"
+#include "plot/profileplotwidget.h"
 #include "ui/dialogs/meshprofileplotdialog.h"
 #include "ui/dialogs/rasterprofileplotdialog.h"
 #include "ui/dialogs/savedprofilesdialog.h"
@@ -70,6 +74,12 @@
 #include <QHeaderView>
 #include <QSplitter>
 #include "plot/meshprofiletrackswidget.h"
+#include "plot/meshprofileplotoptions.h"
+#include "plot/profileelementmodel.h"
+#include "ui/widgets/profiledisplaypanel.h"
+#include <QToolBar>
+#include <QWidgetAction>
+#include <QJsonDocument>
 #include <QWheelEvent>
 #include <QScrollArea>
 #include <QLineSeries>
@@ -1438,6 +1448,277 @@ private slots:
      * collapses; the tracks scroll in their own pane), the tracks' zoom moves the plot's
      * chainage range, and the figure image still holds every track.
      */
+    /**
+     * @brief P3: the 2D section's Display panel replaces the toolbar's toggles and the options
+     * tree as the main route; a click on the plot opens the row of what was clicked.
+     */
+    void meshSectionDisplayPanel()
+    {
+        PlotTestWindow app;
+        app.resize(1200, 850);
+        app.show();
+        auto *project = open(app, "first.inp");
+        QVERIFY(project);
+        auto *canvas = project->canvas();
+        QVERIFY(canvas->setCanvasSRSByCode("EPSG", 32618));
+        mesh::MeshResult mesh;
+        mesh.vertices = {{{0, 0}, 10}, {{20, 0}, 11}, {{0, 20}, 12}};
+        mesh::MeshTriangle triangle;
+        triangle.v0 = 0;
+        triangle.v1 = 1;
+        triangle.v2 = 2;
+        mesh.triangles.append(triangle);
+        auto *layer = new SWMM2DMeshLayer(mesh);
+        layer->setSRS(new SpatialReferenceSystem("EPSG", 32618), true);
+        canvas->addLayer(layer, false);
+        auto *dock = app.findChild<PlotDock *>("dockWidgetProfiles2D");
+        QVERIFY(dock);
+        emit project->meshProfileTraced({{1, -1}, {12, -1}});
+        auto *dialog = qobject_cast<MeshProfilePlotDialog *>(dock->tabs()->currentWidget());
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->isPlotActive());
+
+        // The toolbar keeps navigation, Marker, Save, Saved profiles, Display and Export.
+        auto *toolbar = dialog->findChild<QToolBar *>();
+        QVERIFY(toolbar);
+        QStringList onToolbar;
+        for (QAction *action : toolbar->actions()) {
+            if (action->isSeparator())
+                continue;
+            onToolbar << action->text();
+            if (auto *widgetAction = qobject_cast<QWidgetAction *>(action))
+                if (widgetAction->defaultWidget())
+                    onToolbar << widgetAction->defaultWidget()->objectName();
+            onToolbar << action->objectName();
+        }
+        for (const QString &kept : {"showMapMarker", "dragMapMarker", "saveProfile",
+                                    "savedProfilesButton", "showDisplayPanel", "exportProfile"})
+            QVERIFY2(onToolbar.contains(kept), qPrintable(kept));
+        for (const QString &moved : {"showCells", "groundwaterDisplay", "addScalar",
+                                     "showSectionSettings", "Display Options…"})
+            QVERIFY2(!onToolbar.contains(moved), qPrintable(moved));
+        auto *exportAction = dialog->findChild<QAction *>("exportProfile");
+        QVERIFY(exportAction && exportAction->menu());
+        QStringList exports;
+        for (QAction *action : exportAction->menu()->actions())
+            exports << action->objectName();
+        QCOMPARE(exports, QStringList({"exportImage", "exportCsv"}));
+
+        // The panel opens from Display, at the figure's right.
+        auto *panel = dialog->findChild<ProfileDisplayPanel *>();
+        QVERIFY(panel);
+        QVERIFY(!panel->isVisible());
+        auto *display = dialog->findChild<QAction *>("showDisplayPanel");
+        QVERIFY(display && display->isCheckable());
+        display->trigger();
+        QTRY_VERIFY(panel->isVisible());
+        auto *split = dialog->findChild<QSplitter *>("displaySplitter");
+        QVERIFY(split);
+        QCOMPARE(split->orientation(), Qt::Horizontal);
+        QCOMPARE(split->widget(1), panel);
+        // Its foot holds what left the toolbar.
+        QVERIFY(panel->findChild<QToolButton *>("addScalar"));
+        QVERIFY(panel->findChild<QAbstractButton *>("allProperties"));
+        auto *seriesButton = panel->findChild<QToolButton *>("seriesAndSamples");
+        QVERIFY(seriesButton);
+        auto *sectionSettings = dialog->findChild<QWidget *>("sectionSettings");
+        QVERIFY(sectionSettings && !sectionSettings->isVisible());
+        seriesButton->click();
+        QTRY_VERIFY(sectionSettings->isVisible());
+        seriesButton->click();
+        QTRY_VERIFY(!sectionSettings->isVisible());
+
+        // The rows are a second view on the section's options and the marker button.
+        ProfileElementModel *model = panel->model();
+        QVERIFY(model);
+        QVERIFY(model->ids().contains("surface"));
+        QVERIFY(!model->ids().contains("table")); // these results have no groundwater
+        auto *marker = dialog->findChild<QAction *>("showMapMarker");
+        QVERIFY(marker && marker->isChecked());
+        QVERIFY(model->setValue("marker", false, ProfileElementModel::VisibleRole));
+        QVERIFY(!marker->isChecked());
+        marker->trigger();
+        QVERIFY(model->value("marker", ProfileElementModel::VisibleRole).toBool());
+        QSignalSpy edited(dialog, &MeshProfilePlotDialog::definitionChanged);
+        QVERIFY(model->setValue("surface", QColor("#0e7c66"), ProfileElementModel::ColorRole));
+        QVERIFY(!edited.isEmpty());
+        const QJsonObject values = dialog->definition().displayOptions.value("values").toObject();
+        QVERIFY(QJsonDocument(values).toJson().toLower().contains("0e7c66"));
+
+        // A click on the plot opens the clicked element's row while the panel is shown.
+        auto *plot = dialog->findChild<MeshProfilePlotWidget *>();
+        QVERIFY(plot);
+        emit plot->elementClicked(QStringLiteral("ground"));
+        QCOMPARE(panel->selectedElement(), QString("ground"));
+        display->trigger();
+        QTRY_VERIFY(!panel->isVisible());
+        emit plot->elementClicked(QStringLiteral("soil"));
+        QVERIFY(!panel->isVisible()); // a click never opens a hidden panel
+        QCOMPARE(panel->selectedElement(), QString("ground"));
+    }
+
+    /**
+     * @brief P4: the 1D profile's Display panel. The show/hide buttons, Sources, Groundwater,
+     * Tracks and Display Options… leave the toolbar for the panel's rows and foot; their actions
+     * stay (unshown) to keep each switch's saved state; a plot click opens its row.
+     */
+    void networkProfileDisplayPanel()
+    {
+        PlotTestWindow app;
+        app.resize(1200, 850);
+        app.show();
+        auto *project = open(app, "first.inp");
+        QVERIFY(project);
+        auto *dock = app.findChild<PlotDock *>("dockWidgetProfiles1D");
+        QVERIFY(dock);
+        QVERIFY(profile(app, project));
+        auto *dialog = qobject_cast<ProfilePlotDialog *>(dock->tabs()->currentWidget());
+        QVERIFY(dialog);
+        auto *toolbar = dialog->findChild<QToolBar *>("profileToolbar");
+        QVERIFY(toolbar);
+        QStringList onToolbar;
+        for (QAction *action : toolbar->actions()) {
+            if (action->isSeparator() || !action->isVisible())
+                continue;
+            onToolbar << action->text();
+            if (auto *widgetAction = qobject_cast<QWidgetAction *>(action))
+                if (widgetAction->defaultWidget())
+                    onToolbar << widgetAction->defaultWidget()->objectName()
+                              << widgetAction->defaultWidget()->property("text").toString();
+            onToolbar << action->objectName();
+        }
+        for (const QString &kept :
+             {"showMapMarker", "saveProfile", "savedProfilesButton", "showDisplayPanel", "exportProfile"})
+            QVERIFY2(onToolbar.contains(kept), qPrintable(kept + " in " + onToolbar.join(',')));
+        for (const QString &moved :
+             {"showCurrentHgl", "showCurrentEgl", "showFloodingGlyphs", "showLidWaterStates",
+              "showLidOutletHead", "show2DInundation", "showMax2DInundation", "groundwaterDisplay",
+              "showAttributeTracks", "Tracks", "Display Options…", "Export PNG…"})
+            QVERIFY2(!onToolbar.contains(moved), qPrintable(moved));
+        QVERIFY(std::none_of(onToolbar.cbegin(), onToolbar.cend(),
+                             [](const QString &t) { return t.startsWith("Sources"); }));
+        // Off the toolbar, the switches keep their actions: their state is saved with the layout.
+        for (const QString &kept : {"showCurrentHgl", "showCurrentEgl", "showFloodingGlyphs",
+                                    "show2DInundation", "showMax2DInundation", "showAttributeTracks"})
+            QVERIFY2(dialog->findChild<QAction *>(kept), qPrintable(kept));
+
+        auto *display = dialog->findChild<QAction *>("showDisplayPanel");
+        auto *panel = dialog->findChild<ProfileDisplayPanel *>();
+        QVERIFY(display && display->isCheckable() && panel);
+        QVERIFY(!panel->isVisible());
+        auto *split = dialog->findChild<QSplitter *>("displaySplitter");
+        QVERIFY(split && split->orientation() == Qt::Horizontal && split->widget(1) == panel);
+        for (const QString &foot : {"addTrack", "showTracks", "allProperties"})
+            QVERIFY2(panel->findChild<QWidget *>(foot), qPrintable(foot));
+        display->trigger();
+        QTRY_VERIFY(panel->isVisible());
+
+        auto *model = panel->model();
+        QVERIFY(model);
+        for (const QString &id : {"ground", "pipes", "hgl", "egl", "water", "surcharge",
+                                  "flooding", "inundation", "nodenames", "marker"})
+            QVERIFY2(model->ids().contains(id), qPrintable(id));
+        // The marker row's eye is the Marker button.
+        auto *marker = dialog->findChild<QAction *>("showMapMarker");
+        QVERIFY(marker);
+        const bool wasShown = marker->isChecked();
+        QVERIFY(model->setValue("marker", !wasShown, ProfileElementModel::VisibleRole));
+        QCOMPARE(marker->isChecked(), !wasShown);
+        marker->setChecked(wasShown);
+        // A row edit is the options' edit; the plot and the property tree see it.
+        auto *options = dialog->findChild<ProfilePlotOptions *>();
+        QVERIFY(options);
+        QVERIFY(model->setValue("hgl", QColor("#0e7c66"), ProfileElementModel::ColorRole));
+        QCOMPARE(options->hglLinePen().color(), QColor("#0e7c66"));
+        QVERIFY(model->setValue("egl", false, ProfileElementModel::VisibleRole));
+        QVERIFY(!options->currentEgl());
+        QVERIFY(!dialog->findChild<QAction *>("showCurrentEgl")->isChecked());
+
+        // A click on the plot opens the clicked element's row while the panel is shown.
+        auto *plot = dialog->findChild<ProfilePlotWidget *>();
+        QVERIFY(plot);
+        emit plot->elementClicked(QStringLiteral("ground"), -1);
+        QCOMPARE(panel->selectedElement(), QString("ground"));
+        display->trigger();
+        QTRY_VERIFY(!panel->isVisible());
+        emit plot->elementClicked(QStringLiteral("soil"), -1);
+        QVERIFY(!panel->isVisible());
+        QCOMPARE(panel->selectedElement(), QString("ground"));
+
+        // Two runs add the compared-runs rows; a click on a run's HGL opens its row.
+        auto *first = results(project);
+        QVERIFY(first);
+        QTRY_VERIFY(plot->series().size() >= 2);
+        QVERIFY(!model->ids().contains("run:" + first->resultsFilePath())); // one run: none
+        QVERIFY(QFile::copy(path("run.out"), path("compare.out")));
+        auto *second = new SWMMResultsLayer(path("compare.out"), project->modelLayer());
+        QList<QString> warnings, errors;
+        QVERIFY(second->openResults(warnings, errors));
+        project->canvas()->addLayer(second, false);
+        QTRY_VERIFY2(model->ids().contains("run:" + second->resultsFilePath()),
+                     qPrintable(model->ids().join(',')));
+        QVERIFY(model->ids().contains("run:" + first->resultsFilePath()));
+        QVERIFY(model->setValue("run:" + second->resultsFilePath(), QColor("#c2410c"),
+                                ProfileElementModel::ColorRole));
+        QCOMPARE(second->profileHglLinePen().color(), QColor("#c2410c"));
+        model->setValue("egl", true, ProfileElementModel::VisibleRole);
+        display->trigger();
+        QTRY_VERIFY(panel->isVisible());
+        // The second run's series arrive from a worker.
+        const auto comparedHgl = [plot] {
+            for (int s = 0; s < plot->series().size(); ++s)
+                if (plot->series()[s].kind == ProfileBuilder::OutputKind::HGL &&
+                    plot->series()[s].label.startsWith("compare"))
+                    return s;
+            return -1;
+        };
+        const auto labels = [plot] {
+            QStringList all;
+            for (const auto &b : plot->series())
+                all << b.label;
+            return all.join(',');
+        };
+        QTRY_VERIFY2(comparedHgl() >= 0, qPrintable(labels()));
+        const int compared = comparedHgl();
+        emit plot->elementClicked(QStringLiteral("hgl"), compared);
+        QCOMPARE(panel->selectedElement(), "run:" + second->resultsFilePath());
+
+        // For review: the window with the panel open on the run's row.
+        const QString review = QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", "."))
+                                   .absoluteFilePath("../../output/profile_p4_display_2026-12-22");
+        QDir().mkpath(review);
+        dock->setFloating(true); // a realistic height: the test window's dock is short
+        dock->resize(1400, 760);
+        QTest::qWait(100);
+        // With a track as well, every 1D row fits open in the panel at its narrowest.
+        auto *trackOptions = dialog->findChild<ProfileAttributeTrackOptions *>();
+        QVERIFY(trackOptions);
+        trackOptions->setAttributeVisible(openswmmvis::plot::PlotAttribute::NodeDepth, true);
+        const QString depthTrack =
+            ProfileDisplayRows::trackId(openswmmvis::plot::PlotAttribute::NodeDepth);
+        QTRY_VERIFY(model->ids().contains(depthTrack));
+        split->setSizes({100000, 1});
+        QTest::qWait(50);
+        auto *rowsList = panel->findChild<QScrollArea *>("displayRowsScroll");
+        QVERIFY(rowsList);
+        for (const QString &id : model->ids()) {
+            panel->selectElement(id);
+            QTest::qWait(10);
+            QVERIFY2(rowsList->widget()->width() <= rowsList->viewport()->width(),
+                     qPrintable(QString("%1: rows %2 px in a %3 px list")
+                                    .arg(id)
+                                    .arg(rowsList->widget()->width())
+                                    .arg(rowsList->viewport()->width())));
+        }
+        panel->selectElement("run:" + second->resultsFilePath());
+        QTest::qWait(50);
+        QVERIFY(dialog->grab().save(review + "/network-display-panel.png"));
+        panel->selectElement(QStringLiteral("hgl"));
+        QTest::qWait(50);
+        QVERIFY(panel->grab().save(review + "/network-panel-hgl-open.png"));
+        dock->setFloating(false);
+    }
+
     void meshSectionFigureSplitsPlotAndTracks()
     {
         PlotTestWindow app;

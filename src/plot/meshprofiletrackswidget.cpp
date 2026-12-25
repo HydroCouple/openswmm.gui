@@ -10,6 +10,7 @@
 #include "plot/meshprofiletrackswidget.h"
 #include "plot/profilesectionpresentation.h"
 #include <QAccessible>
+#include <utility>
 #include <QKeyEvent>
 #include <QLocale>
 #include <QMouseEvent>
@@ -319,6 +320,17 @@ QRectF MeshProfileTracksWidget::trackBox(int i) const
     return QRectF(m_marginLeft, top, std::max(1, width() - m_marginLeft - m_marginRight),
                   rowHeight - (kTrackHeight - kBoxHeight));
 }
+QString MeshProfileTracksWidget::seriesAt(const QPointF &pos) const
+{
+    const auto list = tracks();
+    const double rowHeight = trackHeight();
+    for (int i = 0; i < list.size(); ++i) {
+        const double top = kTrackTop + i * rowHeight;
+        if (pos.y() >= top && pos.y() < top + rowHeight && pos.x() >= 0 && pos.x() < width())
+            return list[i]->definition.id;
+    }
+    return {};
+}
 QRectF MeshProfileTracksWidget::removeButton(int i) const
 {
     const QRectF box = trackBox(i);
@@ -544,6 +556,8 @@ void MeshProfileTracksWidget::mousePressEvent(QMouseEvent *event)
             event->accept();
             return;
         }
+        m_pressSeries = seriesAt(event->position());
+        m_pressSeriesPos = event->position();
         const double fraction = std::clamp((event->position().x() - m_marginLeft) /
                                                std::max(1, width() - m_marginLeft - m_marginRight),
                                            0., 1.);
@@ -576,6 +590,11 @@ void MeshProfileTracksWidget::mouseMoveEvent(QMouseEvent *event)
 }
 void MeshProfileTracksWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::LeftButton && !m_pressSeries.isEmpty()) {
+        const QString clicked = std::exchange(m_pressSeries, QString());
+        if ((event->position() - m_pressSeriesPos).manhattanLength() <= 4)
+            emit trackClicked(clicked);
+    }
     if (event->button() == Qt::MiddleButton && m_panActive) {
         m_panActive = false;
         unsetCursor();

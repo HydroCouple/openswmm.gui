@@ -105,6 +105,8 @@ public:
     int trackCount() const;
     /*! \brief The tracks' natural height: their minimum, so a scroll area or splitter fits them. */
     QSize sizeHint() const override;
+    /** @brief The id of the series whose track (header and box) is under \p pos; empty if none. */
+    [[nodiscard]] QString seriesAt(const QPointF &pos) const;
 signals:
     /**
      * @brief Notify local mouse/keyboard movement of the shared cursor.
@@ -113,6 +115,8 @@ signals:
     void cursorChainageChanged(double chainage);
     /*! \brief A track's Remove button was clicked: drop the series \p seriesId. */
     void removeRequested(const QString &seriesId);
+    /** @brief A left click (no drag) on a track: the Display panel opens its row. */
+    void trackClicked(const QString &seriesId);
     /**
      * @brief The user zoomed (wheel) or panned (middle-button drag) the chainage range.
      * @param[in] xMinimum,xMaximum The new range, minimum below maximum.
@@ -154,6 +158,8 @@ private:
     int m_marginLeft = 64; ///< follows the elevation plot's left gutter (setLeftMargin)
     int m_marginRight = 16; ///< follows the elevation plot's right gutter (setRightMargin)
     int m_hoverRemove = -1; ///< the track whose Remove button is under the pointer
+    QString m_pressSeries;  ///< seriesAt() at the last left press, for trackClicked()
+    QPointF m_pressSeriesPos;
     /*! \brief The visible scalar series, top to bottom. */
     [[nodiscard]] QVector<const ProfileSection::SampledSeries *> tracks() const;
     /*! \brief Track \p i's value box (the mock's 52 px box under its header). */

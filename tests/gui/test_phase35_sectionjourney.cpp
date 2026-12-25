@@ -16,6 +16,7 @@
 #include "plot/groundwatersectionstyle.h"
 #include "plot/meshprofileplotwidget.h"
 #include "plot/meshprofiletrackswidget.h"
+#include "ui/widgets/profiledisplaypanel.h"
 #include "plot/profilesectionseries.h"
 #include "project/openswmmvisworkspace.h"
 #include "project/profilesectionstore.h"
@@ -454,6 +455,32 @@ private slots:
         QVERIFY2(magenta > 20,
                  "The real groundwater table line must appear in the rendered elevation figure.");
         QVERIFY(image.save(root_ + "/combined-section.png"));
+        // P3: the Display panel beside the figure; a click on what the plot draws opens its row.
+        auto *display = reopened.findChild<QAction *>("showDisplayPanel");
+        auto *panel = reopened.findChild<ProfileDisplayPanel *>();
+        QVERIFY(display && panel);
+        window.show(); // the figure checks above work hidden; a click needs the dialog shown
+        reopened.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        display->setChecked(true);
+        QTRY_VERIFY(panel->isVisible());
+        QCoreApplication::processEvents();
+        plot->grab();
+        QString clicked;
+        QPoint at;
+        for (int y = 0; y < plot->height() && clicked.isEmpty(); ++y) {
+            const QString id = plot->elementAt(QPointF(plot->width() / 2, y));
+            if (!id.isEmpty() && id != QLatin1String("legend") && id != QLatin1String("time")) {
+                clicked = id;
+                at = QPoint(plot->width() / 2, y);
+            }
+        }
+        QVERIFY(!clicked.isEmpty());
+        QTest::mouseClick(plot, Qt::LeftButton, Qt::NoModifier, at);
+        QCOMPARE(panel->selectedElement(), clicked);
+        QTest::qWait(50); // the opened row lays the rows out again
+        QVERIFY(reopened.grab().save(root_ + "/display-panel.png"));
+        display->setChecked(false);
         auto *table = reopened.findChild<QTableView *>("sectionSamples");
         QVERIFY(table);
         QVERIFY(table->model()->rowCount() > section.samples.size() * 2);
