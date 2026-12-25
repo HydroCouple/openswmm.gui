@@ -68,6 +68,12 @@ Whole-window recipes use `page` to activate the actual project and
 `prepareActions: ["map.zoomExtent"]` to fit the network. Scope ribbon tabs with
 `tabIn: "compactToolbarTabBar"` to avoid matching similarly named dock tabs.
 `hostSelectMore` adds selected objects, for example two profile endpoints.
+A `widget` row with an `action` selects after the action and its `page` (the
+Attribute Table's category resets the selection); `hostSelectFirst: true`
+selects before the action instead, for a command that acts on the selection.
+The 1D profile rows use it: Plot Profile opens its tab in
+`dockWidgetProfiles1D` only for the two nodes selected when it fires, and runs
+from the first selected to the second (`J3 → O1`).
 `cursorNorm` (0–1) moves the visible native timeline scrubber through its
 public property. Verify the displayed clock against the output timestamp;
 auto-loaded 2D output can start at a peak frame, not time zero. A normalized
@@ -232,7 +238,7 @@ six in one session.
 |---|---|
 | `t03_add_2d_results.png` | The **Add 2D Results** file dialog. Cancel. |
 
-### 2.7 Map interaction — pointer on the canvas (22 shots)
+### 2.7 Map interaction — pointer on the canvas (23 shots)
 
 The capture engine drives widgets through their public API. These figures are
 of the *pointer doing something on the map* — dragging a rubber band, lassoing,
@@ -261,8 +267,9 @@ the chapter's figures come from the profile window that opens.
 | `23_profile_overview.png` | Bellinge (run) | A 1D profile with the HGL animation and two attribute tracks below it. |
 | `23_profile_path_picker.png` | Bellinge (run) | The path picker listing candidate routes with length, conduit counts and invert drop. |
 | `23_profile_anatomy.png` | Bellinge (run) | Ground, inverts, crowns, HGL, max HGL and node glyphs. **Annotated** — shoot the base, then draw the callouts (see §5). |
-| `23_profile_toolbar_layers.png` | Bellinge (run) | The profile toolbar and the Layers panel with the HGL and label toggles. |
-| `23_profile_sources_tab.png` | Bellinge (run) | The Sources tab of the profile Display Options dialog. |
+| `23_profile_toolbar_layers.png` | Bellinge (run) | The profile toolbar (Select … Pan, Marker on map and 3D, Save, Saved profiles, Display, Export image…). |
+| `23_profile_display_panel.png` | Bellinge (run) | Open a second run, press **Display**, and click the HGL so its row opens: the panel beside the profile with the **Compared runs** rows. |
+| `23_profile_sources_tab.png` | Bellinge (run) | Press **Display**, then **All properties…**: the Sources tab of the profile's Display Options dialog. |
 | `23_profile_attribute_tracks.png` | Bellinge (run) | Two attribute tracks below a profile with the envelope overlay visible. |
 | `23_2d_mesh_profile.png` | 2d_complete_example | A 2D mesh profile: bed, animated water surface, maximum-depth envelope. |
 | `23_terrain_profile.png` | Bellinge (run) | A terrain profile traced over the DEM with the position marker on the map. |

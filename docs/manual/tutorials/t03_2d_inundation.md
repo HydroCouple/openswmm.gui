@@ -361,12 +361,13 @@ The **2D Mesh Profile** window draws the terrain plus the active 2D results
 layer's animated water depth and its maximum-depth envelope. The legend rows
 are **Ground**, **Depth (current)**, **Water surface** and **Max depth**; the
 axes are **Distance** and **Elevation**. Its toolbar carries **Select**,
-**Zoom In**, **Zoom Out**, **Fit**, **Pan**, **Cell boundaries** (dots where
-the line crosses mesh-cell edges), **Move marker on map** (drag the position
-arrow along the profile on the canvas) and **Display Options…**, which opens
-**Profile Display Options** with toggles for the depth fill, the water-surface
-line, the maximum envelope fill and line, cell boundaries, pens and brushes,
-legend and timestamp.
+**Zoom In**, **Zoom Out**, **Fit**, **Pan**, **Marker on map and 3D** (the
+position marker on the map and in the 3D view), **Drag** (drag that marker
+along the profile on the canvas), **Save**, **Saved profiles**, **Display** and
+**Export**. **Display** opens a panel beside the profile with a row for the
+depth fill, the water-surface line, the maximum envelope fill and line, cell
+boundaries (dots where the line crosses mesh-cell edges), legend and
+timestamp; click a row to set its color and line.
 
 Press **Play** on the Animation tab and watch the water surface rise and fall
 along the section.

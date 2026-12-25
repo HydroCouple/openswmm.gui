@@ -252,16 +252,16 @@
     "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "23_profile_overview.png": {
-    "reviewedAt": "2026-10-01T18:44:47.184313+00:00",
-    "sha256": "a8a6b1c1691f85a90b73a1cde469ab4c7ee1102347475a11bbb6edb3990db52b",
-    "baseline": "workflows-site",
-    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-25T02:40:14.250755+00:00",
+    "sha256": "e0ab01df73f3046802bf840d37909ba4187358a661f59a862fd49d0ffce002b6",
+    "baseline": "profile-p5-2026-12-24/native_order6-site_drainage_model-completed-run",
+    "notes": "Inspected full-size native capture against its caption: profile tab in the floated 1D Profiles dock, J3 \u2192 O1 with HGL and EGL at the first report time. Owner approved publishing 2026-12-24. Same image as 23_profile_toolbar_layers.png. Process success is not numerical validation."
   },
   "23_profile_toolbar_layers.png": {
-    "reviewedAt": "2026-10-01T18:44:47.184573+00:00",
-    "sha256": "a8a6b1c1691f85a90b73a1cde469ab4c7ee1102347475a11bbb6edb3990db52b",
-    "baseline": "workflows-site",
-    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-25T02:40:14.250755+00:00",
+    "sha256": "e0ab01df73f3046802bf840d37909ba4187358a661f59a862fd49d0ffce002b6",
+    "baseline": "profile-p5-2026-12-24/native_order6-site_drainage_model-completed-run",
+    "notes": "Inspected full-size native capture against its caption: the P3/P4 toolbar (Marker on map and 3D, Save, Saved profiles, Display, Export image). Owner approved publishing 2026-12-24. Same image as 23_profile_overview.png. Process success is not numerical validation."
   },
   "18_options_dialog.png": {
     "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
@@ -468,10 +468,10 @@
     "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "23_profile_sources_tab.png": {
-    "reviewedAt": "2026-10-01T19:00:03.955282+00:00",
-    "sha256": "cb9c01a0002a884e37318073475e8667ede813b9a38c86e2d93a0323e990ed5c",
-    "baseline": "profile-final",
-    "notes": "Inspected full-size native capture against its caption; controls and expected model state visible. Process success is not numerical validation."
+    "reviewedAt": "2026-12-25T02:40:14.250755+00:00",
+    "sha256": "629a7d78635f9c27e8cbdd9986081fd4c4956d19d748b68516cd35fb3f726a83",
+    "baseline": "profile-p5-2026-12-24/native_order6-site_drainage_model-completed-run",
+    "notes": "Inspected full-size native capture against its caption: All properties dialog opened from the Display panel, Sources tab with one source and its style. Owner approved publishing 2026-12-24. Process success is not numerical validation."
   },
   "19_mesh_style_panel.png": {
     "reviewedAt": "2026-10-01T19:00:03.955917+00:00",

@@ -25,8 +25,8 @@ opens its own window:
 | 2D **bed-only** profile | — | The **Mesh 2D** toolbar's profile tool | — |
 
 The profile tools are checkable map tools: clicking the action arms the tool, clicking it
-again returns to the select tool. **Saved Profiles…** lists the profiles saved in the
-model instead.
+again returns to the select tool. **Saved Profiles…** opens the project's saved
+profiles instead (see \ref manual_saved_profiles).
 
 ## Dockable profile panels
 
@@ -40,7 +40,8 @@ The panels start in the bottom docking area alongside **Time Series**. Drag a
 panel's title bar to move, float, or dock it beside another panel. Closing the
 panel only hides it: reopen it through **View → Panels → 1D Profiles / 2D Profiles /
 Terrain Profiles**.
-Dock positions are remembered after restart; unsaved plot tabs are not.
+Dock positions are remembered after restart. Unsaved plot tabs are not; saved
+profiles that were open come back when the project opens.
 
 Each tab keeps its own sources, zoom, cursor and display settings. Selecting a
 tab for another project activates that project. Active, visible 2D and terrain tabs
@@ -126,16 +127,17 @@ station).
 
 | Region | Contents |
 |--------|----------|
-| Toolbar | **Select**, **Zoom In**, **Zoom Out**, **Pan**, **Fit to Path**; **Sources**; **2D Inundation**, **Max 2D Inundation**; **Save Profile…**; **Tracks**; **Export PNG…**; **Display Options…** |
+| Toolbar | **Select**, **Zoom In**, **Zoom Out**, **Fit to Path**, **Pan**; **Marker on map and 3D**; **Save** ▾ and **Saved profiles (n)**; **Display**; **Export image…** |
 | Header | *Path: N nodes, M links · Length: …* |
 | Chart | The profile itself |
-| **Display Options…** | Ground source; HGL and EGL; maximum envelopes; node/link labels and other appearance settings |
-| Tracks pane (below) | Attribute tracks, when enabled |
+| **Display** panel (right) | One row for each thing the profile draws — see \ref manual_profile_display_panel |
+| Tracks pane (below) | Attribute tracks, when shown; drag the divider to change its height |
 
 Interaction mirrors the comparison plots: **Select** identifies and selects the
 element under the cursor, **Zoom In** / **Zoom Out** accept a click or a
 drag-rectangle, **Pan** drags the view, and **Fit to Path** returns to the full
-extent.
+extent. **Marker on map and 3D** shows a marker on the map and in the 3D view that
+follows the profile's station cursor; drag either to move the other.
 
 **Keyboard.** Click the profile or **Tab** to it, then **Left** and **Right** move a
 dashed cursor from node to node (**Shift** moves 10 nodes; **Ctrl+Home** and
@@ -153,29 +155,72 @@ see \ref manual_time_series_plots.
 The profile follows the global animation cursor, so pressing **Play** on the
 playback strip animates the HGL along the section while the map animates in step.
 
-\fig{23_profile_toolbar_layers.png, The profile window and its toolbar — use Display Options for HGL and label settings}
+\fig{23_profile_toolbar_layers.png, The profile window and its toolbar — use the Display panel for what is drawn and how}
 
-### Saved profiles
+### The Display panel {#manual_profile_display_panel}
 
-**Save Profile…** in the profile toolbar saves the profile's links in the model
-under a name you give (the start and end nodes are suggested). Saving under a
-name that is already used asks before replacing that profile. The profiles are
-written to the model's `[PROFILES]` section, so SWMM 5 lists them too, and a
-model that already has profiles shows them.
+**Display** on the toolbar opens a panel beside the profile with one row for each
+thing the profile draws, in groups. A 1D profile has **Ground and structures**,
+**Hydraulics**, **Overland and LID**, **Groundwater**, **Compared runs**,
+**Tracks** and **Labels**. A 2D section has **Section**, **Water**, one row per
+scalar track, **Groundwater** and **Annotations**.
 
-**Analysis → Saved Profiles…** lists the model's saved profiles; choose one to
-plot it. Renaming a link renames it in every saved profile. A profile whose links
-no longer join end to end, for example after a link was deleted, says which link
+- The **eye** shows or hides the element, and the swatch shows its color and line.
+- Click a row's name to open it. Only that element's settings appear: its color,
+  line width and pattern or fill opacity, and for a few rows a choice of their own,
+  such as **Color map and range…** for the saturation shading or **Remove** for a
+  track.
+- With the panel open, click a line or a fill in the profile, or a track, to open
+  its row. With the panel closed, clicks select as before.
+- **Find** narrows the rows by name.
+- **Look** restyles every row at once: **Standard**, **Presentation** or
+  **Print**, or a look you kept with **Save look…**. **Reset** returns to the
+  Standard look and to what a new profile shows.
+- The panel's foot holds the commands you need less often: **Add track** ▾,
+  **Show tracks** and **All properties…** for a 1D profile; **Add scalar** ▾,
+  **Series and samples** and **All properties…** for a 2D section.
+
+A row appears only when its element can draw: **Compared runs** needs two runs,
+the LID rows need LIDs on the path, and the groundwater rows need 2D groundwater
+results under the path. The panel and **All properties…** edit the same
+settings, so a change in either shows in the other at once.
+
+\figtodo{23_profile_display_panel.png, The Display panel beside a 1D profile with two runs — the HGL row open}
+
+### Saved profiles {#manual_saved_profiles}
+
+**Save** on the toolbar keeps the profile in the project: its path, display
+settings, tracks, marker and station, zoom, and groundwater display. The first
+**Save** asks for a name; a 1D profile suggests its start and end nodes. After
+that the saved profile follows your edits, and the tab shows its name. **Save**
+sets the point that **Revert to saved** in its menu returns to, and **Save as
+new…** keeps a copy under another name. Save the project to keep the saved
+profiles on disk.
+
+A 1D profile's pipes are also written to the model's `[PROFILES]` section, so
+SWMM 5 lists them too. Profiles a model already has appear among the saved
+profiles, tagged *from the model*, and open with the Standard look.
+
+**Saved profiles (n)** on the toolbar, or **Analysis → Saved Profiles…**, opens
+the Saved profiles window: **Open**, **Rename**, **Duplicate** and **Delete**
+(it asks first), a find box, and filters for **All**, **1D network** and **2D
+section**. **Analysis → Saved 2D Sections…** opens the same window showing only
+sections. With **Reopen the profiles that were open when it was saved** ticked
+(the default), opening the project brings those profiles back as tabs.
+
+Renaming a link renames it in every saved profile. A profile whose links no
+longer join end to end, for example after a link was deleted, says which link
 breaks it instead of plotting.
 
-### Comparing runs in one profile — the Sources panel
+### Comparing runs in one profile
 
-The **Sources** toolbar button lists every results layer the animation controller
-knows about, with a checkbox each; the button caption reads *Sources (on/total)*.
-Each enabled source draws its own HGL in its own tint, so several runs share one
-section.
+Every results layer the profile knows about is a run it can draw, each with its
+own HGL in its own tint, so several runs share one section. With two or more
+runs, the Display panel adds a **Compared runs** group: one row per run, whose
+eye shows or hides that run and whose settings style its HGL line. With the panel
+open, clicking a run's HGL opens its row.
 
-The **Sources** tab of the Display Options dialog does more:
+The **Sources** tab of **All properties…** does more:
 
 - toggle a source on or off;
 - recolor it;
@@ -184,12 +229,12 @@ The **Sources** tab of the Display Options dialog does more:
 - **add an external `.out` file** as an extra comparison source, without loading
   it into the project as a map layer.
 
-\fig{23_profile_sources_tab.png, The Sources tab of the profile Display Options dialog}
+\fig{23_profile_sources_tab.png, The Sources tab of the profile's All properties dialog}
 
 ### Attribute tracks
 
-The **Tracks** toolbar button adds mini-charts below the profile, sharing its
-chainage axis exactly — the tracks pane adopts the profile's left and right
+**Add track** ▾ at the foot of the Display panel adds mini-charts below the
+profile, sharing its chainage axis exactly — the tracks pane adopts the profile's left and right
 gutters and stays locked to it through zoom and pan.
 
 Eleven attributes can be tracked, all of them read from the same runs the profile
@@ -206,18 +251,21 @@ across nodes would invent data.
 
 Pane-level options are **Track height**, **Show track titles**, and an
 **envelope** overlay (the per-element minimum-to-maximum range over the whole run)
-with its own opacity. Each attribute has its own pen — color, width and dash —
-editable from the **Attribute Tracks** tab of the Display Options dialog.
+with its own opacity. **Show tracks** shows or hides the pane. Each track has a row
+under **Tracks** in the Display panel, with its pen — color, width and dash — and
+**Remove**; the **Attribute Tracks** tab of **All properties…** edits the same pens.
 
 Elements the results file does not know leave a gap rather than a zero, so
 "no data" and "zero" stay distinguishable.
 
 \figtodo{23_profile_attribute_tracks.png, Two attribute tracks below a profile with the envelope overlay visible}
 
-### Display Options
+### All properties
 
-**Display Options…** opens a tabbed property editor over the profile's option
-object. Everything is live — the plot repaints as you edit.
+**All properties…** at the foot of the Display panel opens the tabbed property
+editor over the profile's option object (the dialog **Display Options…** used to
+open). It holds every setting, including those the panel's rows do not show.
+Everything is live — the plot repaints as you edit.
 
 | Tab | What it edits |
 |-----|---------------|
@@ -240,8 +288,8 @@ Selected controls worth knowing:
 | Legend | **Visible**, **Position** (four corners), **Font**, **Opacity**, **Offset** |
 | Time label | **Visible**, **Position**, **Color**, **Font**, **Format** (default `dd-MMM-yyyy HH:mm:ss`), **Offset** |
 
-**Export PNG…** saves the chart as an image. There is no numeric export from the
-profile window — plot the same attributes in the comparison plot and export from
+**Export image…** saves the chart as a PNG image, with the tracks when they are
+shown. There is no numeric export from the 1D profile window — plot the same attributes in the comparison plot and export from
 there.
 
 
@@ -260,28 +308,31 @@ The **2D Profiles** panel draws, along the traced chainage:
 - the **maximum-depth envelope** as a fill and/or a line;
 - optional **cell boundary** dots marking where the line crosses mesh-cell edges.
 
-Its toolbar carries **Select**, **Zoom In**, **Zoom Out**, **Fit**, **Pan**,
-**Cell boundaries**, **Move marker on map**, and **Display Options…**. **Move
-marker on map** turns the traced line on the map into a draggable position arrow —
-drag it and the profile's cursor follows, so you can relate a feature in the
-section to a place on the map.
+Its toolbar carries **Select**, **Zoom In**, **Zoom Out**, **Fit**, **Pan**;
+**Marker on map and 3D** and **Drag**; **Save** ▾ and **Saved profiles (n)**;
+**Display**; and **Export** ▾ (**Image…**, **CSV…**). **Marker on map and 3D**
+shows or hides the section's position marker on the map and in the 3D view; it
+starts shown. **Drag** lets you drag the marker along the section, and the
+profile's cursor follows, so you can relate a feature in the section to a place on
+the map. While **Drag** is on, map clicks away from the section do nothing.
 
 The same tool on the **Mesh 2D** toolbar draws a **2D Mesh Bed Profile** — the
 identical chart with no water, useful while you are building the mesh and before
 any run exists.
 
-Display Options for the mesh profile edits: **Show depth fill**, **Show WSE
-line**, **Show max envelope fill**, **Show max envelope line**, **Show cell
-boundaries**; the soil brush, ground pen, depth brush, WSE pen and envelope pen
-and brush; the cell-boundary color; X and Y axis number formats; and the same
-legend and time-label groups as the 1D profile.
+The Display panel's rows for a 2D section are the ground line, soil fill and cell
+boundaries; the water surface, depth fill, maximum level and maximum fill; one row
+per scalar track; the water table, saturation shading and color bar; and the
+marker, legend and time label. **All properties…** keeps the full list, which adds
+the X and Y axis number formats and the rest of the legend and time-label groups
+of the 1D profile.
 
 \figtodo{23_2d_mesh_profile.png, A 2D mesh profile with the bed; the animated water surface and the maximum-depth envelope}
 
 #### Combined groundwater and overland sections
 
-Use **Series and styles** in the 2D section tab to add groundwater table/base
-elevations and separate scalar tracks for available surface or SAT/UNSAT species.
+Use **Series and samples** at the foot of the Display panel to add groundwater
+table/base elevations and separate scalar tracks for available surface or SAT/UNSAT species.
 Each series chooses its result source, variable, visibility and appearance.
 Groundwater remains visible when the surface cell is dry. Concentrations retain
 their native units and use separate axes from elevations.
@@ -292,11 +343,11 @@ maximum envelopes, unavailable sources and missing report times have distinct
 labels; a missing value is not zero. Comparing elevations across different
 sources requires a matching declared vertical datum and compatible coordinates.
 
-Choose **Save section** to retain its path, sources and configuration in the
-project, then save the project. **Analysis → Saved 2D Sections…** reopens it.
-Closing an unsaved section does not retain its edits. **Export CSV…** writes
-samples with source identity, time, units and status; unknown-unit data is
-refused for scientific export. **Export image…** saves the combined figure.
+Choose **Save** to keep its path, sources and configuration in the project, then
+save the project. **Analysis → Saved 2D Sections…** reopens it. Closing an unsaved
+section does not keep its edits. **Export** ▾ **CSV…** writes samples with source
+identity, time, units and status; unknown-unit data is refused for scientific
+export. **Export** ▾ **Image…** saves the combined figure.
 The cursor can be moved with the keyboard, with series status exposed to
 accessibility tools as it moves.
 
@@ -332,7 +383,7 @@ vertices, double-click or `Enter` to finish, right-click to undo, `Esc` to cance
 
 The **Terrain Profiles** panel uses the mesh-profile chart with no water: ground
 elevation only, with **Select**, **Zoom In**, **Zoom Out**, **Fit**, **Pan**,
-**Move marker on map** and **Display Options…**.
+**Marker on map and 3D**, **Drag** and **Display Options…**.
 
 Elevations are converted from the DEM's raw values into the project's vertical
 units using the terrain toolbar's **DEM vertical unit** and **× factor** controls.
@@ -361,7 +412,8 @@ for a DEM, as it does on a map nowhere on the Earth.
 - **Many candidate paths means a meshed network.** Add waypoints to narrow the
   search rather than scrolling a long picker.
 - **A flat HGL that ignores your run** usually means the wrong sources are
-  enabled — check the **Sources** button's on/total count.
+  enabled — check the **Compared runs** rows in the Display panel, or the
+  **Sources** tab of **All properties…**.
 - **The ground line can come from four places.** If it looks wrong, set
   **Ground source** explicitly instead of leaving it on Auto.
 - **The 2D inundation overlay needs an active 2D results layer**, chosen in the

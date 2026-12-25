@@ -1421,15 +1421,18 @@
       "name": "23_profile_overview.png",
       "lane": "live",
       "action": "analysis.plotProfile",
+      "widget": "dockWidgetProfiles1D",
+      "floatDock": true,
       "hostSelect": "J3",
       "hostSelectMore": [
         "O1"
       ],
       "hostSelectIn": "ObjectBrowserPanel",
+      "hostSelectFirst": true,
       "size": "1400x850",
       "settleMs": 1800,
       "_model": "examples/site_drainage/site_drainage_model.inp",
-      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser; Plot Profile routes their connected path."
+      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser first (hostSelectFirst); Plot Profile routes their connected path and opens it as a tab in the 1D Profiles dock, floated at the figure size."
     },
     {
       "name": "23_profile_path_picker.png",
@@ -1454,31 +1457,45 @@
       "name": "23_profile_toolbar_layers.png",
       "lane": "live",
       "action": "analysis.plotProfile",
+      "widget": "dockWidgetProfiles1D",
+      "floatDock": true,
       "hostSelect": "J3",
       "hostSelectMore": [
         "O1"
       ],
       "hostSelectIn": "ObjectBrowserPanel",
+      "hostSelectFirst": true,
       "size": "1400x850",
       "settleMs": 1800,
       "_model": "examples/site_drainage/site_drainage_model.inp",
-      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser; Plot Profile routes their connected path."
+      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser first (hostSelectFirst); Plot Profile routes their connected path and opens it as a tab in the 1D Profiles dock, floated at the figure size."
     },
     {
       "name": "23_profile_sources_tab.png",
       "lane": "live",
       "action": "analysis.plotProfile",
+      "widget": "dockWidgetProfiles1D",
+      "floatDock": true,
       "hostSelect": "J3",
       "hostSelectMore": [
         "O1"
       ],
       "hostSelectIn": "ObjectBrowserPanel",
+      "hostSelectFirst": true,
       "size": "1300x850",
       "settleMs": 1800,
       "_model": "examples/site_drainage/site_drainage_model.inp",
-      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser; Plot Profile routes their connected path.",
-      "click": "Display Options",
+      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser first (hostSelectFirst); Plot Profile routes their connected path and opens it as a tab in the 1D Profiles dock, floated at the figure size.",
+      "click": [
+        "Display",
+        "All properties"
+      ],
       "dialogPage": "Sources"
+    },
+    {
+      "name": "23_profile_display_panel.png",
+      "lane": "human",
+      "_note": "lane:human \u2014 the panel opens without a dialog, which the capture engine cannot frame; see tests/manual/manual_figures/README.md \u00a72.7."
     },
     {
       "name": "23_profile_attribute_tracks.png",
