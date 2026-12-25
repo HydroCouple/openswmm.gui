@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 type: software
-title: "SWMMVis (OpenSWMM GUI)"
+title: "SWMMVis: A Desktop Interface for Building, Running and Visualizing Open-Source SWMM6 Stormwater Models"
 message: "Please cite the version or commit used in your work."
 authors:
   - family-names: Buahin
