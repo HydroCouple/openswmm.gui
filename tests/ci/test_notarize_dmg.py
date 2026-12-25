@@ -1,5 +1,6 @@
 """Check the notarization script's decisions, with stand-ins for Apple's tools."""
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ WORK = ROOT / "build" / "ci_notarize_tests"
 
 TOOL = """#!/usr/bin/env bash
 echo "$(basename "$0") $*" >> "$CALLS"
-if [ "$2" = submit ]; then cat "$ANSWER"; exit "$SUBMIT_EXIT"; fi
+if [ "$2" = submit ]; then cat "$5" > "$CALLS.key"; echo "$5" > "$CALLS.path"; cat "$ANSWER"; exit "$SUBMIT_EXIT"; fi
 """
 
 
@@ -31,12 +32,16 @@ class NotarizeTest(unittest.TestCase):
         (work / "App.dmg").write_text("image")
         env = dict(os.environ, PATH=f"{work / 'bin'}{os.pathsep}{os.environ['PATH']}",
                    CALLS=str(work / "calls.txt"), ANSWER=str(work / "answer.json"),
-                   SUBMIT_EXIT=str(submit_exit), APPLE_ID="a@example.com", TEAM_ID="TEAM",
-                   APP_PASSWORD="hidden", CODESIGN_IDENTITY="Developer ID Application: A B (TEAM)")
+                   SUBMIT_EXIT=str(submit_exit), NOTARY_KEY_ID="KEYID",
+                   NOTARY_ISSUER_ID="ISSUER",
+                   NOTARY_KEY_BASE64=base64.b64encode(b"hidden").decode(), CODESIGN_IDENTITY="Developer ID Application: A B (TEAM)")
         result = subprocess.run(["bash", str(SCRIPT), str(work / "App.dmg")], env=env, check=False,
                                 capture_output=True, text=True)
         calls = (work / "calls.txt").read_text()
         self.assertNotIn("hidden", result.stdout + result.stderr)
+        # The script hands over the decoded key, and removes the file when it ends.
+        self.assertEqual((work / "calls.txt.key").read_text(), "hidden")
+        self.assertFalse(Path((work / "calls.txt.path").read_text().strip()).exists())
         return result.returncode, calls
 
     def test_accepted_is_stapled_and_checked(self):
@@ -44,6 +49,7 @@ class NotarizeTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("codesign --sign Developer ID Application: A B (TEAM) --timestamp", calls)
         self.assertLess(calls.index("notarytool submit"), calls.index("stapler staple"))
+        self.assertIn("--key-id KEYID --issuer ISSUER", calls)
         self.assertIn("spctl --assess", calls)
 
     def test_rejected_fails_and_fetches_the_log(self):

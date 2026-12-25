@@ -306,8 +306,8 @@ jobs:
       # without them the build signs ad-hoc ("-"), and macOS warns about the app.
       #   MACOS_DEVELOPER_ID_CERT_BASE64   — base64-encoded .p12 Developer ID Application cert
       #   MACOS_DEVELOPER_ID_CERT_PASSWORD — password for the .p12
-      #   MACOS_NOTARYTOOL_APPLE_ID, MACOS_NOTARYTOOL_TEAM_ID,
-      #   MACOS_NOTARYTOOL_APP_SPECIFIC_PASSWORD — for "Sign and notarize the disk image"
+      #   MACOS_NOTARY_KEY_P8_BASE64 — base64-encoded App Store Connect API key (.p8), and its
+      #   MACOS_NOTARY_KEY_ID and MACOS_NOTARY_ISSUER_ID — for "Sign and notarize the disk image"
       - name: Import the Developer ID certificate
         id: devid
         if: runner.os == 'macOS'
@@ -1727,9 +1727,9 @@ jobs:
         timeout-minutes: 60
         shell: bash
         env:
-          APPLE_ID: ${{ secrets.MACOS_NOTARYTOOL_APPLE_ID }}
-          TEAM_ID: ${{ secrets.MACOS_NOTARYTOOL_TEAM_ID }}
-          APP_PASSWORD: ${{ secrets.MACOS_NOTARYTOOL_APP_SPECIFIC_PASSWORD }}
+          NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
         run: bash scripts/ci_notarize_dmg.sh packages/*.dmg
 
       - name: Remove the signing keychain

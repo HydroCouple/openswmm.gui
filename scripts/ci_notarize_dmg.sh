@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sign, notarize, staple and check one macOS disk image.
 #   ci_notarize_dmg.sh <file.dmg>
-# Reads CODESIGN_IDENTITY, APPLE_ID, TEAM_ID and APP_PASSWORD from the environment.
+# Reads from the environment: CODESIGN_IDENTITY, and the App Store Connect API key as
+# NOTARY_KEY_BASE64 (the .p8 file in base64), NOTARY_KEY_ID and NOTARY_ISSUER_ID.
 set -euo pipefail
 
 if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
@@ -9,12 +10,14 @@ if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
   exit 1
 fi
 dmg=$1
-account=(--apple-id "$APPLE_ID" --team-id "$TEAM_ID" --password "$APP_PASSWORD")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$work/key.p8"
+account=(--key "$work/key.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
 
 codesign --sign "$CODESIGN_IDENTITY" --timestamp "$dmg"
 
-answer=$(mktemp)
-trap 'rm -f "$answer"' EXIT
+answer=$work/answer.json
 xcrun notarytool submit "$dmg" "${account[@]}" --wait --output-format json > "$answer" || {
   cat "$answer"
   echo "::error::The submission to Apple's notary service failed"
