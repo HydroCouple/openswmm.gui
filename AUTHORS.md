@@ -2,7 +2,7 @@
 
 OpenSWMM is an independent open-source project. The contributors listed below have developed and extended the software.
 
-## Technical Leader and Director
+## Architect and Director
 
 - **Caleb Buahin** <caleb.buahin@gmail.com> -- Architect and primary developer of SWMMVis, the Qt6/C++ GUI for OpenSWMM 6.x (MVC document/layer architecture, scene-graph map renderer, 2D mesh generation and visualization, GIS layer support, engine editor bindings).
 
@@ -12,7 +12,7 @@ OpenSWMM is an independent open-source project. The contributors listed below ha
 
 ## Contributors
 
-No external code contributors yet beyond the Technical Leader and Director.
+No external code contributors yet beyond the Architect and Director.
 
 The roles above are roles in the project. The authors to cite for SWMMVis are listed in `CITATION.cff`.
 
