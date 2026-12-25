@@ -89,7 +89,10 @@ constexpr int kViewSignalMs = 50;         ///< extentChanged and scaleChanged, a
 constexpr int kOffScreen = -100000;       ///< toPixelCoords for a point behind the eye.
 constexpr double kPadFraction = 0.1;      ///< zoomToExtent's margin, as MapCanvas.
 constexpr double kClickSlop = 4.0; ///< Owner 2026-12-09: a right press moved less is a click, px.
-constexpr double kPointPadMeters = 100.0; ///< zoomToExtent's margin around a point, as MapCanvas.
+constexpr double kPointPadMeters = 100.0; ///< flyToModel's margin around a point, as MapCanvas.
+/// zoomToExtent shows at least this far around the center (owner 2026-12-25): a manhole, about
+/// 1 m by 3 m, stays in its street. The map's 100 m left the eye 275 m off.
+constexpr double kLeastHalfMeters = 10.0;
 constexpr double kGridPixels = 100.0;     ///< The flat frame's grid and the scale bar's step.
 
 bool finiteExtent(const MapExtent &e)
@@ -322,6 +325,15 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     connect(canvas, &MapCanvas::zoomFramed, this, [this](const MapExtent &framed) {
         if (m_shown)
             setExtent(framed);
+    });
+    connect(canvas, &MapCanvas::boundsFramed, this, [this](const MapExtent &bounds) {
+        Vec3d target;
+        double range = 0.0;
+        if (!m_shown || !viewOf(bounds, target, range))
+            return;
+        m_cameraOwned = true;
+        m_navigation->stopAnimation();
+        m_camera->lookAt(target, range, m_camera->heading(), m_camera->tilt());
     });
     m_meshTimer = new QTimer(this);
     m_meshTimer->setSingleShot(true);
@@ -2419,7 +2431,7 @@ void GlobeView::updateCursor()
 
 // ── Camera ──────────────────────────────────────────────────────────────────
 
-double GlobeView::rangeToFit(const MapExtent &e) const
+double GlobeView::rangeToFit(const MapExtent &e, double heading, double tilt) const
 {
     // The extent's width and height on the ground, along its center lines, as chord sums so a
     // whole-world extent is measured around the globe.
@@ -2444,10 +2456,23 @@ double GlobeView::rangeToFit(const MapExtent &e) const
     const double width = along(e.xMin(), e.centerY(), e.xMax(), e.centerY());
     const double height = along(e.centerX(), e.yMin(), e.centerX(), e.yMax());
     const double aspect = this->height() > 0 ? double(this->width()) / this->height() : 1.0;
-    const double half = std::max(0.5 * height, 0.5 * width / std::max(aspect, 1e-6));
-    if (!(half > 0.0))
-        return 0.0;
-    return half / std::tan(0.5 * SceneCameraModel::kFieldOfView * kDegree);
+    const double tanY = std::tan(0.5 * SceneCameraModel::kFieldOfView * kDegree);
+    const double tanX = tanY * std::max(aspect, 1e-6);
+    // Every corner of the extent, turned by the heading and laid back by the tilt, inside the
+    // view: in perspective the near ones are closer to the eye than the center, and look larger.
+    const double h = heading * kDegree;
+    const double t = tilt * kDegree;
+    const double nearer = m_camera->mode() == SceneCameraModel::Mode::Ortho ? 0.0 : std::sin(t);
+    double range = 0.0;
+    for (const double east : {-0.5 * width, 0.5 * width})
+        for (const double north : {-0.5 * height, 0.5 * height}) {
+            const double across = east * std::cos(h) - north * std::sin(h);
+            const double along = north * std::cos(h) + east * std::sin(h);
+            range = std::max(
+                range, std::max(std::abs(across) / tanX, std::abs(along) * std::cos(t) / tanY) -
+                           along * nearer);
+        }
+    return range;
 }
 
 bool GlobeView::frameExtent(const MapExtent &extent)
@@ -2646,7 +2671,7 @@ void GlobeView::flyToModel()
     if (!(range > 0.0))
         range = kPointPadMeters / std::tan(0.5 * SceneCameraModel::kFieldOfView * kDegree);
     m_cameraOwned = true;
-    m_navigation->flyTo(target, range);
+    m_navigation->flyTo(m_camera->aimFor(target), range);
 }
 
 // ── IMapSurface ─────────────────────────────────────────────────────────────
@@ -2993,30 +3018,45 @@ void GlobeView::setExtent(const MapExtent &extent, bool /*pushUndo*/)
         return;
     m_cameraOwned = true;
     m_navigation->stopAnimation();
-    m_camera->lookAt(target, range, m_camera->heading(), m_camera->tilt());
+    m_camera->lookAt(m_camera->aimFor(target), range, m_camera->heading(), m_camera->tilt());
+}
+
+bool GlobeView::viewOf(const MapExtent &bounds, Vec3d &target, double &range) const
+{
+    if (!m_frame || !finiteExtent(bounds))
+        return false;
+    const double x = bounds.centerX();
+    const double y = bounds.centerY();
+    // The ground there, not the base height: a tilted view aimed under a hill looks past it.
+    double lon = 0.0;
+    double lat = 0.0;
+    const double ground = m_frame->isGlobe() && m_frame->canvasToGeodetic(x, y, lon, lat)
+                              ? m_heightField.heightAt(lon, lat)
+                              : m_heightField.baseHeight();
+    if (!m_frame->canvasToWorld(x, y, ground, target))
+        return false;
+    const double turned = m_camera->heading() - m_frame->gridNorthHeading(target);
+    range = std::max(rangeToFit(bounds.scaled(1.0 + 2.0 * kPadFraction), turned, m_camera->tilt()),
+                     kLeastHalfMeters / (m_frame->isGlobe() ? 1.0 : m_frame->metersPerUnit()) /
+                         std::tan(0.5 * SceneCameraModel::kFieldOfView * kDegree));
+    target = m_camera->aimFor(target);
+    return true;
 }
 
 bool GlobeView::zoomToExtent(const MapExtent &bounds)
 {
-    if (!m_frame || !finiteExtent(bounds))
-        return false;
-    // The margin MapCanvas::zoomToExtent leaves: 10 %, or 100 m around a point.
-    const double unitsPerMeter = 1.0 / std::max(m_frame->metersPerUnit(), 1e-12);
-    const double padX =
-        bounds.width() > 0.0 ? bounds.width() * kPadFraction : kPointPadMeters * unitsPerMeter;
-    const double padY =
-        bounds.height() > 0.0 ? bounds.height() * kPadFraction : kPointPadMeters * unitsPerMeter;
-    const MapExtent framed(bounds.xMin() - padX, bounds.yMin() - padY, bounds.xMax() + padX,
-                           bounds.yMax() + padY);
     Vec3d target;
-    const double range = rangeToFit(framed);
-    if (!m_frame->canvasToWorld(framed.centerX(), framed.centerY(), m_heightField.baseHeight(),
-                                target) ||
-        !(range > 0.0))
+    double range = 0.0;
+    if (!viewOf(bounds, target, range))
         return false;
     m_cameraOwned = true;
     m_navigation->flyTo(target, range);
     return true;
+}
+
+void GlobeView::zoomToObject(const MapExtent &bounds, const MapExtent & /*framed*/)
+{
+    zoomToExtent(bounds);
 }
 
 bool GlobeView::zoomToSelection(const OpenSWMMVisLayer *onlyLayer)

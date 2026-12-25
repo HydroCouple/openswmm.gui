@@ -1064,7 +1064,7 @@ bool MapCanvas::zoomToExtent(const MapExtent &bounds)
     if (!framed.isValid())
         return false;
     setExtent(framed);
-    emit zoomFramed(framed);
+    emit boundsFramed(bounds);
     return true;
 }
 

@@ -1173,7 +1173,7 @@ void StatisticsDashboardDialog::onZoomToSelected()
     }
     const MapExtent zoom(x0, y0, x1, y1);
     if (zoom.isValid())
-        m_canvas->setExtent(zoom);
+        m_canvas->zoomToObject(obj, zoom);
 }
 
 void StatisticsDashboardDialog::rebuildHistogramFor(int column)

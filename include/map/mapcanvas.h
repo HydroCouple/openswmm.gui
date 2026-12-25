@@ -866,12 +866,17 @@ signals:
      */
     void extentChanged(const MapExtent &extent);
     /**
-     * @brief 3D globe viewer (owner 2026-12-09): a zoom command (zoomToExtent, and through it
-     *   zoomToSelection; zoomToFullExtent) framed \p extent; a view shown over the canvas frames
-     *   it too, or the command would move only the hidden map.
+     * @brief 3D globe viewer (owner 2026-12-09): zoomToFullExtent framed \p extent; a view shown
+     *   over the canvas frames it too, or the command would move only the hidden map.
      * @param[in] extent The framed canvas-map bounds, margin included.
      */
     void zoomFramed(const MapExtent &extent);
+    /**
+     * @brief As zoomFramed, for zoomToExtent, and through it zoomToSelection.
+     * @param[in] bounds What was zoomed to, without a margin: a point for a node. The view over
+     *   the canvas leaves its own (owner 2026-12-25: the map's 100 m is far for a 3D node).
+     */
+    void boundsFramed(const MapExtent &bounds);
     /**
      * @param[in] scale Current 1:N denominator, scale() semantics.
      * @note May repeat unchanged value; not meters per pixel or GPU completion.

@@ -207,6 +207,13 @@ public:
      * \param tilt    Degrees from straight down, clamped to [0, kMaxTilt].
      */
     void lookAt(const Vec3d &target, double range, double heading, double tilt);
+    /*!
+     * \brief What to give lookAt(), as the camera is turned now, to see \p target in the middle at
+     *        the scale of the range alone. An orthographic scale is range(), counted to height 0,
+     *        so a target on high ground adds its height to it: there, the point at height 0
+     *        behind the target. \p target itself in perspective.
+     */
+    [[nodiscard]] Vec3d aimFor(const Vec3d &target) const;
 
     /*!
      * \brief Sets every value of \p state. In Plan the tilt is 0 and the heading grid north.

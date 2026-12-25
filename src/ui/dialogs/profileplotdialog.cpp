@@ -1000,19 +1000,13 @@ void ProfilePlotDialog::buildLayout()
 
     // Double-click in the plot → zoom the main map to that element.
     /**
-     * @brief Set a padded map extent for nondegenerate numeric bounds. Arguments `xMin`, `yMin`,
-     * `xMax`, `yMax`: canvas-expected coordinates, minimum strictly below maximum on both axes.
-     * Returns: no value; absent canvas/degenerate bounds are ignored, so a point-only node bound
-     * does not zoom. Padding is 30 percent plus one coordinate unit.
+     * @brief Zoom the map, 2D or 3D, to bounds in the model's coordinates. Arguments `xMin`,
+     * `yMin`, `xMax`, `yMax`: a node's are a point. Returns: no value; ignored without a project
+     * window. SWMMVisProjectWindow::zoomToModelRect adds the margin.
      */
     auto zoomCanvasToBounds = [this](double xMin, double yMin, double xMax, double yMax) {
-        if (!m_canvas)
-            return;
-        if (xMax <= xMin || yMax <= yMin)
-            return;
-        const double padX = (xMax - xMin) * 0.30 + 1.0;
-        const double padY = (yMax - yMin) * 0.30 + 1.0;
-        m_canvas->setExtent(MapExtent(xMin - padX, yMin - padY, xMax + padX, yMax + padY));
+        if (m_projectWindow)
+            m_projectWindow->zoomToModelRect(QRectF(QPointF(xMin, yMin), QPointF(xMax, yMax)));
     };
     connect(m_plot, &ProfilePlotWidget::nodeDoubleClicked, this,
             [this, zoomCanvasToBounds](int idx) {
@@ -1054,8 +1048,7 @@ void ProfilePlotDialog::buildLayout()
     // populates itself automatically, so "Properties…" is just a select.
     /**
      * @brief Request node-coordinate map zoom for a path index. Argument `idx`: zero-based route
-     * node index; invalid/missing cached coordinate is ignored. Returns: no value; point bounds are
-     * rejected by zoomCanvasToBounds, so no extent change occurs for that path.
+     * node index; invalid/missing cached coordinate is ignored. Returns: no value.
      */
     auto zoomToNode = [this, zoomCanvasToBounds](int idx) {
         if (!m_model)
@@ -1069,8 +1062,7 @@ void ProfilePlotDialog::buildLayout()
     };
     /**
      * @brief Request padded zoom to a path link polyline. Argument `idx`: zero-based route link
-     * index; invalid/empty geometry is ignored. Returns: no value; horizontal/vertical degenerate
-     * bounding boxes are also rejected by the shared zoom helper.
+     * index; invalid/empty geometry is ignored. Returns: no value.
      */
     auto zoomToLink = [this, zoomCanvasToBounds](int idx) {
         if (!m_model)

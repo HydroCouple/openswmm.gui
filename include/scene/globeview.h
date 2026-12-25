@@ -424,6 +424,7 @@ public:
     [[nodiscard]] MapExtent extent() const override;
     void setExtent(const MapExtent &extent, bool pushUndo = true) override;
     bool zoomToExtent(const MapExtent &canvasExtent) override;
+    void zoomToObject(const MapExtent &bounds, const MapExtent &framed) override;
     bool zoomToSelection(const OpenSWMMVisLayer *onlyLayer = nullptr) override;
     void zoomOut(double factor = 2.0) override;
     void zoomAroundCursor(double factor, const QPoint &viewportPos) override;
@@ -659,7 +660,16 @@ private:
     bool navigate(QEvent *event);
     [[nodiscard]] OpenSWMMVisMapTool *attachedTool() const;
     [[nodiscard]] MapExtent modelExtent() const;
-    [[nodiscard]] double rangeToFit(const MapExtent &extent) const;
+    /*! \brief The distance that fits \p extent, seen from \p heading (degrees from the canvas's
+     *         north) at \p tilt (from straight down). */
+    [[nodiscard]] double rangeToFit(const MapExtent &extent, double heading = 0.0,
+                                    double tilt = 0.0) const;
+    /*!
+     * \brief Where to look (\p target, on the ground) and from how far (\p range), as the camera is
+     *        turned now, for \p bounds and a margin to fill the view.
+     * \return False when the bounds cannot be placed.
+     */
+    [[nodiscard]] bool viewOf(const MapExtent &bounds, Vec3d &target, double &range) const;
 
     MapCanvas *m_canvas = nullptr;
     MapSurfaceNotifier *m_notifier = nullptr;

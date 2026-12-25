@@ -50,6 +50,8 @@
 #include "map/tools/maptoolpan.h"
 #include "map/tools/maptoolselect.h"
 #include "map/tools/maptoolselectprofile.h"
+#include "plot/profileplotwidget.h"
+#include "project/modelannotations.h"
 #include "project/openswmmvisworkspace.h"
 #include "render/attributesource.h"
 #include "render/ifeaturerenderer.h"
@@ -82,6 +84,9 @@
 #include "swmmvisprojectwindow.h"
 #include "ui/dialogs/editors/featurestyleeditor.h"
 #include "ui/dialogs/editors/swmmelementsymboleditor.h"
+#include "ui/dialogs/profileplotdialog.h"
+#include "ui/panels/attributetablepanel.h"
+#include "ui/panels/objectbrowserpanel.h"
 #include "ui/widgets/dashstylecombo.h"
 #include "ui/widgets/planlockchip.h"
 
@@ -108,6 +113,7 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QTextStream>
+#include <QTreeView>
 
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
@@ -224,9 +230,10 @@ struct Harness {
     /*!
      * \brief Makes \p dem the active terrain and loads its deepest tiles, as the renderer's frames
      *        would; the camera looks at C2's middle on the ground from \p heading at \p tilt.
-     * \return Whether the ray through the view's center meets the ground at kGround.
+     * \return Whether the ray through the view's center meets the ground at \p height, and the
+     *         network is built on the loaded ground.
      */
-    bool loadTerrain(const QString &dem, double heading, double tilt)
+    bool loadTerrain(const QString &dem, double heading, double tilt, double height = kGround)
     {
         auto *ground = new GISRasterLayer(dem, ws);
         ground->setName(QStringLiteral("Ground"));
@@ -238,7 +245,7 @@ struct Harness {
         const GeoFrame &frame = *globe->frame();
         SceneCameraModel *camera = globe->camera();
         Vec3d target;
-        if (!frame.canvasToWorld(kC2X, kC2Y, kGround, target))
+        if (!frame.canvasToWorld(kC2X, kC2Y, height, target))
             return false;
         camera->setMode(SceneCameraModel::Mode::Perspective);
         camera->lookAt(target, 400.0, heading, tilt);
@@ -259,17 +266,25 @@ struct Harness {
         m_zoom = zoom;
         const QPointF center(0.5 * camera->view().viewport.width(),
                              0.5 * camera->view().viewport.height());
-        return QTest::qWaitFor(
+        const bool loaded = QTest::qWaitFor(
             [&] {
-                loadDeepestTiles();
+                if (loadDeepestTiles() != 0)
+                    return false;
                 double x = 0.0;
                 double y = 0.0;
-                double height = 0.0;
+                double met = 0.0;
                 const std::optional<Vec3d> hit = camera->worldAt(center);
-                return hit && frame.worldToCanvas(*hit, x, y, height) &&
-                       std::abs(height - kGround) < 0.5;
+                return hit && frame.worldToCanvas(*hit, x, y, met) && std::abs(met - height) < 0.5;
             },
             20000);
+        if (!loaded)
+            return false;
+        // The network stands on that ground too, built again now that every tile is here: the one
+        // from just before the last tile can still be drawn, and picked, at this point.
+        const quint64 before = globe->network() ? globe->network()->revision : 0;
+        emit window->modelLayer()->rendererChanged();
+        return QTest::qWaitFor(
+            [&] { return globe->network() && globe->network()->revision > before; }, 5000);
     }
     /*!
      * \brief Loads the DEM's deepest tiles again and waits (5 s at most) until every one is cached:
@@ -669,6 +684,9 @@ private slots:
     void aSymbolEditRepaintsOnlyTheDrapeItChanges();
     void resultChannelsReachThe3DView();
     void zoomCommandsFrameTheView();
+    void theProfileZoomsTheView();
+    void zoomToAnObjectMovesIn_data();
+    void zoomToAnObjectMovesIn();
     void aRightClickOpensTheObjectMenu();
     void gisLayerFollowsItsLayerInThe3DView();
     void gisPointsFollowTheTerrain();
@@ -3861,6 +3879,244 @@ void TestGlobeNetworkView::zoomCommandsFrameTheView()
                             .arg(QLineF(at, QPointF(full.centerX(), full.centerY())).length())));
 }
 
+void TestGlobeNetworkView::theProfileZoomsTheView()
+{
+    // Owner 2026-12-25: a node or link zoomed to from the 1D profile, by its double click or its
+    // menu's "Zoom to on map", moved only the 2D map under the 3D view, and a node not even that.
+    Harness h;
+    QVERIFY(h.open());
+    SWMMModelLayer *model = h.window->modelLayer();
+    ProfileRouter::Path path;
+    QString error;
+    QVERIFY2(openswmmvis::project::profilePath(model->engine(), {QStringLiteral("C2")}, &path.nodes,
+                                               &path.linkIds, &error),
+             qPrintable(error));
+    QCOMPARE(path.nodes.size(), 2);
+    ProfilePlotDialog dialog(model, nullptr, path, h.window);
+    auto *plot = dialog.findChild<ProfilePlotWidget *>();
+    QVERIFY(plot);
+
+    const GeoFrame &frame = *h.globe->frame();
+    SceneCameraModel *camera = h.globe->camera();
+    SceneNavigationController *navigation = h.globe->navigation();
+    // Away as the user takes the view: from then on it does not follow the hidden map's extent.
+    const auto goAway = [&] {
+        navigation->stopAnimation();
+        camera->setMode(SceneCameraModel::Mode::Plan);
+        h.globe->setExtent(
+            MapExtent(kC2X + 49800.0, kC2Y + 49800.0, kC2X + 50200.0, kC2Y + 50200.0));
+    };
+    // How far from (x, kC2Y) the camera looks once it has settled, in canvas units.
+    const auto missed = [&](double x) {
+        double atX = 0.0;
+        double atY = 0.0;
+        double height = 0.0;
+        if (!QTest::qWaitFor([&] { return !navigation->isAnimating(); }, 5000) ||
+            !frame.worldToCanvas(camera->target(), atX, atY, height))
+            return 1e9;
+        return std::hypot(atX - x, atY - kC2Y);
+    };
+
+    goAway();
+    QVERIFY(missed(kC2X) > 50000.0);
+    emit plot->linkDoubleClicked(0);
+    QVERIFY2(missed(kC2X) < 5.0, qPrintable(QStringLiteral("C2: %1 off").arg(missed(kC2X))));
+    QVERIFY2(camera->range() < 5000.0, qPrintable(QString::number(camera->range())));
+
+    goAway();
+    emit plot->nodeDoubleClicked(0);
+    QVERIFY2(missed(kJ2X) < 5.0, qPrintable(QStringLiteral("J2: %1 off").arg(missed(kJ2X))));
+    QVERIFY2(camera->range() < 5000.0, qPrintable(QString::number(camera->range())));
+
+    // The menu selects the node too.
+    goAway();
+    QTimer poll;
+    poll.setInterval(20);
+    QObject::connect(&poll, &QTimer::timeout, [&] {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        poll.stop();
+        for (QAction *action : menu->actions())
+            if (action->text() == QStringLiteral("Zoom to on map")) {
+                menu->setActiveAction(action);
+                QTest::keyClick(menu, Qt::Key_Return);
+                return;
+            }
+        menu->close();
+    });
+    poll.start();
+    emit plot->nodeRightClicked(1, h.window->mapToGlobal(QPoint(50, 50)));
+    QVERIFY(!poll.isActive());
+    QVERIFY2(missed(kO1X) < 5.0, qPrintable(QStringLiteral("O1: %1 off").arg(missed(kO1X))));
+    QCOMPARE(model->selectedElementNames(), QStringList{QStringLiteral("O1")});
+
+    // In 2D as well.
+    h.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    h.canvas->zoomToFullExtent();
+    emit plot->nodeDoubleClicked(0);
+    const MapExtent framed = h.canvas->extent();
+    QVERIFY2(std::hypot(framed.centerX() - kJ2X, framed.centerY() - kC2Y) < 5.0,
+             qPrintable(QStringLiteral("2D: %1, %2").arg(framed.centerX()).arg(framed.centerY())));
+}
+
+void TestGlobeNetworkView::zoomToAnObjectMovesIn_data()
+{
+    QTest::addColumn<double>("ground");
+    QTest::newRow("low ground") << kGround;
+    QTest::newRow("high ground") << 1600.0;
+}
+
+void TestGlobeNetworkView::zoomToAnObjectMovesIn()
+{
+    // Owner 2026-12-25 ("zoom to extent feature does not really appear to zoom in but only center
+    // it in 3d"): a zoom command brings the object up to fill the view, in every mode, wherever
+    // its ground is: here 100 m over the model's lowest (the base height).
+    QFETCH(double, ground);
+    Harness h;
+    QVERIFY(h.open());
+    const QString dem =
+        writeGround(QStringLiteral("zoom_plateau_%1.tif").arg(ground),
+                    [&](double, double y) { return y < 7429900.0 ? ground - 100.0 : ground; });
+    QVERIFY(!dem.isEmpty());
+    QVERIFY(h.loadTerrain(dem, 0.0, 0.0, ground));
+    QVERIFY(std::abs(h.window->terrainDisplay()->baseHeight() - (ground - 100.0)) < 1.0);
+
+    using Mode = SceneCameraModel::Mode;
+    SWMMModelLayer *model = h.window->modelLayer();
+    const GeoFrame &frame = *h.globe->frame();
+    SceneCameraModel *camera = h.globe->camera();
+    SceneNavigationController *navigation = h.globe->navigation();
+    // Where the ground at a canvas position is in the view, as fractions of it.
+    const auto seenAt = [&](double x) {
+        Vec3d world;
+        std::optional<QPointF> p;
+        if (frame.canvasToWorld(x, kC2Y, ground, world))
+            p = camera->pixelAt(world);
+        return p ? QPointF(p->x() / h.globe->width(), p->y() / h.globe->height())
+                 : QPointF(-9.0, -9.0);
+    };
+    // How far inside the view's nearest edge that is.
+    const auto inside = [](const QPointF &p) {
+        return std::min({p.x(), 1.0 - p.x(), p.y(), 1.0 - p.y()});
+    };
+    // Away, as the user takes the view: 250 m off, and 60 m past C2's middle.
+    const auto goAway = [&](Mode mode, double heading, double tilt) {
+        navigation->stopAnimation();
+        h.globe->setExtent(h.canvas->layerExtentInCanvasCRS(model));
+        camera->setMode(mode);
+        Vec3d aim;
+        QVERIFY(frame.canvasToWorld(kC2X + 100.0, kC2Y, ground, aim));
+        camera->lookAt(aim, 250.0, heading, tilt);
+    };
+    const auto settled = [&] {
+        return QTest::qWaitFor([&] { return !navigation->isAnimating(); }, 5000);
+    };
+    // J2 in the middle of the view, 10 m of ground above and below it, and the ground met there.
+    const auto checkNode = [&](const QString &how) {
+        QVERIFY(settled());
+        const QPointF at = seenAt(kJ2X);
+        Vec3d world;
+        QVERIFY(frame.canvasToWorld(kJ2X, kC2Y, ground, world));
+        const CameraView view = camera->view();
+        const double half = view.orthographic
+                                ? view.halfHeight
+                                : (world - view.eye).length() *
+                                      std::tan(0.5 * SceneCameraModel::kFieldOfView * M_PI / 180.0);
+        const std::optional<Vec3d> met =
+            camera->worldAt(QPointF(0.5 * h.globe->width(), 0.5 * h.globe->height()));
+        const double off = met ? (*met - world).length() : 1e9;
+        QVERIFY2(QLineF(at, QPointF(0.5, 0.5)).length() < 0.02 && std::abs(half - 10.0) < 0.5 &&
+                     off < 2.0,
+                 qPrintable(QStringLiteral("%1: J2 at %2, %3 of the view, which shows %4 m to its "
+                                           "edge and meets the ground %5 m off")
+                                .arg(how)
+                                .arg(at.x())
+                                .arg(at.y())
+                                .arg(half)
+                                .arg(off)));
+    };
+    struct View {
+        const char *name;
+        Mode mode;
+        double heading;
+        double tilt;
+    };
+    const View views[] = {{"plan", Mode::Plan, 0.0, 0.0},
+                          {"straight down", Mode::Perspective, 0.0, 0.0},
+                          {"straight down, turned", Mode::Perspective, 90.0, 0.0},
+                          {"tilted", Mode::Perspective, 0.0, 66.0},
+                          {"along C2", Mode::Perspective, 90.0, 66.0},
+                          {"across the axes", Mode::Perspective, 135.0, 45.0},
+                          {"orthographic", Mode::Ortho, 30.0, 50.0}};
+    for (const View &v : views) {
+        const QString how = QString::fromLatin1(v.name);
+        // The link: both ends in the view, the nearer one close to its edge.
+        goAway(v.mode, v.heading, v.tilt);
+        model->setSelectedElementNames({QStringLiteral("C2")});
+        QVERIFY(h.canvas->zoomToSelection());
+        QVERIFY(settled());
+        const double edge = std::min(inside(seenAt(kJ2X)), inside(seenAt(kO1X)));
+        QVERIFY2(
+            edge > 0.03 && edge < 0.2,
+            qPrintable(
+                QStringLiteral("%1: C2 ends %2 of the view from its edge").arg(how).arg(edge)));
+
+        goAway(v.mode, v.heading, v.tilt);
+        model->setSelectedElementNames({QStringLiteral("J2")});
+        QVERIFY(h.canvas->zoomToSelection());
+        checkNode(how + QStringLiteral(", Zoom to Selection"));
+    }
+
+    // The ribbon's Zoom Extent and the marker's flight to the model, from above: what they frame
+    // reaches the view's edges on high ground too.
+    const auto edgeOf = [&](const MapExtent &e) {
+        double least = 1.0;
+        for (const QPointF &corner : {QPointF(e.xMin(), e.yMin()), QPointF(e.xMin(), e.yMax()),
+                                      QPointF(e.xMax(), e.yMin()), QPointF(e.xMax(), e.yMax())}) {
+            Vec3d world;
+            std::optional<QPointF> p;
+            if (frame.canvasToWorld(corner.x(), corner.y(), ground, world))
+                p = camera->pixelAt(world);
+            least =
+                p ? std::min(least, inside({p->x() / h.globe->width(), p->y() / h.globe->height()}))
+                  : -9.0;
+        }
+        return least;
+    };
+    goAway(Mode::Plan, 0.0, 0.0);
+    h.window->zoomToFullExtent();
+    const double full = edgeOf(h.canvas->fullExtent());
+    QVERIFY2(full > 0.0 && full < 0.1, qPrintable(QStringLiteral("Zoom Extent: %1").arg(full)));
+    goAway(Mode::Plan, 0.0, 0.0);
+    h.globe->flyToModel();
+    QVERIFY(settled());
+    const double flown = edgeOf(h.canvas->layerExtentInCanvasCRS(model));
+    QVERIFY2(flown > 0.0 && flown < 0.12, qPrintable(QStringLiteral("model: %1").arg(flown)));
+
+    // The panels' own zooms: the attribute table's to the selection, the object browser's on a
+    // double click.
+    AttributeTablePanel table;
+    table.setProject(model, h.window->selectionManager(), h.globe);
+    table.showModelCategory(model, SWMMModelLayer::CatJunctions);
+    h.window->selectionManager()->select(SWMMObjectRef(SWMMObjectRef::Node, QStringLiteral("J2")));
+    goAway(Mode::Perspective, 0.0, 45.0);
+    QVERIFY(QMetaObject::invokeMethod(&table, "onZoomToSelectedClicked", Qt::DirectConnection));
+    checkNode(QStringLiteral("attribute table"));
+
+    ObjectBrowserPanel browser;
+    browser.setProject(model, h.window->selectionManager(), h.globe);
+    auto *tree = browser.findChild<QTreeView *>();
+    QVERIFY(tree);
+    const QModelIndexList found =
+        tree->model()->match(tree->model()->index(0, 0), Qt::DisplayRole, QStringLiteral("J2"), 1,
+                             Qt::MatchExactly | Qt::MatchRecursive);
+    QCOMPARE(found.size(), 1);
+    goAway(Mode::Perspective, 0.0, 45.0);
+    emit tree->doubleClicked(found.first());
+    checkNode(QStringLiteral("object browser"));
+}
+
 void TestGlobeNetworkView::aRightClickOpensTheObjectMenu()
 {
     // Owner 2026-12-09 ("the right clicking context menu options of object including plotting
@@ -3943,6 +4199,13 @@ void TestGlobeNetworkView::aRightClickOpensTheObjectMenu()
                             .arg(x, 0, 'f', 1)
                             .arg(x - kC2X, 0, 'f', 1)
                             .arg(x - kJ2X, 0, 'f', 1)));
+    // Up close (owner 2026-12-25): C2's ends stand a tenth of its length inside the edges.
+    Vec3d end;
+    QVERIFY(frame.canvasToWorld(kJ2X, kC2Y, kGround, end));
+    const std::optional<QPointF> west = camera->pixelAt(end);
+    const double margin = west ? west->x() / h.globe->width() : -9.0;
+    QVERIFY2(margin > 0.03 && margin < 0.12,
+             qPrintable(QStringLiteral("Zoom to Object leaves %1 of the view").arg(margin)));
 
     // A right drag orbits and opens no menu.
     const double headingBefore = camera->heading();
