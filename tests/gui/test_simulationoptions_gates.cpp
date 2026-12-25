@@ -221,6 +221,7 @@ private slots:
     /** @brief The note under Time integration says RK2 turns local time stepping off, and shows
      *  only while RK2 is chosen with local time stepping checked. */
     void fvTimeIntNoteSaysRk2TurnsOffLts();
+    void fvTimeIntFollowsTheOrder();
     void aquiferProcessInputsPreserveAutomaticAndConvertUnits();
     void automaticEtFollowsAquiferMode();
     void reportStartFollowsEditedSimulationWindow();
@@ -984,6 +985,87 @@ void TestSimulationOptionsGates::fvTimeIntNoteSaysRk2TurnsOffLts()
     QVERIFY(!note->isHidden());
     lts->setChecked(false);
     QVERIFY(note->isHidden());
+}
+
+void TestSimulationOptionsGates::fvTimeIntFollowsTheOrder()
+{
+    auto layer = openLayer(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY2(layer, "mini_2d.inp failed to load");
+    SWMM_Engine e = layer->engine();
+    QCOMPARE(swmm_options_set(e, "FLOW_ROUTING", "FV"), 0);
+    auto live = [e](const char *key) {
+        char buf[64] = {};
+        return swmm_options_get(e, key, buf, sizeof buf) == 0 ? QString::fromLatin1(buf)
+                                                              : QStringLiteral("(error)");
+    };
+    struct Page {
+        std::unique_ptr<SimulationOptionsDialog> dlg;
+        QComboBox *order = nullptr, *timeInt = nullptr;
+        void pick(QComboBox *box, const char *v) { box->setCurrentIndex(box->findData(QString::fromLatin1(v))); }
+        QString shown() const { return timeInt->currentData().toString(); }
+        bool apply() { return QMetaObject::invokeMethod(dlg.get(), "onApply", Qt::DirectConnection); }
+    };
+    auto open = [&] {
+        Page p;
+        p.dlg = std::make_unique<SimulationOptionsDialog>(e, layer.get(), QStringLiteral("6.0.0"),
+                                                          nullptr, nullptr);
+        for (QWidget *w : p.dlg->findChildren<QWidget *>()) {
+            const QString key = w->property("optionKey").toString();
+            if (key == QLatin1String("FV_ORDER"))
+                p.order = qobject_cast<QComboBox *>(w);
+            else if (key == QLatin1String("FV_TIME_INTEGRATION"))
+                p.timeInt = qobject_cast<QComboBox *>(w);
+        }
+        return p;
+    };
+
+    // The order alone: the box and the model both get RK2, with the note, and back again.
+    {
+        Page p = open();
+        QVERIFY(p.order && p.timeInt);
+        QCOMPARE(p.shown(), QStringLiteral("EULER"));
+        p.pick(p.order, "2");
+        QCOMPARE(p.shown(), QStringLiteral("RK2"));
+        auto *note = p.dlg->findChild<QLabel *>(QStringLiteral("fvTimeIntNote"));
+        QVERIFY(note && !note->isHidden());
+        p.pick(p.order, "1");
+        QCOMPARE(p.shown(), QStringLiteral("EULER"));
+        p.pick(p.order, "2");
+        QVERIFY(p.apply());
+        QCOMPARE(live("FV_ORDER"), QStringLiteral("2"));
+        QCOMPARE(live("FV_TIME_INTEGRATION"), QStringLiteral("RK2"));
+
+        // Applied without another edit, nothing moves; then order 1 returns to Euler.
+        QVERIFY(p.apply());
+        QCOMPARE(live("FV_TIME_INTEGRATION"), QStringLiteral("RK2"));
+        p.pick(p.order, "1");
+        QVERIFY(p.apply());
+        QCOMPARE(live("FV_TIME_INTEGRATION"), QStringLiteral("EULER"));
+    }
+
+    // A chosen Euler stays through a change of order, in either sequence, and reaches the model.
+    {
+        Page p = open();
+        p.pick(p.order, "2");
+        p.pick(p.timeInt, "EULER");
+        p.pick(p.order, "1");
+        p.pick(p.order, "2");
+        QCOMPARE(p.shown(), QStringLiteral("EULER"));
+        QVERIFY(p.apply());
+        QCOMPARE(live("FV_ORDER"), QStringLiteral("2"));
+        QCOMPARE(live("FV_TIME_INTEGRATION"), QStringLiteral("EULER"));
+    }
+
+    // A model with Euler at order 2 opens with it, keeps it, and gets it back after a round trip.
+    {
+        Page p = open();
+        QCOMPARE(p.shown(), QStringLiteral("EULER"));
+        p.pick(p.order, "1");
+        p.pick(p.order, "2");
+        QCOMPARE(p.shown(), QStringLiteral("EULER"));
+        QVERIFY(p.apply());
+        QCOMPARE(live("FV_TIME_INTEGRATION"), QStringLiteral("EULER"));
+    }
 }
 
 void TestSimulationOptionsGates::structure()

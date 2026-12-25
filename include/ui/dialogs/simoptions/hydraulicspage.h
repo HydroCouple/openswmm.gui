@@ -202,6 +202,8 @@ private:
     QDoubleSpinBox *m_fvSlotCeleritySpin = nullptr; // project length units / s
     QComboBox *m_fvStructCouplingCombo = nullptr;
     QComboBox *m_fvTimeIntCombo = nullptr;
+    bool m_fvTimeIntChosen = false;    // the user picked an integrator since the last read
+    QString m_fvOrderRead, m_fvTimeIntRead; // the model's pair, as last read
     QLabel *m_fvTimeIntNote = nullptr; // shown when RK2 turns FV_LTS off
     QDoubleSpinBox *m_headTolSpin = nullptr;
     QComboBox *m_inertialDampCombo = nullptr;

@@ -256,7 +256,8 @@ void HydraulicsPage::buildUi()
     if (ctx_.caps().implicitFv)
         m_fvTimeIntCombo->addItem(tr("Backward Euler (native, experimental)"),
                                   QStringLiteral("BACKWARD_EULER"));
-    m_fvTimeIntCombo->setToolTip(tr("Substep time integrator (FV_TIME_INTEGRATION)."));
+    m_fvTimeIntCombo->setToolTip(tr("Substep time integrator (FV_TIME_INTEGRATION). Changing the "
+                                    "spatial order selects Euler for 1st order and RK2 for 2nd."));
     fvForm->addRow(tr("Time integration:"), m_fvTimeIntCombo);
 
     // RK2 averages two stages over one shared step, so the engine steps every
@@ -472,6 +473,8 @@ void HydraulicsPage::buildUi()
     m_implicitGroup->setVisible(ctx_.caps().implicitFv);
     // A separate tab keeps advanced controls within the dialog viewport.
     connect(m_fvTimeIntCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
+        if (!m_reading)
+            m_fvTimeIntChosen = true;
         if (!m_reading && m_fvTimeIntCombo->currentData() == QStringLiteral("BACKWARD_EULER")) {
             // Pending widget edits only: Cancel leaves the model untouched.
             m_fvOrderCombo->setCurrentIndex(m_fvOrderCombo->findData(QStringLiteral("1")));
@@ -517,8 +520,20 @@ void HydraulicsPage::buildUi()
 
     connect(m_routingCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this](int) { emit gateInputsChanged(); });
-    connect(m_fvOrderCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this](int) { emit gateInputsChanged(); });
+    connect(m_fvOrderCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        // Forward Euler lets ripples grow at second order, so the engine steps order 2 with RK2
+        // unless the model names an integrator. The box shows that choice until the user makes
+        // one; going back to the model's order brings back the model's integrator.
+        if (!m_reading && !m_fvTimeIntChosen) {
+            const QString order = m_fvOrderCombo->currentData().toString();
+            const QString scheme = order == m_fvOrderRead ? m_fvTimeIntRead
+                                   : order == QLatin1String("2") ? QStringLiteral("RK2")
+                                                                  : QStringLiteral("EULER");
+            m_fvTimeIntCombo->setCurrentIndex(m_fvTimeIntCombo->findData(scheme));
+            m_fvTimeIntChosen = false;
+        }
+        emit gateInputsChanged();
+    });
     connect(m_fvLtsBox, &QCheckBox::toggled, this, [this](bool) { emit gateInputsChanged(); });
     connect(m_ufMethodCombo, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this](int) { emit gateInputsChanged(); });
@@ -763,6 +778,9 @@ void HydraulicsPage::read()
     selectComboByData(m_fvLimiterCombo, ctx_.option("FV_LIMITER", QStringLiteral("MINMOD")));
     selectComboByData(m_fvTimeIntCombo,
                       ctx_.option("FV_TIME_INTEGRATION", QStringLiteral("EULER")));
+    m_fvOrderRead = m_fvOrderCombo->currentData().toString();
+    m_fvTimeIntRead = m_fvTimeIntCombo->currentData().toString();
+    m_fvTimeIntChosen = false;
     m_fvSlotCeleritySpin->setValue(optDouble("FV_SLOT_CELERITY", 100.0));
     selectComboByData(m_fvPressureClosureCombo,
                       ctx_.option("FV_PRESSURE_CLOSURE", QStringLiteral("SLOT")));
