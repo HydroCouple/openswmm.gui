@@ -7679,6 +7679,10 @@ bool SWMMModelLayer::rollbackTailSubcatchAdd(const QString &name)
         return false;
 
     m_catchments.removeLast();
+    if (bulkEditActive()) { // endBulkEdit rebuilds the caches once
+        m_bulkDirty = true;
+        return true;
+    }
     compactCatchSceneEntry(idx);
     rebuildCategoryIndex();
     m_needsRebuild = true;
@@ -10479,6 +10483,22 @@ void SWMMModelLayer::rebuildSceneCoords()
         << "[LinkSpatialGrid::rebuild] links=" << m_links.size() << " cols=" << m_linkGrid.cols
         << " rows=" << m_linkGrid.rows << " elapsed_ms=" << gt.elapsed();
 
+    rebuildCatchOutletLines();
+}
+
+void SWMMModelLayer::setRoofOutletEnds(const QHash<QString, QVector<QPointF>> &ends)
+{
+    if (ends == m_roofOutletEnds)
+        return;
+    m_roofOutletEnds = ends;
+    if (m_catchScenePts.size() != m_catchments.size() || m_nodeScenePts.size() != m_nodes.size())
+        return; // The scene is being rebuilt; that draws the new lines.
+    rebuildCatchOutletLines();
+    emit repaintRequested();
+}
+
+void SWMMModelLayer::rebuildCatchOutletLines()
+{
     // Build subcatchment outlet lines: polygon centroid → outlet node or subcatchment.
     // Centroid is used as a practical pole-of-inaccessibility approximation; SWMM
     // subcatchment polygons are typically convex or gently irregular so the centroid
@@ -10519,7 +10539,10 @@ void SWMMModelLayer::rebuildSceneCoords()
         if (swmm_subcatch_get_outlet_subcatch(m_engine, i, &scIdx) == 0 && scIdx >= 0 &&
             scIdx < m_catchments.size() && scIdx != i && !m_catchScenePts[scIdx].isEmpty()) {
             m_catchOutletLines.append({QLineF(centroids[i], centroids[scIdx]), i});
+            continue;
         }
+        for (const QPointF &end : m_roofOutletEnds.value(m_catchments[i].name))
+            m_catchOutletLines.append({QLineF(centroids[i], end), i});
     }
     ++m_geomRevision;
 }
@@ -10689,6 +10712,9 @@ void SWMMModelLayer::refreshSceneCoordsForSubcatch(int catchIdx)
                 }
                 sc /= double(m_catchScenePts[scIdx].size());
                 m_catchOutletLines.append({QLineF(centroid, sc), catchIdx});
+            } else {
+                for (const QPointF &end : m_roofOutletEnds.value(m_catchments[catchIdx].name))
+                    m_catchOutletLines.append({QLineF(centroid, end), catchIdx});
             }
         }
     }

@@ -2,6 +2,7 @@
 #include "ui/panels/toolboxpanel.h"
 #include "ui/delegates/datetimedelegate.h"
 #include "core/displaynumber.h"
+#include "ui/dialogs/rooffootprintsdialog.h"
 #include "ui/dialogs/traceanalysisdialog.h"
 #include "output/tracecontroller.h"
 #include "output/particletracecontroller.h"
@@ -1850,6 +1851,36 @@ void SWMMVis::initializeMeshEditingToolBar()
         openswmmvis::ui::InfilAssignToSelectionDialog::showFor(
             mesh, pw->canvas(), pw->selectionManager(),
             pw->unitSystem() ? pw->unitSystem()->depthLabel() : QStringLiteral("m"), this);
+    });
+
+    auto *roofDelivery = new QAction(tr("Deliver Roof Runoff to Cells…"), this);
+    roofDelivery->setObjectName(QStringLiteral("actionRoofDelivery"));
+    roofDelivery->setToolTip(tr("Send the runoff of the selected subcatchments straight onto the "
+                                "2D mesh cells around each building."));
+    connect(roofDelivery, &QAction::triggered, this, [this] {
+        auto *pw = activeProjectWindow();
+        if (!pw || !pw->selectionManager())
+            return;
+        QStringList names;
+        for (const SWMMObjectRef &ref : pw->selectionManager()->selection())
+            if (ref.objectType == SWMMObjectRef::Subcatchment)
+                names << ref.name;
+        names.sort();
+        if (names.isEmpty())
+            QMessageBox::information(this, tr("Deliver Roof Runoff to Cells"),
+                                     tr("Select the roof subcatchments first."));
+        else
+            pw->showRoofDelivery(names);
+    });
+
+    auto *roofsFromBuildings = new QAction(tr("Create Roof Subcatchments from Buildings…"), this);
+    roofsFromBuildings->setObjectName(QStringLiteral("actionRoofsFromBuildings"));
+    roofsFromBuildings->setToolTip(tr("Make one subcatchment per building polygon, delivering its "
+                                      "runoff to the 2D mesh cells around the building."));
+    connect(roofsFromBuildings, &QAction::triggered, this, [this] {
+        auto *pw = activeProjectWindow();
+        if (pw && pw->modelLayer())
+            openswmmvis::ui::RoofFootprintsDialog(pw->modelLayer(), pw->canvas(), this).exec();
     });
 
     auto *assignGroundwater = new QAction(tr("Assign Groundwater…"), this);
@@ -5979,7 +6010,8 @@ void SWMMVis::initializeMenus()
                     &MeshEditingToolbar::refreshProcessStatus);
         }
         const std::initializer_list<const char *> sections[] = {
-            {"actionMeshAutoCouple", "actionMeshRemap", "actionBurnChannels"},
+            {"actionMeshAutoCouple", "actionMeshRemap", "actionRoofDelivery",
+             "actionRoofsFromBuildings", "actionBurnChannels"},
             {"actionPick2DCells", "actionMeshSelectEdge", "actionMeshSelectVertex",
              "actionMeshClearSelection", "actionMeshEditInTable"},
             {"actionMeshAssignInfilToSelection", "actionMeshReviewOwnership"},

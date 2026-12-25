@@ -23,8 +23,8 @@ class MeshRecipeModel : public QAbstractTableModel
 public:
     enum class Geometry { Unknown, Point, Line, Polygon };
     /// What a row is used as. Region is the earlier region layer: tags, a size from each
-    /// feature's h, and quads in four-sided polygons.
-    enum class Use { NotUsed, MeshArea, SizeZone, Region, BreakLine, River, FixedPoint };
+    /// feature's h, and quads in four-sided polygons. Building cuts its polygons out of the mesh.
+    enum class Use { NotUsed, MeshArea, SizeZone, Region, BreakLine, River, FixedPoint, Building };
     enum Column { LayerColumn, UseColumn, SizeColumn, ZColumn, ColumnCount };
     static constexpr int UseRole = Qt::UserRole + 1;     ///< int(Use) of the row.
     static constexpr int ChoicesRole = Qt::UserRole + 2; ///< QVariantList of int(Use) offered.

@@ -16,7 +16,7 @@ QVector<MeshRecipeModel::Use> MeshRecipeModel::choices(const Row &row)
         return {Use::NotUsed, Use::MeshArea};
     switch (row.geometry) {
     case Geometry::Polygon:
-        return {Use::NotUsed, Use::MeshArea, Use::SizeZone, Use::Region};
+        return {Use::NotUsed, Use::MeshArea, Use::SizeZone, Use::Region, Use::Building};
     case Geometry::Line:
         return {Use::NotUsed, Use::BreakLine, Use::River};
     case Geometry::Point:
@@ -27,7 +27,7 @@ QVector<MeshRecipeModel::Use> MeshRecipeModel::choices(const Row &row)
     // A layer whose geometry type is not declared is offered everywhere, as the earlier
     // pickers did.
     return {Use::NotUsed,   Use::MeshArea, Use::SizeZone,  Use::Region,
-            Use::BreakLine, Use::River,    Use::FixedPoint};
+            Use::BreakLine, Use::River,    Use::FixedPoint, Use::Building};
 }
 
 QString MeshRecipeModel::useLabel(Use use)
@@ -47,6 +47,8 @@ QString MeshRecipeModel::useLabel(Use use)
         return tr("River or channel");
     case Use::FixedPoint:
         return tr("Fixed point");
+    case Use::Building:
+        return tr("Building (hole)");
     }
     return {};
 }
@@ -68,6 +70,8 @@ QString MeshRecipeModel::useToken(Use use)
         return QStringLiteral("river");
     case Use::FixedPoint:
         return QStringLiteral("fixed_point");
+    case Use::Building:
+        return QStringLiteral("building");
     }
     return {};
 }
@@ -75,7 +79,7 @@ QString MeshRecipeModel::useToken(Use use)
 MeshRecipeModel::Use MeshRecipeModel::useFromToken(const QString &token)
 {
     for (Use use : {Use::MeshArea, Use::SizeZone, Use::Region, Use::BreakLine, Use::River,
-                    Use::FixedPoint})
+                    Use::FixedPoint, Use::Building})
         if (useToken(use) == token)
             return use;
     return Use::NotUsed;
@@ -278,6 +282,10 @@ QVariant MeshRecipeModel::data(const QModelIndex &index, int role) const
                 return tr("Selected lines become rows of quads; set them up below the table.");
             case Use::FixedPoint:
                 return tr("Every point becomes a mesh vertex.");
+            case Use::Building:
+                return tr("The mesh leaves these polygons out, so water flows around them. A "
+                          "roof subcatchment drawn in one can deliver its runoff to the cells "
+                          "around it.");
             case Use::NotUsed:
                 break;
             }

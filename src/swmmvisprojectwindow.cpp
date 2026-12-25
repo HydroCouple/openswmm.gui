@@ -6,6 +6,7 @@
 #include "map/controlactionlabel.h"
 #include "map/resultdeltasoverlay.h"
 #include "map/scenariochangesoverlay.h"
+#include "ui/dialogs/roofdeliverydialog.h"
 #include "ui/panels/follownotice.h"
 #include "ui/panels/resultdeltasbar.h"
 #include "ui/panels/scenariocomparebar.h"
@@ -28,6 +29,7 @@
 #include "project/modelsnapshot.h"     // Keep values for a model the engine cannot reopen
 #include "ui/dialogs/dialogregistry.h" // open editors closed before a units change
 #include <openswmm/engine/openswmm_infrastructure.h>
+#include "layers/roofdelivery.h"
 #include "layers/traceanalysislayer.h"
 #include "layers/particletracelayer.h"
 /**
@@ -486,6 +488,8 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
     // cleared by finishModelLoad(), which resets the flag after the load.
     connect(mModelLayer, &SWMMModelLayer::modelEdited, this, [this]() { setHasChanges(true); });
     connect(mModelLayer, &SWMMModelLayer::geometryChanged, this, [this]() { setHasChanges(true); });
+    connect(mModelLayer, &SWMMModelLayer::roofDeliveryRequested, this,
+            &SWMMVisProjectWindow::showRoofDelivery);
     // Rename has already re-keyed the layer's typed selection. Keep the canonical
     // cross-view bus coherent without disturbing same-name objects in another namespace.
     connect(mModelLayer, &SWMMModelLayer::objectRenamed, this,
@@ -2494,6 +2498,34 @@ bool SWMMVisProjectWindow::initializeBlankModel(const SWMMModelLayer::NewProject
 // Save / Save As
 // ---------------------------------------------------------------------------
 
+void SWMMVisProjectWindow::showRoofDelivery(QStringList names)
+{
+    if (!mModelLayer || !mModelLayer->engine() || names.isEmpty())
+        return;
+    // One subcatchment of a larger selection stands for the whole selection: Properties edits
+    // them together and names only the first.
+    if (names.size() == 1 && mSelectionManager) {
+        QStringList selected;
+        for (const SWMMObjectRef &ref : mSelectionManager->selection())
+            if (ref.objectType == SWMMObjectRef::Subcatchment)
+                selected << ref.name;
+        if (selected.contains(names.first())) {
+            selected.sort();
+            names = selected;
+        }
+    }
+    SWMM2DMeshLayer *mesh = nullptr;
+    for (auto *layer : mCanvas->layers())
+        if (auto *candidate = qobject_cast<SWMM2DMeshLayer *>(layer);
+            candidate && (!mesh || candidate->isActiveMesh()))
+            mesh = candidate;
+    delete mRoofDelivery; // one at a time, over the subcatchments just asked for
+    mRoofDelivery =
+        new openswmmvis::ui::RoofDeliveryDialog(mModelLayer, mesh, mSelectionManager, names, this);
+    mRoofDelivery->setAttribute(Qt::WA_DeleteOnClose);
+    mRoofDelivery->show();
+}
+
 bool SWMMVisProjectWindow::save(QString *errorOut)
 {
     if (!mModelLayer || mModelLayer->modelFilePath().isEmpty() || mUntitled) {
@@ -2706,6 +2738,21 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
                                "edits on inactive meshes. Keep this project open to "
                                "retain those edits")
                                 .arg(ml->name()));
+    }
+
+    // A subcatchment without an outlet, or a delivery to 2D cells the engine does not support,
+    // would be written to a file that does not open again.
+    if (mModelLayer) {
+        const auto checks = openswmmvis::roof::checkOutlets(
+            mModelLayer->engine(), chosenMesh ? &chosenMesh->mesh() : nullptr);
+        if (!checks.errors.isEmpty()) {
+            *errorOut = tr("The model was not saved, because it would not open again.\n\n%1\n\n"
+                           "The project stays open with your changes. Correct this and save again.")
+                            .arg(checks.errors.join(QStringLiteral("\n")));
+            setHasChanges(true);
+            return false;
+        }
+        mLastSaveWarnings.append(checks.warnings);
     }
 
     // An imported mesh owns an immutable source snapshot until its first Save.

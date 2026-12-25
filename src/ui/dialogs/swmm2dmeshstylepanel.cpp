@@ -672,7 +672,9 @@ void Swmm2DMeshStylePanel::rebuildDetails()
         else if (auto *nodes = m_layer->coupledNodeSublayer(); nodes && id == nodes->id())
             page = buildCoupledNodeTab(m_detailHost);
         else if (auto *cells = m_layer->coupledCellSublayer(); cells && id == cells->id())
-            page = buildCoupledCellTab(m_detailHost);
+            page = buildCoupledCellTab(m_detailHost, cells);
+        else if (auto *roofs = m_layer->roofCellSublayer(); roofs && id == roofs->id())
+            page = buildCoupledCellTab(m_detailHost, roofs);
         else if (auto *gw = m_layer->groundwaterMarkerSublayer(); gw && id == gw->id())
             page = buildGroundwaterMarkerTab(m_detailHost);
         if (page)
@@ -1502,12 +1504,16 @@ QWidget *Swmm2DMeshStylePanel::buildCoupledNodeTab(QWidget *parent)
     return page;
 }
 
-QWidget *Swmm2DMeshStylePanel::buildCoupledCellTab(QWidget *parent)
+QWidget *
+Swmm2DMeshStylePanel::buildCoupledCellTab(QWidget *parent,
+                                          OpenSWMM::Render::CoupledCellSublayer *sub)
 {
     auto *page = new QWidget(parent);
     auto *lay = new QVBoxLayout(page);
-    auto *sub = m_layer->coupledCellSublayer();
-    lay->addWidget(passHeader(page, sub, tr("Show cells coupled to 1D nodes")));
+    const bool roofs = sub == m_layer->roofCellSublayer();
+    lay->addWidget(passHeader(page, sub,
+                              roofs ? tr("Show cells that receive roof runoff")
+                                    : tr("Show cells coupled to 1D nodes")));
     if (auto *st = sub ? sub->coupledStyle() : nullptr) {
         auto *box = new QGroupBox(tr("Symbology"), page);
         auto *form = new QFormLayout(box);
@@ -1532,7 +1538,10 @@ QWidget *Swmm2DMeshStylePanel::buildCoupledCellTab(QWidget *parent)
                 &OpenSWMM::Render::CoupledCellStyle::setOutlineWidthPx);
         lay->addWidget(box);
     }
-    auto *note = new QLabel(tr("Highlights cells with a direct 1D node coupling. Several nodes "
+    auto *note = new QLabel(roofs ? tr("Highlights the cells that receive runoff straight from "
+                                       "subcatchments whose outlet is 2D mesh cells. Select a "
+                                       "cell to see their names in Properties.")
+                                  : tr("Highlights cells with a direct 1D node coupling. Several nodes "
                                "can share a cell. Select a cell and expand Coupled 1D nodes in "
                                "Properties to inspect them. These footprints remain visible "
                                "when mesh edges and vertices are hidden."),

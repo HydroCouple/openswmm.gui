@@ -228,6 +228,7 @@ layer's geometry.
 | **Mesh area** | The mesh covers these polygons; interior rings become holes. With no mesh area the domain is the SWMM model's bounding rectangle plus 5% | Polygons, subcatchments |
 | **Size zone** | No cell touching a polygon is larger than its **Largest cell** | Polygons |
 | **Region** | Outlines become cell edges and tag the cells; four-sided regions get quads | Polygons |
+| **Building (hole)** | Leaves these polygons out of the mesh, so water flows around them and roofs can drain to the cells beside them (\ref manual_roof_cells) | Polygons |
 | **Break line** | Cell edges along every line (breaklines, walls, curbs, road centerlines) | Lines |
 | **River or channel** | Rows of quads along the selected lines; set them on **Rivers and channels** | Lines |
 | **Fixed point** | A mesh vertex at every point | Points |
@@ -1249,6 +1250,54 @@ on save: it round-trips coupling maps, Manning's n, units and options that the
 lightweight GUI model does not retain, so syncing only the editable fields back
 into it is lossless for everything you did not touch.
 
+### Roofs that drain to the mesh {#manual_roof_cells}
+
+A roof can be a subcatchment whose runoff lands on the 2D mesh cells around its
+building, with no node or pipe. The building is a hole in the mesh, so rain is
+not counted twice.
+
+1. In the **Generate 2D Mesh** panel, set the building layer's use to
+   **Building (hole)** and generate the mesh.
+2. Choose **Mesh → Create Roof Subcatchments from Buildings…**. It makes one
+   subcatchment per building polygon, 100% impervious, with its area taken from
+   the polygon without courtyards. Choose the name field, rain gage, slope,
+   roughness and depression storage.
+   \fig{19_roof_create_from_buildings.png, Create Roof Subcatchments from Buildings}
+3. To convert subcatchments you already have, select them and choose
+   **Mesh → Deliver Roof Runoff to Cells…**, or right-click them in the
+   attribute table and choose **Deliver runoff to 2D mesh cells…**. For one
+   subcatchment, pick **2D mesh cells** in its **Outlet**; the **…** button
+   opens the same dialog.
+
+The dialog lists what each roof will receive and why a roof is not ready.
+**Apply** changes the ready ones and leaves the others, as one **Undo** step.
+
+| Choice | What it does |
+| --- | --- |
+| **Automatic** | The run finds the cells around the hole that holds the roof's outline and shares the runoff by edge length. It keeps working when the mesh is generated again |
+| **Chosen cells** | For one roof at a time. Pick cells on the map or type their numbers; the shares must add up to 1. Choose them again after generating a new mesh, because cell numbers change |
+
+\fig{19_roof_deliver_runoff.png, Deliver Runoff to 2D Mesh Cells with one roof ready and the reason the other two are not}
+
+The map draws a line from the subcatchment to each receiving cell. The mesh
+layer's **Roof Cells** row outlines those cells, and the cell table's **Roof
+runoff from** column names the roofs.
+
+SWMMVis checks the outlets when it saves, which it also does before a run. It
+does not save a model with an empty outlet, chosen cells that are not in the
+mesh, LID units on such a roof, or water age, heat transport or reaction washoff
+together with such roofs. It warns when a roof has no hole around it, when the
+mesh also covers the roof (its rain then counts twice), and when roofs share a
+hole.
+
+```
+[SUBCATCHMENTS]
+Roof1  RG1  *  0.01  100  10  1  0
+
+[2D_SUBCATCHMENT_CELL_MAP]
+Roof1
+```
+
 ### Rainfall on the mesh
 
 Rain reaches the 2D surface according to `[2D_OPTIONS] RAINFALL_MODE`, set on
@@ -1565,7 +1614,7 @@ two-stage and first-order files have no such attribute.
 A mesh layer's appearance is edited in its style panel, laid out like the 2D
 results panel: a checklist of rows under **Vertices**, **Edges** and **Cells**,
 then a **Layer** group with **Display** and the fixed **Boundary Conditions**,
-**Coupled Nodes**, **Coupled Cells** and **Groundwater Markers** rows. Each row
+**Coupled Nodes**, **Coupled Cells**, **Roof Cells** and **Groundwater Markers** rows. Each row
 colors the mesh by one attribute and is a sublayer of its own in the Layers
 panel and the legend, with its own visibility, opacity and paint order.
 Right-clicking a row in the Layers panel and choosing **Properties…** opens the

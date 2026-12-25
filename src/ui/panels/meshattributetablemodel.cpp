@@ -765,7 +765,10 @@ void MeshAttributeTableModel::rebuildColumns()
                             tr("Number of 1D nodes directly mapped to this cell."))
                       << ro(QStringLiteral("coupledNodes"), tr("Coupled 1D nodes"), UnitKind::None,
                             tr("Direct cell mappings from [2D_TRIANGLE_NODE_MAP]. Vertex couplings "
-                               "are displayed separately by Coupled Nodes."));
+                               "are displayed separately by Coupled Nodes."))
+                      << ro(QStringLiteral("roofs"), tr("Roof runoff from"), UnitKind::None,
+                            tr("Subcatchments whose runoff lands on this cell "
+                               "([2D_SUBCATCHMENT_CELL_MAP])."));
         m_firstCellParamCol = int(m_columnSpecs.size());
         // One column per registry entry, so a new per-cell parameter shows up
         // here the moment it is added to mesh::cellParamSpecs().
@@ -1229,6 +1232,10 @@ QVariant MeshAttributeTableModel::data(const QModelIndex &index, int role) const
         if (spec.key == QLatin1String("coupledNodes")) {
             const auto nodes = m_cellCoupledNodes.value(row);
             return nodes.isEmpty() ? tr("None") : nodes.join(QStringLiteral(", "));
+        }
+        if (spec.key == QLatin1String("roofs")) {
+            const QStringList roofs = m_layer->roofsByCell().value(row);
+            return roofs.isEmpty() ? tr("None") : roofs.join(QStringLiteral(", "));
         }
         if (spec.key == QLatin1String("Index"))
             return row;

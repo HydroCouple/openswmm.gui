@@ -12,6 +12,7 @@ namespace swmmunits = openswmmvis::core::units;
 #include "ui/widgets/meshresolutionwidget.h"
 
 #include "ui/dialogs/meshgenerationdialog.h"
+#include "feature/footprints.h"
 #include "map/channelmeshadoptioncommand.h"
 #include "ui/theme/themehelpers.h"
 #include "ui/widgets/meshregiondefaultswidget.h"
@@ -683,6 +684,14 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
             }
             subHash = QCryptographicHash::hash(blob, QCryptographicHash::Sha256);
         }
+        // The buildings cut out of the boundary are part of the prepared rings.
+        for (const auto &spec : std::as_const(in.buildingLayers)) {
+            const QFileInfo file(spec.path);
+            QDataStream s(&subHash, QIODevice::WriteOnly | QIODevice::Append);
+            s.setVersion(QDataStream::Qt_6_0);
+            s << file.absoluteFilePath() << file.lastModified().toMSecsSinceEpoch() << file.size()
+              << spec.layerName << spec.crsWkt;
+        }
         // The trimming parameters participate in the key: the cached
         // payload is the PREPARED rings, so an entry built with different
         // trimming would silently mesh the wrong geometry.
@@ -875,6 +884,55 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
                 stageMark("boundary: conditioning");
             };
 
+            // Buildings, dissolved in mesh coordinates. One that cannot be read stops the run:
+            // meshing on would put cells inside it.
+            OGRGeometry *buildings = nullptr;
+            const auto destroyBuildings =
+                qScopeGuard([&] { OGRGeometryFactory::destroyGeometry(buildings); });
+            if (!in.buildingLayers.isEmpty()) {
+                OGRMultiPolygon footprints;
+                for (const auto &spec : std::as_const(in.buildingLayers)) {
+                    QVector<openswmmvis::feature::Footprint> read;
+                    QString problem;
+                    if (!openswmmvis::feature::readFootprints(
+                            {spec.path, spec.layerName, spec.crsWkt, {}}, in.meshCRSWkt, &read,
+                            &problem)) {
+                        if (boundaryCT)
+                            OGRCoordinateTransformation::DestroyCT(boundaryCT);
+                        fail(problem);
+                        return;
+                    }
+                    for (const auto &building : std::as_const(read)) {
+                        OGRPolygon polygon;
+                        const auto addRing = [&polygon](const QPolygonF &points) {
+                            OGRLinearRing ring;
+                            for (const QPointF &p : points)
+                                ring.addPoint(p.x(), p.y());
+                            polygon.addRing(&ring);
+                        };
+                        addRing(building.outline);
+                        for (const QPolygonF &court : building.courts)
+                            addRing(court);
+                        footprints.addGeometry(&polygon);
+                    }
+                }
+                buildings = footprints.UnaryUnion();
+                stageMark("boundary: buildings");
+            }
+            bool buildingsFailed = false;
+            /** @brief Cut the buildings out of an owned region, replacing it. */
+            const auto cutBuildings = [&](OGRGeometry *&region) {
+                if (!buildings || buildings->IsEmpty())
+                    return;
+                OGRGeometry *cut = region->Difference(buildings);
+                if (!cut) {
+                    buildingsFailed = true;
+                    return;
+                }
+                OGRGeometryFactory::destroyGeometry(region);
+                region = cut;
+            };
+
             bool cancelled = false;
             if (in.boundaryKind == BoundaryKind::Subcatchments) {
                 // Subcatchment rings arrived as POD copies (mesh CRS).  Dissolve
@@ -893,8 +951,10 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
                 }
                 OGRGeometry *unioned = mp.UnaryUnion();
                 stageMark("boundary: UnaryUnion (subcatchments)");
-                if (unioned)
+                if (unioned) {
+                    cutBuildings(unioned);
                     conditionRegion(unioned);
+                }
                 if (unioned) {
                     walkOgrGeom(unioned);
                     OGRGeometryFactory::destroyGeometry(unioned);
@@ -961,8 +1021,10 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
                             // Stop takes effect at the next check.
                             OGRGeometry *dissolved = mp.UnaryUnion();
                             stageMark("boundary: UnaryUnion");
-                            if (dissolved)
+                            if (dissolved) {
+                                cutBuildings(dissolved);
                                 conditionRegion(dissolved);
+                            }
                             if (dissolved) {
                                 walkOgrGeom(dissolved);
                                 OGRGeometryFactory::destroyGeometry(dissolved);
@@ -1009,7 +1071,26 @@ static void runMeshPipelineImpl(QPromise<MeshGenerationDialog::PipelineResult> &
                     << QPointF(me.xMax() + mdx, me.yMin() - mdy)
                     << QPointF(me.xMax() + mdx, me.yMax() + mdy)
                     << QPointF(me.xMin() - mdx, me.yMax() + mdy);
-                in.domains.append(box);
+                if (buildings) {
+                    auto *polygon = new OGRPolygon;
+                    OGRLinearRing ring;
+                    for (const QPointF &p : std::as_const(box))
+                        ring.addPoint(p.x(), p.y());
+                    ring.closeRings();
+                    polygon->addRing(&ring);
+                    OGRGeometry *region = polygon;
+                    cutBuildings(region);
+                    conditionRegion(region);
+                    walkOgrGeom(region);
+                    OGRGeometryFactory::destroyGeometry(region);
+                }
+                if (in.domains.isEmpty())
+                    in.domains.append(box);
+            }
+            if (buildingsFailed) {
+                fail(QObject::tr("The buildings could not be cut out of the mesh area. Check "
+                                 "their polygons for self-intersections."));
+                return;
             }
             stageMark("boundary ingestion");
         }
@@ -7071,6 +7152,10 @@ bool MeshGenerationDialog::collectInputs(PipelineInputs *out, QString *errOut, b
             spec.crsWkt = layerWkt(qLayer);
             out->quadRegionLayers.append(std::move(spec));
         }
+    for (const auto &buildingRow : rowsUsedAs(MeshRecipeModel::Use::Building))
+        if (auto *bLayer = recipeLayer(buildingRow.sourceId))
+            out->buildingLayers.append(
+                {bLayer->filePath(), bLayer->ogrLayerName(), layerWkt(bLayer)});
     // ── Size zones: layer identity and size (polygons read on the worker) ──
     for (const auto &zoneRow : rowsUsedAs(MeshRecipeModel::Use::SizeZone))
         if (auto *zLayer = recipeLayer(zoneRow.sourceId)) {

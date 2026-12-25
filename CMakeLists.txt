@@ -369,6 +369,7 @@ set(
         include/render/sublayers/pipefullnesssublayer.h
         include/render/sublayers/groundwatermarkersublayer.h
         include/layers/groundwatermapmarkers.h
+        include/layers/roofdelivery.h
         # Slice Z.1 — layer-scope Rule + RuleList (Q_OBJECT classes;
         # AUTOMOC needs the headers in this list).
         include/render/rule.h
@@ -523,6 +524,7 @@ set(
         include/feature/featuregeometry.h
         include/feature/featuretypes.h
         include/feature/featureroles.h
+        include/feature/footprints.h
         include/feature/featurestore.h
         include/layers/featurelayer.h
         include/map/featurecommands.h
@@ -1107,6 +1109,8 @@ set(
         include/ui/dialogs/infilassigntoselectiondialog.h
         include/ui/dialogs/meshgenerationdialog.h
         include/ui/dialogs/remap1d2ddialog.h
+        include/ui/dialogs/roofdeliverydialog.h
+        include/ui/dialogs/rooffootprintsdialog.h
         include/ui/dialogs/channelburndialog.h
         include/ui/dialogs/nodecompoundeditdialog.h
         include/ui/dialogs/subcatchcompoundeditdialog.h
@@ -1428,6 +1432,7 @@ set(
         src/render/sublayers/pipefullnesssublayer.cpp
         src/render/sublayers/groundwatermarkersublayer.cpp
         src/layers/groundwatermapmarkers.cpp
+        src/layers/roofdelivery.cpp
 
         # Plot
         src/plot/profilerouter.cpp
@@ -1514,6 +1519,7 @@ set(
         src/feature/featuregeometry.cpp
         src/feature/featuretypes.cpp
         src/feature/featureroles.cpp
+        src/feature/footprints.cpp
         src/feature/featurestore.cpp
         src/layers/featurelayer.cpp
         src/map/featurecommands.cpp
@@ -2081,6 +2087,8 @@ set(
         src/ui/dialogs/infilassigntoselectiondialog.cpp
         src/ui/dialogs/meshgenerationdialog.cpp
         src/ui/dialogs/remap1d2ddialog.cpp
+        src/ui/dialogs/roofdeliverydialog.cpp
+        src/ui/dialogs/rooffootprintsdialog.cpp
         src/ui/dialogs/channelburndialog.cpp
         src/ui/dialogs/nodecompoundeditdialog.cpp
         src/ui/dialogs/subcatchcompoundeditdialog.cpp

@@ -33,6 +33,7 @@
 #include "render/isublayerhost.h"
 #include "render/meshattributes.h"
 
+#include <QMap>
 #include <QByteArray>
 #include <QColor>
 #include <QLineF>
@@ -1164,6 +1165,21 @@ public:
     {
         return m_coupledCellSublayer;
     }
+    /*! Cells that receive roof runoff, styled like the coupled cells. */
+    [[nodiscard]] OpenSWMM::Render::CoupledCellSublayer *roofCellSublayer() const
+    {
+        return m_roofCellSublayer;
+    }
+
+    /*! \brief Re-read which cells receive roof runoff from the model engine
+     *  (setInfiltrationModel()'s model), and end the roofs' outlet lines there. Called on model
+     *  edits and when the mesh geometry changes. */
+    void refreshRoofCells();
+    /*! The subcatchments whose runoff lands on each receiving cell, by cell index. */
+    [[nodiscard]] const QMap<int, QStringList> &roofsByCell() const { return m_roofsByCell; }
+    /*! The cells of a highlight row: coupled to 1D nodes, or receiving roof runoff. */
+    [[nodiscard]] QVector<int>
+    highlightedCells(const OpenSWMM::Render::CoupledCellSublayer *row) const;
 
     /*! \brief R7: re-read the groundwater source and node-bed rows from the model engine
      *  (setInfiltrationModel()'s model) and repaint when they changed. Called on model edits;
@@ -1791,6 +1807,9 @@ private:
     OpenSWMM::Render::MeshBcSublayer *m_meshBcSublayer = nullptr;
     OpenSWMM::Render::CoupledNodeSublayer *m_coupledNodeSublayer = nullptr;
     OpenSWMM::Render::CoupledCellSublayer *m_coupledCellSublayer = nullptr;
+    OpenSWMM::Render::CoupledCellSublayer *m_roofCellSublayer = nullptr;
+    QMap<int, QStringList> m_roofsByCell; ///< refreshRoofCells()
+    size_t m_roofKey = 0;                 ///< What m_roofsByCell was found from; 0 = nothing yet
     OpenSWMM::Render::GroundwaterMarkerSublayer *m_gwMarkerSublayer = nullptr;
     // R7: rows read from the model engine by refreshGroundwaterMarkers(), and
     // their scene positions (rebuilt when the geometry or the rows change).

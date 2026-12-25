@@ -9,6 +9,7 @@
 
 #include "history/changesetmodel.h"
 
+#include "layers/roofdelivery.h"
 #include "core/swmmunits.h"
 #include "core/unitsystem.h"
 
@@ -373,6 +374,8 @@ QString ChangeSetModel::displayValue(const Change &c, const QString &stored) con
 {
     if (stored.isEmpty())
         return kDash;
+    if (stored == QLatin1String("*") && c.column == QLatin1String("outlet_node"))
+        return openswmmvis::roof::cellsLabel();
     bool numeric = false;
     const double v = stored.toDouble(&numeric);
     if (!numeric)

@@ -158,6 +158,8 @@ Subcatchment selections support common **Rain Gage**, **Outlet**, **Snow Pack**
 and **Aquifer** assignments. Outlet choices distinguish **Node:** from
 **Subcatchment:**. A name shared by both types is rejected because SWMM files
 cannot retain the distinction; rename one object before assigning that outlet.
+To send the runoff of the selected rows to 2D mesh cells, right-click them and
+choose **Deliver runoff to 2D mesh cells…** (\ref manual_roof_cells).
 Cycles are rejected for the whole batch. Empty snowpack/aquifer choices clear those optional assignments.
 Infiltration fields apply only to their method family. Switching between ordinary
 and modified variants retains the parameters; changing families starts with

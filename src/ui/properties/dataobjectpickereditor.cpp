@@ -33,6 +33,8 @@
 #include "pollutant/pollutantregistry.h"
 #include "lid/lidcontrolregistry.h"
 #include "ui/widgets/labeledcontrols.h"
+#include "layers/roofdelivery.h"
+#include "layers/swmm2dmeshlayer.h"
 #include "map/mapcanvas.h"
 #include "map/nodepicksession.h"
 
@@ -96,14 +98,8 @@ void DataObjectPickerEditor::setValue(const DataObjectRef &ref)
 
 QString DataObjectPickerEditor::selectedLabel() const
 {
-    QString selected = m_ref.currentName;
-    if (m_ref.kind == DataObjectRef::SubcatchOutlet && !selected.isEmpty()) {
-        const bool sub = m_ref.outletTarget == DataObjectRef::SubcatchmentOutlet ||
-            (m_ref.outletTarget == DataObjectRef::Automatic &&
-             swmm_node_index(m_ref.engine, selected.toUtf8().constData()) < 0);
-        selected = (sub ? tr("Subcatchment: %1") : tr("Node: %1")).arg(selected);
-    }
-    return selected;
+    return m_ref.kind == DataObjectRef::SubcatchOutlet ? openswmmvis::roof::outletLabel(m_ref)
+                                                       : m_ref.currentName;
 }
 
 namespace
@@ -225,6 +221,13 @@ QStringList referenceChoices(const DataObjectRef &ref)
             // Virtual junctions are legal outlet targets too: a point
             // lateral is integrated at the zero-storage node (engine plan
             // VJ_LATERAL_INFLOW_PLAN_2026-09-04).
+            bool mesh = ref.outletTarget == DataObjectRef::CellsOutlet ||
+                        openswmmvis::roof::hasMesh(ref.engine);
+            if (const auto *canvas = ref.layer->editCanvas(); canvas && !mesh)
+                for (auto *layer : canvas->layers())
+                    mesh = mesh || qobject_cast<SWMM2DMeshLayer *>(layer);
+            if (mesh) // without one the browse button says why the choice is missing
+                items << openswmmvis::roof::cellsLabel();
             const int nn = swmm_node_count(ref.engine);
             for (int i = 0; i < nn; ++i)
                 if (const char *id = swmm_node_id(ref.engine, i))
@@ -489,7 +492,11 @@ void DataObjectPickerEditor::onComboTextChanged(const QString &text)
     m_ref.currentName = text;
     if (m_ref.kind == DataObjectRef::SubcatchOutlet) {
         m_ref.outletTarget = DataObjectRef::Automatic;
-        if (text.startsWith(tr("Node: "))) {
+        m_ref.outletCells.clear();
+        if (text == openswmmvis::roof::cellsLabel()) {
+            m_ref.outletTarget = DataObjectRef::CellsOutlet;
+            m_ref.currentName = QStringLiteral("*");
+        } else if (text.startsWith(tr("Node: "))) {
             m_ref.outletTarget = DataObjectRef::NodeOutlet;
             m_ref.currentName = text.mid(tr("Node: ").size());
         } else if (text.startsWith(tr("Subcatchment: "))) {
@@ -572,12 +579,12 @@ void DataObjectPickerEditor::onPickerClicked()
         connect(session, &NodePickSession::cancelled, session, &QObject::deleteLater);
         return;
     }
-    // The outlet picker is pure selection over existing nodes/subcatchments —
-    // no "create new" target, so the browse button is a no-op note.
+    // Nodes and subcatchments are picked from the dropdown; the browse button
+    // opens the delivery to 2D mesh cells.
     if (m_ref.kind == DataObjectRef::SubcatchOutlet) {
-        QMessageBox::information(this, tr("Subcatchment Outlet"),
-                                 tr("Pick an existing node or subcatchment as this "
-                                    "subcatchment's outlet from the dropdown."));
+        const char *id = swmm_subcatch_id(m_ref.engine, m_ref.hostNodeIdx);
+        if (id)
+            emit m_ref.layer->roofDeliveryRequested({QString::fromUtf8(id)});
         return;
     }
 

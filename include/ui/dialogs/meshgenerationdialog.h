@@ -279,6 +279,8 @@ public:
             double maximumSize = 0;
         };
         QVector<SizeZoneLayerSpec> sizeZoneLayers;
+        /*! Building layers, read by the worker: their polygons are cut out of the mesh area. */
+        QVector<QuadRegionLayerSpec> buildingLayers;
         // Vertical unit conversion: multiply all DTM-sampled Z values by this
         // factor before writing to the mesh.  Accounts for DTM being in a
         // different vertical unit than the SWMM model.

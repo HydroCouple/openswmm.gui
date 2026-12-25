@@ -675,7 +675,7 @@ private slots:
         model.setRows(rows());
         QCOMPARE(model.rowCount(), 9);
         QCOMPARE(MeshRecipeModel::choices(model.rows()[0]), (QVector<Use>{Use::NotUsed, Use::MeshArea}));
-        QCOMPARE(MeshRecipeModel::choices(model.rows()[8]).size(), 7);
+        QCOMPARE(MeshRecipeModel::choices(model.rows()[8]).size(), 8);
         // A new recipe: roles choose; only the first domain layer is the mesh area.
         model.applyRoleDefaults();
         const QVector<Use> defaults{Use::NotUsed, Use::MeshArea, Use::NotUsed,
@@ -719,7 +719,7 @@ private slots:
         std::unique_ptr<QWidget> useEditor(delegate.createEditor(&parent, {}, use));
         auto *combo = qobject_cast<QComboBox *>(useEditor.get());
         QVERIFY(combo);
-        QCOMPARE(combo->count(), 4);
+        QCOMPARE(combo->count(), 5);
         delegate.setEditorData(combo, use);
         QCOMPARE(combo->currentData().toInt(), int(Use::NotUsed));
         combo->setCurrentIndex(combo->findData(int(Use::SizeZone)));

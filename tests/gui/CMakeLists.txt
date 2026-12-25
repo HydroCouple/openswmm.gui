@@ -2333,6 +2333,8 @@ add_swmmvis_gui_test(test_subcatchpropertyadapter
     # G3/G4 — groundwaterRef() summary text.
     ${CMAKE_SOURCE_DIR}/src/ui/properties/groundwatersummary.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/properties/groundwatersummary.h
+    # outletRef() / setOutletRef(): the outlet, 2D mesh cells included.
+    ${CMAKE_SOURCE_DIR}/src/layers/roofdelivery.cpp
     # The adapter's row builder references the USER_FLAGS surface
     # (userFlagsSummaryFor + SWMMModelLayer::ensureUserFlagsModel). Pull in the
     # two small real helpers; resolve the heavy layer method with a link stub
@@ -7423,6 +7425,17 @@ swmmvis_link_full_app_deps(test_meshrows)
 set_property(TEST test_meshrows APPEND PROPERTY ENVIRONMENT
     "SWMMVIS_MESH_ROWS_OUTPUT=${CMAKE_SOURCE_DIR}/tests/gui/data/output_meshrows"
     "SWMMVIS_MESH_ROWS_DATA=${CMAKE_SOURCE_DIR}/tests/gui/data/meshrows")
+
+# Subcatchments that deliver to 2D mesh cells (workplans/ROOF_SUBCATCHMENT_GUI_PLAN_2026-12-24.md):
+# delivery dialog, Outlet picker, map, checks before a save, roofs from a building layer.
+add_swmmvis_gui_test(test_roofdelivery
+    test_roofdelivery.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_roofdelivery)
+set_tests_properties(test_roofdelivery PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR}")
 
 # Mesh style rows, Phase 4 (workplans/MESH_STYLE_ROWS_2026-12-03.md): the QSG renderer draws
 # every cell / edge / vertex row through its own node group and cache in row order, cell rows

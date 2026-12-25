@@ -178,13 +178,14 @@ class TestMeshRows : public QObject
     Q_OBJECT
 
 private slots:
-    /** @brief The constructor seeds the seven fixed and legacy rows in paint order; new rows get
+    /** @brief The constructor seeds the eight fixed and legacy rows in paint order; new rows get
      *  prefixed ids, go on top of their kind and report their heading. */
     void addRowsPerKind_idsPrefixedAndGrouped()
     {
         SWMM2DMeshLayer layer(stripMesh(), QStringLiteral("rows.2dm"));
         QCOMPARE(ids(layer), (QStringList{"mesh.fill", "mesh.edges", "mesh.bc", "mesh.vertices",
                                           "mesh.coupledNodes", "mesh.coupledCells",
+                                          "mesh.roofCells",
                                           "mesh.groundwaterMarkers"}));
         QCOMPARE(layer.sublayerGroups(), (QStringList{"Vertices", "Edges", "Cells"}));
         QCOMPARE(layer.sublayerGroup(layer.meshFillSublayer()), 2);
@@ -286,7 +287,7 @@ private slots:
         QVERIFY(layer.removeMeshSublayer(QStringLiteral("mesh.edges")));
         QVERIFY(layer.removeMeshSublayer(QStringLiteral("mesh.vertices")));
         QVERIFY(!layer.meshEdgeSublayer() && !layer.meshNodeSublayer());
-        QCOMPARE(layer.sublayers().size(), 4);
+        QCOMPARE(layer.sublayers().size(), 5);
         // A re-added kind takes its historic place.
         auto *edges = layer.addEdgeSublayer({});
         QVERIFY(edges);
@@ -381,10 +382,10 @@ private slots:
 
         SWMM2DMeshLayer layer(stripMesh(), QStringLiteral("legacy.2dm"));
         ISublayerHost::loadSublayersFromJson(layer, legacy);
-        // No band / isoline sublayers appear; the seven rows stay.
+        // No band / isoline sublayers appear; the eight rows stay.
         QVERIFY(!ISublayerHost::findSublayer(layer, QStringLiteral("mesh.contourBands")));
         QVERIFY(!ISublayerHost::findSublayer(layer, QStringLiteral("mesh.isolines")));
-        QCOMPARE(layer.sublayers().size(), 7);
+        QCOMPARE(layer.sublayers().size(), 8);
 
         auto *fill = layer.meshFillSublayer();
         QVERIFY(fill);
@@ -590,7 +591,7 @@ private slots:
                  QStringLiteral("mesh.display"));
         QCOMPARE(layerGroup->child(1)->data(Qt::UserRole).toString(),
                  QStringLiteral("mesh.groundwaterMarkers"));
-        QCOMPARE(layerGroup->child(4)->data(Qt::UserRole).toString(), QStringLiteral("mesh.bc"));
+        QCOMPARE(layerGroup->child(5)->data(Qt::UserRole).toString(), QStringLiteral("mesh.bc"));
         // A Layers-panel reorder (childrenChanged) shows here.
         QVERIFY(layer.moveSublayer(layer.sublayers().indexOf(area),
                                    layer.sublayers().indexOf(mannings)));

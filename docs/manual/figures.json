@@ -1642,6 +1642,16 @@
       "typeInto": "default: <project>.2dm"
     },
     {
+      "name": "19_roof_deliver_runoff.png",
+      "lane": "human",
+      "_note": "Run test_roofdelivery and copy tests/gui/data/roof_delivery_output/dialog_automatic.png."
+    },
+    {
+      "name": "19_roof_create_from_buildings.png",
+      "lane": "human",
+      "_note": "Run test_roofdelivery and copy tests/gui/data/roof_delivery_output/dialog_buildings.png."
+    },
+    {
       "name": "19_mesh_panel_terrain_fit.png",
       "lane": "offscreen",
       "action": "model.generateMesh",

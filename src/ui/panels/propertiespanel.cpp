@@ -324,6 +324,8 @@ QString meshGroupName(MeshAttributeTableModel::Kind kind, const QString &key)
     if (key.startsWith("coupl"))
         return kind == Kind::Cell ? PropertiesPanel::tr("Coupled 1D nodes")
                                   : PropertiesPanel::tr("Node coupling");
+    if (key == "roofs")
+        return PropertiesPanel::tr("Roof runoff");
     if (key == "mannings" || key == "initDepth" || key == "initHgl" || key == "initU" ||
         key == "initV" || key == "conveyance")
         return PropertiesPanel::tr("Hydraulics");

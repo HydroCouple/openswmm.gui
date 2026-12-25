@@ -727,6 +727,7 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
     //        m_nodes.vertexRows  one node per vertex row (Pass 5: markers)
     //        m_nodes.coupledMark (Pass 5b: SWMM-coupled markers — CoupledNodeSublayer)
     //        m_nodes.coupledCellFill/Outline (direct node-to-cell footprints)
+    //        m_nodes.roofCellFill/Outline (cells that receive roof runoff)
     //        m_nodes.gwMark      (Pass 5c: groundwater markers — GroundwaterMarkerSublayer)
     //        m_nodes.selTri/selEdge/selVert (§V selection overlay — cyan)
     //        m_nodes.cellLabels  one group per cell row (Pass 3c: cell value labels; last so
@@ -770,6 +771,8 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         m_nodes.coupledMark = makeColoredNode();
         m_nodes.coupledCellFill = makeFlatNode(Qt::transparent);
         m_nodes.coupledCellOutline = makeFlatNode(Qt::transparent);
+        m_nodes.roofCellFill = makeFlatNode(Qt::transparent);
+        m_nodes.roofCellOutline = makeFlatNode(Qt::transparent);
         m_nodes.gwMark = makeColoredNode();
         m_nodes.selTri = makeFlatNode(kSelTriColor);
         m_nodes.selEdge = makeFlatNode(kSelEdgeColor);
@@ -785,6 +788,8 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
         root->appendChildNode(m_nodes.coupledMark);
         root->appendChildNode(m_nodes.coupledCellFill);
         root->appendChildNode(m_nodes.coupledCellOutline);
+        root->appendChildNode(m_nodes.roofCellFill);
+        root->appendChildNode(m_nodes.roofCellOutline);
         root->appendChildNode(m_nodes.gwMark);
         root->appendChildNode(m_nodes.selTri);
         root->appendChildNode(m_nodes.selEdge);
@@ -975,6 +980,8 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
             uploadColoredVerts(coupledMarkNode, empty_c);
             uploadFlatVerts(m_nodes.coupledCellFill, empty_p);
             uploadFlatVerts(m_nodes.coupledCellOutline, empty_p);
+            uploadFlatVerts(m_nodes.roofCellFill, empty_p);
+            uploadFlatVerts(m_nodes.roofCellOutline, empty_p);
             uploadColoredVerts(gwMarkNode, empty_c);
             uploadFlatVerts(selTriNode, empty_p);
             uploadFlatVerts(selEdgeNode, empty_p);
@@ -2448,23 +2455,25 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
             }
         }
         // Exact cell footprints: sparse O(couplings), never decimated by terrain LOD.
-        std::vector<QSGGeometry::Point2D> coupledCellFill, coupledCellOutline;
-        if (const auto *sub = m_layer->coupledCellSublayer(); sub && sub->isVisible()) {
+        const auto drawCells = [&](const OpenSWMM::Render::CoupledCellSublayer *sub,
+                                   QSGGeometryNode *fillNode, QSGGeometryNode *outlineNode) {
+            std::vector<QSGGeometry::Point2D> cellFill, cellOutline;
+            if (!sub || !sub->isVisible()) {
+                uploadFlatVerts(fillNode, cellFill);
+                uploadFlatVerts(outlineNode, cellOutline);
+                return;
+            }
             const auto *style = sub->coupledStyle();
             const auto withCellOpacity = [sub](QColor color) {
                 color.setAlphaF(color.alphaF() * sub->opacity());
                 return color;
             };
-            setFlatColor(m_nodes.coupledCellFill, withCellOpacity(style->fillColor()));
-            setFlatColor(m_nodes.coupledCellOutline, withCellOpacity(style->outlineColor()));
+            setFlatColor(fillNode, withCellOpacity(style->fillColor()));
+            setFlatColor(outlineNode, withCellOpacity(style->outlineColor()));
             const float halfWidth = float(style->outlineWidthPx()) * 0.5f * invView;
-            QSet<int> drawn;
-            for (const auto &row : m_layer->cellCouplings()) {
-                const int cellIndex = row.tri;
-                if (row.nodeId.isEmpty() || drawn.contains(cellIndex) || cellIndex < 0 ||
-                    cellIndex + 1 >= m_layer->m_cellSceneStart.size())
+            for (const int cellIndex : m_layer->highlightedCells(sub)) {
+                if (cellIndex + 1 >= m_layer->m_cellSceneStart.size())
                     continue;
-                drawn.insert(cellIndex);
                 const int start = m_layer->m_cellSceneStart[cellIndex];
                 const int end = m_layer->m_cellSceneStart[cellIndex + 1];
                 if (start == end)
@@ -2480,20 +2489,23 @@ QSGNode *SWMM2DMeshQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaintNod
                     for (const QPointF &point : {tri.a, tri.b, tri.c}) {
                         QSGGeometry::Point2D vertex;
                         vertex.set(float(point.x() - ox), float(point.y() - oy));
-                        coupledCellFill.push_back(vertex);
+                        cellFill.push_back(vertex);
                     }
                 }
                 // Use the outer cell ring so quads do not show their storage diagonal.
                 for (int k = 0; k < polygon.size(); ++k) {
                     const QPointF a = polygon[k] - QPointF(ox, oy);
                     const QPointF b = polygon[(k + 1) % polygon.size()] - QPointF(ox, oy);
-                    appendThickSeg(coupledCellOutline, float(a.x()), float(a.y()),
+                    appendThickSeg(cellOutline, float(a.x()), float(a.y()),
                                    float(b.x()), float(b.y()), halfWidth);
                 }
             }
-        }
-        uploadFlatVerts(m_nodes.coupledCellFill, coupledCellFill);
-        uploadFlatVerts(m_nodes.coupledCellOutline, coupledCellOutline);
+            uploadFlatVerts(fillNode, cellFill);
+            uploadFlatVerts(outlineNode, cellOutline);
+        };
+        drawCells(m_layer->coupledCellSublayer(), m_nodes.coupledCellFill,
+                  m_nodes.coupledCellOutline);
+        drawCells(m_layer->roofCellSublayer(), m_nodes.roofCellFill, m_nodes.roofCellOutline);
 
         // ---- Pass 5c: groundwater sources / aquifer node beds (R7) ------
         // A handful of markers, drawn at every zoom (no vertex LOD gate):

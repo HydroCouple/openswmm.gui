@@ -52,8 +52,11 @@ void CoupledCellStyle::fromJson(const QJsonObject &json)
         setOutlineWidthPx(json.value("outlineWidthPx").toDouble(m_width));
 }
 
-CoupledCellSublayer::CoupledCellSublayer(QString id, QObject *parent)
-    : ISublayer(parent), m_id(std::move(id)), m_style(new CoupledCellStyle(this))
+CoupledCellSublayer::CoupledCellSublayer(QString id, QObject *parent, QString name, QString legend)
+    : ISublayer(parent), m_id(std::move(id)),
+      m_name(name.isEmpty() ? tr("Coupled Cells") : std::move(name)),
+      m_legend(legend.isEmpty() ? tr("Cells coupled to 1D nodes") : std::move(legend)),
+      m_style(new CoupledCellStyle(this))
 {
     connect(m_style, &SublayerStyle::styleChanged, this, &ISublayer::invalidated);
 }
@@ -80,7 +83,7 @@ void CoupledCellSublayer::setOpacity(qreal opacity)
 QList<LegendSymbolItem> CoupledCellSublayer::legendSymbolItems() const
 {
     LegendSymbolItem item;
-    item.label = tr("Cells coupled to 1D nodes");
+    item.label = m_legend;
     item.sublayerId = m_id;
     SymbolLayer fill;
     fill.kind = SymbolLayerKind::SimpleFill;

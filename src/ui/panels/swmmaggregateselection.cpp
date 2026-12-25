@@ -39,7 +39,9 @@ QVariant comparable(const QVariant &value)
         return int(value.value<NodeCompoundEditRef>().kind); // Navigation; values are compared inside the row editor.
     if (value.userType() == qMetaTypeId<DataObjectRef>()) {
         const auto ref = value.value<DataObjectRef>();
-        return QVariantList{int(ref.kind), ref.currentName, int(ref.outletTarget)};
+        QVariantList cells;
+        for (const auto &row : ref.outletCells) cells << row.first << row.second;
+        return QVariantList{int(ref.kind), ref.currentName, int(ref.outletTarget), cells};
     }
     return value;
 }

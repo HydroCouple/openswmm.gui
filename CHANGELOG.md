@@ -37,6 +37,15 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   triplets in `packaging/macos/vcpkg-triplets`), and a new step,
   `scripts/check_macos_minimum.py`, reads the stamp of every executable and library in the
   package and fails on one that needs anything newer. 14 is what the bundled NumPy needs.
+- **Roofs can drain straight onto the 2D mesh.** A subcatchment's **Outlet** can now be **2D mesh
+  cells**: the cells around its building, found by the run, or cells you choose with their shares.
+  Set it in the properties, the attribute table or **Deliver Roof Runoff to Cells…** for many roofs
+  at once, each as one Undo step. The map draws lines to the receiving cells and the mesh has a
+  **Roof Cells** row. **Create Roof Subcatchments from Buildings…** makes one subcatchment per
+  building polygon, and the mesh panel's **Building (hole)** use leaves buildings out of the mesh.
+  Needs an engine with `swmm_2d_hole_cells`.
+- **A model with a subcatchment that has no outlet is no longer saved.** The file could not be
+  opened again. The message names the subcatchments.
 - **Rainfall by region of the 2D mesh (HydroCouple/openswmm.engine#411).** Simulation Options, 2D
   Surface Routing, Processes: **By region…** beside **Rainfall mode** gives the cells of a region
   tag their own rain gage and factor (`[2D_RAINFALL]`). Other cells follow the rainfall mode. The

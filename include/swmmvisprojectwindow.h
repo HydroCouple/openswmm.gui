@@ -22,6 +22,7 @@
 #include <QMdiSubWindow>
 #include <QList>
 #include <QPointF>
+#include <QDialog>
 #include <QPointer>
 #include <QRectF>
 #include <QJsonObject>
@@ -271,6 +272,9 @@ public:
      *   lifetime.
      */
     SelectionManager *selectionManager() const;
+
+    /*! Open the delivery-to-2D-cells dialog for these subcatchments. */
+    void showRoofDelivery(QStringList names);
 
     /** Offset mode (LINK_OFFSETS option). True = ELEVATION, false = DEPTH.
      * @return Cached LINK_OFFSETS interpretation; not a fresh engine read or guarantee a prior
@@ -1529,6 +1533,7 @@ private:
     quint64 mSideBySideLoad = 0;    ///< Counts exports: a late one is not shown.
     bool mSideBySideFrom3D = false; ///< The 3D view stepped aside for side by side.
     bool mSyncingChangeSelection = false; ///< The map's and the changes' selections echo.
+    QPointer<QDialog> mRoofDelivery; ///< See showRoofDelivery().
     SelectionManager *mSelectionManager = nullptr;
     bool mCanvasCRSAdopted = false; // true after first successful loadModel
     bool mHasChanges = false;

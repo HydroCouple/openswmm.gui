@@ -207,7 +207,8 @@ private:
      *  Root child order, fixed whatever the row count (tests index it):
      *  cellsUnder(0), edgeRows(1), edgeWall(2), edgeBc[0..5](3–8), cellsOver(9),
      *  vertexRows(10), coupledMark(11), coupledCellFill(12), coupledCellOutline(13),
-     *  gwMark(14), selTri(15), selEdge(16), selVert(17), cellLabels(18). Inside each
+     *  roofCellFill(14), roofCellOutline(15), gwMark(16), selTri(17), selEdge(18),
+     *  selVert(19), cellLabels(20). Inside each
      *  container the rows follow SWMM2DMeshLayer::sublayers() — the first row at the bottom. */
     struct SceneNodes {
         QSGNode *cellsUnder = nullptr;       // every cell row's fill + filled contours
@@ -219,6 +220,8 @@ private:
         QSGGeometryNode *coupledMark = nullptr;
         QSGGeometryNode *coupledCellFill = nullptr;
         QSGGeometryNode *coupledCellOutline = nullptr;
+        QSGGeometryNode *roofCellFill = nullptr;
+        QSGGeometryNode *roofCellOutline = nullptr;
         QSGGeometryNode *gwMark = nullptr; // R7 groundwater sources / node beds
         QSGGeometryNode *selTri = nullptr;
         QSGGeometryNode *selEdge = nullptr;

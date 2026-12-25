@@ -382,7 +382,8 @@ private slots:
             return out;
         };
         using Use = MeshRecipeModel::Use;
-        const QList<Use> polygonUses{Use::NotUsed, Use::MeshArea, Use::SizeZone, Use::Region};
+        const QList<Use> polygonUses{Use::NotUsed, Use::MeshArea, Use::SizeZone, Use::Region,
+                                     Use::Building};
         const int regionRow = rowNamed("picker_regions");
         QVERIFY(regionRow >= 0);
         QVERIFY(model->index(regionRow, MeshRecipeModel::LayerColumn)

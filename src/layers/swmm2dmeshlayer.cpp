@@ -16,8 +16,10 @@
 #include "core/crsreproject.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "core/preferencesmanager.h"
+#include "layers/roofdelivery.h"
 #include "layers/swmmmodellayer.h"
 #include <openswmm/engine/openswmm_infil2d.h>
+#include <openswmm/engine/openswmm_subcatchments.h>
 
 #include "core/unitsystem.h"
 #include "mesh/meshcellgeom.h"
@@ -1090,20 +1092,17 @@ public:
         }
 
         // Direct cell couplings stay visible independently of terrain/vertex LOD.
-        if (const auto *sub = m_layer->coupledCellSublayer(); sub && sub->isVisible()) {
+        for (const auto *sub : {m_layer->coupledCellSublayer(), m_layer->roofCellSublayer()}) {
+            if (!sub || !sub->isVisible())
+                continue;
             const auto *style = sub->coupledStyle();
             QPen outline(withOpacity(style->outlineColor(), sub->opacity()));
             outline.setCosmetic(true);
             outline.setWidthF(style->outlineWidthPx());
             p->setPen(outline);
             p->setBrush(withOpacity(style->fillColor(), sub->opacity()));
-            QSet<int> drawn;
-            for (const auto &row : m_layer->cellCouplings()) {
-                if (row.nodeId.isEmpty() || drawn.contains(row.tri) || row.tri < 0 ||
-                    row.tri >= m_layer->mesh().triangles.size())
-                    continue;
-                drawn.insert(row.tri);
-                const auto &cell = m_layer->mesh().triangles[row.tri];
+            for (const int index : m_layer->highlightedCells(sub)) {
+                const auto &cell = m_layer->mesh().triangles[index];
                 QPolygonF polygon;
                 for (int k = 0; k < cell.vertexCount(); ++k) {
                     const int vertex = cell.vertex(k);
@@ -1281,16 +1280,21 @@ SWMM2DMeshLayer::SWMM2DMeshLayer(mesh::MeshResult result, const QString &sourceP
         new OpenSWMM::Render::CoupledNodeSublayer(QStringLiteral("mesh.coupledNodes"), this);
     m_coupledCellSublayer =
         new OpenSWMM::Render::CoupledCellSublayer(QStringLiteral("mesh.coupledCells"), this);
+    m_roofCellSublayer = new OpenSWMM::Render::CoupledCellSublayer(
+        QStringLiteral("mesh.roofCells"), this, tr("Roof Cells"), tr("Cells receiving roof runoff"));
+    m_roofCellSublayer->coupledStyle()->setFillColor(QColor(33, 102, 172, 65));
+    m_roofCellSublayer->coupledStyle()->setOutlineColor(QColor(33, 102, 172, 235));
     m_gwMarkerSublayer = new OpenSWMM::Render::GroundwaterMarkerSublayer(
         QStringLiteral("mesh.groundwaterMarkers"), this);
     // Paint order (bottom-up): fill → edges → BC ring → vertices → coupled nodes → coupled
-    // cells → groundwater markers. Rows added later go on top of their kind (insertMeshRow()).
+    // cells → roof cells → groundwater markers. Rows added later go on top of their kind (insertMeshRow()).
     m_sublayerOrder = {fillRow,
                        edgeRow,
                        m_meshBcSublayer,
                        vertexRow,
                        m_coupledNodeSublayer,
                        m_coupledCellSublayer,
+                       m_roofCellSublayer,
                        m_gwMarkerSublayer};
 
     // Mesh vertices default ON: the renderers' LOD gates
@@ -1851,6 +1855,7 @@ void SWMM2DMeshLayer::rebuildSceneGeometry()
     ++m_geomRevision;
     invalidateSurfaceOwnership();
     refreshSublayerLegendInputs();
+    refreshRoofCells();
 
     // Notify the graphics item (if any) that its geometry changed.
     if (m_graphicsItem)
@@ -2316,6 +2321,7 @@ void SWMM2DMeshLayer::setActiveMesh(bool active)
     if (m_active == active)
         return;
     m_active = active;
+    refreshRoofCells();
     emit activeMeshChanged(m_active);
     emit repaintRequested();
 }
@@ -5058,6 +5064,7 @@ void SWMM2DMeshLayer::setInfiltrationModel(::SWMMModelLayer *model)
                 m_gwRows.clear();
                 m_gwRowOfCell.clear();
                 m_gwZones = {};
+                m_roofsByCell.clear();
                 ++m_attrRevision;
                 emit meshEditsChanged();
             });
@@ -5066,6 +5073,7 @@ void SWMM2DMeshLayer::setInfiltrationModel(::SWMMModelLayer *model)
                 refreshSurfaceOwnership();
                 refreshGroundwaterMarkers();
                 refreshGroundwaterZones();
+                refreshRoofCells();
             });
         }
     }
@@ -5073,6 +5081,67 @@ void SWMM2DMeshLayer::setInfiltrationModel(::SWMMModelLayer *model)
     refreshSurfaceOwnership();
     refreshGroundwaterMarkers();
     refreshGroundwaterZones();
+    refreshRoofCells();
+}
+
+QVector<int>
+SWMM2DMeshLayer::highlightedCells(const OpenSWMM::Render::CoupledCellSublayer *row) const
+{
+    QSet<int> cells;
+    if (row == m_coupledCellSublayer) {
+        for (const auto &coupling : m_mesh.cellCouplings)
+            if (!coupling.nodeId.isEmpty())
+                cells.insert(coupling.tri);
+    } else if (row == m_roofCellSublayer) {
+        for (auto it = m_roofsByCell.cbegin(); it != m_roofsByCell.cend(); ++it)
+            cells.insert(it.key());
+    }
+    QVector<int> valid;
+    for (const int cell : std::as_const(cells))
+        if (cell >= 0 && cell < m_mesh.triangles.size())
+            valid.append(cell);
+    return valid;
+}
+
+void SWMM2DMeshLayer::refreshRoofCells()
+{
+    const SWMM_Engine engine = m_infiltrationModel ? m_infiltrationModel->engine() : nullptr;
+    // Most model edits move no runoff, and the hole search takes seconds on a large mesh.
+    const size_t key = qHashMulti(1, openswmmvis::roof::fingerprint(engine), m_geomRevision,
+                                  m_active, quintptr(engine));
+    if (key == m_roofKey)
+        return;
+    m_roofKey = key;
+    QMap<int, QStringList> byCell;
+    QHash<QString, QVector<QPointF>> ends;
+    QVector<int> roofs = openswmmvis::roof::cellOutlets(engine).keys();
+    std::sort(roofs.begin(), roofs.end());
+    if (!roofs.isEmpty() && !m_mesh.triangles.isEmpty()) {
+        const auto receiving = openswmmvis::roof::receivingCells(engine, m_mesh, roofs);
+        for (int k = 0; k < roofs.size(); ++k) {
+            const QString name = QString::fromUtf8(swmm_subcatch_id(engine, roofs[k]));
+            for (const auto &row : receiving[k].cells) {
+                if (row.first < 0 || row.first >= m_mesh.triangles.size())
+                    continue;
+                byCell[row.first].append(name);
+                const auto &cell = m_mesh.triangles[row.first];
+                QPointF center;
+                for (int v = 0; v < cell.vertexCount(); ++v)
+                    center += m_mesh.vertices[cell.vertex(v)].xy / cell.vertexCount();
+                double x = center.x(), y = center.y();
+                CRSReproject::transformPointsInPlace(m_transform, &x, &y, 1);
+                if (std::isfinite(x) && std::isfinite(y))
+                    ends[name].append(QPointF(x, -y)); // Y-flip as the scene
+            }
+        }
+    }
+    if (m_infiltrationModel && m_active) // the runoff goes to the active mesh
+        m_infiltrationModel->setRoofOutletEnds(ends);
+    if (byCell == m_roofsByCell)
+        return;
+    m_roofsByCell = byCell;
+    ++m_attrRevision; // the map overlay and the cell table follow
+    emit repaintRequested();
 }
 
 void SWMM2DMeshLayer::refreshGroundwaterZones()
