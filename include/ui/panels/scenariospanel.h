@@ -80,6 +80,8 @@ signals:
     void newScenarioRequested();
     void commitRequested();
     void switchRequested(const QString &scenario);
+    void renameRequested(const QString &scenario);
+    void deleteRequested(const QString &scenario);
     /// Make @p scenario follow @p source, or none when it is empty.
     void followRequested(const QString &scenario, const QString &source);
     /// Review… on a scenario that did not follow @p source.

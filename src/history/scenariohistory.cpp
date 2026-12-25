@@ -69,6 +69,27 @@ const ScenarioRef *State::scenario(const QString &name) const
     return nullptr;
 }
 
+int State::ownRevisions(const QString &name) const
+{
+    // Everything reached from @p todo that is not in @p held.
+    const auto reach = [this](QStringList todo, const QSet<QString> &held) {
+        QSet<QString> out;
+        while (!todo.isEmpty()) {
+            const QString id = todo.takeLast();
+            if (id.isEmpty() || held.contains(id) || out.contains(id))
+                continue;
+            out.insert(id);
+            if (const Revision *r = revision(id))
+                todo << r->parents;
+        }
+        return out;
+    };
+    QStringList own, others{status.baseRevisionId};
+    for (const ScenarioRef &r : refs)
+        (r.isScenario() && r.name == name ? own : others) << r.revisionId;
+    return int(reach(own, reach(others, {})).size());
+}
+
 bool State::isBehind(const ScenarioRef &ref) const
 {
     const ScenarioRef *source = ref.follows.isEmpty() ? nullptr : scenario(ref.follows);
@@ -669,6 +690,29 @@ Result createScenario(const QString &path, const QString &name, const QString &f
     const char *from = nullptr, *desc = nullptr;
     const QByteArray f = utf8OrNull(fromRef, &from), d = utf8OrNull(description, &desc);
     const int rc = swmm_scn_create(p.get(), name.toUtf8().constData(), from, desc);
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
+}
+
+Result renameScenario(const QString &path, const QString &name, const QString &newName)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const int rc =
+        swmm_scn_rename(p.get(), name.toUtf8().constData(), newName.toUtf8().constData());
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
+}
+
+Result deleteScenario(const QString &path, const QString &name)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const int rc = swmm_scn_delete(p.get(), name.toUtf8().constData());
     if (rc < 0)
         return p.fail(rc);
     return {};

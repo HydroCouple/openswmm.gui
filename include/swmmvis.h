@@ -500,6 +500,10 @@ private:
     /// Review… (screen 19) names the scenarios @p only it is about and the scenario @p source they
     /// follow: they are the ones included, the first one selected.
     void updateFromBaseline(const QString &source = {}, const QStringList &only = {});
+    /// Ask for scenario @p name's new name and rename it.
+    void renameScenario(const QString &name);
+    /// Ask, then delete scenario @p name; its revisions and runs stay in the project.
+    void deleteScenario(const QString &name);
     /// Make @p scenario follow @p source, or none when it is empty (G20).
     void setScenarioFollow(const QString &scenario, const QString &source);
     /// Show what the last follow did over the map, once the project's state shows it (screen 19).

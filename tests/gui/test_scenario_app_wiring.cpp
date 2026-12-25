@@ -77,6 +77,7 @@
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -181,6 +182,7 @@ private slots:
     void aViewSavedWithARevisionIsRestored();
     void aSwitchKeepsTheCurrentView();
     void followersMoveWithBaseline();
+    void renameAndDeleteFromTheScenariosPane();
     void cleanUpFreesOldRevisionsAndRuns();
     void exportProjectWritesACopyThatOpens();
     void controlActionsFollowTheRunAndTheTimeSlider();
@@ -1743,6 +1745,136 @@ void TestScenarioAppWiring::followersMoveWithBaseline()
     QCOMPARE(x, 853.598);
     QCOMPARE(y, 722.435);
     QVERIFY(!mPw->scenarioService()->state().changes.isEmpty());
+}
+
+void TestScenarioAppWiring::renameAndDeleteFromTheScenariosPane()
+{
+    using openswmmvis::ui::ThemeManager;
+    // Baseline is open. Alt A has one revision of its own; Alt B, on Baseline's, follows it.
+    const QString baseline = QStringLiteral("Baseline"), altA = QStringLiteral("Alt A"),
+                  altB = QStringLiteral("Alt B"), trunk = QStringLiteral("Bigger trunk"),
+                  run = QStringLiteral("run_20261224T000000Z");
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/rename_delete"),
+                                QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(b.save(pinnedDepths()), qPrintable(b.error()));
+    const QString r1 = b.commit(QStringLiteral("Imported site_drainage_model.inp"));
+    const QString text = b.text();
+    QVERIFY2(b.createScenario(altA, r1) && b.switchTo(altA, text) && b.save(workingCopyEdits()) &&
+                 !b.commit(QStringLiteral("Edits")).isEmpty() && b.createScenario(altB, r1) &&
+                 b.switchTo(baseline, text),
+             qPrintable(b.error()));
+    const QString path = QFileInfo(b.project()).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto window = [this, path]() -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path &&
+                pw->scenarioService()->isAvailable() && !pw->scenarioService()->isBusy() &&
+                pw->scenarioService()->state().refs.size() == 3)
+                return pw;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(window(), 60000);
+    mPw = window();
+    ScenarioService *service = mPw->scenarioService();
+    auto *panel = mWin->findChild<openswmmvis::ui::ScenariosPanel *>();
+    QVERIFY(panel);
+    QTRY_COMPARE(panel->service(), service);
+    service->setFollow(altB, altA);
+    QTRY_VERIFY_WITH_TIMEOUT(!service->isBusy(), 30000);
+    service->setBaselineRun(altA, run);
+
+    // The card's menu: neither for Baseline, both for a scenario that is not open.
+    const auto item = [panel](const QString &scenario, const char *name) {
+        auto *menu = panel->createScenarioMenu(scenario, panel);
+        return menu->findChild<QAction *>(QLatin1String(name));
+    };
+    for (const char *name : {"scenariosRename", "scenariosDelete"}) {
+        QVERIFY(item(baseline, name) && item(altA, name));
+        QVERIFY(!item(baseline, name)->isEnabled());
+        QVERIFY(item(baseline, name)->toolTip().contains(QStringLiteral("keeps its name")));
+        QVERIFY(item(altA, name)->isEnabled());
+    }
+
+    const auto rename = [this, &item](const QString &from, const QString &to) {
+        item(from, "scenariosRename")->trigger();
+        auto *ask = mWin->findChild<QInputDialog *>(QStringLiteral("renameScenarioDialog"));
+        if (!ask)
+            return false;
+        const bool startsAtTheName = ask->textValue() == from;
+        ask->setTextValue(to);
+        ask->accept();
+        return startsAtTheName;
+    };
+    // A name in use is refused, and nothing changes.
+    QSignalSpy failed(service, &ScenarioService::operationFailed);
+    QVERIFY(rename(altA, altB));
+    QTRY_VERIFY_WITH_TIMEOUT(!service->isBusy(), 30000);
+    QCOMPARE(failed.count(), 1);
+    QVERIFY(service->state().scenario(altA));
+    QTRY_VERIFY(!mWin->findChild<QInputDialog *>(QStringLiteral("renameScenarioDialog")));
+
+    QVERIFY(rename(altA, trunk));
+    QTRY_VERIFY_WITH_TIMEOUT(service->state().scenario(trunk) && !service->isBusy(), 30000);
+    QVERIFY(!service->state().scenario(altA));
+    QCOMPARE(service->state().scenario(altB)->follows, trunk);
+    QCOMPARE(service->baselineRun(trunk), run);
+    QVERIFY(service->baselineRun(altA).isEmpty());
+    QCOMPARE(mWin->statusBar()->currentMessage(), QStringLiteral("Renamed Alt A to Bigger trunk."));
+
+    // Delete asks first and says what goes; Cancel keeps the scenario.
+    const auto ask = [this, &item, &trunk]() -> QMessageBox * {
+        item(trunk, "scenariosDelete")->trigger();
+        return mWin->findChild<QMessageBox *>(QStringLiteral("deleteScenarioDialog"));
+    };
+    const auto deleteButton = [](QMessageBox *box) -> QAbstractButton * {
+        for (QAbstractButton *button : box->buttons())
+            if (box->buttonRole(button) == QMessageBox::DestructiveRole)
+                return button;
+        return nullptr;
+    };
+    QCOMPARE(service->state().revisions.size(), 2);
+    QCOMPARE(service->state().ownRevisions(trunk), 1);
+    QCOMPARE(service->state().ownRevisions(altB), 0);
+    QMessageBox *box = ask();
+    QVERIFY(box);
+    QCOMPARE(box->text(), QStringLiteral("Delete Bigger trunk?"));
+    QCOMPARE(box->informativeText(),
+             QStringLiteral("The revision that only it holds will leave the Revisions list, and "
+                            "Clean up can then free it.\n\nTo keep it, put a Milestone on its last "
+                            "revision first.\n\nIts runs stay.\n\nThese follow it, and will "
+                            "follow no scenario: Alt B."));
+    QCOMPARE(box->defaultButton(), box->button(QMessageBox::Cancel));
+    const auto theme = ThemeManager::instance()->mode();
+    for (const auto mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
+        ThemeManager::instance()->setMode(mode);
+        QTest::qWait(300);
+        QVERIFY(box->grab().save(kOutput + (mode == ThemeManager::Mode::Light
+                                                ? QStringLiteral("/19-delete-light.png")
+                                                : QStringLiteral("/19-delete-dark.png"))));
+    }
+    ThemeManager::instance()->setMode(theme);
+    box->button(QMessageBox::Cancel)->click();
+    QTRY_VERIFY(!mWin->findChild<QMessageBox *>(QStringLiteral("deleteScenarioDialog")));
+    QVERIFY(!service->isBusy() && service->state().scenario(trunk));
+
+    box = ask();
+    QVERIFY(box && deleteButton(box));
+    deleteButton(box)->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!service->state().scenario(trunk) && !service->isBusy(), 30000);
+    QVERIFY(service->state().scenario(altB)->follows.isEmpty());
+    QCOMPARE(service->state().revisions.size(), 1);
+    QVERIFY(service->baselineRun(trunk).isEmpty());
+    // Neither is an edit of the model.
+    QVERIFY(mPw && !mPw->hasChanges() && !service->isChangedOutside());
+
+    // The open scenario can be renamed, not deleted.
+    service->switchTo(altB, SWMM_SCN_REFUSE);
+    QTRY_VERIFY_WITH_TIMEOUT(!service->isBusy() && service->state().status.scenario == altB, 30000);
+    QVERIFY(item(altB, "scenariosRename")->isEnabled());
+    QVERIFY(!item(altB, "scenariosDelete")->isEnabled());
+    QVERIFY(item(altB, "scenariosDelete")->toolTip().contains(QStringLiteral("is open")));
+    QCOMPARE(failed.count(), 1);
 }
 
 void TestScenarioAppWiring::cleanUpFreesOldRevisionsAndRuns()

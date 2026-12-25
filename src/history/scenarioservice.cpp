@@ -317,6 +317,38 @@ void ScenarioService::createScenario(const QString &name, const QString &fromRef
         std::move(done));
 }
 
+void ScenarioService::renameScenario(const QString &name, const QString &newName, Done done)
+{
+    const QString path = mPath;
+    write(
+        tr("Rename"), [path, name, newName] { return engine::renameScenario(path, name, newName); },
+        [this, name, newName, done](const Result &r) {
+            if (r.ok()) {
+                setBaselineRun(newName, baselineRun(name));
+                setBaselineRun(name, {});
+                if (const int n = mFollowConflicts.take(name))
+                    mFollowConflicts.insert(newName, n);
+            }
+            if (done)
+                done(r);
+        });
+}
+
+void ScenarioService::deleteScenario(const QString &name, Done done)
+{
+    const QString path = mPath;
+    write(
+        tr("Delete"), [path, name] { return engine::deleteScenario(path, name); },
+        [this, name, done](const Result &r) {
+            if (r.ok()) {
+                setBaselineRun(name, {});
+                mFollowConflicts.remove(name);
+            }
+            if (done)
+                done(r);
+        });
+}
+
 void ScenarioService::adoptHistory(Done done)
 {
     const QString path = mPath;

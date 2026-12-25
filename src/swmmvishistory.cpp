@@ -82,6 +82,7 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QFutureWatcher>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -386,6 +387,10 @@ void SWMMVis::initializeHistory()
             });
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::saveAsGeoPackageRequested, this,
             [this] { ui->actionSaveAs->trigger(); });
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::renameRequested, this,
+            &SWMMVis::renameScenario);
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::deleteRequested, this,
+            &SWMMVis::deleteScenario);
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::followRequested, this,
             &SWMMVis::setScenarioFollow);
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::reviewFollowRequested, this,
@@ -742,6 +747,72 @@ void SWMMVis::reloadChangedProject()
             return;
         owner->setHasChanges(false);
         reloadProjectWindow(owner);
+    });
+    ask->open();
+}
+
+void SWMMVis::renameScenario(const QString &name)
+{
+    const QPointer<ScenarioService> service(activeScenarioService());
+    if (!service || !service->state().scenario(name))
+        return;
+    auto *ask = new QInputDialog(this);
+    ask->setObjectName(QStringLiteral("renameScenarioDialog"));
+    ask->setAttribute(Qt::WA_DeleteOnClose);
+    ask->setWindowTitle(tr("Rename scenario"));
+    ask->setLabelText(tr("New name for %1:").arg(name));
+    ask->setTextValue(name);
+    ask->setOkButtonText(tr("Rename"));
+    connect(ask, &QInputDialog::textValueSelected, this, [this, service, name](const QString &t) {
+        const QString newName = t.trimmed();
+        if (!service || newName.isEmpty() || newName == name)
+            return;
+        service->renameScenario(
+            name, newName, [this, name, newName](const openswmmvis::history::Result &r) {
+                if (r.ok()) // else the service reported the failure
+                    statusBar()->showMessage(tr("Renamed %1 to %2.").arg(name, newName), 8000);
+            });
+    });
+    ask->open();
+}
+
+void SWMMVis::deleteScenario(const QString &name)
+{
+    const QPointer<ScenarioService> service(activeScenarioService());
+    if (!service || !service->state().scenario(name))
+        return;
+    const openswmmvis::history::State &state = service->state();
+    QStringList text;
+    if (const int n = state.ownRevisions(name))
+        text << (n == 1 ? tr("The revision that only it holds will leave the Revisions list, and "
+                             "Clean up can then free it.")
+                        : tr("The %1 revisions that only it holds will leave the Revisions list, "
+                             "and Clean up can then free them.")
+                              .arg(n))
+             << (n == 1 ? tr("To keep it, put a Milestone on its last revision first.")
+                        : tr("To keep them, put a Milestone on its last revision first."));
+    text << tr("Its runs stay.");
+    QStringList followers;
+    for (const auto &ref : state.refs)
+        if (ref.follows == name)
+            followers << ref.name;
+    if (!followers.isEmpty())
+        text << tr("These follow it, and will follow no scenario: %1.")
+                    .arg(followers.join(QStringLiteral(", ")));
+    auto *ask = new QMessageBox(QMessageBox::Warning, tr("Delete scenario"),
+                                tr("Delete %1?").arg(name), QMessageBox::Cancel, this);
+    ask->setObjectName(QStringLiteral("deleteScenarioDialog"));
+    ask->setAttribute(Qt::WA_DeleteOnClose);
+    ask->setInformativeText(text.join(QStringLiteral("\n\n")));
+    QPushButton *remove = ask->addButton(tr("&Delete"), QMessageBox::DestructiveRole);
+    ask->setDefaultButton(QMessageBox::Cancel);
+    connect(remove, &QAbstractButton::clicked, this, [this, service, name] {
+        if (!service)
+            return;
+        service->deleteScenario(name, [this, name](const openswmmvis::history::Result &r) {
+            if (r.ok()) // else the service reported the failure
+                statusBar()->showMessage(tr("Deleted %1.").arg(name), 8000);
+        });
     });
     ask->open();
 }

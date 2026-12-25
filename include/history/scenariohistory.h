@@ -189,6 +189,9 @@ struct State {
     int changedObjects() const;
     /// The scenario named @p name; nullptr for none.
     const ScenarioRef *scenario(const QString &name) const;
+    /// How many revisions only scenario @p name reaches: no other scenario, no milestone and not
+    /// the working copy's base. They leave the state when it is deleted.
+    int ownRevisions(const QString &name) const;
     /// @p ref follows a scenario whose head it is not built on: it stayed at the last follow, or
     /// it has not been updated since it was made to follow.
     bool isBehind(const ScenarioRef &ref) const;
@@ -554,6 +557,10 @@ Result switchTo(const QString &path, const QString &ref, int onDirty, const Acto
 Result revert(const QString &path, const QString &ref, const QString &message, const Actor &who);
 Result createScenario(const QString &path, const QString &name, const QString &fromRef,
                       const QString &description = {});
+/// Give a scenario another name; its followers and its updates take it (swmm_scn_rename).
+Result renameScenario(const QString &path, const QString &name, const QString &newName);
+/// Delete a scenario's name; its revisions and runs stay in the file (swmm_scn_delete).
+Result deleteScenario(const QString &path, const QString &name);
 /// Give a project written before history existed a history: its runs and saved model become
 /// import revisions (swmm_scn_adopt_history). The value is the number of revisions made; a
 /// project that has a revision is left as it is.

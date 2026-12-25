@@ -95,6 +95,10 @@ public:
     void switchTo(const QString &ref, int onDirty, Done done = {});
     void createScenario(const QString &name, const QString &fromRef, const QString &description,
                         Done done = {});
+    /// Give scenario @p name another name; its baseline run (baselineRun) goes with it.
+    void renameScenario(const QString &name, const QString &newName, Done done = {});
+    /// Delete scenario @p name, not its revisions or runs; its baseline run is forgotten.
+    void deleteScenario(const QString &name, Done done = {});
     /// Give a project written before history existed a history (engine::adoptHistory).
     void adoptHistory(Done done = {});
     /// The run a scenario's results are compared with, as New scenario from this run… keeps it;

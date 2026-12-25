@@ -723,19 +723,41 @@ QMenu *ScenariosPanel::createScenarioMenu(const QString &scenario, QWidget *pare
     const history::ScenarioRef *ref = state.scenario(scenario);
     const QString follows = ref ? ref->follows : QString();
     const QString source = follows.isEmpty() ? history::kBaselineScenario : follows;
-    if (!ref || scenario == source || !state.scenario(source))
-        return menu;
+    if (ref && scenario != source && state.scenario(source)) {
+        menu->addSeparator();
+        QAction *follow = menu->addAction(tr("Follow %1").arg(source));
+        follow->setObjectName(QStringLiteral("scenariosFollow"));
+        follow->setCheckable(true);
+        follow->setChecked(!follows.isEmpty());
+        connect(follow, &QAction::triggered, this, [this, scenario, source](bool on) {
+            emit followRequested(scenario, on ? source : QString());
+        });
+        QAction *what = menu->addAction(
+            tr("Updates it with each new revision of %1. It never resolves a conflict.")
+                .arg(source));
+        what->setEnabled(false);
+    }
+
+    // Rename and Delete (screen 19). The engine refuses both for Baseline.
     menu->addSeparator();
-    QAction *follow = menu->addAction(tr("Follow %1").arg(source));
-    follow->setObjectName(QStringLiteral("scenariosFollow"));
-    follow->setCheckable(true);
-    follow->setChecked(!follows.isEmpty());
-    connect(follow, &QAction::triggered, this, [this, scenario, source](bool on) {
-        emit followRequested(scenario, on ? source : QString());
-    });
-    QAction *what = menu->addAction(
-        tr("Updates it with each new revision of %1. It never resolves a conflict.").arg(source));
-    what->setEnabled(false);
+    menu->setToolTipsVisible(true);
+    QAction *rename = menu->addAction(tr("Rename…"));
+    rename->setObjectName(QStringLiteral("scenariosRename"));
+    connect(rename, &QAction::triggered, this,
+            [this, scenario] { emit renameRequested(scenario); });
+    QAction *remove = menu->addAction(tr("Delete…"));
+    remove->setObjectName(QStringLiteral("scenariosDelete"));
+    connect(remove, &QAction::triggered, this,
+            [this, scenario] { emit deleteRequested(scenario); });
+    if (scenario == history::kBaselineScenario) {
+        for (QAction *action : {rename, remove}) {
+            action->setEnabled(false);
+            action->setToolTip(tr("Other scenarios are updated from Baseline: it keeps its name."));
+        }
+    } else if (scenario == state.status.scenario) {
+        remove->setEnabled(false);
+        remove->setToolTip(tr("%1 is open. Switch to another scenario first.").arg(scenario));
+    }
     return menu;
 }
 
