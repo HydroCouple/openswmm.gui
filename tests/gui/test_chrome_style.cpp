@@ -46,6 +46,7 @@
 #include <QStyledItemDelegate>
 #include <QStatusBar>
 #include <QStyleFactory>
+#include <QToolBar>
 #include <QStyleOptionButton>
 #include <QStyleOptionComboBox>
 #include <QStyleOptionToolButton>
@@ -204,6 +205,7 @@ private slots:
     void readOnlyDateCellsShowOneDate();
     void primaryPropertyFillsTheButton();
     void ribbonMenuFacesShowTheChevronUnderTheLabel();
+    void toolbarSplitButtonsShowNoDarkMenuSegment();
     void autoSizedColumnsFitTheirSemiboldHeaders();
     void dockTitleButtonsAndTabsAreVisible();
     void checkAndRadioIndicatorsAreWhole();
@@ -1028,6 +1030,49 @@ void TestChromeStyle::autoSizedColumnsFitTheirSemiboldHeaders()
  *  V2b rule gives it, and every dock tab has a line around it, rounded on top, as the tabs of the
  *  toolbox's own tab widget (Tools / History) have. Grabs and measurements go to the evidence
  *  folder. */
+/*! The profile toolbars' Save ▾ is a split button outside the ribbon. With no menu-button
+ *  rule its menu segment came out as a dark block in the manual's profile captures. Built
+ *  as the profile dialogs build it: a toolbar action with an icon and a menu. The block
+ *  shows only on a native display; under the offscreen platform this passes either way. */
+void TestChromeStyle::toolbarSplitButtonsShowNoDarkMenuSegment()
+{
+    qApp->setStyle(new ChromeStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
+    qApp->setStyleSheet(chromeStyleSheet(openswmmvis::ui::lightColors(), false));
+    QPixmap pixmap(16, 16);
+    pixmap.fill(Qt::gray);
+    QToolBar bar;
+    QAction *saveAction = bar.addAction(QIcon(pixmap), QStringLiteral("Save"));
+    auto *menu = new QMenu(&bar);
+    menu->addAction(QStringLiteral("Revert to saved"));
+    saveAction->setMenu(menu);
+    auto *save = qobject_cast<QToolButton *>(bar.widgetForAction(saveAction));
+    QVERIFY(save);
+    save->setPopupMode(QToolButton::MenuButtonPopup);
+    save->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    bar.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&bar));
+    save->clearFocus();
+
+    // Rendered as the manual's capture does: twice the scale, onto a transparent page.
+    QPixmap page(save->size() * 2);
+    page.setDevicePixelRatio(2.0);
+    page.fill(Qt::transparent);
+    save->render(&page, QPoint(), QRegion(), QWidget::DrawWindowBackground | QWidget::DrawChildren);
+    const QImage image = page.toImage();
+    // The menu segment is the button's right end; only its thin chevron may be dark.
+    const int segment =
+        2 * qMax(8, save->style()->pixelMetric(QStyle::PM_MenuButtonIndicator, nullptr, save));
+    int dark = 0;
+    int all = 0;
+    for (int y = 4; y < image.height() - 4; ++y)
+        for (int x = image.width() - segment; x < image.width() - 2; ++x, ++all) {
+            const QColor color = image.pixelColor(x, y);
+            dark += color.alpha() > 128 && color.lightness() < 90 ? 1 : 0;
+        }
+    QVERIFY2(all > 0 && dark * 3 < all,
+             qPrintable(QStringLiteral("%1 of %2 menu-segment pixels are dark").arg(dark).arg(all)));
+}
+
 void TestChromeStyle::dockTitleButtonsAndTabsAreVisible()
 {
     const QString output = QStringLiteral(DOCK_CHROME_TEST_OUTPUT);

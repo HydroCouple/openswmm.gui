@@ -313,7 +313,10 @@ QString sharedControlsSheet(const ThemeColors &c, int fw)
                " border: 1px solid transparent; border-radius: 6px; padding: 2px; }\n"
                "QToolButton:hover { background-color: %2; }\n"
                "QToolButton:pressed, QToolButton:checked { background-color: %2; color: %3; }\n"
-               "QToolButton:disabled { color: %4; }\n")
+               "QToolButton:disabled { color: %4; }\n"
+               // A split button's menu segment (the profile toolbars' Save ▾) otherwise comes
+               // out as a dark block on a native display; the ribbon sets its own below.
+               "QToolButton::menu-button { border: none; background: transparent; }\n")
                .arg(hex(c.text), hex(c.accentSoft), hex(c.accentInk),
                     rgba(c.text, kDisabledShare));
     css += QStringLiteral("QToolButton:focus { border: %1px solid %2; padding: %3px; }\n")
