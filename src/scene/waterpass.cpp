@@ -44,10 +44,10 @@ struct Wave {
  *        slope variance with the chop's is about a light breeze's (Cox and Munk: 0.003 + 0.005 U).
  */
 constexpr Wave kWaves[4] = {
-    {3.7, 20.0, 0.06}, {2.3, 75.0, 0.07}, {1.4, -35.0, 0.06}, {0.9, 140.0, 0.05}};
-constexpr double kChopLength = 0.6;            ///< The chop's noise cell, meters.
-constexpr double kChopSlope = 0.05;            ///< The chop's slope per unit noise gradient.
-constexpr double kChopDrift[2] = {0.11, 0.07}; ///< The chop's drift, m/s east and north.
+    {3.4, 49.0, 0.055}, {2.6, 13.0, 0.065}, {1.5, 67.0, 0.04}, {1.1, -1.0, 0.035}};
+constexpr double kChopLength = 0.7;            ///< The chop's noise cell, meters.
+constexpr double kChopSlope = 0.072;           ///< The chop's slope per unit noise gradient.
+constexpr double kChopDrift[2] = {0.35, 0.2};  ///< The chop's drift, m/s east and north.
 constexpr double kNoiseCells = 4096.0;         ///< mesh_water.frag's noise lattice repeats.
 constexpr double kChopPeriod = kNoiseCells * kChopLength; ///< The chop's drift wraps here.
 /*!
@@ -64,8 +64,10 @@ constexpr double kFlowRoughGain = 1.0;
 constexpr double kFlowRoughSpeed = 1.5;
 /*! rief Turbidity: the body's in-scatter varies by this share over cells of this size, along
  *         the flow. */
-constexpr double kTurbidityCell = 8.0;
-constexpr double kTurbidityContrast = 0.12;
+constexpr double kTurbidityCell = 4.0;
+constexpr double kTurbidityContrast = 0.07;
+/*! \brief Owner 2026-12-25: the far glitter twinkles: a cell's turns a second, about. */
+constexpr double kTwinkleRate = 1.6;
 
 QShader loadShader(const char *name)
 {
@@ -648,17 +650,17 @@ void WaterPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     }
     putColor(block + 68, m_look.shallow);
     putColor(block + 72, m_look.deep);
-    // The ripples: each wave's direction, wavenumber and steepness, and its phase on the clock
+    // The ripples: the four waves' directions east, their directions north, their wavenumbers and
+    // their steepnesses (the shader takes the four at once), and each one's phase on the clock
     // (deep-water dispersion), wrapped on the CPU so the shader's floats stay exact.
     for (int w = 0; w < 4; ++w) {
         const Wave &wave = kWaves[w];
         const double k = 2.0 * kPi / wave.wavelength;
         const double heading = wave.headingDeg * kPi / 180.0;
-        float *slot = block + 76 + 4 * w;
-        slot[0] = float(std::cos(heading));
-        slot[1] = float(std::sin(heading));
-        slot[2] = float(k);
-        slot[3] = float(wave.steepness);
+        block[76 + w] = float(std::cos(heading));
+        block[80 + w] = float(std::sin(heading));
+        block[84 + w] = float(k);
+        block[88 + w] = float(wave.steepness);
         block[92 + w] = float(wrapped(std::sqrt(kGravity * k) * m_time, 2.0 * kPi));
     }
     // The flow map: two phases a half period apart, each advecting the ripples along the velocity
@@ -687,6 +689,14 @@ void WaterPass::writeUniforms(QRhi *rhi, QRhiResourceUpdateBatch *updates,
     MeshPass::putDepthBias(block + 112, input);
     // R38: the sun's brightness, while the sun lights the water (the hillshade, as block[67]).
     block[116] = input.hillshade ? float(std::max(input.sunBrightness, 0.0)) : 1.0f;
+    // The far glitter's twinkle: its clock in turns, wrapped where the noise lattice does.
+    block[117] = float(wrapped(kTwinkleRate * m_time, kNoiseCells));
+    // The wind's heading (the gusts' drift's): the chop's crests lie across it.
+    {
+        const double speed = std::hypot(kGustDrift[0], kGustDrift[1]);
+        block[118] = float(kGustDrift[0] / speed);
+        block[119] = float(kGustDrift[1] / speed);
+    }
     // The wind's gusts and the current's roughness and turbidity (mesh_water.frag), the gusts'
     // drift wrapped at the noise lattice's period.
     block[120] = float(wrapped(kGustDrift[0] * m_time, kGustPeriod));
