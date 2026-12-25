@@ -1494,8 +1494,23 @@
     },
     {
       "name": "23_profile_display_panel.png",
-      "lane": "human",
-      "_note": "lane:human \u2014 the panel opens without a dialog, which the capture engine cannot frame; see tests/manual/manual_figures/README.md \u00a72.7."
+      "lane": "live",
+      "action": "analysis.plotProfile",
+      "widget": "dockWidgetProfiles1D",
+      "floatDock": true,
+      "hostSelect": "J3",
+      "hostSelectMore": [
+        "O1"
+      ],
+      "hostSelectIn": "ObjectBrowserPanel",
+      "hostSelectFirst": true,
+      "prepareActions": [
+        "showDisplayPanel"
+      ],
+      "size": "1400x850",
+      "settleMs": 1800,
+      "_model": "examples/site_drainage/site_drainage_model.inp",
+      "_note": "Use a completed site-drainage run. As 23_profile_overview.png, then the profile's Display button (its showDisplayPanel action) opens the panel. A row opens only on a pointer click, so none is open."
     },
     {
       "name": "23_profile_attribute_tracks.png",

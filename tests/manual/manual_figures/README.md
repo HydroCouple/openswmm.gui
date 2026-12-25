@@ -65,7 +65,9 @@ immediately even when later closed, so capture only disposable working copies.
 A GUI screenshot proves the displayed state, not solver correctness or persistence.
 
 Whole-window recipes use `page` to activate the actual project and
-`prepareActions: ["map.zoomExtent"]` to fit the network. Scope ribbon tabs with
+`prepareActions: ["map.zoomExtent"]` to fit the network. A checkable preparation
+action is switched on, never off, so the profile's `showDisplayPanel` stays open
+when a tab kept from an earlier figure already shows it. Scope ribbon tabs with
 `tabIn: "compactToolbarTabBar"` to avoid matching similarly named dock tabs.
 `hostSelectMore` adds selected objects, for example two profile endpoints.
 A `widget` row with an `action` selects after the action and its `page` (the

@@ -185,7 +185,7 @@ the LID rows need LIDs on the path, and the groundwater rows need 2D groundwater
 results under the path. The panel and **All properties…** edit the same
 settings, so a change in either shows in the other at once.
 
-\figtodo{23_profile_display_panel.png, The Display panel beside a 1D profile with two runs — the HGL row open}
+\fig{23_profile_display_panel.png, The Display panel beside a 1D profile — click a row to open its settings}
 
 ### Saved profiles {#manual_saved_profiles}
 
