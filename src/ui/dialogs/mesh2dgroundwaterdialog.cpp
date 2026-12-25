@@ -531,6 +531,7 @@ QStringList Mesh2DGroundwaterDialog::configurationOptionKeys()
                         QStringLiteral("GW_CLOCK"),
                         QStringLiteral("GW_BASE_STEP"),
                         QStringLiteral("GW_MAX_STEP"),
+                        QStringLiteral("GW_CHECK_MARGIN"),
                         QStringLiteral("GW_BUDGET_FRACTION"),
                         QStringLiteral("GW_HEAD_TOLERANCE"),
                         QStringLiteral("GW_BINDS_SURFACE_DT")};
@@ -823,6 +824,7 @@ Mesh2DGroundwaterDialog::Mesh2DGroundwaterDialog(SWMM_Engine engine, QWidget *pa
 {
     m_clockOptionsSupported = !optionText(engine, "GW_CLOCK").isEmpty();
     m_baseStepAutoSupported = !optionText(engine, "GW_BASE_STEP_EFFECTIVE").isEmpty();
+    m_checkMarginSupported = !optionText(engine, "GW_CHECK_MARGIN").isEmpty();
     buildUi(initialPage);
     loadFromEngine();
     if (parent) {
@@ -1172,6 +1174,11 @@ void Mesh2DGroundwaterDialog::buildOptionsPage()
          tr("Maximum elapsed groundwater step, in seconds. It may be shorter than the base "
             "interval; a fine maximum also refines producer checks."),
          1e9, 3600.},
+        {"GW_CHECK_MARGIN", tr("Chec&k margin"), tr("s"),
+         tr("How long a cell may wait for a groundwater check after its accuracy limit asks for "
+            "one, in seconds. A smaller margin lets cells take longer steps, which is usually "
+            "faster. Automatic uses the surface Max time step, and larger values count as it."),
+         1e9, 5.},
         {"GW_BUDGET_FRACTION", tr("Storage &used per step"), tr("of what is available"),
          tr("Fraction of available storage or head room used before requesting an update. "
             "Must be greater than zero and at most one."),
@@ -1182,34 +1189,42 @@ void Mesh2DGroundwaterDialog::buildOptionsPage()
          .999999999, .05},
     };
     for (const auto &field : clockFields) {
+        const QString key = QString::fromLatin1(field.key);
+        const bool margin = key == QLatin1String("GW_CHECK_MARGIN");
+        if (margin && !m_checkMarginSupported)
+            continue;
         auto *spin = new NumberField(clock);
-        spin->setObjectName(QStringLiteral("gwClock_") + QString::fromLatin1(field.key));
+        spin->setObjectName(QStringLiteral("gwClock_") + key);
         spin->setDecimals(9);
         spin->setRange(1e-9, field.maximum);
         spin->setValue(field.initial);
         spin->setToolTip(field.help);
-        m_clockNumbers.insert(QString::fromLatin1(field.key), spin);
-        if (qstrcmp(field.key, "GW_BASE_STEP") != 0) {
+        m_clockNumbers.insert(key, spin);
+        if (!margin && key != QLatin1String("GW_BASE_STEP")) {
             addSetting(clockForm, field.label, spin, field.unit);
             continue;
         }
-        // AUTO lets the engine choose: 0.125 s for cells with exchanging node beds, else 1 s.
-        m_baseStepAuto = new QCheckBox(tr("&Automatic"), clock);
-        m_baseStepAuto->setObjectName("gwClock_GW_BASE_STEP_auto");
-        m_baseStepAuto->setToolTip(tr("Let the engine choose the base interval: 0.125 s for "
-                                      "the cells that exchange with 1D nodes, 1 s elsewhere."));
-        m_baseStepAuto->setAccessibleDescription(m_baseStepAuto->toolTip());
-        m_baseStepAuto->setVisible(m_baseStepAutoSupported);
-        addSetting(clockForm, field.label, spin, field.unit, nullptr, m_baseStepAuto);
-        connect(m_baseStepAuto, &QCheckBox::toggled, this, [this, spin](bool automatic) {
+        // AUTO lets the engine choose. Base interval: 0.125 s for cells with exchanging node
+        // beds, else 1 s. Check margin: the surface MAX_TIMESTEP.
+        auto *box = new QCheckBox(margin ? tr("Auto&matic") : tr("&Automatic"), clock);
+        box->setObjectName(spin->objectName() + QStringLiteral("_auto"));
+        box->setToolTip(margin ? tr("Use the surface Max time step as the margin.")
+                               : tr("Let the engine choose the base interval: 0.125 s for "
+                                    "the cells that exchange with 1D nodes, 1 s elsewhere."));
+        box->setAccessibleDescription(box->toolTip());
+        box->setVisible(margin || m_baseStepAutoSupported);
+        m_clockAuto.insert(key, box);
+        m_clockManual.insert(key, field.initial);
+        addSetting(clockForm, field.label, spin, field.unit, nullptr, box);
+        connect(box, &QCheckBox::toggled, this, [this, spin, key](bool automatic) {
             if (automatic) {
                 if (spin->value() > spin->minimum())
-                    m_baseStepManual = spin->value();
+                    m_clockManual[key] = spin->value();
                 spin->setSpecialValueText(tr("Automatic"));
                 spin->setValue(spin->minimum());
             } else {
                 spin->setSpecialValueText(QString());
-                spin->setValue(m_baseStepManual);
+                spin->setValue(m_clockManual.value(key));
             }
             refreshClockGates();
         });
@@ -1228,17 +1243,23 @@ void Mesh2DGroundwaterDialog::buildOptionsPage()
     refreshClockGates();
 }
 
+bool Mesh2DGroundwaterDialog::clockAutomatic(const QString &key) const
+{
+    const auto *box = m_clockAuto.value(key);
+    return box && box->isChecked();
+}
+
 void Mesh2DGroundwaterDialog::refreshClockGates()
 {
     const bool independent = m_clockCombo->currentData() == QStringLiteral("INDEPENDENT");
     m_clockCombo->setEnabled(m_editable && m_clockOptionsSupported);
-    const bool baseAutomatic = m_baseStepAuto && m_baseStepAuto->isChecked();
     for (auto it = m_clockNumbers.cbegin(); it != m_clockNumbers.cend(); ++it)
         it.value()->setEnabled(m_editable && m_clockOptionsSupported && independent &&
-                               !(baseAutomatic && it.key() == QLatin1String("GW_BASE_STEP")));
-    if (m_baseStepAuto)
-        m_baseStepAuto->setEnabled(m_editable && m_clockOptionsSupported &&
-                                   m_baseStepAutoSupported && independent);
+                               !clockAutomatic(it.key()));
+    for (auto it = m_clockAuto.cbegin(); it != m_clockAuto.cend(); ++it)
+        it.value()->setEnabled(
+            m_editable && m_clockOptionsSupported && independent &&
+            (m_baseStepAutoSupported || it.key() != QLatin1String("GW_BASE_STEP")));
     m_bindsSurfaceCheck->setEnabled(m_editable && m_clockOptionsSupported && independent);
     m_clockStatus->setText(
         !m_clockOptionsSupported
@@ -1516,9 +1537,9 @@ void Mesh2DGroundwaterDialog::loadFromEngine()
         pick(m_clockCombo, optionText(m_engine, "GW_CLOCK"));
         for (auto it = m_clockNumbers.cbegin(); it != m_clockNumbers.cend(); ++it) {
             const QString text = optionText(m_engine, it.key().toUtf8().constData());
-            if (it.key() == QLatin1String("GW_BASE_STEP") && m_baseStepAuto) {
-                m_baseStepAuto->setChecked(text == QLatin1String("AUTO"));
-                if (m_baseStepAuto->isChecked())
+            if (auto *box = m_clockAuto.value(it.key())) {
+                box->setChecked(text == QLatin1String("AUTO"));
+                if (box->isChecked())
                     continue;
             }
             it.value()->setValue(text.toDouble());
@@ -2119,9 +2140,9 @@ QMap<QString, QString> Mesh2DGroundwaterDialog::optionDraft() const
     if (m_clockOptionsSupported) {
         values["GW_CLOCK"] = m_clockCombo->currentData().toString();
         for (auto it = m_clockNumbers.cbegin(); it != m_clockNumbers.cend(); ++it)
-            values[it.key()] = QString::number(it.value()->value(), 'g', 17);
-        if (m_baseStepAuto && m_baseStepAuto->isChecked())
-            values["GW_BASE_STEP"] = QStringLiteral("AUTO");
+            values[it.key()] = clockAutomatic(it.key())
+                                   ? QStringLiteral("AUTO")
+                                   : QString::number(it.value()->value(), 'g', 17);
         values["GW_BINDS_SURFACE_DT"] = m_clockCombo->currentData() == QStringLiteral("SHARED") ||
                                                 m_bindsSurfaceCheck->isChecked()
                                             ? "YES"

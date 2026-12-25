@@ -1401,6 +1401,7 @@ The **Time stepping** page of **Groundwater Model Settings** has:
 | Time stepping | Shared with surface | Choose Independent (experimental) for separate aquifer-cell time steps. |
 | Base interval | Automatic | Check cadence for independent stepping. **Automatic** uses 1 s, and 0.125 s for the cells that exchange with 1D nodes; clear it to type one interval for every cell. |
 | Maximum groundwater step | 3600 s | Maximum elapsed aquifer step. A maximum below the base interval is allowed. |
+| Check margin | Automatic | How long a cell may wait for a check after its accuracy limit asks for one. **Automatic** uses the surface Max time step. A smaller margin, such as 5 s, lets cells take longer steps and is usually faster. |
 | Storage budget fraction | 0.5 | Fraction of directional storage/head room used before requesting an update; greater than zero and at most one. |
 | Relative head-change budget | 0.05 | Scheduling budget, greater than zero and less than one, with a 0.01 m head floor. It is not a global accuracy guarantee. |
 | Also let groundwater stability limit the surface step | Off in Independent | Enables the groundwater stability limit on the surface base step for comparison. Shared always includes this limit. |

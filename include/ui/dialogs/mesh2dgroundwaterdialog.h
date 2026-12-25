@@ -355,6 +355,7 @@ private:
     /** @brief Style the window from the current theme's tokens. */
     void applyTheme();
     /// Gate clock controls by engine support, lifecycle and the staged clock choice.
+    bool clockAutomatic(const QString &key) const; ///< The option's AUTO box is checked.
     void refreshClockGates();
     /**
      * @brief Build the owned staged aquifer-row model, enum delegates and row actions.
@@ -423,12 +424,13 @@ private:
     QMap<QString, QWidget *> m_transportOptions;
     QComboBox *m_clockCombo = nullptr;
     QMap<QString, QDoubleSpinBox *> m_clockNumbers;
-    QCheckBox *m_baseStepAuto = nullptr; ///< GW_BASE_STEP AUTO; the engine picks the interval.
-    double m_baseStepManual = 1.;        ///< Last typed base interval, restored on unchecking.
+    QMap<QString, QCheckBox *> m_clockAuto; ///< AUTO boxes of GW_BASE_STEP and GW_CHECK_MARGIN.
+    QMap<QString, double> m_clockManual;    ///< Their last typed values, restored on unchecking.
     QCheckBox *m_bindsSurfaceCheck = nullptr;
     QLabel *m_clockStatus = nullptr;
     bool m_clockOptionsSupported = false;
     bool m_baseStepAutoSupported = false; ///< Engine accepts GW_BASE_STEP AUTO.
+    bool m_checkMarginSupported = false;  ///< Engine accepts GW_CHECK_MARGIN.
     std::vector<QWidget *> m_thermalFields;
 
     /**

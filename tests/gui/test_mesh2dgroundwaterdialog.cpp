@@ -661,13 +661,77 @@ LID Stack .2
         QCOMPARE(writes.count(), 0);
     }
 
+    void checkMarginAppliesSavesAndReopens()
+    {
+        const QString output =
+            QFileInfo(QStringLiteral(__FILE__)).absolutePath() + "/data/gw_clock_options";
+        QVERIFY(QDir().mkpath(output));
+        const QString seed = QDir(output).filePath("margin-seed.inp");
+        QFile file(seed);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("[OPTIONS]\nFLOW_UNITS CMS\nFLOW_ROUTING DYNWAVE\n"
+                   "[JUNCTIONS]\nJ1 0 3\n[OUTFALLS]\nO1 -1 FREE\n"
+                   "[CONDUITS]\nC1 J1 O1 10 .013 0 0 0\n"
+                   "[XSECTIONS]\nC1 CIRCULAR 1 0 0 0 1\n");
+        file.close();
+        Engine engine(false);
+        QCOMPARE(
+            swmm_engine_open(engine.handle, seed.toUtf8().constData(), nullptr, nullptr, nullptr),
+            SWMM_OK);
+        Mesh2DGroundwaterDialog dialog(engine.handle, nullptr,
+                                       Mesh2DGroundwaterDialog::Page::Options);
+        auto *clock = dialog.findChild<QComboBox *>("gwClock");
+        auto *margin = dialog.findChild<QDoubleSpinBox *>("gwClock_GW_CHECK_MARGIN");
+        auto *automatic = dialog.findChild<QCheckBox *>("gwClock_GW_CHECK_MARGIN_auto");
+        auto *baseAutomatic = dialog.findChild<QCheckBox *>("gwClock_GW_BASE_STEP_auto");
+        QVERIFY(clock && margin && automatic && baseAutomatic);
+        // Automatic by default, and only editable with the independent clock.
+        QVERIFY(automatic->isChecked());
+        QVERIFY(!automatic->isEnabled());
+        QVERIFY(!margin->isEnabled());
+        clock->setCurrentIndex(clock->findData("INDEPENDENT"));
+        QVERIFY(automatic->isEnabled());
+        QVERIFY(!margin->isEnabled());
+        automatic->setChecked(false);
+        QVERIFY(margin->isEnabled());
+        // The two Automatic boxes are separate.
+        QVERIFY(baseAutomatic->isChecked());
+        margin->setValue(2.5);
+        dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Apply)->click();
+        char value[64]{};
+        QCOMPARE(swmm_gw2d_option_get(engine.handle, "GW_CHECK_MARGIN", value, sizeof value),
+                 SWMM_OK);
+        QCOMPARE(QString::fromUtf8(value).toDouble(), 2.5);
+        QCOMPARE(swmm_gw2d_option_get(engine.handle, "GW_BASE_STEP", value, sizeof value), SWMM_OK);
+        QCOMPARE(QByteArray(value), QByteArray("AUTO"));
+        const QString saved = QDir(output).filePath("margin.inp");
+        QCOMPARE(swmm_model_write(engine.handle, saved.toUtf8().constData()), SWMM_OK);
+        Engine reopened(false);
+        QCOMPARE(swmm_engine_open(reopened.handle, saved.toUtf8().constData(), nullptr, nullptr,
+                                  nullptr),
+                 SWMM_OK);
+        Mesh2DGroundwaterDialog restored(reopened.handle);
+        margin = restored.findChild<QDoubleSpinBox *>("gwClock_GW_CHECK_MARGIN");
+        automatic = restored.findChild<QCheckBox *>("gwClock_GW_CHECK_MARGIN_auto");
+        QVERIFY(!automatic->isChecked());
+        QCOMPARE(margin->value(), 2.5);
+        automatic->setChecked(true);
+        restored.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Apply)->click();
+        QCOMPARE(swmm_gw2d_option_get(reopened.handle, "GW_CHECK_MARGIN", value, sizeof value),
+                 SWMM_OK);
+        QCOMPARE(QByteArray(value), QByteArray("AUTO"));
+        // Unchecking brings back the last typed margin.
+        automatic->setChecked(false);
+        QCOMPARE(margin->value(), 2.5);
+    }
+
     void unrelatedEditsPreservePreciseGroundwaterClockOptions()
     {
         Engine engine;
         QCOMPARE(swmm_gw2d_option_set(engine.handle, "GW_CLOCK", "INDEPENDENT"), SWMM_OK);
         QMap<QString, QByteArray> before;
-        for (const char *key :
-             {"GW_BASE_STEP", "GW_MAX_STEP", "GW_BUDGET_FRACTION", "GW_HEAD_TOLERANCE"}) {
+        for (const char *key : {"GW_BASE_STEP", "GW_MAX_STEP", "GW_CHECK_MARGIN",
+                                "GW_BUDGET_FRACTION", "GW_HEAD_TOLERANCE"}) {
             QCOMPARE(swmm_gw2d_option_set(engine.handle, key, "0.123456789012345"), SWMM_OK);
             char value[128]{};
             QCOMPARE(swmm_gw2d_option_get(engine.handle, key, value, sizeof value), SWMM_OK);
