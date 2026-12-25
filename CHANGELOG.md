@@ -18,6 +18,16 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **Scenario Manager.** A project saved as a GeoPackage (`.gpkg`) keeps its history. The **Scenario
+  Manager** tab commits revisions, starts and switches scenarios, names milestones, compares two
+  revisions on the map and in a table, combines scenarios, updates them from Baseline, and exports
+  and applies patch files. The **Scenarios** pane lists scenarios, revisions and runs. **Result
+  deltas** colors the map by the change from a baseline run, **Plot vs baseline** plots the selected
+  objects against it, and **Control actions** lists what rules and API calls set during a run.
+  **Clean up** frees the space old revisions and runs take. These commands are disabled for `.inp`
+  models, which open, save and run as before. The Welcome tab has an example with scenarios.
+- **Export project.** **File, Export project** writes a copy of a GeoPackage project with the
+  input files it stores, to send or archive as one file. The dialog lists any file it cannot include.
 - **The macOS packages state the lowest macOS they run on: 14 (2026-12-24).** Nothing set a
   deployment target, so every binary was stamped with the build runner's own macOS version and
   the package would not open on anything older. The build workflow now builds SWMMVis, the
