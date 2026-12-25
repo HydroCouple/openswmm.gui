@@ -375,6 +375,15 @@ void SWMMVis::initializeHistory()
             &SWMMVis::newScenarioFromRun);
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::controlActionsRequested, this,
             &SWMMVis::showControlActions);
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::plotResultsRequested, this,
+            [this](const QString &runId) { plotRun(runId, {}); });
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::compareWithCurrentRunRequested, this,
+            [this](const QString &runId) {
+                showResultDeltas();
+                auto *pw = activeProjectWindow();
+                if (auto *bar = pw ? pw->resultDeltasBar() : nullptr)
+                    bar->baselineCombo()->setCurrentIndex(bar->baselineCombo()->findData(runId));
+            });
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::saveAsGeoPackageRequested, this,
             [this] { ui->actionSaveAs->trigger(); });
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::followRequested, this,
@@ -823,13 +832,9 @@ void SWMMVis::showResultDeltas()
 
 void SWMMVis::plotVsBaseline()
 {
-    using openswmmvis::plot::ObjectRef;
-    using PA = openswmmvis::plot::PlotAttribute;
-    auto *pw = activeProjectWindow();
-    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
-    if (!service || !service->isAvailable() || pw->isClosing())
+    ScenarioService *service = activeScenarioService();
+    if (!service || !service->isAvailable())
         return;
-    const openswmmvis::history::State &state = service->state();
     const QString compared = service->latestRun();
     const QString baseline = service->baselineFor(compared);
     if (compared.isEmpty()) {
@@ -843,8 +848,20 @@ void SWMMVis::plotVsBaseline()
             8000);
         return;
     }
+    plotRun(compared, baseline);
+}
+
+void SWMMVis::plotRun(const QString &runId, const QString &baseline)
+{
+    using openswmmvis::plot::ObjectRef;
+    using PA = openswmmvis::plot::PlotAttribute;
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing())
+        return;
+    const openswmmvis::history::State &state = service->state();
     // Each selected object's usual series: a node's depth, a link's flow, a subcatchment's
-    // runoff, in both runs.
+    // runoff, in each run.
     QVector<QPair<ObjectRef, PA>> series;
     for (const SWMMObjectRef &ref : pw->selectionManager()->selection()) {
         switch (ref.objectType) {
@@ -875,11 +892,13 @@ void SWMMVis::plotVsBaseline()
                                                                  r ? r->label : run);
     };
     auto *dlg = ensureComparisonPlotDialog();
-    const int baselineIndex = dlg->ensureRunSource(source(baseline), true);
-    const int comparedIndex = dlg->ensureRunSource(source(compared));
+    const int baselineIndex =
+        baseline.isEmpty() ? -1 : dlg->ensureRunSource(source(baseline), true);
+    const int runIndex = dlg->ensureRunSource(source(runId));
     for (const auto &[object, attribute] : series) {
-        dlg->addSeries(baselineIndex, object, attribute);
-        dlg->addSeries(comparedIndex, object, attribute);
+        if (baselineIndex >= 0)
+            dlg->addSeries(baselineIndex, object, attribute);
+        dlg->addSeries(runIndex, object, attribute);
     }
     mTimeSeriesDock->reveal(dlg);
 }

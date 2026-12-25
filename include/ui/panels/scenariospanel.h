@@ -84,7 +84,7 @@ signals:
     void followRequested(const QString &scenario, const QString &source);
     /// Review… on a scenario that did not follow @p source.
     void reviewFollowRequested(const QString &scenario, const QString &source);
-    void openResultsRequested(const QString &runId);
+    void plotResultsRequested(const QString &runId);
     void compareWithCurrentRunRequested(const QString &runId);
     void newScenarioFromRunRequested(const QString &runId);
     void controlActionsRequested(const QString &runId);

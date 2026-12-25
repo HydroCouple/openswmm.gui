@@ -549,6 +549,9 @@ private:
     /// History › Plot vs baseline (G11): plot the selected objects in the newest run kept in the
     /// active project against its baseline run, both read from the project.
     void plotVsBaseline();
+    /// A run's menu › Plot results: plot the selected objects in one run kept in the active
+    /// project, against @p baseline when it is not empty.
+    void plotRun(const QString &runId, const QString &baseline);
     /// Scenario Manager › Control actions, or a run's menu (G23): show the tab for @p runId, or for
     /// the newest run of the working copy's line when it is empty.
     void showControlActions(const QString &runId = {});

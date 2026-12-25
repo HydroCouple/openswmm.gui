@@ -748,9 +748,12 @@ QMenu *ScenariosPanel::createRunMenu(const QString &runId, QWidget *parent)
         if (const history::Run *run = mService->state().run(runId))
             label = run->label;
     menu->setTitle(label);
-    connect(menu->addAction(tr("Open results")), &QAction::triggered, this,
-            [this, runId] { emit openResultsRequested(runId); });
-    connect(menu->addAction(tr("Compare with current run")), &QAction::triggered, this,
+    connect(menu->addAction(tr("Plot results")), &QAction::triggered, this,
+            [this, runId] { emit plotResultsRequested(runId); });
+    QAction *compare = menu->addAction(tr("Compare with current run"));
+    const QString current = mService ? mService->latestRun() : QString();
+    compare->setEnabled(!current.isEmpty() && current != runId);
+    connect(compare, &QAction::triggered, this,
             [this, runId] { emit compareWithCurrentRunRequested(runId); });
     connect(menu->addAction(tr("Control actions…")), &QAction::triggered, this,
             [this, runId] { emit controlActionsRequested(runId); });

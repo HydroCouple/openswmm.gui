@@ -2003,6 +2003,57 @@ void TestScenarioAppWiring::theHistoryExampleOpensWithItsScenarios()
     QCOMPARE(refs, (QStringList{"Alt A", "Alt B", "Baseline", "Permit submittal"}));
     QTest::qWait(500);
     QVERIFY(mWin->grab().save(kOutput + QStringLiteral("/history-example.png")));
+
+    // A run's menu › Compare with current run: that run is the baseline of Result deltas, and
+    // the current run itself has nothing to be compared with.
+    auto *scenarios = mWin->findChild<openswmmvis::ui::ScenariosPanel *>();
+    QVERIFY(scenarios);
+    const QString current = mPw->scenarioService()->latestRun();
+    QVERIFY(!current.isEmpty());
+    const auto runEntry = [&](const QString &run, const QString &text) {
+        std::unique_ptr<QMenu> menu(scenarios->createRunMenu(run, nullptr));
+        for (QAction *a : menu->actions())
+            if (a->text() == text) {
+                const bool enabled = a->isEnabled();
+                a->trigger();
+                return enabled;
+            }
+        return false;
+    };
+    const QString compare = QStringLiteral("Compare with current run");
+    QVERIFY(!runEntry(current, compare));
+    for (const auto &run : state.runs) {
+        if (run.id == current)
+            continue;
+        QVERIFY(runEntry(run.id, compare));
+        const auto *bar = mPw->resultDeltasBar();
+        QVERIFY(bar->isVisible());
+        QCOMPARE(bar->comparedCombo()->currentData().toString(), current);
+        QCOMPARE(bar->baselineCombo()->currentData().toString(), run.id);
+    }
+
+    // Plot results: the selected link's flow in the clicked run alone, read from the project.
+    mPw->selectionManager()->select(SWMMObjectRef(SWMMObjectRef::Link, QStringLiteral("C1")));
+    const auto older = std::find_if(state.runs.cbegin(), state.runs.cend(),
+                                    [&](const auto &run) { return run.id != current; });
+    QVERIFY(older != state.runs.cend());
+    QVERIFY(runEntry(older->id, QStringLiteral("Plot results")));
+    auto *dialog = mWin->findChild<openswmmvis::ui::ComparisonPlotDialog *>();
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->isVisible());
+    const openswmmvis::plot::ComparisonPlotModel *plotted = dialog->model();
+    QStringList series;
+    for (int i = 0; i < plotted->seriesCount(); ++i) {
+        const auto &spec = plotted->spec(i);
+        const auto &layer = plotted->runSource(spec.runIndex).layer;
+        if (layer && layer->persistenceKey().contains(QStringLiteral("site_drainage_scenarios"))) {
+            QVERIFY(layer->persistenceKey().endsWith(QLatin1Char('#') + older->id));
+            QVERIFY(layer->periodCount() > 0);
+            series << spec.objectRef.name;
+        }
+    }
+    QCOMPARE(series, QStringList{QStringLiteral("C1")});
+    QVERIFY(mWin->grab().save(kOutput + QStringLiteral("/plot-results.png")));
 }
 
 void TestScenarioAppWiring::cleanupTestCase()
