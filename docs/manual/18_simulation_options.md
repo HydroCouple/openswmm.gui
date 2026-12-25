@@ -299,7 +299,7 @@ The *System / Performance* page has a one-click preset that does exactly that.
 | **Riemann solver** | HLLC or HLL | `FV_RIEMANN` |
 | **Spatial order** | 1st order, or 2nd order (MUSCL-Hancock) | `FV_ORDER` |
 | **Slope limiter** | Minmod / van Leer / Superbee — enabled only at 2nd order | `FV_LIMITER` |
-| **Time integration** | Euler, RK2, or native Backward Euler (experimental, when supported by the loaded engine) | `FV_TIME_INTEGRATION` |
+| **Time integration** | Euler, RK2, or native Backward Euler (experimental, when supported by the loaded engine). Changing **Spatial order** selects Euler for 1st order and RK2 for 2nd, unless you have picked one | `FV_TIME_INTEGRATION` |
 | **Slot celerity** | Preissmann-slot pressure-wave celerity | `FV_SLOT_CELERITY` |
 | **Pressure closure** | SLOT (Preissmann) or TPA — TPA carries a signed pressure head so sub-atmospheric full-pipe flow is representable | `FV_PRESSURE_CLOSURE` |
 | **Implicit pressurized head solve (experimental)** | Solves surcharged-cell heads implicitly; CPU backend only and local time stepping stands down while it engages | `FV_PRESSURIZED_IMPLICIT` |

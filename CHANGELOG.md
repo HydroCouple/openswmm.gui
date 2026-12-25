@@ -67,6 +67,10 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   how long a cell may wait for a check after its accuracy limit asks for one (`GW_CHECK_MARGIN`).
   Automatic is the surface Max time step; a smaller margin is usually faster. Hidden with an engine
   that does not have the option.
+- **The time integration of the finite-volume solver follows the spatial order (2026-12-24).**
+  Simulation Options, Hydraulics: choosing second order selects RK2 and choosing first order
+  selects Euler, as the engine does by default. An integrator picked by hand, or named in the
+  model, is kept until the order is changed.
 - **Scenario Manager.** A project saved as a GeoPackage (`.gpkg`) keeps its history. The **Scenario
   Manager** tab commits revisions, starts and switches scenarios, names milestones, compares two
   revisions on the map and in a table, combines scenarios, updates them from Baseline, and exports
