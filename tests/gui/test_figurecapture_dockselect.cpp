@@ -164,6 +164,27 @@ private slots:
         QCOMPARE(host.plotted, 1);
         QVERIFY(host.list->selectedItems().isEmpty()); // Plot Profile ran with nothing selected
     }
+
+    /** @brief A checkable preparation action is switched on, never off: a profile tab kept
+     *  from an earlier figure may already show its Display panel. */
+    void checkablePreparationActionsOnlySwitchOn()
+    {
+        for (const bool alreadyOn : {false, true}) {
+            Host host;
+            auto *panel = new QAction(QStringLiteral("Display"), &host.window);
+            panel->setObjectName(QStringLiteral("test.showPanel"));
+            panel->setCheckable(true);
+            panel->setChecked(alreadyOn);
+            QJsonObject row = profileRow("profile.png", true);
+            row.insert(QStringLiteral("prepareActions"), QJsonArray{QStringLiteral("test.showPanel")});
+            const QJsonObject result = capture(
+                host, alreadyOn ? QStringLiteral("prepare_on") : QStringLiteral("prepare_off"), row);
+            QVERIFY2(result.value(QStringLiteral("status")).toString() == QLatin1String("ok"),
+                     qPrintable(result.value(QStringLiteral("detail")).toString()));
+            QVERIFY2(panel->isChecked(), alreadyOn ? "an open panel was toggled shut"
+                                                   : "a closed panel was not opened");
+        }
+    }
 };
 
 QTEST_MAIN(TestFigureCaptureDockSelect)

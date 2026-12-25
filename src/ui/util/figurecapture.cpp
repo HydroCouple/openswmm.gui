@@ -789,7 +789,10 @@ void FigureCapture::grabInto(QWidget *target, const FigureSpec &spec)
             finishSpec(r);
             return;
         }
-        action->trigger();
+        // A checkable one is switched on, never off: a dock tab kept from an earlier figure in
+        // this session may already have it on (the profile's Display panel).
+        if (!(action->isCheckable() && action->isChecked()))
+            action->trigger();
         QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     }
 
