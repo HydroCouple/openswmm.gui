@@ -122,6 +122,7 @@ void TestSelectionBeacon::beaconSizeIsIndependentOfZoom()
 {
     SelectionBeaconOverlay ov;
     ov.setAnchors({QPointF(0.0, 0.0)});
+    QTest::qWait(SelectionBeacon::kFlashDurationMs); // the flash ring grows with time, not zoom
 
     // Three views three orders of magnitude apart. A single anchor sits at
     // the center in all of them, so any change in ink is the beacon scaling
