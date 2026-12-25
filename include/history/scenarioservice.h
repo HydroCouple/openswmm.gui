@@ -208,6 +208,11 @@ public:
     /// Clean up the history (engine::prune). The history is read again also when it fails: a
     /// compaction without room for it leaves what was freed before it.
     void prune(const PruneOptions &options, PruneDone done);
+    /// What exportProject() would write (engine::checkExport); nothing is written.
+    void checkExport(std::function<void(const Result &, const ExportReport &)> done);
+    /// Write a copy of the project to @p outPath. The project is only read, so nothing is
+    /// refreshed; the caller reports a failure.
+    void exportProject(const QString &outPath, const ExportOptions &options, Done done);
     /// Combine into…: switch the working copy to @p target (uncommitted changes: @p onDirty),
     /// combine @p source into it and compare their common ancestor with each side.
     /// SWMM_SCN_ERR_CONFLICT (a conflict waits for an answer), SWMM_SCN_ERR_MODEL (the combined

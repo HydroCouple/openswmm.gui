@@ -20,6 +20,7 @@
 #include "history/combineplanmodel.h"
 #include "history/controlactionsmodel.h"
 #include "history/engineobjectdescriber.h"
+#include "history/exportprojectmodel.h"
 #include "history/exportseriesmodel.h"
 #include "history/lanecolors.h"
 #include "history/patchapplymodel.h"
@@ -29,6 +30,8 @@
 #include "history/scenariolistmodel.h"
 #include "history/scenarioservice.h"
 #include "history/updateplanmodel.h"
+#include "layers/featurelayer.h"
+#include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
 #include "plot/gpkgrunlayer.h"
@@ -45,6 +48,7 @@
 #include "ui/dialogs/commitrevisiondialog.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/exportpatchdialog.h"
+#include "ui/dialogs/exportprojectdialog.h"
 #include "ui/dialogs/milestonedialog.h"
 #include "ui/dialogs/modelcheckdialog.h"
 #include "ui/dialogs/newscenariodialog.h"
@@ -254,6 +258,62 @@ bool writeViewInto(const QString &path, const QJsonObject &view, QString *error)
         return false;
     }
     return true;
+}
+
+/// The size of a map layer's file; of every part of a shapefile.
+qint64 layerBytes(const QFileInfo &file)
+{
+    if (file.suffix().compare(QLatin1String("shp"), Qt::CaseInsensitive) != 0)
+        return file.isFile() ? file.size() : -1;
+    qint64 bytes = 0;
+    const auto parts =
+        file.dir().entryInfoList({file.completeBaseName() + QStringLiteral(".*")}, QDir::Files);
+    for (const QFileInfo &part : parts)
+        bytes += part.size();
+    return bytes;
+}
+
+/// The files the window's map uses that are not in its project file, each once: map layers, 2D
+/// results, and the project settings beside it.
+QVector<openswmmvis::history::OutsideFile> filesOutside(SWMMVisProjectWindow *pw)
+{
+    QVector<openswmmvis::history::OutsideFile> files;
+    const QString project = pw->modelFilePath();
+    QSet<QString> seen{QFileInfo(project).canonicalFilePath()};
+    const auto add = [&](const QString &path, const QString &what) {
+        // A web service or a layer in memory is no file.
+        const QFileInfo file(path);
+        const QString id = path.isEmpty() ? QString() : file.canonicalFilePath();
+        if (id.isEmpty() || seen.contains(id))
+            return;
+        seen.insert(id);
+        files.push_back({file.absoluteFilePath(), what, layerBytes(file)});
+    };
+    if (MapCanvas *canvas = pw->canvas()) {
+        for (const OpenSWMMVisLayer *layer : canvas->layers()) {
+            if (const auto *mesh = qobject_cast<const SWMM2DMeshLayer *>(layer);
+                mesh && mesh->isActiveMesh())
+                continue; // the model's mesh, which the project file holds
+            const auto *drawn = qobject_cast<const FeatureLayer *>(layer);
+            QString what = SWMMVis::tr("Map layer");
+            switch (layer->layerType()) {
+            case OpenSWMMVisLayer::SWMMRasterLayer:
+                what = SWMMVis::tr("Raster layer");
+                break;
+            case OpenSWMMVisLayer::SWMM2DResultsLayer:
+                what = SWMMVis::tr("2D results");
+                break;
+            case OpenSWMMVisLayer::SWMMResultsLayer:
+                what = SWMMVis::tr("Results");
+                break;
+            default:
+                break;
+            }
+            add(drawn ? drawn->gpkgPath() : layer->sourceDescription(), what);
+        }
+    }
+    add(settingsPathOf(project), SWMMVis::tr("Map styles and window layout"));
+    return files;
 }
 
 } // namespace
@@ -466,6 +526,7 @@ void SWMMVis::initializeHistory()
         clean->setProperty("historyWired", true);
         connect(clean, &QAction::triggered, this, &SWMMVis::cleanUpHistory);
     }
+    connect(ui->actionExportProject, &QAction::triggered, this, &SWMMVis::exportProject);
 
     updateHistoryStatus();
 }
@@ -1085,6 +1146,8 @@ void SWMMVis::updateHistoryStatus()
         act->setEnabled(why.isEmpty());
         registry->setDisabledReason(QLatin1String(c.id), why);
     }
+    ui->actionExportProject->setEnabled(available);
+    registry->setDisabledReason(QStringLiteral("file.exportProject"), reason);
 }
 
 void SWMMVis::createMilestone()
@@ -2086,6 +2149,75 @@ void SWMMVis::cleanUpHistory()
                                 card->accept();
                         });
                 });
+        dialog->open();
+    });
+}
+
+void SWMMVis::exportProject()
+{
+    using namespace openswmmvis::history;
+    using openswmmvis::ui::ExportProjectDialog;
+    auto *pw = activeProjectWindow();
+    ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+    if (!service || !service->isAvailable() || pw->isClosing())
+        return;
+    if (!mActiveRunners.isEmpty()) {
+        statusBar()->showMessage(
+            tr("Wait for the run to finish: it writes its results into the project."), 8000);
+        return;
+    }
+    const QPointer<SWMMVisProjectWindow> owner(pw);
+    service->checkExport([this, owner](const Result &r, const ExportReport &report) {
+        if (!owner || owner->isClosing())
+            return;
+        if (!r.ok()) {
+            statusBar()->showMessage(tr("Could not read what the project holds: %1").arg(r.error),
+                                     15000);
+            return;
+        }
+        auto *model = new ExportProjectModel(this);
+        model->setSource(owner->scenarioService()->projectPath(), report, filesOutside(owner));
+        auto *dialog = new ExportProjectDialog(model, owner->hasChanges(), this);
+        model->setParent(dialog);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        const QPointer<ExportProjectDialog> card(dialog);
+        connect(dialog, &ExportProjectDialog::exportRequested, dialog, [this, card, model, owner] {
+            if (!owner || owner->isClosing())
+                return;
+            const QString path = model->path();
+            const QString shown = QDir::toNativeSeparators(path);
+            for (const auto *other : findChildren<SWMMVisProjectWindow *>())
+                if (!other->isClosing() && QFileInfo(other->modelFilePath()) == QFileInfo(path)) {
+                    card->setFailure(
+                        tr("%1 is open here: close it first, or choose another name.").arg(shown));
+                    return;
+                }
+            if (QFileInfo::exists(path) &&
+                QMessageBox::question(card, tr("Export project"),
+                                      tr("%1 exists already. Replace it?").arg(shown),
+                                      QMessageBox::Yes | QMessageBox::Cancel,
+                                      QMessageBox::Cancel) != QMessageBox::Yes)
+                return;
+            if (!card || !owner)
+                return;
+            card->setExporting(true);
+            owner->scenarioService()->exportProject(
+                path, model->options(), [this, card, path, shown](const Result &r) {
+                    if (card)
+                        card->setExporting(false);
+                    if (!r.ok()) {
+                        if (card)
+                            card->setFailure(r.error);
+                        return;
+                    }
+                    statusBar()->showMessage(
+                        tr("Exported the project to %1 (%2).")
+                            .arg(shown, CleanUpModel::sizeText(QFileInfo(path).size())),
+                        15000);
+                    if (card)
+                        card->accept();
+                });
+        });
         dialog->open();
     });
 }

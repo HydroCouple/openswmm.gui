@@ -237,6 +237,7 @@ set(
         include/history/resultdeltamodel.h
         include/history/updateplanmodel.h
         include/history/cleanupmodel.h
+        include/history/exportprojectmodel.h
         include/history/controlactionsmodel.h
         include/history/combineplanmodel.h
         include/history/savedview.h
@@ -1278,6 +1279,7 @@ set(
         src/history/resultdeltamodel.cpp
         src/history/updateplanmodel.cpp
         src/history/cleanupmodel.cpp
+        src/history/exportprojectmodel.cpp
         src/history/controlactionsmodel.cpp
         src/history/combineplanmodel.cpp
         src/history/savedview.cpp
@@ -1870,6 +1872,7 @@ set(
         src/ui/dialogs/exportpatchdialog.cpp
         src/ui/dialogs/updatescenariosdialog.cpp
         src/ui/dialogs/cleanuphistorydialog.cpp
+        src/ui/dialogs/exportprojectdialog.cpp
         src/ui/dialogs/combineintodialog.cpp
         src/ui/widgets/patchpreviewview.cpp
         include/ui/dialogs/modelcheckdialog.h
@@ -1881,6 +1884,7 @@ set(
         include/ui/dialogs/exportpatchdialog.h
         include/ui/dialogs/updatescenariosdialog.h
         include/ui/dialogs/cleanuphistorydialog.h
+        include/ui/dialogs/exportprojectdialog.h
         include/ui/dialogs/combineintodialog.h
         include/ui/widgets/patchpreviewview.h
         src/project/modelsnapshot.cpp

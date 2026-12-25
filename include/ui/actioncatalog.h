@@ -81,6 +81,7 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
     {"file.save", "actionSave", "File", "std:Save", "Save", "home", "File", NoTags},
     {"file.saveAs", "actionSaveAs", "File", "std:SaveAs", "SaveAs", "home", "File", NoTags},
     {"file.exportMap", "actionExportMap", "File", "", "ExportMap", "home", "File", NoTags},
+    {"file.exportProject", "actionExportProject", "File", "", "ExportProject", "", "File", NoTags},
     {"file.print", "actionPrint", "File", "std:Print", "Print", "", "File", NoTags},
     {"file.clearRecent", "actionClearRecentFiles", "File", "", "ClearRecent", "",
      "File/Open Recent", NoTags},

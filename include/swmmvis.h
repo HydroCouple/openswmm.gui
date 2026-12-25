@@ -512,6 +512,8 @@ private:
     /// Scenario Manager › Clean up… (screen 20): a dry run of what can go from the project file,
     /// then the clean up itself.
     void cleanUpHistory();
+    /// File › Export project… (screen 23): one self-contained GeoPackage to send or archive.
+    void exportProject();
     /// @p report is the first dry run's (rebase, everything missing, children included).
     void openUpdateDialog(SWMMVisProjectWindow *pw,
                           const openswmmvis::history::UpdateReport &report, const QString &source,

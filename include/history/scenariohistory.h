@@ -509,6 +509,36 @@ struct PruneReport {
     qint64 compactedBytes = -1; ///< The file after compacting; -1 when it was not.
 };
 
+/// Which runs an exported project keeps, in the engine's order (SWMM_SCN_EXPORT_RUNS_*).
+enum class ExportRuns { All, Newest, None };
+
+/// What an exported project holds besides the model and its input files.
+struct ExportOptions {
+    bool history = true;               ///< False: the working copy alone, without any run.
+    ExportRuns runs = ExportRuns::All; ///< Not read without the history.
+};
+
+/// An input file the working copy names.
+struct ExportFile {
+    QString name;        ///< Its name; the stored path when the project holds no copy of it.
+    bool stored = false; ///< The project holds a copy, so every export does.
+    qint64 bytes = 0;    ///< The copy's size.
+};
+
+/// What a project holds, by the parts an export can leave out. Byte counts are estimates.
+struct ExportReport {
+    int scenarios = 0;
+    int milestones = 0;
+    int revisions = 0;
+    int runs = 0;
+    int newestRuns = 0;        ///< The runs ExportRuns::Newest keeps.
+    qint64 modelBytes = 0;     ///< The model, its input files and what else always goes.
+    qint64 historyBytes = 0;   ///< The revisions and their records.
+    qint64 runBytes = 0;       ///< Every run.
+    qint64 newestRunBytes = 0; ///< The runs ExportRuns::Newest keeps.
+    QVector<ExportFile> files;
+};
+
 /// Synchronous calls into the engine. Each opens @p path, works and closes it again.
 namespace engine
 {
@@ -596,6 +626,11 @@ Result checkPrune(const QString &path, const PruneOptions &options, PruneReport 
 /// Free the model data of revisions nothing needs, delete runs and compact as @p options says.
 /// The revisions' messages, authors and recorded changes stay.
 Result prune(const QString &path, const PruneOptions &options, PruneReport *report);
+/// What exportProject() would write; nothing is written.
+Result checkExport(const QString &path, ExportReport *report);
+/// Write a copy of the project to @p outPath, a GeoPackage, replacing it once the copy is whole.
+/// The project is only read.
+Result exportProject(const QString &path, const QString &outPath, const ExportOptions &options);
 /// Combine @p theirs (a scenario, revision, milestone or run) into the working copy; an empty
 /// @p theirs checks the merge in progress again, which writes the combined model once every
 /// conflict has an answer. @p merge is filled whenever there is a merge: also on

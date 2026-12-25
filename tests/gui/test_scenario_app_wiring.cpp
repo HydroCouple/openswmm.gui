@@ -46,6 +46,7 @@
 #include "ui/panels/controlactionspanel.h"
 #include "animation/animationcontroller.h"
 #include "ui/dialogs/cleanuphistorydialog.h"
+#include "ui/dialogs/exportprojectdialog.h"
 #include "ui/dialogs/combineintodialog.h"
 #include "ui/dialogs/commitrevisiondialog.h"
 #include "ui/dialogs/comparisonplotdialog.h"
@@ -72,6 +73,7 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -180,6 +182,7 @@ private slots:
     void aSwitchKeepsTheCurrentView();
     void followersMoveWithBaseline();
     void cleanUpFreesOldRevisionsAndRuns();
+    void exportProjectWritesACopyThatOpens();
     void controlActionsFollowTheRunAndTheTimeSlider();
     void theHistoryExampleOpensWithItsScenarios();
     void cleanupTestCase();
@@ -1797,6 +1800,56 @@ void TestScenarioAppWiring::cleanUpFreesOldRevisionsAndRuns()
     // The clean up is no edit: the window neither reloads nor says the project changed.
     QVERIFY(mPw && !mPw->hasChanges() && !service->isChangedOutside());
     QVERIFY(service->state().changes.isEmpty());
+}
+
+void TestScenarioAppWiring::exportProjectWritesACopyThatOpens()
+{
+    using openswmmvis::ui::ExportProjectDialog;
+    // The project the clean up test left open: two revisions and one run.
+    QVERIFY(mPw && mPw->scenarioService()->state().revisions.size() == 2);
+    const QString project = QFileInfo(mPw->modelFilePath()).absoluteFilePath();
+    const auto mark = [project] {
+        openswmmvis::history::FileMark m;
+        return openswmmvis::history::engine::readMark(project, &m).ok()
+                   ? m
+                   : openswmmvis::history::FileMark();
+    };
+    const auto before = mark();
+    auto *action = mWin->findChild<QAction *>(QStringLiteral("actionExportProject"));
+    QVERIFY(action);
+    QTRY_VERIFY(action->isEnabled());
+    action->trigger();
+    const auto shown = [this]() -> ExportProjectDialog * {
+        auto *d = mWin->findChild<ExportProjectDialog *>();
+        return d && d->isVisible() ? d : nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(shown(), 30000);
+    const QString out = kOutput + QStringLiteral("/exported/copy.gpkg");
+    QDir(QFileInfo(out).path()).removeRecursively();
+    QVERIFY(QDir().mkpath(QFileInfo(out).path()));
+    shown()->findChild<QLineEdit *>(QStringLiteral("exportProjectPath"))->setText(out);
+    QVERIFY(shown()->grab().save(kOutput + QStringLiteral("/23-export-project.png")));
+    shown()->findChild<QPushButton *>(QStringLiteral("exportProjectExport"))->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!shown() && QFileInfo::exists(out), 60000);
+    QVERIFY(mWin->statusBar()->currentMessage().startsWith(QStringLiteral("Exported the project")));
+    QVERIFY2(mark() == before, "the project is only read");
+    QVERIFY(!mPw->hasChanges() && !mPw->scenarioService()->isChangedOutside());
+
+    // The copy opens as a project of its own, with the history and the run.
+    const QString copy = QFileInfo(out).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, copy)));
+    const auto window = [this, copy]() -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == copy &&
+                pw->scenarioService()->isAvailable() && !pw->scenarioService()->isBusy() &&
+                pw->scenarioService()->state().runs.size() == 1)
+                return pw;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(window(), 60000);
+    mPw = window();
+    QCOMPARE(mPw->scenarioService()->state().revisions.size(), 2);
 }
 
 void TestScenarioAppWiring::controlActionsFollowTheRunAndTheTimeSlider()

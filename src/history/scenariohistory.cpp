@@ -1106,6 +1106,41 @@ Result prune(const QString &path, const PruneOptions &options, PruneReport *repo
     return pruneWith(path, options, report, &swmm_scn_prune);
 }
 
+Result checkExport(const QString &path, ExportReport *report)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    SWMM_ScnExportReport out = nullptr;
+    const int rc = swmm_scn_export_project_check(p.get(), &out);
+    if (rc < 0)
+        return p.fail(rc);
+    SWMM_ScnExportSummary s{};
+    swmm_scn_export_project_summary(out, &s);
+    *report = {
+        s.scenarios,     s.milestones, s.revisions,        s.runs, s.newest_runs, s.model_bytes,
+        s.history_bytes, s.run_bytes,  s.newest_run_bytes, {}};
+    for (int i = 0; i < swmm_scn_export_project_file_count(out); ++i) {
+        SWMM_ScnExportFile f{};
+        swmm_scn_export_project_file_get(out, i, &f);
+        report->files.push_back({QString::fromUtf8(f.name), f.stored != 0, f.bytes});
+    }
+    swmm_scn_export_project_free(out);
+    return {};
+}
+
+Result exportProject(const QString &path, const QString &outPath, const ExportOptions &options)
+{
+    Project p(path);
+    if (!p)
+        return notOpened(path);
+    const SWMM_ScnExportOptions o{options.history ? 0 : 1, int(options.runs)};
+    const int rc = swmm_scn_export_project(p.get(), outPath.toUtf8().constData(), &o);
+    if (rc < 0)
+        return p.fail(rc);
+    return {};
+}
+
 Result merge(const QString &path, const QString &theirs, MergeState *merge)
 {
     Project p(path);

@@ -878,6 +878,21 @@ void ScenarioService::prune(const PruneOptions &options, PruneDone done)
             });
 }
 
+void ScenarioService::checkExport(std::function<void(const Result &, const ExportReport &)> done)
+{
+    const QString path = mPath;
+    auto report = std::make_shared<ExportReport>();
+    enqueue([path, report] { return engine::checkExport(path, report.get()); },
+            [done, report](const Result &r) { done(r, *report); });
+}
+
+void ScenarioService::exportProject(const QString &outPath, const ExportOptions &options, Done done)
+{
+    const QString path = mPath;
+    enqueue([path, outPath, options] { return engine::exportProject(path, outPath, options); },
+            std::move(done));
+}
+
 void ScenarioService::startCombine(const QString &source, const QString &target, int onDirty,
                                    CombineDone done)
 {
