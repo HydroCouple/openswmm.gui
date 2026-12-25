@@ -71,6 +71,8 @@ constexpr qreal kEnvelopeAlpha = 0.35;
 
 constexpr qreal kDefaultNodeHalfWidthPx = 3.5;
 constexpr qreal kLidNodeHalfWidthPx = 24.0; // schematic width; depth stays to scale
+constexpr qreal kRoseRadiusPx = 13.0;       // node rim rose
+constexpr qreal kRoseGapPx = 8.0;           // above the rim
 constexpr qreal kAxisEdgeAlongPx = 28.0;
 constexpr qreal kAxisLabelBandPx = 48.0;
 
@@ -963,10 +965,18 @@ void ProfilePlotWidget::recomputeBounds()
                                              (m_options->timeLabelPosition() == TP::TimeTopLeft ||
                                               m_options->timeLabelPosition() == TP::TimeTopRight) &&
                                              m_options->timeLabelOffset().isNull());
-    const double headerMargin =
+    double headerMargin =
         topTimeLabel
             ? QFontMetricsF(m_options ? m_options->timeLabelFont() : font()).height() + 20.0
             : 0.0;
+    if (topTimeLabel) {
+        // An end node under the card has its name pill pushed below it, and its rose above the
+        // rim reaches past the glyph margin: keep both clear of the card and of each other.
+        if (!m_toggles.showNodeLabels && (!m_options || m_options->showNodePills()))
+            headerMargin += std::max(17.0, QFontMetricsF(pillFont()).height() + 4.0) + 4.0;
+        if (!m_options || m_options->showNodeRoses())
+            headerMargin += std::max(0.0, kRoseGapPx + 2.0 * kRoseRadiusPx + 2.0 - glyphMargin);
+    }
     const double topMargin = glyphMargin + headerMargin;
     yMax += std::max(rangeY * kPadFracY,
                      (yMax - yMin) * topMargin / std::max(1.0, plotRect().height() - topMargin));
@@ -3492,10 +3502,7 @@ constexpr qreal kStubLenPx = 26.0;
 constexpr qreal kStubMinBorePx = 3.0; // so a small pipe is still readable
 constexpr qreal kStubTearPx = 5.0;    // zig-zag amplitude at the cut end
 
-// Rose geometry.
-constexpr qreal kRoseRadiusPx = 13.0;
-constexpr qreal kRoseGapPx = 8.0; // above the rim
-constexpr qreal kRoseArrowPx = 4.0;
+constexpr qreal kRoseArrowPx = 4.0; // rose geometry; radius and gap are with the layout constants
 
 } // namespace
 

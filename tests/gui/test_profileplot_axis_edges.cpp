@@ -20,6 +20,7 @@
 #include <QFontMetricsF>
 #include <cmath>
 #include <QImage>
+#include <QDateTime>
 #include <QDir>
 
 #include <QObject>
@@ -94,6 +95,11 @@ private slots:
      * mutation.
      */
     void hydraulicLinesAndFloodGlyphs();
+    /**
+     * @brief Require the fitted range to leave the highest node's rim rose below its name pill,
+     * which the default top-left time label pushes down: the label covered J3 in the manual.
+     */
+    void timeLabelLeavesTheFirstNodeClear();
     /**
      * @brief Verify mesh profile gutter hit tests and four visible-range edits with rejection of
      * inverted ranges.
@@ -860,6 +866,56 @@ void TestProfilePlotAxisEdges::lidWaterStatesAnimateWithoutMovingAxes()
 
 QTEST_MAIN(TestProfilePlotAxisEdges)
 #include "test_profileplot_axis_edges.moc"
+
+void TestProfilePlotAxisEdges::timeLabelLeavesTheFirstNodeClear()
+{
+    using namespace ProfileBuilder;
+    ProfilePlotOptions options; // defaults: top-left time label, node pills and rim roses on
+    options.setLegendVisible(false);
+    NodeStatic high;
+    high.name = "J3";
+    high.invertElev = 100;
+    high.maxDepth = 2.5;
+    high.kind = NodeKind::Junction;
+    NodeStatic low = high;
+    low.name = "O1";
+    low.invertElev = 98;
+    low.maxDepth = 1;
+    low.kind = NodeKind::Outfall;
+    LinkStatic link;
+    link.name = "C1";
+    link.length = 100;
+    link.maxDepth = 1;
+    link.kind = LinkKind::Conduit;
+    PathStatic path;
+    path.nodes = {high, low};
+    path.links = {link};
+    path.chainage = {0, 100};
+    ProfilePlotWidget plot;
+    plot.resize(900, 520);
+    plot.setOptions(&options);
+    plot.setPath(path);
+    plot.setCurrentDateTime(QDateTime(QDate(1998, 1, 1), QTime(0, 5)));
+    plot.fitToExtent();
+    QImage image(plot.size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::white);
+    plot.render(&image);
+    saveInundation(image, QStringLiteral("time-label-first-node.png"));
+
+    const auto range = plot.visibleDataRange();
+    const double rimY = 16 + (range.bottom() - 102.5) / range.height() * (plot.height() - 56);
+    // The time label's card: 8 px in from the plot's top, 6 px padding around its text.
+    const double cardBottom = 16 + 8 + QFontMetricsF(options.timeLabelFont()).height() + 12;
+    // J3's pill, under the card, drops 4 px below it.
+    const double pillBottom =
+        cardBottom + 4 + std::max(17.0, QFontMetricsF(options.nodePillFont()).height() + 4);
+    // The rose: radius 13, 8 px above the rim.
+    const double roseTop = rimY - 8 - 2 * 13;
+    QVERIFY2(roseTop > pillBottom,
+             qPrintable(QStringLiteral("rose top %1 px, pill bottom %2 px")
+                            .arg(roseTop, 0, 'f', 1)
+                            .arg(pillBottom, 0, 'f', 1)));
+}
 
 void TestProfilePlotAxisEdges::hydraulicLinesAndFloodGlyphs_data()
 {
