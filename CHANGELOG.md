@@ -318,6 +318,8 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Fixed
 
+- **Select by Location no longer crashes on Intel and AMD computers** when the targets are nodes
+  spread over more than about 2 km (2,100 map units).
 - **The 3D view's surcharge cones follow the profile plot.** A cone stands on a node only while
   its head is at or over its rim plus its surcharge depth (the profile plot's flooding glyph), for
   any node but an outfall and under any routing. They followed the engine's surcharge statistic,

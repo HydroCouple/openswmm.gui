@@ -95,7 +95,12 @@ void MeshSpatialGrid::rebuild(const QVector<QRectF> &bboxes, double cellsPerDiag
 
     std::nth_element(diagonals.begin(), diagonals.begin() + diagonals.size() / 2, diagonals.end());
     const double median = diagonals[diagonals.size() / 2];
-    const double cellSize = std::max(median * std::max(cellsPerDiagonal, 1e-3), 1e-6);
+    // At most 1024 x 1024 cells along the longer side: tiny bboxes spread far apart (points
+    // padded by a sliver) otherwise ask for more columns than an int holds, and a grid one
+    // cell wide would stay far above the cap below.
+    const double longest = std::max(extent.width(), extent.height());
+    const double cellSize = std::max(
+        {median * std::max(cellsPerDiagonal, 1e-3), 1e-6, longest / (1024.0 * 1024.0)});
 
     cellW = cellSize;
     cellH = cellSize;
