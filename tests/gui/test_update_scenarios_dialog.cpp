@@ -614,7 +614,8 @@ void TestUpdateScenariosDialog::accessibilityAndCapture()
         swmmvis_test::assertDialogA11y(&dialog);
         dialog.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dialog));
-        QCOMPARE(dialog.size(), QSize(1200, 840));
+        // The design size, unless a wider font (Linux) needs more.
+        QCOMPARE(dialog.size(), QSize(1200, 840).expandedTo(dialog.minimumSizeHint()));
         QVERIFY(QDir().mkpath(kDialogs));
         const bool light = mode == ThemeManager::Mode::Light;
         QVERIFY(dialog.grab().save(kDialogs +

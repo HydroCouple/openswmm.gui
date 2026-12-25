@@ -306,7 +306,8 @@ void TestExportProjectDialog::accessibilityAndCapture()
         swmmvis_test::assertDialogA11y(&dialog);
         dialog.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dialog));
-        QCOMPARE(dialog.width(), 720);
+        // The design width, unless a wider font (Linux) needs more.
+        QCOMPARE(dialog.width(), qMax(720, dialog.minimumSizeHint().width()));
         QVERIFY(dialog.grab().save(kDialogs +
                                    (mode == ThemeManager::Mode::Light
                                         ? QStringLiteral("/export-project-built.png")
