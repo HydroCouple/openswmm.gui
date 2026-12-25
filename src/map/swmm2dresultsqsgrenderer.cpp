@@ -3248,7 +3248,8 @@ QSGNode *SWMM2DResultsQSGRenderer::updatePaintNode(QSGNode *oldNode, UpdatePaint
                             continue;
                         if (t.vmag < vmagSkip)
                             continue;
-                        emitGlyphAt(t.centroid.x(), t.centroid.y(), t.vx, t.vy, t.vmag);
+                        const QPointF centroid = t.centroid();
+                        emitGlyphAt(centroid.x(), centroid.y(), t.vx, t.vy, t.vmag);
                     }
                 }
                 uploadColoredVerts(velNode, glyphVerts);

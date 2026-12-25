@@ -1448,8 +1448,9 @@ public:
                         const auto &t = tris[i];
                         if (!std::isfinite(t.dv0) || !std::isfinite(t.dv1) || !std::isfinite(t.dv2))
                             continue;
-                        const double rx = t.centroid.x() - area.left();
-                        const double ry = t.centroid.y() - area.top();
+                        const QPointF centroid = t.centroid();
+                        const double rx = centroid.x() - area.left();
+                        const double ry = centroid.y() - area.top();
                         if (rx < 0 || ry < 0 || rx > area.width() || ry > area.height())
                             continue;
                         const int cx = std::min(nCols - 1, int(rx / cellW));
@@ -1469,7 +1470,7 @@ public:
                     for (auto it = bucket.constBegin(); it != bucket.constEnd(); ++it) {
                         const auto &t = tris[it.value()];
                         const QString text = QString::number(t.depth, 'f', 2);
-                        const QPointF px = wt.map(t.centroid);
+                        const QPointF px = wt.map(t.centroid());
                         OpenSWMM::Render::LabelPainter::drawLabel(
                             *p, QPointF(px.x(), px.y() - ascent), text, lc);
                     }
@@ -1675,7 +1676,7 @@ private:
             }
             p->setPen(pen);
 
-            const QPointF tail = t.centroid;
+            const QPointF tail = t.centroid();
             const QPointF head(tail.x() + dx, tail.y() + dy);
             p->drawLine(tail, head);
 
@@ -1719,8 +1720,9 @@ private:
                         continue;
                     if (t.vmag < vmagSkip)
                         continue;
-                    const double rx = t.centroid.x() - area.left();
-                    const double ry = t.centroid.y() - area.top();
+                    const QPointF centroid = t.centroid();
+                    const double rx = centroid.x() - area.left();
+                    const double ry = centroid.y() - area.top();
                     if (rx < 0 || ry < 0 || rx > area.width() || ry > area.height())
                         continue;
                     const int cx = std::min(nCols - 1, int(rx / cellW));
@@ -4790,6 +4792,17 @@ CellWaterGeometry::DisplayState SWMM2DResultsLayer::cellWaterDisplayState(int ce
 
 SWMM2DResultsLayer::VelocityField SWMM2DResultsLayer::captureVelocityField() const
 {
+    // C-6 D2c (2026-12-24): a cell without a finite speed for the frame shown carries no velocity.
+    // Its speed is the per-cell value applyCurrentFlux_ copied into its display triangles
+    // (velocity_scratch_[2]), which stands while cell_velocities_ is set: every path that clears
+    // or zeroes the triangles' velocity resets cell_velocities_ too. Reading the cells in order
+    // costs a fraction of gathering each cell's first triangle (30 ms a glyph frame at 10M cells).
+    const std::vector<float> *speeds =
+        cell_velocities_ && velocity_scratch_[2].size() == cells_.size() ? &velocity_scratch_[2]
+                                                                         : nullptr;
+    const auto noSpeed = [&](size_t c) {
+        return cellTri0_[c] >= m_sceneTris.size() || (speeds && !std::isfinite((*speeds)[c]));
+    };
     if (published_region_) {
         VelocityField field;
         field.cells = published_region_->cells;
@@ -4798,11 +4811,10 @@ SWMM2DResultsLayer::VelocityField SWMM2DResultsLayer::captureVelocityField() con
             const auto state = CellWaterGeometry::displayState(surfaceDepths_[size_t(c)],
                                                                cellSplit_[size_t(c)].vertexCount(),
                                                                waterVisibilityPolicy());
-            field.depths.push_back((cellTri0_[size_t(c)] >= m_sceneTris.size() ||
-                !std::isfinite(m_sceneTris[cellTri0_[size_t(c)]].vmag))
-                                      ? std::numeric_limits<float>::quiet_NaN()
-                                      : CellWaterGeometry::visible(state, waterVisibilityPolicy())
-                                            ? current_depths_[size_t(c)] : 0.f);
+            field.depths.push_back(noSpeed(size_t(c)) ? std::numeric_limits<float>::quiet_NaN()
+                                   : CellWaterGeometry::visible(state, waterVisibilityPolicy())
+                                       ? current_depths_[size_t(c)]
+                                       : 0.f);
         }
         for (int v : field.vertices) {
             field.vx.push_back(vvx_[size_t(v)]);
@@ -4812,8 +4824,7 @@ SWMM2DResultsLayer::VelocityField SWMM2DResultsLayer::captureVelocityField() con
     }
     VelocityField field{current_depths_, vvx_, vvy_, {}, {}};
     for (size_t c = 0; c < field.depths.size(); ++c)
-        if (cellTri0_[c] >= m_sceneTris.size() ||
-            !std::isfinite(m_sceneTris[cellTri0_[c]].vmag))
+        if (noSpeed(c))
             field.depths[c] = std::numeric_limits<float>::quiet_NaN();
         else if (!CellWaterGeometry::visible(CellWaterGeometry::displayState(surfaceDepths_[c],
                                                                         cellSplit_[c].vertexCount(),
@@ -5582,7 +5593,7 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
             const auto &tri = build.tris[i];
             if (!triIndicesInRange(tri, nVerts)) {
                 build.tris[i] = {-1, -1, -1};
-                st.a = st.b = st.c = st.centroid = QPointF();
+                st.a = st.b = st.c = QPointF();
                 ++bad;
                 continue;
             }
@@ -5592,13 +5603,10 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
             st.c = points[tri[2]];
             if (!(std::abs(twiceSignedArea(st.a, st.b, st.c)) > 1e-18)) {
                 build.tris[i] = {-1, -1, -1};
-                st.a = st.b = st.c = st.centroid = QPointF();
+                st.a = st.b = st.c = QPointF();
                 ++bad;
                 continue;
             }
-
-            st.centroid = QPointF((st.a.x() + st.b.x() + st.c.x()) / 3.0,
-                                  (st.a.y() + st.b.y() + st.c.y()) / 3.0);
         }
         badTris += bad;
     });
@@ -5645,12 +5653,13 @@ void SWMM2DResultsLayer::buildScene_(SceneBuild &build)
                 if (!triIndicesInRange(build.tris[size_t(t)], nVerts))
                     continue;
                 const double a = std::abs(twiceSignedArea(st.a, st.b, st.c));
-                sx += a * st.centroid.x();
-                sy += a * st.centroid.y();
+                const QPointF centroid = st.centroid();
+                sx += a * centroid.x();
+                sy += a * centroid.y();
                 sa += a;
             }
             if (t1 - t0 == 1)
-                build.centroids[c] = builtTris[t0].centroid;
+                build.centroids[c] = builtTris[t0].centroid();
             else if (sa > 0.0)
                 build.centroids[c] = QPointF(sx / sa, sy / sa);
         }

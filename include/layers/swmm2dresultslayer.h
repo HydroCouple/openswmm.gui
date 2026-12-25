@@ -2602,7 +2602,6 @@ public:
     /*! Per-triangle scene-space vertices + per-tri animated state. */
     struct SceneTri {
         QPointF a, b, c;
-        QPointF centroid;   ///< Scene-space centroid; cached at rebuildSceneGeometry_.
         float depth = 0.0f; ///< Cell-center depth (m) — drives the heatmap fill.
         // Signed smooth VFR depths, shared on connected wet edges. Negative
         // values retain dry-side geometry; NaN means no water/invalid data.
@@ -2612,6 +2611,12 @@ public:
         float vx = 0.0f;   ///< Scene-space velocity x (m/s; sign flipped to match scene Y).
         float vy = 0.0f;   ///< Scene-space velocity y (m/s).
         float vmag = 0.0f; ///< |v| in m/s, computed in model coords.
+        /// Scene-space centroid: the corners' mean, summed as the scene build did (C-6 D2c,
+        /// 2026-12-24: computed where read, so a triangle is 80 bytes, not 96).
+        [[nodiscard]] QPointF centroid() const
+        {
+            return QPointF((a.x() + b.x() + c.x()) / 3.0, (a.y() + b.y() + c.y()) / 3.0);
+        }
     };
 
     QRectF m_sceneBBox;

@@ -5544,10 +5544,10 @@ void TestSceneMesh::flowVelocityGlyphsFollowTheirStyle()
     QCOMPARE(int(layer.m_sceneTris.size()), 10);
     drawn = arrowsOf(*arrows);
     for (const SWMM2DResultsLayer::SceneTri &tri : layer.m_sceneTris)
-        QVERIFY2(eastGlyphAt(frame, drawn, tri.centroid, logLength),
+        QVERIFY2(eastGlyphAt(frame, drawn, tri.centroid(), logLength),
                  qPrintable(QStringLiteral("no glyph from the centroid (%1, %2) m")
-                                .arg(tri.centroid.x() - kX0)
-                                .arg(-tri.centroid.y() - kY0)));
+                                .arg(tri.centroid().x() - kX0)
+                                .arg(-tri.centroid().y() - kY0)));
     style->setDryDepthCutoff(2.0); // deeper than the water (1 m)
     arrows = buildMeshArrows(layer, whole, frame, nullptr);
     QVERIFY(arrows);

@@ -1155,6 +1155,8 @@ private slots:
     // C-6 D1b (2026-12-24): a new scene rekeys the wireframe; a closed source keeps none
     void aWireframeRedrawnOverANewSceneDrawsItsEdges();
     void aClosedSourceKeepsNoWireframe();
+    // C-6 D2c (2026-12-24): a scene triangle computes its centroid where it is read
+    void aSceneTriangleHoldsNoCentroid();
     // D5-O3 (2026-12-24): the scene build spread over the pool builds what the serial build built
     void aSavedRunsSceneIsTheOneTheSerialBuildMade_data();
     void aSavedRunsSceneIsTheOneTheSerialBuildMade();
@@ -1964,8 +1966,8 @@ void Test2DResultsVizFixes::surfaceWorkerRetainsOnlyRequestedHistory()
             QCOMPARE(a.vy, b.vy);
             QCOMPARE(a.vmag, b.vmag);
             float ax = 0, ay = 0, bx = 0, by = 0;
-            QCOMPARE(async->velocityAtScene(a.centroid, ax, ay),
-                     sync->velocityAtScene(b.centroid, bx, by));
+            QCOMPARE(async->velocityAtScene(a.centroid(), ax, ay),
+                     sync->velocityAtScene(b.centroid(), bx, by));
             QCOMPARE(ax, bx);
             QCOMPARE(ay, by);
         }
@@ -2274,7 +2276,7 @@ void Test2DResultsVizFixes::fastPublishLeavesTriangleRecordsToReaders()
     // are synchronized.
     std::vector<std::pair<QPointF, float>> probes;
     for (int i : {0, 1, 2, 3, 1000, 2001, 50000})
-        probes.emplace_back(layer.m_sceneTris[i].centroid, depths[size_t(owner[size_t(i)])]);
+        probes.emplace_back(layer.m_sceneTris[i].centroid(), depths[size_t(owner[size_t(i)])]);
     for (const auto &[at, depth] : probes)
         QCOMPARE(layer.depthAtSceneNow(at), depth);
     const QVector<QPointF> section{{box.left() + 0.5, box.center().y()},
@@ -3379,7 +3381,7 @@ void Test2DResultsVizFixes::smoothMaximumContainsEveryFrame()
     for (int frame = 0; frame < 2; ++frame) {
         layer.setCurrentTimeIndex(frame);
         for (int tri = 0; tri < 2; ++tri) {
-            const QPointF p = layer.m_sceneTris[tri].centroid;
+            const QPointF p = layer.m_sceneTris[tri].centroid();
             const double now = layer.signedDepthAtDisplayTriangle(tri, p);
             const double peak = layer.signedDepthAtDisplayTriangle(tri, p, maximum);
             if (std::isfinite(now))
@@ -3457,7 +3459,6 @@ void Test2DResultsVizFixes::largeDirectFillKeepsPrimitiveChunks()
         t.a = {x, y};
         t.b = {x + 1, y};
         t.c = {x, y - 1};
-        t.centroid = (t.a + t.b + t.c) / 3;
         t.depth = t.dv0 = t.dv1 = t.dv2 = i % 2 ? .75f : .25f;
     }
     auto *style = layer.smoothDepthFillSublayer()->fillStyle();
@@ -4582,7 +4583,7 @@ void Test2DResultsVizFixes::aSavedRunOpensOffTheGuiThreadAsTheSyncOpenDoes()
     for (qsizetype i = 0; i < layer.m_sceneTris.size(); ++i) {
         const auto &got = layer.m_sceneTris[i], &want = sync.m_sceneTris[i];
         QVERIFY(got.a == want.a && got.b == want.b && got.c == want.c &&
-                got.centroid == want.centroid);
+                got.centroid() == want.centroid());
         // The fitted frame reads the topology and the neighbors built with the scene.
         QVERIFY(same(got.depth, want.depth) && same(got.dv0, want.dv0) && same(got.dv1, want.dv1) &&
                 same(got.dv2, want.dv2));
@@ -4595,7 +4596,7 @@ void Test2DResultsVizFixes::aSavedRunOpensOffTheGuiThreadAsTheSyncOpenDoes()
     QCOMPARE(layer.m_maxEdgeSlope, sync.m_maxEdgeSlope);
     // The pick grid and the cell centroids.
     for (const auto &t : sync.m_sceneTris)
-        QCOMPARE(layer.pickCellAt(t.centroid), sync.pickCellAt(t.centroid));
+        QCOMPARE(layer.pickCellAt(t.centroid()), sync.pickCellAt(t.centroid()));
     const QRectF half(sync.m_sceneBBox.topLeft(), sync.m_sceneBBox.size() / 2);
     QCOMPARE(layer.pickCellsInRect(half), sync.pickCellsInRect(half));
     QCOMPARE(layer.currentTimeIndex(), sync.currentTimeIndex()); // the last frame, as before
@@ -5064,7 +5065,7 @@ QMap<QString, QString> Test2DResultsVizFixes::sceneDigests(const SWMM2DResultsLa
             d.add(t.a);
             d.add(t.b);
             d.add(t.c);
-            d.add(t.centroid);
+            d.add(t.centroid());
         }
     });
     digest("centroids", [&](ProductDigest &d) {
@@ -5246,6 +5247,14 @@ void Test2DResultsVizFixes::aClosedSourceKeepsNoWireframe()
     layer.closeSource();
     QVERIFY(layer.sceneEdges().isEmpty());
     QCOMPARE(layer.maxEdgeSlope(), 0.0f);
+}
+
+void Test2DResultsVizFixes::aSceneTriangleHoldsNoCentroid()
+{
+    // Corners and values, 80 bytes a triangle: 96 held the centroid too (320 MB at 20M triangles).
+    // centroid() sums the corners as the build did, so the sceneTris and centroids digests stay as
+    // recorded.
+    QCOMPARE(sizeof(SWMM2DResultsLayer::SceneTri), std::size_t(80));
 }
 
 void Test2DResultsVizFixes::aSavedRunsSceneIsTheOneTheSerialBuildMade_data()

@@ -1890,6 +1890,47 @@ private slots:
             }
     }
 
+    void velocityFieldTakesAvailabilityFromTheCells()
+    {
+        // C-6 D2c (2026-12-24): the velocity field the glyph pass samples takes each cell's
+        // availability from the cell velocities the frame computed, not from the cell's display
+        // triangles (gathering them cost 30 ms a glyph frame at 10M cells). The records are a
+        // copy: rewriting them changes nothing the field reports, and a frame without velocity
+        // leaves no cell unavailable.
+        class GapSource : public StoredVelocityFlowSource
+        {
+        public:
+            GapSource() { fluxEnabled = false; }
+            bool readFaceFieldAt(const char *name, int time, std::vector<float> &values) override
+            {
+                return time != 2 && StoredVelocityFlowSource::readFaceFieldAt(name, time, values);
+            }
+        };
+        SWMM2DResultsLayer layer;
+        auto source = std::make_unique<GapSource>();
+        source->nonfiniteAtOne = true;
+        layer.setSource(std::move(source));
+        layer.setCurrentTimeIndex(1);
+        QTRY_COMPARE(layer.currentTimeIndex(), 1);
+        const auto saved = layer.captureVelocityField();
+        QCOMPARE(saved.depths.size(), size_t(2));
+        QVERIFY(std::isnan(saved.depths[0])); // cell 0's saved velocity is not finite
+        QVERIFY(std::isfinite(saved.depths[1]));
+        // Triangle i is cell i in this fixture: let the records say the opposite.
+        layer.m_sceneTris[0].vmag = 1.f;
+        layer.m_sceneTris[1].vmag = std::numeric_limits<float>::quiet_NaN();
+        const auto rewritten = layer.captureVelocityField();
+        QVERIFY(std::isnan(rewritten.depths[0]));
+        QCOMPARE(rewritten.depths[1], saved.depths[1]);
+        layer.setCurrentTimeIndex(2); // no stored velocity and no flux: nothing carries velocity
+        QTRY_COMPARE(layer.currentTimeIndex(), 2);
+        QVERIFY(!layer.hasVelocityData());
+        const auto none = layer.captureVelocityField();
+        QCOMPARE(none.depths.size(), size_t(2));
+        QVERIFY(std::isfinite(none.depths[0]));
+        QVERIFY(std::isfinite(none.depths[1]));
+    }
+
     void regionalStoredVelocityWinsOverSimultaneousFlux()
     {
         const auto previous = qgetenv("OPENSWMM_REGIONAL_SURFACE");
@@ -7053,7 +7094,7 @@ private slots:
                 break;
             }
         QVERIFY(center >= 0);
-        const QRectF view(full[center].centroid - QPointF(15, 15), QSizeF(30, 30));
+        const QRectF view(full[center].centroid() - QPointF(15, 15), QSizeF(30, 30));
         layer.setHydraulicView(view, 8);
         QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 10000);
         // This complex wet neighborhood fails the regional error gate. Keep
@@ -7089,7 +7130,8 @@ private slots:
         // Scientific profile query must return the full fit, not the approximation.
         const auto &t = full[center];
         const double expected = (double(t.dv0) + t.dv1 + t.dv2) / 3;
-        QVERIFY(std::abs(layer.signedDepthAtDisplayTriangle(center, t.centroid) - expected) < 1e-6);
+        QVERIFY(std::abs(layer.signedDepthAtDisplayTriangle(center, t.centroid()) - expected) <
+                1e-6);
         qunsetenv("OPENSWMM_REGIONAL_SURFACE");
     }
 

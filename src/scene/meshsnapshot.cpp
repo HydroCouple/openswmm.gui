@@ -3362,9 +3362,10 @@ SceneArrows flowVelocityGlyphs(const SWMM2DResultsLayer &results,
         const double dryCut = style.dryDepthCutoff();
         for (int t = 0; t < triangles; ++t) {
             const SWMM2DResultsLayer::SceneTri &tri = results.m_sceneTris[t];
-            if (seen.contains(tri.centroid) && results.sceneTriangleDepth(t) >= dryCut &&
+            const QPointF centroid = tri.centroid();
+            if (seen.contains(centroid) && results.sceneTriangleDepth(t) >= dryCut &&
                 tri.vmag >= skip)
-                glyph(tri.centroid, tri.vx, tri.vy, tri.vmag);
+                glyph(centroid, tri.vx, tri.vy, tri.vmag);
         }
         return out;
     }
