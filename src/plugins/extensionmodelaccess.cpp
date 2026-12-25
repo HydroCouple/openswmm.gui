@@ -45,6 +45,7 @@
 #include "ui/properties/swmmsubcatchpropertyadapter.h"
 #include "core/swmmdatetime.h"
 #include "selection/selectionmanager.h"
+#include "selection/selectionops.h"
 #include <openswmm/engine/openswmm_model.h>
 #include <ogr_spatialref.h>
 #include <ogrsf_frmts.h>
@@ -189,9 +190,11 @@ void restoreSpatialSelection(SWMMVisProjectWindow *window, const QSet<SWMMObject
     owner->selectionManager()->select(combined);
     if (!owner || owner->isClosing() || !owner->modelLayer())
         return;
-    // A no-op canonical replacement need not emit; explicitly settle the layer too.
+    // A no-op canonical replacement need not emit; explicitly settle the layer too, in the
+    // pick order the bridge just gave it, so an equal selection stays a no-op instead of
+    // re-announcing itself and replacing the bus without the unrelated refs.
     QVector<SWMMModelLayer::SelectedElement> selected;
-    for (const auto &ref : spatial)
+    for (const auto &ref : SelectionOps::inPickOrder(owner->modelLayer(), spatial))
         selected.append({ref.name, SWMMModelLayer::kindMaskForObjectType(ref.objectType)});
     owner->modelLayer()->setSelectedElements(selected);
 }

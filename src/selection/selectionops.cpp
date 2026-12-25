@@ -310,4 +310,33 @@ TraceResult trace(SWMMModelLayer *model, const QSet<SWMMObjectRef> &seeds, bool 
     return res;
 }
 
+QList<SWMMObjectRef> inPickOrder(const SWMMModelLayer *model, const QSet<SWMMObjectRef> &refs)
+{
+    QList<SWMMObjectRef> ordered;
+    ordered.reserve(refs.size());
+    QSet<SWMMObjectRef> placed;
+    placed.reserve(refs.size());
+    const auto keep = [&](const SWMMObjectRef &r) {
+        if (refs.contains(r) && !placed.contains(r)) {
+            placed.insert(r);
+            ordered.append(r);
+        }
+    };
+    if (model) {
+        for (const auto &e : model->selectedElements()) {
+            if (e.kinds & SWMMModelLayer::kKindNode)
+                keep({SWMMObjectRef::Node, e.name});
+            if (e.kinds & SWMMModelLayer::kKindLink)
+                keep({SWMMObjectRef::Link, e.name});
+            if (e.kinds & SWMMModelLayer::kKindCatch)
+                keep({SWMMObjectRef::Subcatchment, e.name});
+            if (e.kinds & SWMMModelLayer::kKindGage)
+                keep({SWMMObjectRef::RainGage, e.name});
+        }
+    }
+    for (const SWMMObjectRef &r : refs)
+        keep(r);
+    return ordered;
+}
+
 } // namespace SelectionOps

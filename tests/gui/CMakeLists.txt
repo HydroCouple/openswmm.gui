@@ -7671,3 +7671,12 @@ add_swmmvis_gui_test(test_figurecapture_dockselect
 swmmvis_link_full_app_deps(test_figurecapture_dockselect)
 target_compile_definitions(test_figurecapture_dockselect PRIVATE
     FIGCAP_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/figurecapture_dockselect")
+
+# Objects picked one after another (the Object Browser's pushes to the selection bus) keep that
+# order on the model layer, so Plot Profile starts at the first-picked node.
+add_swmmvis_gui_test(test_selection_pick_order
+    test_selection_pick_order.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_selection_pick_order)

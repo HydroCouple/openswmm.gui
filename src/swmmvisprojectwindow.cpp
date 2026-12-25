@@ -111,6 +111,7 @@
 #include "plugins/filefilterregistry.h"
 #include "selection/gisselectionbridge.h"
 #include "selection/selectionmanager.h"
+#include "selection/selectionops.h"
 #include "mesh/meshobjectref.h" // MeshCell ref parsing for cell highlight
 
 #include <QApplication>
@@ -1678,13 +1679,17 @@ bool SWMMVisProjectWindow::finishModelLoad(QList<QString> &warnings, QList<QStri
                     if (*busy)
                         return;
                     *busy = true;
+                    // The bus is a set, but the layer's selection is ordered and
+                    // Plot Profile starts at its first node: keep the pick order.
+                    const QList<SWMMObjectRef> ordered =
+                        SelectionOps::inPickOrder(mModelLayer, current);
                     // Typed hand-off: SWMM names are per-type namespaces, so
                     // each ref carries its kind into the layer — selecting a
                     // subcatchment in the Object Browser must not light up a
                     // same-named rain gage on the map.
                     QVector<SWMMModelLayer::SelectedElement> sel;
-                    sel.reserve(current.size());
-                    for (const SWMMObjectRef &r : current) {
+                    sel.reserve(ordered.size());
+                    for (const SWMMObjectRef &r : ordered) {
                         quint8 kind = 0;
                         switch (r.objectType) {
                         case SWMMObjectRef::Node:
