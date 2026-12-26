@@ -2025,12 +2025,16 @@ void ProfilePlotWidget::paintNodeCursor(QPainter &p) const
     const double x = dataToPixel(virtualX(m_cursorNode), 0.0).x();
     if (x < r.left() || x > r.right())
         return;
-    // Under the time label the line starts at its bottom edge, so it never crosses the time
-    // (1 px lower: the 2 px pen's square cap reaches back half its width).
+    // Under the time label, and under the node's own name tag, the line starts at their bottom
+    // edges, so it never crosses the time or the name (1 px lower: the 2 px pen's square cap
+    // reaches back half its width; 1 px more under the tag, clear of its antialiased border).
     double top = r.top();
     if (!m_timeLabelRect.isNull() && x >= m_timeLabelRect.left() - 1.0 &&
         x <= m_timeLabelRect.right() + 1.0)
         top = std::max(top, m_timeLabelRect.bottom() + 1.0);
+    for (const auto &[node, pill] : nodePills())
+        if (node == m_cursorNode)
+            top = std::max(top, pill.bottom() + 2.0);
     p.save();
     p.setPen(QPen(plotTheme().focusRing, 2.0, Qt::DashLine));
     p.drawLine(QPointF(x, top), QPointF(x, r.bottom()));

@@ -28,6 +28,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <algorithm>
 #include <memory>
 
 namespace
@@ -130,6 +131,11 @@ private slots:
      * crossing its text, and is still drawn below it (owner, 2026-12-26).
      */
     void cursorStopsAtTheTimeLabel();
+    /**
+     * @brief The cursor starts below its own node's name tag instead of crossing the name, and is
+     * still drawn below it (owner, 2026-12-26).
+     */
+    void cursorStartsBelowItsNodeNameTag();
 };
 
 void TestProfilePlotKeyboard::focusPutsTheCursorOnTheFirstNode()
@@ -297,6 +303,44 @@ void TestProfilePlotKeyboard::cursorStopsAtTheTimeLabel()
                                                                                        : outside);
     QCOMPARE(inLabel, 0);
     QVERIFY(outside > 100);
+}
+
+void TestProfilePlotKeyboard::cursorStartsBelowItsNodeNameTag()
+{
+    ProfileHost h; // node pills on, no time label
+    h.showAndTabIn();
+    QCOMPARE(h.plot->cursorNode(), 0);
+    const QImage withCursor = h.plot->grab().toImage();
+    h.before->setFocus(Qt::OtherFocusReason);
+    const QImage without = h.plot->grab().toImage();
+    QCOMPARE(withCursor.size(), without.size());
+    // The cursor's pixels: the only difference between the two images.
+    QVector<QPoint> cursor;
+    for (int y = 0; y < withCursor.height(); ++y)
+        for (int x = 0; x < withCursor.width(); ++x)
+            if (withCursor.pixel(x, y) != without.pixel(x, y))
+                cursor.append(QPoint(x, y));
+    QVERIFY(cursor.size() > 100);
+    int minX = cursor.first().x(), maxX = minX;
+    for (const QPoint &pt : cursor) {
+        minX = std::min(minX, pt.x());
+        maxX = std::max(maxX, pt.x());
+    }
+    // N0's tag, sampled 6 px right of the cursor, clear of the tag's leader under the cursor.
+    const double probeX = (minX + maxX) / 2.0 + 6.5;
+    int tagTop = -1, tagBottom = -1;
+    for (int y = 0; y < without.height(); ++y)
+        if (h.plot->elementAt(QPointF(probeX, y + 0.5)) == QLatin1String("nodenames")) {
+            if (tagTop < 0)
+                tagTop = y;
+            tagBottom = y;
+        }
+    QVERIFY2(tagTop >= 0, "no name tag beside the cursor");
+    int inTag = 0, below = 0;
+    for (const QPoint &pt : cursor)
+        ++(pt.y() <= tagBottom ? inTag : below);
+    QCOMPARE(inTag, 0);
+    QVERIFY(below > 100);
 }
 
 #include "test_profileplot_keyboard.moc"
