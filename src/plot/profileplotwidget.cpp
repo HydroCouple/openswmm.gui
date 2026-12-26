@@ -2025,9 +2025,15 @@ void ProfilePlotWidget::paintNodeCursor(QPainter &p) const
     const double x = dataToPixel(virtualX(m_cursorNode), 0.0).x();
     if (x < r.left() || x > r.right())
         return;
+    // Under the time label the line starts at its bottom edge, so it never crosses the time
+    // (1 px lower: the 2 px pen's square cap reaches back half its width).
+    double top = r.top();
+    if (!m_timeLabelRect.isNull() && x >= m_timeLabelRect.left() - 1.0 &&
+        x <= m_timeLabelRect.right() + 1.0)
+        top = std::max(top, m_timeLabelRect.bottom() + 1.0);
     p.save();
     p.setPen(QPen(plotTheme().focusRing, 2.0, Qt::DashLine));
-    p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()));
+    p.drawLine(QPointF(x, top), QPointF(x, r.bottom()));
     p.restore();
 }
 

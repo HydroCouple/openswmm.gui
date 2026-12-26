@@ -19,6 +19,7 @@
 #include "accessible_checks.h"
 
 #include <QAccessible>
+#include <QDateTime>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLineEdit>
@@ -124,6 +125,11 @@ private slots:
     void clickingANodeMovesTheCursor();
     /** @brief Moving the cursor off screen shifts the view to show its node. */
     void cursorNodeStaysInView();
+    /**
+     * @brief The cursor on the first node stops at the time label's bottom edge instead of
+     * crossing its text, and is still drawn below it (owner, 2026-12-26).
+     */
+    void cursorStopsAtTheTimeLabel();
 };
 
 void TestProfilePlotKeyboard::focusPutsTheCursorOnTheFirstNode()
@@ -272,4 +278,25 @@ void TestProfilePlotKeyboard::cursorNodeStaysInView()
 }
 
 QTEST_MAIN(TestProfilePlotKeyboard)
+void TestProfilePlotKeyboard::cursorStopsAtTheTimeLabel()
+{
+    ProfileHost h;
+    h.plot->setCurrentDateTime(QDateTime(QDate(1998, 1, 1), QTime(0, 5)));
+    h.showAndTabIn();
+    QCOMPARE(h.plot->cursorNode(), 0);
+    const QImage withCursor = h.plot->grab().toImage();
+    h.before->setFocus(Qt::OtherFocusReason);
+    const QImage without = h.plot->grab().toImage();
+    QCOMPARE(withCursor.size(), without.size());
+    // Only the cursor differs between the two (cursorIsDrawnOnlyWithKeyboardFocus).
+    int inLabel = 0, outside = 0;
+    for (int y = 0; y < withCursor.height(); ++y)
+        for (int x = 0; x < withCursor.width(); ++x)
+            if (withCursor.pixel(x, y) != without.pixel(x, y))
+                ++(h.plot->elementAt(QPointF(x + 0.5, y + 0.5)) == QLatin1String("time") ? inLabel
+                                                                                       : outside);
+    QCOMPARE(inLabel, 0);
+    QVERIFY(outside > 100);
+}
+
 #include "test_profileplot_keyboard.moc"
