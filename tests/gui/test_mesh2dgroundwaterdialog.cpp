@@ -725,6 +725,33 @@ LID Stack .2
         QCOMPARE(margin->value(), 2.5);
     }
 
+    void splitZonesAppliesAndReopens()
+    {
+        Engine engine;
+        Mesh2DGroundwaterDialog dialog(engine.handle, nullptr,
+                                       Mesh2DGroundwaterDialog::Page::Options);
+        auto *clock = dialog.findChild<QComboBox *>("gwClock");
+        auto *split = dialog.findChild<QCheckBox *>("gwSplitZones");
+        QVERIFY(clock && split);
+        // Off by default, and only editable with the independent clock.
+        QVERIFY(!split->isChecked());
+        QVERIFY(!split->isEnabled());
+        clock->setCurrentIndex(clock->findData("INDEPENDENT"));
+        QVERIFY(split->isEnabled());
+        split->setChecked(true);
+        dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Apply)->click();
+        char value[64]{};
+        QCOMPARE(swmm_gw2d_option_get(engine.handle, "ZONE_CLOCKS", value, sizeof value), SWMM_OK);
+        QCOMPARE(QByteArray(value), QByteArray("SPLIT"));
+        Mesh2DGroundwaterDialog restored(engine.handle);
+        split = restored.findChild<QCheckBox *>("gwSplitZones");
+        QVERIFY(split->isChecked());
+        split->setChecked(false);
+        restored.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Apply)->click();
+        QCOMPARE(swmm_gw2d_option_get(engine.handle, "ZONE_CLOCKS", value, sizeof value), SWMM_OK);
+        QCOMPARE(QByteArray(value), QByteArray("SHARED"));
+    }
+
     void unrelatedEditsPreservePreciseGroundwaterClockOptions()
     {
         Engine engine;

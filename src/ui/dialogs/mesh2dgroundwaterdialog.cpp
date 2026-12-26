@@ -532,6 +532,7 @@ QStringList Mesh2DGroundwaterDialog::configurationOptionKeys()
                         QStringLiteral("GW_BASE_STEP"),
                         QStringLiteral("GW_MAX_STEP"),
                         QStringLiteral("GW_CHECK_MARGIN"),
+                        QStringLiteral("ZONE_CLOCKS"),
                         QStringLiteral("GW_BUDGET_FRACTION"),
                         QStringLiteral("GW_HEAD_TOLERANCE"),
                         QStringLiteral("GW_BINDS_SURFACE_DT")};
@@ -1229,6 +1230,18 @@ void Mesh2DGroundwaterDialog::buildOptionsPage()
             refreshClockGates();
         });
     }
+    if (!optionText(m_engine, "ZONE_CLOCKS").isEmpty()) {
+        m_splitZonesCheck =
+            new QCheckBox(tr("Update the soil column and the saturated &zone separately"), clock);
+        m_splitZonesCheck->setObjectName("gwSplitZones");
+        m_splitZonesCheck->setToolTip(
+            tr("Applies to independent stepping with the layered soil column. Each cell's column and "
+               "its saturated zone take steps of their own. Faster for fine cells in permeable "
+               "soil; other models can run slightly slower. Cells with a node bed always update "
+               "both together."));
+        m_splitZonesCheck->setAccessibleDescription(m_splitZonesCheck->toolTip());
+        clockForm->addRow(m_splitZonesCheck);
+    }
     m_bindsSurfaceCheck =
         new QCheckBox(tr("Also let groundwater limit the surface step"), clock);
     m_bindsSurfaceCheck->setObjectName("gwBindsSurfaceDt");
@@ -1261,6 +1274,8 @@ void Mesh2DGroundwaterDialog::refreshClockGates()
             m_editable && m_clockOptionsSupported && independent &&
             (m_baseStepAutoSupported || it.key() != QLatin1String("GW_BASE_STEP")));
     m_bindsSurfaceCheck->setEnabled(m_editable && m_clockOptionsSupported && independent);
+    if (m_splitZonesCheck)
+        m_splitZonesCheck->setEnabled(m_editable && independent);
     m_clockStatus->setText(
         !m_clockOptionsSupported
             ? tr("This engine does not provide independent groundwater stepping.")
@@ -1547,6 +1562,9 @@ void Mesh2DGroundwaterDialog::loadFromEngine()
         m_bindsSurfaceCheck->setChecked(
             m_clockCombo->currentData() == QStringLiteral("INDEPENDENT") &&
             optionText(m_engine, "GW_BINDS_SURFACE_DT") == QLatin1String("YES"));
+        if (m_splitZonesCheck)
+            m_splitZonesCheck->setChecked(optionText(m_engine, "ZONE_CLOCKS") ==
+                                          QLatin1String("SPLIT"));
     }
     m_layersSpin->setValue(optionText(m_engine, "M_LAYERS").toInt());
     m_capillaryCheck->setChecked(optionText(m_engine, "CAPILLARY_DIFF") == QLatin1String("YES"));
@@ -2147,6 +2165,8 @@ QMap<QString, QString> Mesh2DGroundwaterDialog::optionDraft() const
                                                 m_bindsSurfaceCheck->isChecked()
                                             ? "YES"
                                             : "NO";
+        if (m_splitZonesCheck)
+            values["ZONE_CLOCKS"] = m_splitZonesCheck->isChecked() ? "SPLIT" : "SHARED";
     }
     for (auto it = m_transportOptions.cbegin(); it != m_transportOptions.cend(); ++it) {
         QString value;

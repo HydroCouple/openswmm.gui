@@ -1404,6 +1404,7 @@ The **Time stepping** page of **Groundwater Model Settings** has:
 | Check margin | Automatic | How long a cell may wait for a check after its accuracy limit asks for one. **Automatic** uses the surface Max time step. A smaller margin, such as 5 s, lets cells take longer steps and is usually faster. |
 | Storage budget fraction | 0.5 | Fraction of directional storage/head room used before requesting an update; greater than zero and at most one. |
 | Relative head-change budget | 0.05 | Scheduling budget, greater than zero and less than one, with a 0.01 m head floor. It is not a global accuracy guarantee. |
+| Update the soil column and the saturated zone separately | Off | With Independent stepping and the layered soil column, each cell's column and its saturated zone take steps of their own (`ZONE_CLOCKS SPLIT`). Faster for fine cells in permeable soil; other models can run slightly slower. Cells with a node bed always update both together. Hidden with an engine that does not have the option. |
 | Also let groundwater stability limit the surface step | Off in Independent | Enables the groundwater stability limit on the surface base step for comparison. Shared always includes this limit. |
 
 Independent stepping requires first-order CPU integration. Its additional controls

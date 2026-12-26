@@ -76,6 +76,10 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   without the key says the signature is not checked. A catalogue older than the one kept is refused
   even after the kept copy is deleted. **Browse** now says whether a listing has a file for this
   computer, in **Status** and under **This computer**.
+- **Separate steps for the soil column and the saturated zone.** Groundwater Model Settings, **Time
+  stepping**: with Independent stepping, each cell's column and its saturated zone can take steps of
+  their own (`ZONE_CLOCKS SPLIT`). Off by default; it helps fine cells in permeable soil. Hidden with
+  an engine that does not have the option.
 - **Check margin for independent groundwater steps.** Groundwater Model Settings, **Time stepping**:
   how long a cell may wait for a check after its accuracy limit asks for one (`GW_CHECK_MARGIN`).
   Automatic is the surface Max time step; a smaller margin is usually faster. Hidden with an engine
