@@ -1,10 +1,10 @@
 # Privacy Statement — openswmm.gui
 
-**Version 1.1 — last updated December 19, 2026**
+**Version 1.2 — last updated December 25, 2026**
 
 This statement explains what personal information the openswmm.gui software handles, and what personal information the project keeps about the people who contribute to it. In short:
 
-- **The software collects no personal information for us.** It has no accounts, telemetry, analytics, crash reporting, advertising, or update checks, and it never contacts a project-run server. It runs on your own machine. The only network connections are ones you set up or agree to yourself, described in Section 3.
+- **The software collects no personal information for us.** It has no accounts, telemetry, analytics, crash reporting, or advertising. It runs on your own machine. The only network connections are ones you set up or agree to yourself, described in Section 3. One of them, the plugin catalogue, contacts an address the project publishes; it is off until you turn it on, and it sends nothing about you.
 - **We keep a small amount of information about contributors**, mainly GitHub identities and contributor-agreement records. Most of it is public by nature, because it lives in a public Git repository.
 - **We never sell personal information or share it for advertising.**
 
@@ -34,7 +34,7 @@ Nothing, for us. Using the software sends no information to the project, and the
 
 ## 3. This package: openswmm.gui
 
-openswmm.gui (SWMMVis) is a desktop application for building, running, and viewing OpenSWMM models. It has no accounts, telemetry, analytics, crash reporting, or update checks, and it never contacts a project-run server. **It makes no network connection when it starts or opens a model, unless you have agreed to online terrain or the project contains an online map.** It connects only for the actions below.
+openswmm.gui (SWMMVis) is a desktop application for building, running, and viewing OpenSWMM models. It has no accounts, telemetry, analytics, or crash reporting. It makes no connection to a project address unless you turn on the plugin catalogue, described below. **It makes no network connection when it starts or opens a model, unless you have agreed to online terrain or the project contains an online map.** It connects only for the actions below.
 
 **Online maps you choose to add.**
 
@@ -60,6 +60,19 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
   - an identifier naming this application and its version.
 - It does not receive your model, its file name, your name, or your email address.
 
+**Plugin catalogue, if you turn it on.**
+
+- SWMMVis can show a catalogue of components, plugins and assistant skills (*Tools ▸ Plugins ▸ Browse*). The first time you open it, the application asks. Nothing is requested until you choose *Check now* or *Check daily*. You can change the choice under *Preferences ▸ Network*, and *Work offline* stops it entirely.
+- With *Check daily*, the catalogue is requested when you open the Plugins window, at most once a day. It is never requested when the application starts or opens a model.
+- **What the catalogue host receives** (`registry.hydrocouple.org`, served by GitHub Pages), directly from your computer:
+  - your IP address;
+  - the standard details any web request carries, such as the application's name and version.
+- The request is for one public file. It carries no account, no identifier and no query, and nothing about you, your computer, your models or which plugins you have.
+- **The project receives nothing.** GitHub Pages gives us no record of who requested the file. GitHub handles the request under its own privacy statement.
+- **This version lists the catalogue and does not install from it.** A listing's links open in your web browser only when you click them, and they lead to its author's own pages.
+- **An organization can use its own copy.** *Preferences ▸ Network ▸ Catalogue address* takes the address of a copy kept inside your own network. SWMMVis then contacts that address and not ours.
+- **Software in the catalogue is not ours unless it says so.** A listing marked *Verified* or *Community* is written and published by someone else. What it does with your data, including any connection it makes, is governed by its author's terms, not by this statement.
+
 **Links you click.** The Welcome page and About dialog contain links to the project website (hydrocouple.org) and GitHub. They open in your web browser only when you click them.
 
 **Coordinate data.** The bundled PROJ configuration has network access turned off (`network = off`). It contacts cdn.proj.org only if you enable that yourself, for example with `PROJ_NETWORK=ON`.
@@ -71,6 +84,7 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
 - recently opened files (full paths), window layout, and per-model report and output paths;
 - calibration and profile file paths, and table layout;
 - recently used WMS and WMTS addresses;
+- your plugin catalogue settings: when to check, the catalogue address if you entered one, and when it was last checked. The downloaded catalogue itself is kept as a file in the application's data folder;
 - **saved map connections.** Addresses, user names, and custom HTTP headers are stored **in plain text**. Passwords are encrypted with a key derived from your computer's identifier. That protects against casual viewing, not against other software running under your account. Do not put API keys in custom headers on a shared computer.
 
 **Project files (`.oswp`) you save and share.**
@@ -126,7 +140,7 @@ We do not use contributor information for marketing, profiling, or automated dec
 
 - **GitHub, Inc.** hosts the repositories, issues, discussions, the CLA Assistant workflow, and (for the project website) GitHub Pages. GitHub acts under its own privacy statement and is based in the United States.
 - **Our email provider** delivers and stores mail sent to the project address.
-- **Third-party services you connect the software to** (Section 3) receive what is described there, directly from your device. We are not a party to those exchanges.
+- **Third-party services you connect the software to** (Section 3) receive what is described there, directly from your device. We are not a party to those exchanges. This includes GitHub Pages as the host of the plugin catalogue, if you turn the catalogue on.
 - **Authorities**, only where we are legally required to disclose information.
 - **A successor steward.** When the HydroCouple Foundation is incorporated, contributor records will be transferred to it. Records may also be transferred to any later successor that takes over stewardship of the project.
 

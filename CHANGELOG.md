@@ -23,6 +23,13 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   strongest wind in the series with the way it pushes the water, and sets the drag law, the depth
   where the wind fades out and the densities. It is hidden when the engine does not have
   `WIND_STRESS`.
+- **Plugins window: Installed and Browse.** **Tools → Plugins…** now has two tabs. **Installed**
+  lists file formats, engine process components and SWMMVis extensions, each with where it came
+  from. **Browse** lists the HydroCouple catalogue of components, plugins and assistant skills,
+  read-only: this version does not install from it. SWMMVis asks before the first catalogue
+  request and makes none until you choose **Check now** or **Check daily**; **Preferences →
+  Network** has the setting, a **Catalogue address** for an organization's own copy, and **Work
+  offline**, which stops it. Privacy statement updated to version 1.2.
 - **Check margin for independent groundwater steps.** Groundwater Model Settings, **Time stepping**:
   how long a cell may wait for a check after its accuracy limit asks for one (`GW_CHECK_MARGIN`).
   Automatic is the surface Max time step; a smaller margin is usually faster. Hidden with an engine

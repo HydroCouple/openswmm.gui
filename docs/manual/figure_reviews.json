@@ -186,10 +186,10 @@
     "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "a03_plugins_dialog.png": {
-    "reviewedAt": "2026-12-06T15:18:36.680891+00:00",
-    "sha256": "6e6eefc6f4b98163ba9f0c5cb9e343268b1026e4c7588750855dab61c4c672e2",
-    "baseline": "ui-modernization-v7/offscreen-core-site-site_drainage_model",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-26T23:57:17.875201+00:00",
+    "sha256": "487e127b9a7c81d30e790f3265489b9c7140fa6d9967ddbe3f0f32cc6d3ec626",
+    "baseline": "plugins-registry-s1/offscreen-core-site-site_drainage_model",
+    "notes": "Recaptured for the Plugins window's Installed and Browse tabs (registry phase S1) from the build of that work, offscreen, with an isolated home folder so only the bundled extension is listed. Compared side by side with the previously published image and checked against the caption and the appendix text. Shows the Installed tab only. Not a claim of complete workflow or numerical validation."
   },
   "a03_plugins_table.png": {
     "reviewedAt": "2026-12-06T15:18:34.790070+00:00",

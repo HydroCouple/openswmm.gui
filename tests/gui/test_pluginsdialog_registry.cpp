@@ -1,0 +1,504 @@
+/**
+ * @file test_pluginsdialog_registry.cpp
+ * @brief Tools → Plugins with the catalogue: what it asks, when it requests, what it shows.
+ * @details The dialog is given a RegistryService over a stand-in network manager that counts
+ * the requests it is given, so no test touches the network. Each case keeps its settings and
+ * its copy of the catalogue under REGISTRY_OUTPUT_DIRECTORY, with pictures of the window.
+ * @author Caleb Buahin
+ * @date 2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license GPL-3.0-or-later
+ */
+#include "dialog_a11y_checks.h"
+#include "plugins/registrycatalogmodel.h"
+#include "plugins/registryservice.h"
+#include "registrytestsupport.h"
+#include "ui/dialogs/pluginsdialog.h"
+#include "ui/dialogs/registryconsentdialog.h"
+
+#include <QComboBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QSplitter>
+#include <QTabWidget>
+#include <QTest>
+#include <QTextBlock>
+#include <QTextBrowser>
+#include <QTextDocument>
+#include <QTreeView>
+#include <QTreeWidget>
+
+using openswmmvis::RegistryCatalogModel;
+using openswmmvis::RegistryService;
+using registrytest::Case;
+using Choice = RegistryConsentDialog::Choice;
+
+namespace
+{
+/** @brief Save a picture of a widget for review. */
+void picture(QWidget *widget, const char *name)
+{
+    // Let a layout change that is still queued take effect before the picture.
+    QTest::qWait(30);
+    widget->grab().save(QDir(QStringLiteral(REGISTRY_OUTPUT_DIRECTORY)).filePath(QLatin1String(name)));
+}
+
+/** @brief The dialog's parts, by the names it gives them. */
+struct Parts {
+    explicit Parts(PluginsDialog &dialog)
+        : tabs(dialog.findChild<QTabWidget *>(QStringLiteral("pluginsTabs"))),
+          tree(dialog.findChild<QTreeWidget *>(QStringLiteral("pluginsTree"))),
+          status(dialog.findChild<QLabel *>(QStringLiteral("pluginsBrowseStatus"))),
+          empty(dialog.findChild<QLabel *>(QStringLiteral("pluginsBrowseEmpty"))),
+          check(dialog.findChild<QPushButton *>(QStringLiteral("pluginsCheckNow"))),
+          search(dialog.findChild<QLineEdit *>(QStringLiteral("pluginsBrowseSearch"))),
+          tier(dialog.findChild<QComboBox *>(QStringLiteral("pluginsBrowseTier"))),
+          host(dialog.findChild<QComboBox *>(QStringLiteral("pluginsBrowseHost"))),
+          splitter(dialog.findChild<QSplitter *>(QStringLiteral("pluginsBrowseSplitter"))),
+          view(dialog.findChild<QTreeView *>(QStringLiteral("pluginsBrowseView"))),
+          detail(dialog.findChild<QTextBrowser *>(QStringLiteral("pluginsBrowseDetail")))
+    {
+    }
+    bool complete() const
+    {
+        return tabs && tree && status && empty && check && search && tier && host && splitter &&
+               view && detail;
+    }
+    /** @brief Select the listing with this identifier; false if the list does not show it. */
+    bool select(const QString &id) const
+    {
+        for (int row = 0; row < view->model()->rowCount(); ++row) {
+            const auto index = view->model()->index(row, 0);
+            if (index.data(RegistryCatalogModel::IdRole).toString() == id) {
+                view->setCurrentIndex(index);
+                return true;
+            }
+        }
+        return false;
+    }
+    /** @brief Every link target in the detail pane. */
+    QStringList links() const
+    {
+        QStringList found;
+        for (auto block = detail->document()->begin(); block.isValid(); block = block.next())
+            for (auto it = block.begin(); !it.atEnd(); ++it)
+                if (const auto href = it.fragment().charFormat().anchorHref(); !href.isEmpty())
+                    found << href;
+        found.removeDuplicates();
+        return found;
+    }
+    /** @brief True if the detail pane holds a picture. */
+    bool hasImage() const
+    {
+        for (auto block = detail->document()->begin(); block.isValid(); block = block.next())
+            for (auto it = block.begin(); !it.atEnd(); ++it)
+                if (it.fragment().charFormat().isImageFormat())
+                    return true;
+        return false;
+    }
+    QTabWidget *tabs;
+    QTreeWidget *tree;
+    QLabel *status;
+    QLabel *empty;
+    QPushButton *check;
+    QLineEdit *search;
+    QComboBox *tier;
+    QComboBox *host;
+    QSplitter *splitter;
+    QTreeView *view;
+    QTextBrowser *detail;
+};
+
+/** @brief Counts how often the first-use question is put, and answers it. */
+struct Asker {
+    int count = 0;
+    Choice answer = Choice::NotNow;
+    QString address;
+    bool wasDefault = false;
+    PluginsDialog::AskHandler handler()
+    {
+        return [this](const QString &indexUrl, bool isDefault, QWidget *) {
+            ++count;
+            address = indexUrl;
+            wasDefault = isDefault;
+            return answer;
+        };
+    }
+};
+}
+
+class TestPluginsDialogRegistry : public QObject
+{
+    Q_OBJECT
+private slots:
+    void initTestCase();
+    void installedTabListsWhatCanLoad();
+    void nothingIsRequestedBeforeTheAnswer();
+    void checkDailyIsRememberedAndChecksOnOpening();
+    void workOfflineNeitherAsksNorRequests();
+    void browseListsFiltersAndDescribes();
+    void listingTextIsShownAsText();
+    void theQuestionSaysWhatIsSent();
+    void bothDialogsPassTheAccessibilityChecks();
+};
+
+void TestPluginsDialogRegistry::initTestCase()
+{
+    QVERIFY2(!registrytest::fixture().isEmpty(), REGISTRY_FIXTURE);
+    QDir().mkpath(QStringLiteral(REGISTRY_OUTPUT_DIRECTORY));
+    QFile::remove(QDir(QStringLiteral(REGISTRY_OUTPUT_DIRECTORY))
+                      .filePath(QStringLiteral("requests_seen.txt")));
+}
+
+void TestPluginsDialogRegistry::installedTabListsWhatCanLoad()
+{
+    Case c(QStringLiteral("dialog_installed"));
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    PluginsDialog dialog(&service, nullptr);
+    const Parts p(dialog);
+    QVERIFY(p.complete());
+    QCOMPARE(p.tabs->count(), 2);
+    QCOMPARE(p.tabs->tabText(0), QStringLiteral("Installed"));
+    QCOMPARE(p.tabs->tabText(1), QStringLiteral("Browse"));
+    QCOMPARE(p.tabs->currentIndex(), 0);
+
+    QCOMPARE(p.tree->columnCount(), 7);
+    QStringList headers;
+    for (int column = 0; column < p.tree->columnCount(); ++column)
+        headers << p.tree->headerItem()->text(column);
+    QCOMPARE(headers, (QStringList{QStringLiteral("Name"), QStringLiteral("Version"),
+                                   QStringLiteral("From"), QStringLiteral("Vendor"),
+                                   QStringLiteral("License"), QStringLiteral("Status"),
+                                   QStringLiteral("Details")}));
+    QStringList roots;
+    for (int i = 0; i < p.tree->topLevelItemCount(); ++i)
+        roots << p.tree->topLevelItem(i)->text(0);
+    roots.sort();
+    QCOMPARE(roots, (QStringList{QStringLiteral("Engine process components"),
+                                 QStringLiteral("File formats"),
+                                 QStringLiteral("SWMMVis extensions")}));
+
+    // Every file format says where it came from.
+    QTreeWidgetItem *formats = nullptr;
+    for (int i = 0; i < p.tree->topLevelItemCount(); ++i)
+        if (p.tree->topLevelItem(i)->text(0) == QLatin1String("File formats"))
+            formats = p.tree->topLevelItem(i);
+    QVERIFY(formats && formats->childCount() > 0);
+    int listed = 0;
+    for (int group = 0; group < formats->childCount(); ++group)
+        for (int row = 0; row < formats->child(group)->childCount(); ++row, ++listed)
+            QVERIFY2(!formats->child(group)->child(row)->text(2).isEmpty(),
+                     qPrintable(formats->child(group)->child(row)->text(0)));
+    QVERIFY(listed > 0);
+
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    picture(&dialog, "plugins_installed.png");
+    QTest::qWait(50);
+    QCOMPARE(c.network.requests.size(), 0);
+}
+
+void TestPluginsDialogRegistry::nothingIsRequestedBeforeTheAnswer()
+{
+    Case c(QStringLiteral("dialog_ask"));
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    PluginsDialog dialog(&service, nullptr);
+    Asker asker;
+    dialog.setAskHandler(asker.handler());
+    const Parts p(dialog);
+    QVERIFY(p.complete());
+
+    // Opening the window on its first tab asks nothing and requests nothing.
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QTest::qWait(50);
+    QCOMPARE(asker.count, 0);
+    QCOMPARE(c.network.requests.size(), 0);
+
+    // Browse puts the question once. The answer here is Not now.
+    p.tabs->setCurrentIndex(1);
+    QCOMPARE(asker.count, 1);
+    QCOMPARE(asker.address, RegistryService::defaultIndexUrl());
+    QVERIFY(asker.wasDefault);
+    QTest::qWait(50);
+    QCOMPARE(c.network.requests.size(), 0);
+    QVERIFY(service.asked());
+    QCOMPARE(service.checkPolicy(), RegistryService::CheckPolicy::Ask);
+    QVERIFY(!service.hasCatalog());
+    QVERIFY(p.empty->isVisible());
+    QVERIFY(!p.splitter->isVisible());
+    QVERIFY(p.status->text().contains(QStringLiteral("has not been downloaded")));
+    picture(&dialog, "plugins_browse_before_any_check.png");
+
+    // It is not put again, on this tab or in another window.
+    p.tabs->setCurrentIndex(0);
+    p.tabs->setCurrentIndex(1);
+    QCOMPARE(asker.count, 1);
+    {
+        PluginsDialog second(&service, nullptr);
+        second.setAskHandler(asker.handler());
+        second.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&second));
+        second.findChild<QTabWidget *>(QStringLiteral("pluginsTabs"))->setCurrentIndex(1);
+        QTest::qWait(50);
+        QCOMPARE(asker.count, 1);
+        QCOMPARE(c.network.requests.size(), 0);
+    }
+
+    // Check now is the user's own request: one request, and the list fills.
+    QVERIFY(p.check->isEnabled());
+    QSignalSpy finished(&service, &RegistryService::checkFinished);
+    p.check->click();
+    QVERIFY(!p.check->isEnabled());
+    QVERIFY(finished.wait(2000));
+    QCOMPARE(c.network.requests.size(), 1);
+    QCOMPARE(asker.count, 1);
+    QVERIFY(p.check->isEnabled());
+    QCOMPARE(p.view->model()->rowCount(), 9);
+    QVERIFY(p.splitter->isVisible());
+    QVERIFY(!p.empty->isVisible());
+    QVERIFY(p.status->text().contains(QStringLiteral("9 listing")));
+    QCOMPARE(service.checkPolicy(), RegistryService::CheckPolicy::Ask);
+}
+
+void TestPluginsDialogRegistry::checkDailyIsRememberedAndChecksOnOpening()
+{
+    Case c(QStringLiteral("dialog_daily"));
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    Asker asker;
+    asker.answer = Choice::CheckDaily;
+    {
+        PluginsDialog dialog(&service, nullptr);
+        dialog.setAskHandler(asker.handler());
+        const Parts p(dialog);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        QCOMPARE(c.network.requests.size(), 0);
+        QSignalSpy finished(&service, &RegistryService::checkFinished);
+        p.tabs->setCurrentIndex(1);
+        QCOMPARE(asker.count, 1);
+        QCOMPARE(service.checkPolicy(), RegistryService::CheckPolicy::Daily);
+        QCOMPARE(c.settings->value(QStringLiteral("registry/check")).toString(),
+                 QStringLiteral("daily"));
+        QVERIFY(finished.wait(2000));
+        QCOMPARE(c.network.requests.size(), 1);
+        QCOMPARE(p.view->model()->rowCount(), 9);
+    }
+    {
+        // Opened again the same day: the kept copy is shown and nothing is requested.
+        PluginsDialog dialog(&service, nullptr);
+        dialog.setAskHandler(asker.handler());
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        QTest::qWait(50);
+        QCOMPARE(c.network.requests.size(), 1);
+        QCOMPARE(Parts(dialog).view->model()->rowCount(), 9);
+    }
+    {
+        // Opened more than a day later: one request, with no question.
+        c.settings->setValue(QStringLiteral("registry/lastChecked"),
+                             QDateTime::currentDateTimeUtc().addSecs(-25 * 60 * 60));
+        PluginsDialog dialog(&service, nullptr);
+        dialog.setAskHandler(asker.handler());
+        QSignalSpy finished(&service, &RegistryService::checkFinished);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        // The check may already have ended while the window was being shown.
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(c.network.requests.size(), 2);
+        QCOMPARE(asker.count, 1);
+    }
+}
+
+void TestPluginsDialogRegistry::workOfflineNeitherAsksNorRequests()
+{
+    Case c(QStringLiteral("dialog_offline"));
+    c.settings->setValue(QStringLiteral("extensions/network/offline"), true);
+    c.settings->setValue(QStringLiteral("registry/check"), QStringLiteral("daily"));
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    PluginsDialog dialog(&service, nullptr);
+    Asker asker;
+    asker.answer = Choice::CheckNow;
+    dialog.setAskHandler(asker.handler());
+    const Parts p(dialog);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    p.tabs->setCurrentIndex(1);
+    QCOMPARE(asker.count, 0);
+    QVERIFY(!p.check->isEnabled());
+    QVERIFY(p.status->text().contains(QStringLiteral("Work offline")));
+    p.check->click();
+    QTest::qWait(50);
+    QCOMPARE(asker.count, 0);
+    QCOMPARE(c.network.requests.size(), 0);
+    QVERIFY(!service.asked());
+    picture(&dialog, "plugins_browse_work_offline.png");
+}
+
+void TestPluginsDialogRegistry::browseListsFiltersAndDescribes()
+{
+    Case c(QStringLiteral("dialog_browse"));
+    c.keepFixture();
+    c.settings->setValue(QStringLiteral("registry/asked"), true);
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    QVERIFY(service.hasCatalog());
+    PluginsDialog dialog(&service, nullptr);
+    const Parts p(dialog);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    p.tabs->setCurrentIndex(1);
+    QCOMPARE(p.view->model()->rowCount(), 9);
+    QVERIFY(p.view->currentIndex().isValid());
+    QVERIFY(!p.detail->toPlainText().isEmpty());
+
+    // The tier filter carries the catalogue's own labels, most checked first.
+    QStringList tiers;
+    for (int i = 0; i < p.tier->count(); ++i)
+        tiers << p.tier->itemText(i);
+    QCOMPARE(tiers, (QStringList{QStringLiteral("Any"), QStringLiteral("Built in"),
+                                 QStringLiteral("Bundled"), QStringLiteral("Verified"),
+                                 QStringLiteral("Community")}));
+    p.tier->setCurrentIndex(p.tier->findData(QStringLiteral("community")));
+    QCOMPARE(p.view->model()->rowCount(), 2);
+    p.tier->setCurrentIndex(0);
+    p.host->setCurrentIndex(p.host->findData(QStringLiteral("swmmvis")));
+    QCOMPARE(p.view->model()->rowCount(), 2);
+    p.host->setCurrentIndex(0);
+    p.search->setText(QStringLiteral("hdf5"));
+    QCOMPARE(p.view->model()->rowCount(), 1);
+    p.search->setText(QStringLiteral("no-listing-has-this"));
+    QCOMPARE(p.view->model()->rowCount(), 0);
+    QVERIFY(p.empty->isVisible());
+    QVERIFY(p.empty->text().contains(QStringLiteral("Nothing matches")));
+    p.search->clear();
+    QCOMPARE(p.view->model()->rowCount(), 9);
+    QVERIFY(p.splitter->isVisible());
+
+    // A listing with files: what it is, where it comes from, and each file's size and checksum.
+    QVERIFY(p.select(QStringLiteral("org.example.swmmvis.contours")));
+    const auto text = p.detail->toPlainText();
+    for (const auto *expected : {"Depth Contours (test listing)", "org.example.swmmvis.contours",
+                                 "Verified", "SWMMVis extension", "MIT", "2.1.0", "Example Author",
+                                 "example/swmmvis-contours", "macos arm64", "windows x64",
+                                 "linux x64", "does not install"})
+        QVERIFY2(text.contains(QLatin1String(expected)), expected);
+    QVERIFY(text.contains(QStringLiteral("SHA-256 ") + QString(64, QLatin1Char('a'))));
+    QCOMPARE(p.links(), (QStringList{QStringLiteral("https://github.com/example/swmmvis-contours"),
+                                     QStringLiteral("https://example.org/contours")}));
+    picture(&dialog, "plugins_browse.png");
+
+    // A built-in listing has nothing to install, and says so by leaving the note out.
+    QVERIFY(p.select(QStringLiteral("org.hydrocouple.openswmm.builtin.input")));
+    QVERIFY(p.detail->toPlainText().contains(QStringLiteral("Nothing to install")));
+    QVERIFY(!p.detail->toPlainText().contains(QStringLiteral("does not install")));
+
+    // A part installed by pip names its package.
+    QVERIFY(p.select(QStringLiteral("org.example.coupling.river")));
+    QVERIFY(p.detail->toPlainText().contains(QStringLiteral("river-coupling==1.4.2")));
+    QVERIFY(p.detail->toPlainText().contains(QStringLiteral("Engine, Composer, SWMMVis")));
+
+    // Showing all of this requested nothing.
+    QTest::qWait(50);
+    QCOMPARE(c.network.requests.size(), 0);
+}
+
+void TestPluginsDialogRegistry::listingTextIsShownAsText()
+{
+    Case c(QStringLiteral("dialog_listing_text"));
+    c.keepFixture();
+    c.settings->setValue(QStringLiteral("registry/asked"), true);
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    PluginsDialog dialog(&service, nullptr);
+    const Parts p(dialog);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    p.tabs->setCurrentIndex(1);
+    QVERIFY(p.select(QStringLiteral("org.example.skills.calibration")));
+
+    // The listing's markup arrives as the characters its author typed.
+    const auto text = p.detail->toPlainText();
+    QVERIFY(text.contains(QStringLiteral("Calibration helper <img src=x onerror=alert(1)>")));
+    QVERIFY(text.contains(QStringLiteral("<script>alert(1)</script>")));
+    QVERIFY(text.contains(QStringLiteral("<a href=\"javascript:alert(1)\">click</a>")));
+    QVERIFY(text.contains(QStringLiteral("Someone <b>bold</b>")));
+    QVERIFY(!p.hasImage());
+    // Its only link is its repository: the http project page and the javascript citation
+    // were not kept, and nothing in its text became a link.
+    QCOMPARE(p.links(), QStringList{QStringLiteral("https://github.com/example/calibration-skill")});
+    QVERIFY(!text.contains(QStringLiteral("Project page")));
+    QVERIFY(!text.contains(QStringLiteral("How to cite")));
+    // The note every Community listing carries.
+    QVERIFY(text.contains(QStringLiteral("its code was not")));
+    // The list shows the same characters.
+    QCOMPARE(p.view->currentIndex().siblingAtColumn(RegistryCatalogModel::Name).data().toString(),
+             QStringLiteral("Calibration helper <img src=x onerror=alert(1)>"));
+    picture(&dialog, "plugins_browse_listing_text.png");
+    QCOMPARE(c.network.requests.size(), 0);
+}
+
+void TestPluginsDialogRegistry::theQuestionSaysWhatIsSent()
+{
+    {
+        RegistryConsentDialog dialog(RegistryService::defaultIndexUrl(), true);
+        const auto *sent = dialog.findChild<QLabel *>(QStringLiteral("registryConsentWhatIsSent"));
+        QVERIFY(sent);
+        QCOMPARE(sent->textFormat(), Qt::PlainText);
+        for (const auto *expected : {"registry.hydrocouple.org", "GitHub", "no account",
+                                     "no identifier", "IP address"})
+            QVERIFY2(sent->text().contains(QLatin1String(expected)), expected);
+        // Enter must not start a request: the default button is Not now.
+        auto *notNow = dialog.findChild<QPushButton *>(QStringLiteral("registryConsentNotNow"));
+        QVERIFY(notNow && notNow->isDefault());
+        QCOMPARE(dialog.choice(), Choice::NotNow);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        picture(&dialog, "registry_consent.png");
+        QTest::keyClick(&dialog, Qt::Key_Return);
+        QCOMPARE(dialog.choice(), Choice::NotNow);
+        QCOMPARE(dialog.result(), int(QDialog::Rejected));
+    }
+    {
+        RegistryConsentDialog dialog(RegistryService::defaultIndexUrl(), true);
+        dialog.findChild<QPushButton *>(QStringLiteral("registryConsentDaily"))->click();
+        QCOMPARE(dialog.choice(), Choice::CheckDaily);
+    }
+    {
+        RegistryConsentDialog dialog(RegistryService::defaultIndexUrl(), true);
+        dialog.findChild<QPushButton *>(QStringLiteral("registryConsentNow"))->click();
+        QCOMPARE(dialog.choice(), Choice::CheckNow);
+    }
+    {
+        RegistryConsentDialog dialog(RegistryService::defaultIndexUrl(), true);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        QTest::keyClick(&dialog, Qt::Key_Escape);
+        QCOMPARE(dialog.choice(), Choice::NotNow);
+    }
+    {
+        // An organization's own address is named, and GitHub is not.
+        RegistryConsentDialog dialog(
+            QStringLiteral("https://plugins.example-utility.org/hydrocouple/index.json"), false);
+        const auto text =
+            dialog.findChild<QLabel *>(QStringLiteral("registryConsentWhatIsSent"))->text();
+        QVERIFY(text.contains(QStringLiteral("plugins.example-utility.org")));
+        QVERIFY(!text.contains(QStringLiteral("GitHub")));
+        QVERIFY(!text.contains(QStringLiteral("registry.hydrocouple.org")));
+    }
+}
+
+void TestPluginsDialogRegistry::bothDialogsPassTheAccessibilityChecks()
+{
+    Case c(QStringLiteral("dialog_a11y"));
+    c.keepFixture();
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    PluginsDialog plugins(&service, nullptr);
+    swmmvis_test::assertDialogA11y(&plugins);
+    RegistryConsentDialog consent(RegistryService::defaultIndexUrl(), true);
+    swmmvis_test::assertDialogA11y(&consent);
+    QCOMPARE(c.network.requests.size(), 0);
+}
+
+QTEST_MAIN(TestPluginsDialogRegistry)
+#include "test_pluginsdialog_registry.moc"

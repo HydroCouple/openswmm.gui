@@ -24,6 +24,17 @@ target_compile_definitions(test_gui_extensions PRIVATE
     SDK_FAILED_DIRECTORY="$<TARGET_FILE_DIR:sdk_failed_initialize>"
     SDK_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/extension_sdk_2026-10")
 add_dependencies(test_gui_extensions sdk_conformance sdk_failed_initialize)
+# The plugin catalogue (Tools → Plugins → Browse): its reader, models and request rules.
+# No network: every request goes to a stand-in that counts it and answers from the fixture.
+add_executable(test_registry test_registry.cpp registrytestsupport.h)
+set_target_properties(test_registry PROPERTIES AUTOMOC ON)
+target_link_libraries(test_registry PRIVATE openswmmvis_extensions Qt6::Test)
+target_compile_definitions(test_registry PRIVATE
+    REGISTRY_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/data/registry/index.json"
+    REGISTRY_OUTPUT_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/output/registry/service")
+add_test(NAME test_registry COMMAND test_registry)
+set_tests_properties(test_registry PROPERTIES LABELS "gui;sdk;registry"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
 add_executable(test_gui_extension_events test_events.cpp)
 set_target_properties(test_gui_extension_events PROPERTIES AUTOMOC ON)
 target_link_libraries(test_gui_extension_events PRIVATE openswmmvis_extensions Qt6::Test)

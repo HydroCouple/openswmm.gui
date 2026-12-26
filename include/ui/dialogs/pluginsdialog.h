@@ -5,40 +5,79 @@
  * @date      2026
  * @license   GPL-3.0-or-later
  *
- * Slice AA — Tools → Plugins. Lists every filter the FileFilterRegistry
- * knows about (built-in + engine-discovered) grouped by FilterKind, the
- * engine's process components, and the GUI extensions. A GUI extension's
- * checkbox sets whether it loads at the next launch, the same switch as
- * Preferences → Extensions → Installed.
+ * Two tabs. Installed lists what this copy of SWMMVis and its engine can load now: every
+ * filter the FileFilterRegistry knows about (built-in + engine-discovered) grouped by
+ * FilterKind, the engine's process components, and the SWMMVis extensions, each with where
+ * it came from. An extension's checkbox sets whether it loads at the next launch, the same
+ * switch as Preferences → Extensions → Installed.
+ *
+ * Browse lists the HydroCouple plugin catalogue, read-only, from the copy the RegistryService
+ * keeps. The dialog makes no request itself: it asks the user once, the first time Browse is
+ * opened, and the service fetches only on the answer or on Check now.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
 #ifndef PLUGINSDIALOG_H
 #define PLUGINSDIALOG_H
 
-#include <QDialog>
+#include "ui/dialogs/registryconsentdialog.h"
 
+#include <QDialog>
+#include <functional>
+
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QSplitter;
+class QTabWidget;
+class QTextBrowser;
+class QTreeView;
 class QTreeWidget;
+namespace openswmmvis
+{
+class RegistryCatalogModel;
+class RegistryFilterModel;
+class RegistryService;
+}
 
 class PluginsDialog : public QDialog
 {
     Q_OBJECT
 
 public:
+    /** @brief How the first-use question is put; replaceable so a test need not open a modal. */
+    using AskHandler = std::function<RegistryConsentDialog::Choice(
+        const QString &indexUrl, bool isDefaultAddress, QWidget *parent)>;
+
     /**
      * @param[in] parent Optional QWidget owner; caller manages parentless dialog.
-     * @brief Build and populate the grouped plugin view, refreshing whenever the shared filter
-     *   registry emits entriesChanged or the ExtensionManager emits changed.
+     * @brief Build both tabs over the application's RegistryService, refreshing Installed
+     *   whenever the shared filter registry emits entriesChanged or the ExtensionManager
+     *   emits changed.
      * @note A GUI extension's checkbox calls ExtensionManager::setEnabled at once (next-launch
      *   effect). No engine handle, file-filter enable/install action or automatic startup
      *   rescan here. GUI-thread widgets/registry use.
      */
     explicit PluginsDialog(QWidget *parent = nullptr);
     /**
+     * @param[in] service Borrowed catalogue service; must outlive the dialog.
+     * @param[in] parent Optional QWidget owner.
+     * @brief As above, over a given service.
+     */
+    PluginsDialog(openswmmvis::RegistryService *service, QWidget *parent);
+    /**
      * @brief Destroy owned view and disconnect receiver; shared registry/plugins remain owned
      *   elsewhere.
      */
     ~PluginsDialog() override = default;
+
+    /** @brief Replace how the first-use question is put. */
+    void setAskHandler(AskHandler handler) { m_ask = std::move(handler); }
+
+protected:
+    /** @brief On first show, lets the service check if the Daily setting says one is due. */
+    void showEvent(QShowEvent *event) override;
 
 private slots:
     /**
@@ -49,25 +88,54 @@ private slots:
      *   engine configuration.
      */
     void onRescan();
+    /** @brief Check now was pressed: put the first-use question if it is unanswered, then fetch. */
+    void onCheckNow();
+    /** @brief A tab was chosen: the first time it is Browse, put the first-use question. */
+    void onTabChanged(int index);
 
 private:
     /**
-     * @brief Create owned four-column sortable registry tree with rescan/close controls and
-     *   explanatory label.
-     * @note Does not enumerate/populate registry in helper, edit entries or load source files.
-     *   Close rejects under ordinary button-box wiring.
+     * @brief Create the tab widget, both tabs and the Close row.
      */
     void buildUi();
+    /** @brief Create the Installed tab: explanatory label, grouped tree, rescan controls. */
+    QWidget *buildInstalledTab();
+    /** @brief Create the Browse tab: status and Check now, filters, list and detail. */
+    QWidget *buildBrowseTab();
     /**
-     * @brief Replace tree from all registry entries grouped by kind, with
-     *   description/patterns/plugin ID/read-write capability text.
+     * @brief Replace tree from all registry entries grouped by kind, the engine's process
+     *   components and the SWMMVis extensions, each with where it came from.
      * @note Includes disabled entries rendered in disabled text color, not omitted or toggled.
-     *   Empty plugin ID displays builtin. Sorting can reorder groups/rows; selected/expanded state
-     *   is rebuilt with groups expanded. Null tree no-op; no registry/engine write.
+     *   Sorting can reorder groups/rows; selected/expanded state is rebuilt with groups
+     *   expanded. Null tree no-op; no registry/engine write. Also tells the catalogue model
+     *   which identifiers are installed.
      */
     void populate();
+    /** @brief Put the first-use question once and act on the answer. */
+    void askOnce();
+    /** @brief Redraw the Browse tab's status line, button state, empty note and detail. */
+    void refreshBrowse();
+    /** @brief Show the selected listing in the detail pane. Listing text is escaped. */
+    void showDetail();
 
+    openswmmvis::RegistryService *m_service = nullptr; ///< Borrowed.
+    AskHandler m_ask;
+    bool m_shown = false;
+    QString m_checkMessage; ///< What the last check reported, for the status line.
+
+    QTabWidget *m_tabs = nullptr;
     QTreeWidget *m_tree = nullptr;
+    openswmmvis::RegistryCatalogModel *m_catalogModel = nullptr;
+    openswmmvis::RegistryFilterModel *m_filterModel = nullptr;
+    QLabel *m_browseStatus = nullptr;
+    QPushButton *m_checkNow = nullptr;
+    QLineEdit *m_search = nullptr;
+    QComboBox *m_tierFilter = nullptr;
+    QComboBox *m_hostFilter = nullptr;
+    QSplitter *m_browseSplitter = nullptr;
+    QTreeView *m_browseView = nullptr;
+    QTextBrowser *m_detail = nullptr;
+    QLabel *m_browseEmpty = nullptr;
 };
 
 #endif // PLUGINSDIALOG_H

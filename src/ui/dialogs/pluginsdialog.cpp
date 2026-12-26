@@ -11,31 +11,92 @@
 
 #include "plugins/filefilterregistry.h"
 #include "plugins/extensionmanager.h"
+#include "plugins/registrycatalogmodel.h"
+#include "plugins/registryservice.h"
 #include <openswmm/engine/openswmm_process_components.h>
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QLocale>
 #include <QStandardPaths>
 #include <QSignalBlocker>
 
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QHash>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
+#include <QSet>
+#include <QSplitter>
+#include <QTabWidget>
+#include <QTextBrowser>
+#include <QTreeView>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QUrl>
 #include <QVBoxLayout>
 
-PluginsDialog::PluginsDialog(QWidget *parent) : QDialog(parent)
+namespace
+{
+// Columns of the Installed tree.
+enum InstalledColumn { ColName, ColVersion, ColFrom, ColVendor, ColLicense, ColStatus, ColDetails };
+
+/** @brief Where an extension's library was found, in words. */
+QString extensionSource(const QString &libraryPath)
+{
+    const QString folder = QFileInfo(libraryPath).canonicalPath();
+    const QString bundled =
+        QDir(QDir(QCoreApplication::applicationDirPath()).filePath("plugins/gui")).canonicalPath();
+    const QString own =
+        QDir(QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                 .filePath("plugins"))
+            .canonicalPath();
+    if (!bundled.isEmpty() && folder.startsWith(bundled))
+        return PluginsDialog::tr("Bundled with SWMMVis");
+    if (!own.isEmpty() && folder.startsWith(own))
+        return PluginsDialog::tr("Your plugin folder");
+    return QDir::toNativeSeparators(folder);
+}
+
+/** @brief A table row for the detail pane; the value is already safe HTML. */
+QString detailRow(const QString &name, const QString &valueHtml)
+{
+    if (valueHtml.isEmpty())
+        return {};
+    return QStringLiteral("<tr><td style=\"padding:2px 14px 2px 0\">%1</td><td>%2</td></tr>")
+        .arg(name.toHtmlEscaped(), valueHtml);
+}
+
+/** @brief A link, made only from an HTTPS address; anything else is shown as text. */
+QString linkHtml(const QString &address, const QString &text)
+{
+    if (!address.startsWith(QLatin1String("https://")))
+        return text.toHtmlEscaped();
+    return QStringLiteral("<a href=\"%1\">%2</a>")
+        .arg(QString::fromLatin1(QUrl(address).toEncoded()).toHtmlEscaped(), text.toHtmlEscaped());
+}
+}
+
+PluginsDialog::PluginsDialog(QWidget *parent)
+    : PluginsDialog(openswmmvis::RegistryService::instance(), parent)
+{
+}
+
+PluginsDialog::PluginsDialog(openswmmvis::RegistryService *service, QWidget *parent)
+    : QDialog(parent), m_service(service), m_ask(&RegistryConsentDialog::ask)
 {
     setWindowTitle(tr("Plugins"));
     // Iteration 2 (D3) — naming wires the app-wide layout persistence.
     setObjectName(QStringLiteral("PluginsDialog"));
-    resize(1000, 560);
+    resize(1000, 600);
     buildUi();
     populate();
+    refreshBrowse();
 
     connect(openswmmvis::FileFilterRegistry::instance(),
             &openswmmvis::FileFilterRegistry::entriesChanged, this, &PluginsDialog::populate);
@@ -53,43 +114,80 @@ PluginsDialog::PluginsDialog(QWidget *parent) : QDialog(parent)
             manager, [manager, id, enabled] { manager->setEnabled(id, enabled); },
             Qt::QueuedConnection);
     });
+
+    using openswmmvis::RegistryService;
+    connect(m_service, &RegistryService::catalogChanged, this, [this] {
+        m_catalogModel->setCatalog(m_service->catalog());
+        refreshBrowse();
+    });
+    connect(m_service, &RegistryService::settingsChanged, this, &PluginsDialog::refreshBrowse);
+    connect(m_service, &RegistryService::checkStarted, this, [this] {
+        m_checkMessage.clear();
+        refreshBrowse();
+    });
+    connect(m_service, &RegistryService::checkFinished, this,
+            [this](bool, const QString &message) {
+                m_checkMessage = message;
+                refreshBrowse();
+            });
 }
 
 void PluginsDialog::buildUi()
 {
     auto *outer = new QVBoxLayout(this);
 
-    auto *header = new QLabel(tr("Engine file-format plugins, process components, and GUI extensions. "
-                                 "GUI extension changes take effect after restarting SWMMVis. "
-                                 "Start with --no-extensions or hold Shift at launch for safe mode."),
-                              this);
-    header->setWordWrap(true);
-    outer->addWidget(header);
+    m_tabs = new QTabWidget(this);
+    m_tabs->setObjectName(QStringLiteral("pluginsTabs"));
+    m_tabs->addTab(buildInstalledTab(), tr("Installed"));
+    m_tabs->addTab(buildBrowseTab(), tr("Browse"));
+    outer->addWidget(m_tabs, 1);
 
-    m_tree = new QTreeWidget(this);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    outer->addWidget(bb);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(m_tabs, &QTabWidget::currentChanged, this, &PluginsDialog::onTabChanged);
+}
+
+QWidget *PluginsDialog::buildInstalledTab()
+{
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+
+    auto *header = new QLabel(tr("What this copy of SWMMVis and its engine can load now. The tick "
+                                 "decides whether a SWMMVis extension loads at the next start. "
+                                 "Start with --no-extensions or hold Shift at launch for safe mode."),
+                              page);
+    header->setWordWrap(true);
+    layout->addWidget(header);
+
+    m_tree = new QTreeWidget(page);
     m_tree->setObjectName("pluginsTree");
     m_tree->setColumnCount(7);
-    m_tree->setHeaderLabels({tr("Name"), tr("Version / patterns"), tr("Vendor / plugin"),
-        tr("License / R/W"), tr("Built against"), tr("Status"), tr("Details")});
+    m_tree->setHeaderLabels({tr("Name"), tr("Version"), tr("From"), tr("Vendor"), tr("License"),
+                             tr("Status"), tr("Details")});
     m_tree->setRootIsDecorated(true);
-    m_tree->header()->setStretchLastSection(false);
+    m_tree->header()->setStretchLastSection(true);
     m_tree->setSortingEnabled(true);
     m_tree->setAlternatingRowColors(true);
-    m_tree->header()->setSectionResizeMode(0, QHeaderView::Interactive);
-    m_tree->header()->setSectionResizeMode(1, QHeaderView::Interactive);
-    m_tree->header()->setSectionResizeMode(2, QHeaderView::Interactive);
-    m_tree->header()->setSectionResizeMode(3, QHeaderView::Interactive);
-    m_tree->setColumnWidth(0, 240);
-    m_tree->setColumnWidth(1, 160);
-    m_tree->setColumnWidth(2, 140);
-    outer->addWidget(m_tree, 1);
+    m_tree->setColumnWidth(ColName, 240);
+    m_tree->setColumnWidth(ColVersion, 60);
+    m_tree->setColumnWidth(ColFrom, 160);
+    m_tree->setColumnWidth(ColVendor, 90);
+    m_tree->setColumnWidth(ColLicense, 110);
+    m_tree->setColumnWidth(ColStatus, 100);
+    layout->addWidget(m_tree, 1);
 
-    auto *bb = new QDialogButtonBox(this);
-    auto *rescan = bb->addButton(tr("Rescan"), QDialogButtonBox::ActionRole);
-    auto *add = bb->addButton(tr("Add directory…"), QDialogButtonBox::ActionRole);
-    auto *folder = bb->addButton(tr("Open plugin folder"), QDialogButtonBox::ActionRole);
-    bb->addButton(QDialogButtonBox::Close);
-    outer->addWidget(bb);
+    auto *row = new QHBoxLayout;
+    auto *rescan = new QPushButton(tr("Rescan"), page);
+    auto *add = new QPushButton(tr("Add directory…"), page);
+    auto *folder = new QPushButton(tr("Open plugin folder"), page);
+    for (auto *button : {rescan, add, folder}) {
+        button->setAutoDefault(false);
+        row->addWidget(button);
+    }
+    row->addStretch();
+    layout->addLayout(row);
 
     connect(rescan, &QPushButton::clicked, this, &PluginsDialog::onRescan);
     connect(add, &QPushButton::clicked, this, [this]() {
@@ -103,8 +201,131 @@ void PluginsDialog::buildUi()
         QDir().mkpath(path);
         QDesktopServices::openUrl(QUrl::fromLocalFile(path));
     });
-    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    return page;
+}
+
+QWidget *PluginsDialog::buildBrowseTab()
+{
+    using openswmmvis::RegistryCatalog;
+    using openswmmvis::RegistryCatalogModel;
+
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+
+    auto *top = new QHBoxLayout;
+    m_browseStatus = new QLabel(page);
+    m_browseStatus->setObjectName(QStringLiteral("pluginsBrowseStatus"));
+    // The status can quote a message built from a downloaded file.
+    m_browseStatus->setTextFormat(Qt::PlainText);
+    m_browseStatus->setWordWrap(true);
+    top->addWidget(m_browseStatus, 1);
+    m_checkNow = new QPushButton(tr("Check now"), page);
+    m_checkNow->setObjectName(QStringLiteral("pluginsCheckNow"));
+    m_checkNow->setAutoDefault(false);
+    top->addWidget(m_checkNow);
+    layout->addLayout(top);
+
+    auto *filters = new QHBoxLayout;
+    m_search = new QLineEdit(page);
+    m_search->setObjectName(QStringLiteral("pluginsBrowseSearch"));
+    m_search->setPlaceholderText(tr("Find by name, identifier or keyword"));
+    m_search->setClearButtonEnabled(true);
+    filters->addWidget(m_search, 1);
+    auto *tierLabel = new QLabel(tr("Checked how far"), page);
+    m_tierFilter = new QComboBox(page);
+    m_tierFilter->setObjectName(QStringLiteral("pluginsBrowseTier"));
+    tierLabel->setBuddy(m_tierFilter);
+    filters->addWidget(tierLabel);
+    filters->addWidget(m_tierFilter);
+    auto *hostLabel = new QLabel(tr("Attaches to"), page);
+    m_hostFilter = new QComboBox(page);
+    m_hostFilter->setObjectName(QStringLiteral("pluginsBrowseHost"));
+    hostLabel->setBuddy(m_hostFilter);
+    m_hostFilter->addItem(tr("Anything"), QString());
+    for (const auto &host : RegistryCatalogModel::hosts())
+        m_hostFilter->addItem(RegistryCatalogModel::hostLabel(host), host);
+    filters->addWidget(hostLabel);
+    filters->addWidget(m_hostFilter);
+    layout->addLayout(filters);
+
+    m_catalogModel = new RegistryCatalogModel(this);
+    m_catalogModel->setCatalog(m_service->catalog());
+    m_filterModel = new openswmmvis::RegistryFilterModel(this);
+    m_filterModel->setSourceModel(m_catalogModel);
+
+    m_browseSplitter = new QSplitter(Qt::Horizontal, page);
+    m_browseSplitter->setObjectName(QStringLiteral("pluginsBrowseSplitter"));
+    m_browseView = new QTreeView(m_browseSplitter);
+    m_browseView->setObjectName(QStringLiteral("pluginsBrowseView"));
+    m_browseView->setModel(m_filterModel);
+    m_browseView->setRootIsDecorated(false);
+    m_browseView->setUniformRowHeights(true);
+    m_browseView->setAlternatingRowColors(true);
+    m_browseView->setSortingEnabled(true);
+    m_browseView->sortByColumn(RegistryCatalogModel::Name, Qt::AscendingOrder);
+    m_browseView->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_browseView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    // License and author are in the detail pane; the list keeps to what tells listings apart.
+    m_browseView->setColumnHidden(RegistryCatalogModel::License, true);
+    m_browseView->setColumnHidden(RegistryCatalogModel::Author, true);
+    // The name takes the room the other columns leave, so the list needs no sideways scroll.
+    m_browseView->header()->setStretchLastSection(false);
+    m_browseView->header()->setSectionResizeMode(RegistryCatalogModel::Name, QHeaderView::Stretch);
+    m_browseView->setColumnWidth(RegistryCatalogModel::Kind, 140);
+    m_browseView->setColumnWidth(RegistryCatalogModel::Tier, 110);
+    m_browseView->setColumnWidth(RegistryCatalogModel::Version, 60);
+    m_browseView->setColumnWidth(RegistryCatalogModel::Status, 70);
+    m_detail = new QTextBrowser(m_browseSplitter);
+    m_detail->setObjectName(QStringLiteral("pluginsBrowseDetail"));
+    // Links open in the web browser, only on a click, and only if they are secure addresses.
+    m_detail->setOpenLinks(false);
+    connect(m_detail, &QTextBrowser::anchorClicked, this, [](const QUrl &url) {
+        if (url.scheme() == QLatin1String("https"))
+            QDesktopServices::openUrl(url);
+    });
+    m_browseSplitter->setStretchFactor(0, 3);
+    m_browseSplitter->setStretchFactor(1, 2);
+    layout->addWidget(m_browseSplitter, 1);
+
+    m_browseEmpty = new QLabel(page);
+    m_browseEmpty->setObjectName(QStringLiteral("pluginsBrowseEmpty"));
+    m_browseEmpty->setAlignment(Qt::AlignCenter);
+    m_browseEmpty->setWordWrap(true);
+    layout->addWidget(m_browseEmpty, 1);
+
+    auto *footer = new QLabel(tr("Listed is not endorsed: a listing says who publishes a plugin and "
+                                 "how far it was checked. Change how often the catalogue is "
+                                 "checked, or point to your own copy, in Preferences, Network."),
+                              page);
+    footer->setWordWrap(true);
+    layout->addWidget(footer);
+
+    connect(m_checkNow, &QPushButton::clicked, this, &PluginsDialog::onCheckNow);
+    connect(m_search, &QLineEdit::textChanged, this, [this](const QString &text) {
+        m_filterModel->setSearchText(text);
+        refreshBrowse();
+    });
+    connect(m_tierFilter, &QComboBox::currentIndexChanged, this, [this] {
+        m_filterModel->setTier(m_tierFilter->currentData().toString());
+        refreshBrowse();
+    });
+    connect(m_hostFilter, &QComboBox::currentIndexChanged, this, [this] {
+        m_filterModel->setHost(m_hostFilter->currentData().toString());
+        refreshBrowse();
+    });
+    connect(m_browseView->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
+            &PluginsDialog::showDetail);
+    return page;
+}
+
+void PluginsDialog::showEvent(QShowEvent *event)
+{
+    QDialog::showEvent(event);
+    if (m_shown)
+        return;
+    m_shown = true;
+    // Acts only under the Daily setting, which the user chose, and at most once a day.
+    m_service->checkIfDue();
 }
 
 void PluginsDialog::onRescan()
@@ -116,13 +337,169 @@ void PluginsDialog::onRescan()
     populate();
 }
 
+void PluginsDialog::onTabChanged(int index)
+{
+    if (m_tabs->widget(index) == m_browseStatus->parentWidget())
+        askOnce();
+}
+
+void PluginsDialog::onCheckNow()
+{
+    if (!m_service->asked()) {
+        askOnce();
+        return;
+    }
+    m_service->checkNow();
+}
+
+void PluginsDialog::askOnce()
+{
+    // Nothing to ask while no request could be made; the status line says why.
+    if (m_service->asked() || !m_service->blockedReason().isEmpty())
+        return;
+    using openswmmvis::RegistryService;
+    const auto choice = m_ask(m_service->indexUrl(),
+                              m_service->indexUrl() == RegistryService::defaultIndexUrl(), this);
+    m_service->setAsked(true);
+    if (choice == RegistryConsentDialog::Choice::CheckDaily)
+        m_service->setCheckPolicy(RegistryService::CheckPolicy::Daily);
+    if (choice != RegistryConsentDialog::Choice::NotNow)
+        m_service->checkNow();
+}
+
+void PluginsDialog::refreshBrowse()
+{
+    using openswmmvis::RegistryCatalog;
+    const auto &catalog = m_service->catalog();
+
+    // The tier filter follows the catalogue's own labels.
+    {
+        const QSignalBlocker blocker(m_tierFilter);
+        const auto chosen = m_tierFilter->currentData().toString();
+        m_tierFilter->clear();
+        m_tierFilter->addItem(tr("Any"), QString());
+        for (const auto &tier : RegistryCatalog::tiers())
+            m_tierFilter->addItem(catalog.label(QStringLiteral("tiers"), tier), tier);
+        m_tierFilter->setCurrentIndex(qMax(0, m_tierFilter->findData(chosen)));
+    }
+
+    const QString blocked = m_service->blockedReason();
+    QStringList status;
+    if (m_service->busy()) {
+        status << tr("Checking the catalogue…");
+    } else if (m_service->hasCatalog()) {
+        status << tr("Catalogue of %1 with %n listing(s).", nullptr,
+                     static_cast<int>(catalog.components().size()))
+                      .arg(catalog.generated());
+        if (const auto last = m_service->lastChecked(); last.isValid())
+            status << tr("Last checked %1.")
+                          .arg(QLocale().toString(last.toLocalTime(), QLocale::ShortFormat));
+    } else {
+        status << tr("The catalogue has not been downloaded to this computer.");
+    }
+    if (!m_checkMessage.isEmpty() && !m_service->busy())
+        status << m_checkMessage;
+    if (!blocked.isEmpty())
+        status << blocked;
+    m_browseStatus->setText(status.join(QLatin1Char(' ')));
+    m_checkNow->setEnabled(blocked.isEmpty() && !m_service->busy());
+    m_checkNow->setToolTip(blocked);
+
+    const bool any = m_filterModel->rowCount() > 0;
+    m_browseSplitter->setVisible(any);
+    m_browseEmpty->setVisible(!any);
+    m_browseEmpty->setText(m_service->hasCatalog()
+                               ? tr("Nothing matches. Clear the search or a filter.")
+                               : tr("Nothing is listed yet. Check now downloads the catalogue."));
+    if (any && !m_browseView->currentIndex().isValid())
+        m_browseView->setCurrentIndex(m_filterModel->index(0, 0));
+    showDetail();
+}
+
+void PluginsDialog::showDetail()
+{
+    using openswmmvis::RegistryCatalogModel;
+    const auto &catalog = m_catalogModel->catalog();
+    const auto *component = catalog.find(
+        m_browseView->currentIndex().data(RegistryCatalogModel::IdRole).toString());
+    if (!component) {
+        m_detail->clear();
+        return;
+    }
+    // Every value below is written by the listing's author. It is escaped here, so none of
+    // it can be read as markup, and a link is made only from a secure address.
+    const auto esc = [](const QString &text) { return text.toHtmlEscaped(); };
+    const auto labels = [&](const QString &list, const QStringList &tokens) {
+        QStringList out;
+        for (const auto &token : tokens)
+            out << catalog.label(list, token);
+        return esc(out.join(QStringLiteral(", ")));
+    };
+    QStringList hostNames;
+    for (const auto &host : RegistryCatalogModel::hostsOf(*component))
+        hostNames << RegistryCatalogModel::hostLabel(host);
+
+    QString html = QStringLiteral("<h3>%1</h3><p><code>%2</code></p>")
+                       .arg(esc(component->caption), esc(component->id));
+    html += QStringLiteral("<p><b>%1.</b> %2</p>")
+                .arg(esc(catalog.label(QStringLiteral("tiers"), component->tier)),
+                     esc(catalog.description(QStringLiteral("tiers"), component->tier)));
+    if (component->tier == QLatin1String("community"))
+        html += QStringLiteral("<p>%1</p>")
+                    .arg(esc(tr("Its author and manifest were reviewed; its code was not. Native "
+                                "code runs with your own rights on this computer.")));
+    html += QStringLiteral("<p>%1</p>").arg(esc(component->description));
+
+    html += QStringLiteral("<table>");
+    html += detailRow(tr("Kind"), labels(QStringLiteral("kinds"), component->kinds()));
+    html += detailRow(tr("Attaches to"), esc(hostNames.join(QStringLiteral(", "))));
+    html += detailRow(tr("Function"),
+                      labels(QStringLiteral("functions"), QStringList{component->function}));
+    html += detailRow(tr("Domains"), labels(QStringLiteral("domains"), component->domains));
+    html += detailRow(tr("License"), esc(component->license));
+    html += detailRow(tr("Version"), esc(component->version));
+    html += detailRow(tr("Author"), esc(component->vendor));
+    html += detailRow(tr("Maintainers"), esc(component->maintainers.join(QStringLiteral(", "))));
+    html += detailRow(tr("Source"), linkHtml(component->repository,
+                                             QString(component->repository)
+                                                 .remove(QStringLiteral("https://github.com/"))));
+    if (!component->url.isEmpty())
+        html += detailRow(tr("Project page"),
+                          linkHtml(component->url, QString(component->url).remove(QStringLiteral("https://"))));
+    if (!component->citation.isEmpty())
+        html += detailRow(tr("Citation"), linkHtml(component->citation, tr("How to cite")));
+    html += QStringLiteral("</table>");
+
+    QStringList files;
+    for (const auto &part : component->parts) {
+        for (const auto &artifact : part.artifacts)
+            files << QStringLiteral("<li>%1, %2<br><code>SHA-256 %3</code></li>")
+                         .arg(esc(artifact.arch.isEmpty()
+                                      ? artifact.platform
+                                      : artifact.platform + QLatin1Char(' ') + artifact.arch),
+                              esc(QLocale().formattedDataSize(artifact.size)), esc(artifact.sha256));
+        if (part.installMethod == QLatin1String("pip"))
+            files << QStringLiteral("<li>%1</li>")
+                         .arg(esc(tr("Python package: %1").arg(part.installRequirement)));
+    }
+    if (!files.isEmpty())
+        html += QStringLiteral("<p><b>%1</b></p><ul>%2</ul>")
+                    .arg(esc(tr("Files in the author's release")), files.join(QString()));
+    if (component->tier != QLatin1String("built-in"))
+        html += QStringLiteral("<p>%1</p>")
+                    .arg(esc(tr("This version of SWMMVis lists the catalogue and does not install "
+                                "from it. The author publishes the files at the source above.")));
+    m_detail->setHtml(html);
+}
+
 void PluginsDialog::populate()
 {
     if (!m_tree)
         return;
     const QSignalBlocker blocker(m_tree);
     m_tree->clear();
-    auto *ioRoot = new QTreeWidgetItem(m_tree, {tr("Engine I/O plugins")});
+    QSet<QString> installedIds;
+    auto *ioRoot = new QTreeWidgetItem(m_tree, {tr("File formats")});
     ioRoot->setExpanded(true);
 
     using openswmmvis::FileFilterRegistry;
@@ -147,21 +524,25 @@ void PluginsDialog::populate()
     for (const auto &e : entries) {
         auto *parent = kindRoot(e.kind);
         auto *child = new QTreeWidgetItem(parent);
-        child->setText(0, e.description);
-        child->setText(1, e.patterns.join(QLatin1String(" ")));
-        child->setText(2, e.pluginId.isEmpty() ? tr("(built-in)") : e.pluginId);
-        QString rw;
-        if (e.canRead)
-            rw += QLatin1Char('R');
-        if (e.canWrite)
-            rw += QLatin1Char('W');
-        child->setText(3, rw);
+        child->setText(ColName, e.description);
+        child->setText(ColFrom, e.pluginId.isEmpty() ? tr("Built into SWMMVis")
+                                : FileFilterRegistry::isBuiltinPlugin(e.pluginId)
+                                    ? tr("Built into the engine")
+                                    : tr("Engine plugin"));
+        child->setToolTip(ColFrom, e.pluginId);
+        child->setText(ColStatus, e.canRead && e.canWrite ? tr("Reads and writes")
+                                  : e.canRead             ? tr("Reads")
+                                  : e.canWrite            ? tr("Writes")
+                                                          : QString());
+        child->setText(ColDetails, e.patterns.join(QLatin1String(" ")));
+        if (!e.pluginId.isEmpty())
+            installedIds.insert(e.pluginId);
         if (!e.enabled) {
             for (int c = 0; c < m_tree->columnCount(); ++c)
                 child->setForeground(c, palette().color(QPalette::Disabled, QPalette::Text));
         }
     }
-    auto *processRoot = new QTreeWidgetItem(m_tree, {tr("Process components")});
+    auto *processRoot = new QTreeWidgetItem(m_tree, {tr("Engine process components")});
     processRoot->setExpanded(true);
     for (int i = 0; i < swmm_process_component_known_count(); ++i) {
         char id[256]{}, description[1024]{};
@@ -170,30 +551,44 @@ void PluginsDialog::populate()
                                              &implemented) != SWMM_OK)
             continue;
         auto *item = new QTreeWidgetItem(processRoot);
-        item->setText(0, QString::fromUtf8(id));
-        item->setText(5, implemented ? tr("Available") : tr("Not implemented"));
-        item->setText(6, QString::fromUtf8(description));
+        item->setText(ColName, QString::fromUtf8(id));
+        item->setText(ColFrom, tr("Built into the engine"));
+        item->setText(ColStatus, implemented ? tr("Available") : tr("Not implemented"));
+        item->setText(ColDetails, QString::fromUtf8(description));
+        if (implemented)
+            installedIds.insert(QString::fromUtf8(id));
     }
-    auto *guiRoot = new QTreeWidgetItem(m_tree, {tr("GUI extensions")});
+    auto *guiRoot = new QTreeWidgetItem(m_tree, {tr("SWMMVis extensions")});
     guiRoot->setExpanded(true);
     for (const auto &record : openswmmvis::ExtensionManager::instance()->records()) {
         auto *item = new QTreeWidgetItem(guiRoot);
-        item->setText(0, record.info.caption.isEmpty() ? record.info.id : record.info.caption);
+        item->setText(ColName, record.info.caption.isEmpty() ? record.info.id : record.info.caption);
         item->setData(0, Qt::UserRole, record.info.id);
         if (!record.info.id.isEmpty()) {
             item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
             item->setCheckState(0, record.enabled ? Qt::Checked : Qt::Unchecked);
+            installedIds.insert(record.info.id);
         }
-        item->setText(1, record.info.version);
-        item->setText(2, record.info.vendor);
-        item->setText(3, record.info.licenseType);
-        item->setText(4, tr("SDK %1, Qt %2, %3").arg(record.builtAgainst.sdkApiVersion,
-            record.builtAgainst.qtVersion, record.builtAgainst.arch));
-        item->setText(5, record.state);
-        item->setText(6, record.error.isEmpty() ? record.warning : record.error);
-        item->setToolTip(0, record.path);
-        item->setToolTip(6, record.error + "\n" + record.warning);
-        for (const auto &child : record.children)
-            new QTreeWidgetItem(item, {child.caption, child.version, child.vendor, child.licenseType});
+        item->setText(ColVersion, record.info.version);
+        item->setText(ColFrom, extensionSource(record.path));
+        item->setText(ColVendor, record.info.vendor);
+        item->setText(ColLicense, record.info.licenseType);
+        item->setText(ColStatus, record.state);
+        const QString builtAgainst =
+            tr("Built against SDK %1, Qt %2, %3").arg(record.builtAgainst.sdkApiVersion,
+                record.builtAgainst.qtVersion, record.builtAgainst.arch);
+        const QString problem = record.error.isEmpty() ? record.warning : record.error;
+        item->setText(ColDetails, problem.isEmpty() ? builtAgainst : problem);
+        item->setToolTip(ColName, record.path);
+        item->setToolTip(ColDetails, (record.error + "\n" + record.warning + "\n" + builtAgainst).trimmed());
+        for (const auto &child : record.children) {
+            auto *row = new QTreeWidgetItem(item);
+            row->setText(ColName, child.caption);
+            row->setText(ColVersion, child.version);
+            row->setText(ColVendor, child.vendor);
+            row->setText(ColLicense, child.licenseType);
+        }
     }
+    if (m_catalogModel)
+        m_catalogModel->setInstalledIds(installedIds);
 }

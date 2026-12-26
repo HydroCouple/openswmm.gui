@@ -6277,11 +6277,31 @@ add_swmmvis_gui_test(test_dialog_a11y_standalone
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/aboutdialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/pluginsdialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/pluginsdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/registryconsentdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryconsentdialog.cpp
     ${CMAKE_SOURCE_DIR}/include/plugins/filefilterregistry.h
     ${CMAKE_SOURCE_DIR}/src/plugins/filefilterregistry.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/licenseagreementdialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/licenseagreementdialog.cpp
 )
+
+# Tools → Plugins with the catalogue: the first-use question, when a request is made, the
+# Installed and Browse tabs, and listing text shown as text. Lean: the two dialogs and the
+# file-filter registry, over a stand-in network manager that counts requests. No network.
+add_swmmvis_gui_test(test_pluginsdialog_registry
+    test_pluginsdialog_registry.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/pluginsdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/pluginsdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/registryconsentdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryconsentdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/plugins/filefilterregistry.h
+    ${CMAKE_SOURCE_DIR}/src/plugins/filefilterregistry.cpp
+)
+target_include_directories(test_pluginsdialog_registry PRIVATE
+    ${CMAKE_SOURCE_DIR}/tests/extensions)
+target_compile_definitions(test_pluginsdialog_registry PRIVATE
+    REGISTRY_FIXTURE="${CMAKE_SOURCE_DIR}/tests/extensions/data/registry/index.json"
+    REGISTRY_OUTPUT_DIRECTORY="${CMAKE_SOURCE_DIR}/tests/output/registry/window")
 
 # UI redesign iteration 2 (R2) — ribbon framework: pure solver demotion
 # order + hysteresis dead band, captioned-group defaultAction mirroring

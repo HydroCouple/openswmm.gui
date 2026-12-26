@@ -1,0 +1,225 @@
+/**
+ * @file registrycatalog.cpp
+ * @brief Strict reader for the HydroCouple Registry index.
+ * @author Caleb Buahin <caleb.buahin@gmail.com>
+ * @date 2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license GPL-3.0-or-later
+ */
+#include "plugins/registrycatalog.h"
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QSet>
+#include <QUrl>
+#include <cmath>
+
+namespace openswmmvis
+{
+namespace
+{
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("RegistryCatalog", text);
+}
+
+/** @brief True for an absolute HTTPS address with a host and no embedded credentials. */
+bool isHttps(const QString &address)
+{
+    const QUrl url(address, QUrl::StrictMode);
+    return url.isValid() && url.scheme() == QLatin1String("https") && !url.host().isEmpty() &&
+           url.userInfo().isEmpty();
+}
+
+/** @brief Read an array of strings; false if the value is present and is anything else. */
+bool readStrings(const QJsonValue &value, QStringList &out)
+{
+    if (value.isUndefined())
+        return true;
+    if (!value.isArray())
+        return false;
+    for (const auto &item : value.toArray()) {
+        if (!item.isString())
+            return false;
+        out.append(item.toString());
+    }
+    return true;
+}
+
+/** @brief Read one part; returns the reason it is malformed, or empty. */
+QString readPart(const QJsonObject &object, const QSet<QString> &kinds, RegistryPart &part)
+{
+    part.kind = object.value(QLatin1String("kind")).toString();
+    if (!kinds.contains(part.kind))
+        return tr("a part has an unknown kind");
+    static const QRegularExpression sha(QStringLiteral("^[0-9a-f]{64}$"));
+    const auto artifacts = object.value(QLatin1String("artifacts"));
+    if (!artifacts.isUndefined() && !artifacts.isArray())
+        return tr("a part's files are not a list");
+    for (const auto &value : artifacts.toArray()) {
+        const auto file = value.toObject();
+        RegistryArtifact artifact;
+        artifact.platform = file.value(QLatin1String("platform")).toString();
+        artifact.arch = file.value(QLatin1String("arch")).toString();
+        artifact.url = file.value(QLatin1String("url")).toString();
+        artifact.sha256 = file.value(QLatin1String("sha256")).toString();
+        const double size = file.value(QLatin1String("size")).toDouble(-1);
+        if (artifact.platform.isEmpty() || !isHttps(artifact.url) ||
+            !sha.match(artifact.sha256).hasMatch() || size < 1 || size != std::floor(size))
+            return tr("a file lacks a platform, a secure address, a SHA-256 or a size");
+        artifact.size = static_cast<qint64>(size);
+        part.artifacts.append(artifact);
+    }
+    const auto install = object.value(QLatin1String("install")).toObject();
+    part.installMethod = install.value(QLatin1String("method")).toString();
+    part.installRequirement = install.value(QLatin1String("requirement")).toString();
+    return {};
+}
+}
+
+QStringList RegistryComponent::kinds() const
+{
+    QStringList out;
+    for (const auto &part : parts)
+        if (!out.contains(part.kind))
+            out.append(part.kind);
+    return out;
+}
+
+QStringList RegistryCatalog::tiers()
+{
+    return {QStringLiteral("built-in"), QStringLiteral("bundled"), QStringLiteral("verified"),
+            QStringLiteral("community")};
+}
+
+std::optional<RegistryCatalog> RegistryCatalog::parse(const QByteArray &json, QString *error)
+{
+    QString unused;
+    QString &reason = error ? *error : unused;
+    reason.clear();
+    QJsonParseError parseError{};
+    const auto document = QJsonDocument::fromJson(json, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        reason = tr("The file is not JSON.");
+        return std::nullopt;
+    }
+    const auto root = document.object();
+    if (root.value(QLatin1String("schema")).toString() != schema()) {
+        reason = tr("The file is not a registry index this version can read.");
+        return std::nullopt;
+    }
+    const double sequence = root.value(QLatin1String("sequence")).toDouble(-1);
+    if (sequence < 0 || sequence != std::floor(sequence) ||
+        !root.value(QLatin1String("components")).isArray()) {
+        reason = tr("The index has no sequence number or no list of components.");
+        return std::nullopt;
+    }
+
+    RegistryCatalog catalog;
+    catalog.mSequence = static_cast<qint64>(sequence);
+    catalog.mGenerated = root.value(QLatin1String("generated")).toString();
+
+    const auto categories = root.value(QLatin1String("categories")).toObject();
+    for (const auto &list : {QStringLiteral("kinds"), QStringLiteral("functions"),
+                             QStringLiteral("domains"), QStringLiteral("tiers")}) {
+        const auto tokens = categories.value(list).toObject();
+        for (auto it = tokens.begin(); it != tokens.end(); ++it) {
+            const auto entry = it.value().toObject();
+            catalog.mCategories[list].insert(
+                it.key(), {entry.value(QLatin1String("label")).toString(),
+                           entry.value(QLatin1String("description")).toString()});
+            catalog.mCategoryOrder[list].append(it.key());
+        }
+    }
+    const QSet<QString> kinds(catalog.mCategoryOrder.value(QStringLiteral("kinds")).cbegin(),
+                              catalog.mCategoryOrder.value(QStringLiteral("kinds")).cend());
+    if (kinds.isEmpty()) {
+        reason = tr("The index does not say what kinds of part exist.");
+        return std::nullopt;
+    }
+
+    static const QRegularExpression idPattern(QStringLiteral("^[A-Za-z][A-Za-z0-9_.-]*$"));
+    QSet<QString> seen;
+    for (const auto &value : root.value(QLatin1String("components")).toArray()) {
+        const auto entry = value.toObject();
+        const auto manifest = entry.value(QLatin1String("manifest")).toObject();
+        RegistryComponent component;
+        component.id = entry.value(QLatin1String("id")).toString();
+        const auto refuse = [&](const QString &why) {
+            reason = tr("Listing %1: %2.").arg(component.id.isEmpty() ? tr("(no id)") : component.id, why);
+            return std::nullopt;
+        };
+        if (!idPattern.match(component.id).hasMatch() || !component.id.contains(QLatin1Char('.')))
+            return refuse(tr("the identifier is not valid"));
+        if (seen.contains(component.id))
+            return refuse(tr("the identifier is listed twice"));
+        seen.insert(component.id);
+        if (manifest.value(QLatin1String("id")).toString() != component.id)
+            return refuse(tr("the release manifest is for another identifier"));
+        component.repository = entry.value(QLatin1String("repository")).toString();
+        if (!isHttps(component.repository))
+            return refuse(tr("the repository address is not a secure address"));
+        component.tier = entry.value(QLatin1String("tier")).toString();
+        if (!tiers().contains(component.tier))
+            return refuse(tr("the tier is not one this version knows"));
+        component.function = entry.value(QLatin1String("function")).toString();
+        if (!readStrings(entry.value(QLatin1String("maintainers")), component.maintainers) ||
+            !readStrings(entry.value(QLatin1String("domains")), component.domains) ||
+            !readStrings(entry.value(QLatin1String("keywords")), component.keywords))
+            return refuse(tr("maintainers, domains or keywords are not lists of text"));
+        component.caption = manifest.value(QLatin1String("caption")).toString();
+        component.description = manifest.value(QLatin1String("description")).toString();
+        component.version = manifest.value(QLatin1String("version")).toString();
+        component.vendor = manifest.value(QLatin1String("vendor")).toString();
+        component.license = manifest.value(QLatin1String("license")).toString();
+        if (component.caption.isEmpty() || component.version.isEmpty() ||
+            component.vendor.isEmpty() || component.license.isEmpty())
+            return refuse(tr("the name, version, author or license is missing"));
+        // Optional addresses are kept only when they are secure ones, so no view can be
+        // handed any other kind of link.
+        component.url = manifest.value(QLatin1String("url")).toString();
+        if (!isHttps(component.url))
+            component.url.clear();
+        component.citation = manifest.value(QLatin1String("citation")).toString();
+        if (!isHttps(component.citation))
+            component.citation.clear();
+        const auto parts = manifest.value(QLatin1String("parts")).toArray();
+        if (parts.isEmpty())
+            return refuse(tr("it has no parts"));
+        for (const auto &partValue : parts) {
+            RegistryPart part;
+            if (const auto why = readPart(partValue.toObject(), kinds, part); !why.isEmpty())
+                return refuse(why);
+            component.parts.append(part);
+        }
+        catalog.mComponents.append(component);
+    }
+    return catalog;
+}
+
+const RegistryComponent *RegistryCatalog::find(const QString &id) const
+{
+    for (const auto &component : mComponents)
+        if (component.id == id)
+            return &component;
+    return nullptr;
+}
+
+QString RegistryCatalog::label(const QString &list, const QString &token) const
+{
+    const auto text = mCategories.value(list).value(token).label;
+    return text.isEmpty() ? token : text;
+}
+
+QString RegistryCatalog::description(const QString &list, const QString &token) const
+{
+    return mCategories.value(list).value(token).description;
+}
+
+QStringList RegistryCatalog::tokens(const QString &list) const
+{
+    return mCategoryOrder.value(list);
+}
+}

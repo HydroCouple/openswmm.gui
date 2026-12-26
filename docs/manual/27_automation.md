@@ -18,7 +18,7 @@ its own Python.
 | **Automation** → **Scripts and tools** → **New Coupling Run** | A new coupling driver from one of the shipped templates |
 | **Automation** → **Panels** → **Workspace**, **Python Console**, **Analysis Toolbox** | Shows and raises that dock |
 | **Tools → Preferences… → Extensions → Python** | Environments, their packages, the environment Python starts in, and the editor's save options |
-| **Tools → Plugins…** | **SWMMVis Automation** under **GUI extensions**, with the tool packages it found |
+| **Tools → Plugins…** | **SWMMVis Automation** under **SWMMVis extensions** on the **Installed** tab, with the tool packages it found |
 
 The run commands (**Run Script**, **Run Interactive**, **Run Isolated** and
 **Stop**) are on the editor's toolbar and in the **Workspace** dock.

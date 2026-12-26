@@ -361,7 +361,7 @@ extensions (see \ref manual_extensions).
 | Page | What it holds |
 |---|---|
 | **Installed** | One row per GUI extension SWMMVis found, with its name, version, vendor and status: **Loaded**, **Disabled**, **Failed**, **Incompatible**, **Restart to load**, **Loaded — restart to disable** or **Safe mode**. Hover a row for its error or warning and its file. Check or clear a row's box to load or skip that extension; **Apply** or **OK** saves the choice and **Cancel** discards it. The change takes effect after you restart SWMMVis |
-| **Network** | **Work offline — disable extension network requests** |
+| **Network** | **Work offline — no catalogue checks and no extension network requests**. **Plugin catalogue**: **Check** sets when the catalogue in **Tools → Plugins… → Browse** may be requested (**Ask before checking**, **Check at most once a day** or **Never check**), and **Catalogue address** takes the address of an organization's own copy; leave it empty to use the one HydroCouple publishes |
 | *One page per extension* | Preferences that a loaded extension adds for itself |
 
 A box on **Installed** is the same switch as the extension's checkbox in
@@ -396,6 +396,7 @@ Inside that store, keys are grouped by purpose:
 | `SWMMVis::ShowWelcomeOnStartup` | The Welcome-page toggle |
 | `Preferences/AutoCreateOswpOnOpen` | Whether opening a `.inp` with no sidecar creates one. On by default; no control in this dialog |
 | `extensions/…` | GUI extensions: `enabled/<id>` (the **Installed** switches), extra plugin folders added in **Tools → Plugins…**, and **Work offline** |
+| `registry/…` | The plugin catalogue: `check` (`ask`, `daily` or `never`), `indexUrl` when you entered an address, `asked` once you answered the first-use question, and `lastChecked` |
 
 Other application data lives outside the settings store: the seeded example
 projects and the per-user style library are in the per-user application data
