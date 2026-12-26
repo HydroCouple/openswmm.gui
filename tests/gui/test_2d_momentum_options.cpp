@@ -7,6 +7,7 @@
 #include "ui/widgets/fractionaltimespan.h"
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_model.h>
+#include "ui/theme/thememanager.h"
 #include <openswmm/engine/openswmm_2d.h>
 #include <openswmm/engine/openswmm_nodes.h>
 #include <openswmm/engine/openswmm_tables.h>
@@ -18,11 +19,14 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSpinBox>
 #include <QTest>
 #include <QTabWidget>
 #include <QTimeEdit>
 #include <qcustomeditors.h>
+#include <algorithm>
+#include <cmath>
 #include <memory>
 
 using namespace openswmmvis::ui;
@@ -805,6 +809,52 @@ private slots:
         QCOMPARE(tab.direction->currentData().toString(), QString("WDIR"));
         QVERIFY(tab.direction->findText("NEWWIND") > 0);
         QCOMPARE(tab.peak->text(), QString("One of these series has no values yet."));
+    }
+
+    // The app's theme has a very pale selection color, which the bare Qt style does not show.
+    void windArrowStandsOutInTheAppThemes()
+    {
+        Engine engine;
+        QVERIFY(openWind(engine));
+        if (get(engine.e, "WIND_STRESS").isEmpty())
+            QSKIP("The linked engine predates WIND_STRESS.");
+        SimOptionsContext context(engine.e, nullptr, nullptr, {});
+        TwoDPage page(context);
+        page.read();
+        const WindTab tab(page);
+        tab.box->setChecked(true);
+        tab.choose(tab.speed, "WSPD");
+        tab.choose(tab.direction, "WDIR"); // the arrow points to 245 degrees
+        auto *theme = ThemeManager::instance();
+        const auto restore = qScopeGuard(
+            [theme, mode = theme->mode(), palette = qApp->palette(), sheet = qApp->styleSheet()] {
+                theme->setMode(mode);
+                qApp->setPalette(palette);
+                qApp->setStyleSheet(sheet);
+            });
+        const auto luminance = [](const QColor &c) {
+            const auto linear = [](double v) {
+                return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * linear(c.redF()) + 0.7152 * linear(c.greenF()) +
+                   0.0722 * linear(c.blueF());
+        };
+        for (const auto mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
+            const bool dark = mode == ThemeManager::Mode::Dark;
+            theme->setMode(mode);
+            theme->apply();
+            QVERIFY(windShot(page, dark ? "8_app_dark" : "7_app_light"));
+            const QImage image = page.findChild<QWidget *>("windArrow")->grab().toImage();
+            const double scale = image.devicePixelRatio();
+            // The shaft crosses the compass center; 10 px to its side is bare disc.
+            const double shaft = luminance(image.pixelColor(int(23 * scale), int(26 * scale)));
+            const double disc = luminance(image.pixelColor(int(19 * scale), int(17 * scale)));
+            const double contrast = (std::max(shaft, disc) + 0.05) / (std::min(shaft, disc) + 0.05);
+            QVERIFY2(
+                contrast >= 3.0,
+                qPrintable(
+                    QString("%1 theme: contrast %2").arg(dark ? "dark" : "light").arg(contrast)));
+        }
     }
 
     void invalidDraftsAndMissingCapability()

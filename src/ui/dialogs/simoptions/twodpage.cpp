@@ -99,7 +99,8 @@ protected:
         p.setPen(palette().color(QPalette::WindowText));
         p.drawText(QRectF(-8, -27, 16, 10), Qt::AlignCenter, TwoDPage::tr("N"));
         p.rotate(m_toward);
-        p.setPen(QPen(palette().color(QPalette::Highlight), 2.4));
+        // The palette's Highlight is the pale selection fill in the app theme.
+        p.setPen(QPen(ThemeManager::instance()->colors().accentInk, 2.4));
         p.drawLine(QPointF(0, 12), QPointF(0, -10));
         p.drawPolyline(QPolygonF({QPointF(-5, -4), QPointF(0, -11), QPointF(5, -4)}));
     }
@@ -1567,6 +1568,7 @@ QWidget *TwoDPage::buildWindTab()
     auto *peakLay = new QHBoxLayout(peakRow);
     peakLay->setContentsMargins(0, 0, 0, 0);
     m_windArrow = new WindArrow(peakRow);
+    m_windArrow->setObjectName(QStringLiteral("windArrow"));
     m_windArrow->setAccessibleName(tr("Arrow showing the way the wind pushes the water"));
     m_windPeakLabel = new QLabel(peakRow);
     m_windPeakLabel->setObjectName(QStringLiteral("windPeakLabel"));
