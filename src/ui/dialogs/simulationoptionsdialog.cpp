@@ -20,6 +20,8 @@
 #include "ui/dialogs/meshsnowdialog.h"
 #include "ui/dialogs/groundwaterassigndialog.h"
 #include "ui/dialogs/mesh2dgroundwaterdialog.h"
+#include "ui/dialogs/timeserieseditordialog.h"
+#include "timeseries/timeseriesregistry.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "map/mapcanvas.h"
 #endif
@@ -446,6 +448,15 @@ void SimulationOptionsDialog::buildUi()
                 m_modelsPage->refreshTransportMatrix();
             });
             dialog.exec();
+        });
+    if (m_layer)
+        m_twoDPage->setSeriesEditor([this](const QString &name) {
+            auto *registry = m_layer ? qobject_cast<openswmmvis::timeseries::TimeseriesRegistry *>(
+                                           m_layer->ensureTimeseriesRegistry())
+                                     : nullptr;
+            openNestedSegment();
+            return openswmmvis::ui::TimeseriesEditorDialog::pickTimeseries(
+                registry, m_session ? m_session->stack() : nullptr, name, this);
         });
     // Two of the 2D page's steps mirror the project schedule, and its
     // output-size estimate multiplies by the run length — read through the

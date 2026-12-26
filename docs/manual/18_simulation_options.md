@@ -27,7 +27,7 @@ what they apply to, so no page is a single long scrolling column:
 | **Dates & Times** | Simulation Window / Time Steps / Events |
 | **Routing & Hydraulics** | Routing / Dynamic Wave / Finite Volume / Unsteady Friction |
 | **Quality & Transport** | General / Eulerian ARD / Lagrangian (LARD) / Reserved Species |
-| **2D Surface Routing** | Hydrodynamics / Adaptive Mesh / Wetting & Drying / Coupling / Processes / Transport |
+| **2D Surface Routing** | Hydrodynamics / Adaptive Mesh / Wetting & Drying / Coupling / Processes / Wind / Transport |
 
 Tabs and sidebar rows are **activated contextually**: a tab that does not apply
 to the current selection grays out rather than disappearing, and its tooltip
@@ -576,8 +576,8 @@ project has no value for a key, the page shows the corresponding default from
 *Preferences* › *Simulation Defaults* › the **2D** tabs
 (\ref manual_preferences) — the same value **File → New** would synthesize.
 
-Six tabs: **Hydrodynamics**, **Adaptive Mesh**, **Wetting & Drying**, **Coupling**,
-**Processes** and **Transport**. Output controls are under **Files / Output / Plugins → Output →
+Seven tabs: **Hydrodynamics**, **Adaptive Mesh**, **Wetting & Drying**, **Coupling**,
+**Processes**, **Wind** and **Transport**. Output controls are under **Files / Output / Plugins → Output →
 2D Results**; the 2D compute backend is under **System / Performance →
 Compute backends**.
 
@@ -765,6 +765,37 @@ which climate settings reach the mesh.
 With **Subsurface** on, **Destination** above locks to the 2D aquifer:
 infiltrated water enters the column under the cell, which is the mutual
 exclusion the engine validates.
+
+#### Wind {#manual_2d_wind}
+
+Wind blowing over water drags the surface along and piles water up at the downwind
+shore. **Wind pushes the 2D water surface** adds that drag to the 2D momentum. It is
+off by default, and the tab is hidden when the selected engine does not have it.
+
+| Control | Meaning | Writes |
+| --- | --- | --- |
+| **Wind pushes the 2D water surface** | Turns the wind on. The 2D surface then runs on the CPU solver | `WIND_STRESS` |
+| **Wind comes from** | **Time series**: one wind over the whole mesh, from the two series below. **A program, during the run**: names no series; the surface stays calm until a program sets the wind for each cell through the API | — |
+| **Speed at 10 m** | The wind speed series, and the units it is written in: m/s, knots, mph, ft/s or km/h | `WIND_SPEED_SERIES`, `WIND_SPEED_UNITS` |
+| **Direction it blows from** | The direction series, in degrees clockwise from map north: 270 blows from the west and pushes water east. Between two values the wind turns the shorter way, so 350 to 10 passes through north | `WIND_DIRECTION_SERIES` |
+| **Edit series…** | Opens the time series editor on the chosen series, or on a new one when none is chosen. **Cancel** in Simulation Options also undoes what you applied there | `[TIMESERIES]` |
+| **Drag law** | **Wu (1982)**: the coefficient rises with the wind speed. **Constant coefficient**: one value at every speed | `WIND_DRAG` |
+| **Largest coefficient** | Where Wu's law stops rising (default 0.0025) | `WIND_CD_MAX` |
+| **Drag coefficient** | The constant coefficient (default 0.0013) | `WIND_CD` |
+| **Full wind from depth** | The wind fades out in water shallower than this, to none at the dry depth. Always meters, whatever the flow units (default 0.1 m) | `WIND_MIN_DEPTH` |
+| **Density of water**, **Air** | In kg/m³, whatever the flow units (defaults 1025 and 1.225). Use 1000 for fresh water | `WIND_WATER_DENSITY`, `WIND_AIR_DENSITY` |
+
+**Strongest wind** checks the units and the direction before a run. It takes the
+highest value in the speed series and shows it in m/s, with an arrow for the way the
+water is pushed, the drag coefficient and the stress. A speed series in the wrong
+units, or a direction the wrong way round, shows here at once.
+
+**OK** asks for both series when the wind comes from time series. It warns, and
+changes nothing for you, when the momentum equation is diffusive wave or the model
+has no series of a chosen name: the engine stops such a run at the start. A run
+started from the application cannot receive a wind from a program, so it stays calm
+with that choice. The dynamic adaptive mesh takes the wind from series only. A model
+saved with the wind off does not keep the other settings on this tab.
 
 #### Transport {#manual_2d_transport}
 

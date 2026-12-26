@@ -18,6 +18,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **Wind on the 2D surface.** *Simulation Options → 2D Surface Routing* has a **Wind** tab. Wind comes
+  from a speed and a direction time series, or from a program during the run. The tab shows the
+  strongest wind in the series with the way it pushes the water, and sets the drag law, the depth
+  where the wind fades out and the densities. It is hidden when the engine does not have
+  `WIND_STRESS`.
 - **Check margin for independent groundwater steps.** Groundwater Model Settings, **Time stepping**:
   how long a cell may wait for a check after its accuracy limit asks for one (`GW_CHECK_MARGIN`).
   Automatic is the surface Max time step; a smaller margin is usually faster. Hidden with an engine

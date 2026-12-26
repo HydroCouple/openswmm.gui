@@ -9,12 +9,15 @@
 #include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_2d.h>
 #include <openswmm/engine/openswmm_nodes.h>
+#include <openswmm/engine/openswmm_tables.h>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDir>
 #include <QFile>
 #include <QGroupBox>
+#include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QSpinBox>
 #include <QTest>
 #include <QTabWidget>
@@ -68,6 +71,71 @@ template <class W> W *option(TwoDPage &page, const char *key)
             return w;
     return nullptr;
 }
+}
+/** Folder of the Wind tab's decks and captures: tests/gui/data/wind_tab_out. */
+QDir windDir()
+{
+    const QDir dir(
+        QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", ".")).filePath("wind_tab_out"));
+    QDir().mkpath(dir.path());
+    return dir;
+}
+/** Open mini_2d with a wind speed and a direction series added. */
+bool openWind(Engine &engine)
+{
+    QFile source(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", ".")).filePath("mini_2d.inp"));
+    QFile deck(windDir().filePath("mini_2d_wind.inp"));
+    return source.open(QIODevice::ReadOnly) &&
+           deck.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+           deck.write(source.readAll() + "\n[TIMESERIES]\n"
+                                         "WSPD 01/01/2026 00:00 10\nWSPD 01/01/2026 06:00 53.7\n"
+                                         "WSPD 01/01/2026 12:00 20\n"
+                                         "WDIR 01/01/2026 00:00 350\nWDIR 01/01/2026 12:00 140\n") >
+               0 &&
+           (deck.close(), engine.open(deck.fileName())) == 0;
+}
+/** The Wind tab's editors by object name. */
+struct WindTab {
+    explicit WindTab(TwoDPage &page)
+        : box(page.findChild<QCheckBox *>("windStressBox")),
+          from(page.findChild<QComboBox *>("windSourceCombo")),
+          speed(page.findChild<QComboBox *>("windSpeedCombo")),
+          direction(page.findChild<QComboBox *>("windDirectionCombo")),
+          units(page.findChild<QComboBox *>("windUnitsCombo")),
+          law(page.findChild<QComboBox *>("windDragCombo")), source(from->parentWidget()),
+          drag(page.findChild<QGroupBox *>("windDragGroup")),
+          cdMax(page.findChild<QLineEdit *>("windCdMaxEdit")),
+          cd(page.findChild<QLineEdit *>("windCdEdit")),
+          water(page.findChild<QLineEdit *>("windWaterDensityEdit")),
+          air(page.findChild<QLineEdit *>("windAirDensityEdit")),
+          minDepth(page.findChild<QDoubleSpinBox *>("windMinDepthSpin")),
+          diffusive(page.findChild<QLabel *>("windDiffusiveLabel")),
+          missing(page.findChild<QLabel *>("windMissingLabel")),
+          peak(page.findChild<QLabel *>("windPeakLabel")),
+          program(page.findChild<QLabel *>("windProgramLabel")),
+          cpu(page.findChild<QLabel *>("windCpuLabel"))
+    {
+    }
+    static void choose(QComboBox *combo, const char *data)
+    {
+        QVERIFY2(combo->findData(data) >= 0, data);
+        combo->setCurrentIndex(combo->findData(data));
+    }
+    QCheckBox *box;
+    QComboBox *from, *speed, *direction, *units, *law;
+    QWidget *source;
+    QGroupBox *drag;
+    QLineEdit *cdMax, *cd, *water, *air;
+    QDoubleSpinBox *minDepth;
+    QLabel *diffusive, *missing, *peak, *program, *cpu;
+};
+bool windShot(TwoDPage &page, const char *name)
+{
+    page.tabs()->setCurrentIndex(TwoDPage::TabWind);
+    page.resize(800, 560);
+    page.show();
+    QCoreApplication::processEvents();
+    return page.grab().save(windDir().filePath(QString("%1.png").arg(name)));
 }
 class Test2DMomentumOptions : public QObject
 {
@@ -537,6 +605,208 @@ private slots:
         old.read();
         QVERIFY(!old.findChild<QLineEdit *>("dispersion2DEdit")->isEnabled());
     }
+    void windTabShowsWhatEachChoiceNeeds()
+    {
+        Engine engine;
+        QVERIFY(openWind(engine));
+        SimOptionsContext context(engine.e, nullptr, nullptr, {});
+        TwoDPage page(context);
+        page.read();
+        if (get(engine.e, "WIND_STRESS").isEmpty()) {
+            QVERIFY(!page.tabs()->isTabVisible(TwoDPage::TabWind));
+            QSKIP("The linked engine predates WIND_STRESS.");
+        }
+        QVERIFY(page.tabs()->isTabVisible(TwoDPage::TabWind));
+        const WindTab tab(page);
+        // Off by default, with the engine's defaults shown.
+        QVERIFY(!tab.box->isChecked());
+        QVERIFY(!tab.source->isEnabled() && !tab.drag->isEnabled());
+        QVERIFY(tab.cpu->isHidden() && tab.missing->isHidden() && tab.diffusive->isHidden());
+        QCOMPARE(tab.cdMax->text().toDouble(), 0.0025);
+        QCOMPARE(tab.minDepth->value(), 0.1);
+        QCOMPARE(tab.water->text().toDouble(), 1025.);
+        QCOMPARE(tab.air->text().toDouble(), 1.225);
+        QVERIFY(windShot(page, "1_off"));
+
+        // On without series: say what is missing, refuse Apply.
+        tab.box->setChecked(true);
+        QVERIFY(tab.source->isEnabled() && !tab.missing->isHidden() && !tab.cpu->isHidden());
+        QString warning;
+        QVERIFY(!page.validate(&warning));
+        QVERIFY2(warning.contains("Choose a wind speed series"), qPrintable(warning));
+        QVERIFY(windShot(page, "2_series_not_chosen"));
+        tab.choose(tab.speed, "WSPD");
+        QVERIFY(!tab.missing->isHidden()); // the direction is still missing
+        tab.choose(tab.direction, "WDIR");
+        QVERIFY(tab.missing->isHidden());
+        warning.clear();
+        QVERIFY(page.validate(&warning));
+        QCOMPARE(warning, QString());
+
+        // Peak 53.7 at 06:00, halfway from 350 to 140: the short way round, through north, is 65.
+        tab.choose(tab.units, "KNOTS");
+        QCOMPARE(tab.peak->text(), QString("27.6 m/s from 65° (ENE), pushing water WSW. "
+                                           "Coefficient 0.00250, stress 2.34 N/m²."));
+        QVERIFY(windShot(page, "3_series"));
+        tab.choose(tab.units, "MPH");
+        QVERIFY2(tab.peak->text().startsWith("24.0 m/s"), qPrintable(tab.peak->text()));
+        // Below the cap Wu's law follows the speed: 0.8 + 0.065 x 24.006 = 2.360.
+        QVERIFY2(tab.peak->text().contains("0.00236"), qPrintable(tab.peak->text()));
+
+        // Constant drag swaps the coefficient field and the stress follows it.
+        tab.choose(tab.law, "CONSTANT");
+        QVERIFY(tab.cdMax->parentWidget()->isHidden() && !tab.cd->parentWidget()->isHidden());
+        QVERIFY2(tab.peak->text().contains("0.00130"), qPrintable(tab.peak->text()));
+        QVERIFY(windShot(page, "4_constant"));
+
+        // A program sets the wind: no series fields, and nothing is missing.
+        tab.choose(tab.from, "PROGRAM");
+        QVERIFY(tab.speed->parentWidget()->isHidden() && tab.peak->parentWidget()->isHidden());
+        QVERIFY(!tab.program->isHidden());
+        QVERIFY(page.validate(&warning));
+        QVERIFY(windShot(page, "5_program"));
+
+        // Diffusive wave takes no wind: warned, not refused.
+        tab.choose(option<QComboBox>(page, "MOMENTUM_EQUATION"), "DIFFUSIVE_WAVE");
+        QVERIFY(!tab.diffusive->isHidden());
+        warning.clear();
+        QVERIFY(page.validate(&warning));
+        QVERIFY2(warning.contains("diffusive-wave"), qPrintable(warning));
+        QVERIFY(windShot(page, "6_diffusive"));
+        tab.box->setChecked(false);
+        QVERIFY(tab.diffusive->isHidden());
+
+        for (auto *edit : {tab.cdMax, tab.cd, tab.water, tab.air}) {
+            const QString good = edit->text();
+            for (const char *bad : {"-1", "nan", "inf", "abc", ""}) {
+                edit->setText(bad);
+                QVERIFY2(!page.validate(&warning), bad);
+            }
+            edit->setText(good);
+        }
+        tab.water->setText("0");
+        QVERIFY(!page.validate(&warning));
+    }
+
+    void windSavesAndReopens()
+    {
+        Engine engine;
+        QVERIFY(openWind(engine));
+        if (get(engine.e, "WIND_STRESS").isEmpty())
+            QSKIP("The linked engine predates WIND_STRESS.");
+        SimOptionsContext context(engine.e, nullptr, nullptr, {});
+        TwoDPage page(context);
+        page.read();
+        QCOMPARE(page.write(), 0); // an unedited Apply writes nothing
+        const WindTab tab(page);
+        tab.box->setChecked(true);
+        tab.choose(tab.speed, "WSPD");
+        tab.choose(tab.direction, "WDIR");
+        tab.choose(tab.units, "KNOTS");
+        tab.choose(tab.law, "CONSTANT");
+        tab.cd->setText("0.0015");
+        tab.cdMax->setText("0.003");
+        tab.minDepth->setValue(0.25);
+        tab.water->setText("1000");
+        tab.air->setText("1.2");
+        page.write();
+        const QList<QPair<const char *, QString>> expected{{"WIND_STRESS", "YES"},
+                                                           {"WIND_SPEED_SERIES", "WSPD"},
+                                                           {"WIND_DIRECTION_SERIES", "WDIR"},
+                                                           {"WIND_SPEED_UNITS", "KNOTS"},
+                                                           {"WIND_DRAG", "CONSTANT"},
+                                                           {"WIND_CD", "0.0015"},
+                                                           {"WIND_CD_MAX", "0.003"},
+                                                           {"WIND_MIN_DEPTH", "0.25"},
+                                                           {"WIND_WATER_DENSITY", "1000"},
+                                                           {"WIND_AIR_DENSITY", "1.2"}};
+        for (const auto &[key, value] : expected)
+            QCOMPARE(get(engine.e, key), value);
+
+        const auto path = windDir().filePath("wind.inp"), gpkg = windDir().filePath("wind.gpkg");
+        QCOMPARE(swmm_model_write(engine.e, path.toUtf8().constData()), 0);
+        QFile::remove(gpkg);
+        QCOMPARE(swmm_model_write_with_plugin(engine.e, gpkg.toUtf8().constData(),
+                                              "org.hydrocouple.openswmm.plugins.geopackage"),
+                 0);
+        for (const auto &file : {path, gpkg}) {
+            Engine reopened;
+            QCOMPARE(reopened.open(file), 0);
+            SimOptionsContext again(reopened.e, nullptr, nullptr, {});
+            TwoDPage reread(again);
+            reread.read();
+            const WindTab saved(reread);
+            QVERIFY(saved.box->isChecked());
+            QCOMPARE(saved.from->currentData().toString(), QString("SERIES"));
+            QCOMPARE(saved.speed->currentText(), QString("WSPD"));
+            QCOMPARE(saved.direction->currentText(), QString("WDIR"));
+            QCOMPARE(saved.cd->text(), QString("0.0015"));
+            QCOMPARE(reread.write(), 0);
+            for (const auto &[key, value] : expected)
+                QCOMPARE(get(reopened.e, key), value);
+            // Handing the wind to a program clears both names, and reads back as that choice.
+            saved.choose(saved.from, "PROGRAM");
+            reread.write();
+            QCOMPARE(get(reopened.e, "WIND_STRESS"), QString("YES"));
+            QCOMPARE(get(reopened.e, "WIND_SPEED_SERIES"), QString());
+            QCOMPARE(get(reopened.e, "WIND_DIRECTION_SERIES"), QString());
+            reread.read();
+            QCOMPARE(saved.from->currentData().toString(), QString("PROGRAM"));
+            QCOMPARE(reread.write(), 0);
+        }
+    }
+
+    void windKeepsASeriesTheModelLacks()
+    {
+        Engine engine;
+        QVERIFY(openWind(engine));
+        if (get(engine.e, "WIND_STRESS").isEmpty())
+            QSKIP("The linked engine predates WIND_STRESS.");
+        for (const auto &[key, value] : {std::pair{"WIND_STRESS", "YES"},
+                                         {"WIND_SPEED_SERIES", "GONE"},
+                                         {"WIND_DIRECTION_SERIES", "WDIR"}})
+            QCOMPARE(swmm_options_set_ext(engine.e, key, value), 0);
+        SimOptionsContext context(engine.e, nullptr, nullptr, {});
+        TwoDPage page(context);
+        page.read();
+        const WindTab tab(page);
+        QCOMPARE(tab.speed->currentData().toString(), QString("GONE"));
+        QString warning;
+        QVERIFY(page.validate(&warning));
+        QVERIFY2(warning.contains("no time series named GONE"), qPrintable(warning));
+        QCOMPARE(page.write(), 0);
+        QCOMPARE(get(engine.e, "WIND_SPEED_SERIES"), QString("GONE"));
+    }
+
+    void windEditSeriesSelectsWhatTheEditorReturns()
+    {
+        Engine engine;
+        QVERIFY(openWind(engine));
+        if (get(engine.e, "WIND_STRESS").isEmpty())
+            QSKIP("The linked engine predates WIND_STRESS.");
+        SimOptionsContext context(engine.e, nullptr, nullptr, {});
+        TwoDPage page(context);
+        page.read();
+        const WindTab tab(page);
+        tab.box->setChecked(true);
+        auto *edit = page.findChild<QPushButton *>("windSpeedComboEdit");
+        QVERIFY(edit && !edit->isEnabled()); // no editor without a model layer
+        QStringList asked;
+        page.setSeriesEditor([&](const QString &name) {
+            asked << name;
+            swmm_timeseries_add(engine.e, "NEWWIND");
+            return QString("NEWWIND");
+        });
+        QVERIFY(edit->isEnabled());
+        tab.choose(tab.direction, "WDIR");
+        edit->click();
+        QCOMPARE(asked, QStringList{QString()});
+        QCOMPARE(tab.speed->currentData().toString(), QString("NEWWIND"));
+        QCOMPARE(tab.direction->currentData().toString(), QString("WDIR"));
+        QVERIFY(tab.direction->findText("NEWWIND") > 0);
+        QCOMPARE(tab.peak->text(), QString("One of these series has no values yet."));
+    }
+
     void invalidDraftsAndMissingCapability()
     {
         Engine engine;

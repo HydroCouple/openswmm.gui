@@ -854,6 +854,40 @@ private slots:
         roundTrip(deck, QStringLiteral("simopts_roundtrip_2d_hancock"));
     }
 
+    /** @brief The same identity with wind from two series and every WIND key off its default,
+     *  generated in simopts_roundtrip_wind_out/. Skips on an engine without the keys. */
+    void twoDWind()
+    {
+        QFile source(fixture(QStringLiteral("mini_2d.inp")));
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        QByteArray text = source.readAll();
+        const QByteArray section("[2D_OPTIONS]\n");
+        QVERIFY(text.contains(section));
+        text.replace(section, section + "WIND_STRESS YES\nWIND_SPEED_SERIES WSPD\n"
+                                        "WIND_DIRECTION_SERIES WDIR\nWIND_SPEED_UNITS KNOTS\n"
+                                        "WIND_DRAG CONSTANT\nWIND_CD 0.00123456789\n"
+                                        "WIND_CD_MAX 0.0031\nWIND_MIN_DEPTH 0.0123456789\n"
+                                        "WIND_AIR_DENSITY 1.2\nWIND_WATER_DENSITY 998.2\n");
+        text += "\n[TIMESERIES]\nWSPD 0:00 10\nWSPD 1:00 20\nWDIR 0:00 270\nWDIR 1:00 300\n";
+        const QString dir = fixture(QStringLiteral("simopts_roundtrip_wind_out"));
+        QVERIFY(QDir().mkpath(dir));
+        const QString deck = QDir(dir).filePath(QStringLiteral("mini_2d_wind.inp"));
+        QFile out(deck);
+        QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(out.write(text), text.size());
+        out.close();
+        {
+            auto probe = openLayer(deck);
+            char value[32] = {};
+            if (!probe ||
+                swmm_options_get_ext(probe->engine(), "WIND_STRESS", value, sizeof value) != 0 ||
+                value[0] == '\0')
+                QSKIP("The linked engine predates WIND_STRESS.");
+            QCOMPARE(QString::fromLatin1(value), QStringLiteral("YES"));
+        }
+        roundTrip(deck, QStringLiteral("simopts_roundtrip_2d_wind"));
+    }
+
     /** @brief AMR: the Adaptive Mesh tab's six keys, edited on a mesh with a refinement tree,
      *  reach the engine on Apply, survive a save and reopen, and an unedited Apply of the saved
      *  model writes nothing. The deck is generated in amr_options_out/. Skips on an engine

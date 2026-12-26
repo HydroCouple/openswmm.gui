@@ -47,6 +47,7 @@
 #include <QGroupBox>
 #include <QLabel>
 #include "ui/dialogs/climatologydialog.h"
+#include "ui/dialogs/timeserieseditordialog.h"
 #include "ui/dialogs/mesh2dgroundwaterdialog.h"
 #include "ui/configurationsession.h"
 #include <openswmm/engine/openswmm_climate.h>
@@ -70,6 +71,7 @@
 #include <openswmm/engine/openswmm_gw2d.h>
 #include <openswmm/engine/openswmm_gw_transport.h>
 #include <openswmm/engine/openswmm_model.h>
+#include <openswmm/engine/openswmm_tables.h>
 #include <QCheckBox>
 #include <QCoreApplication>
 #include <QListWidget>
@@ -282,6 +284,9 @@ private slots:
     void ardTransportPageAppliesUndoesAndSaves();
     /*! [2D_RAINFALL] rows (engine #411): checked, applied as one undo step and saved. */
     void rainfallByRegionAppliesUndoesAndSaves();
+    /** @brief A series created and filled from the Wind tab's Edit series button is one undo step
+     *  with the options on Apply, and Cancel takes it back out of the model. */
+    void windSeriesEditJoinsTheOptionsSession();
 };
 
 namespace
@@ -1032,7 +1037,7 @@ void TestSimulationOptionsGates::structure()
         {"twoDTabs",
          {QStringLiteral("Hydrodynamics"), QStringLiteral("Adaptive Mesh"),
           QStringLiteral("Wetting & Drying"), QStringLiteral("Coupling"),
-          QStringLiteral("Processes"), QStringLiteral("Transport")}},
+          QStringLiteral("Processes"), QStringLiteral("Wind"), QStringLiteral("Transport")}},
     };
     for (const auto &set : kTabSets) {
         auto *tabs = dlg.findChild<QTabWidget *>(QLatin1String(set.tabs));
@@ -1332,6 +1337,74 @@ void TestSimulationOptionsGates::applyIsOneUndoEntryForNestedAndPageEdits()
     stack.redo();
     QCOMPARE(option(e, "FLOW_ROUTING"), QString::fromLatin1(routing1));
     QCOMPARE(latitude(e), lat0 + 2);
+}
+
+void TestSimulationOptionsGates::windSeriesEditJoinsTheOptionsSession()
+{
+    auto layer = openLayer(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    char value[64] = {};
+    if (swmm_options_get_ext(e, "WIND_STRESS", value, sizeof value) != 0 || value[0] == '\0')
+        QSKIP("The attached engine predates WIND_STRESS.");
+    const int tables0 = swmm_table_count(e);
+    QUndoStack stack;
+    // Create a series called WIND in the editor the button opens, then close it.
+    const auto createNext = [] {
+        auto *timer = new QTimer;
+        timer->setInterval(10);
+        QObject::connect(timer, &QTimer::timeout, [timer] {
+            auto *editor = qobject_cast<openswmmvis::ui::TimeseriesEditorDialog *>(
+                QApplication::activeModalWidget());
+            if (!editor)
+                return;
+            timer->stop();
+            timer->deleteLater();
+            for (auto *name : editor->findChildren<QLineEdit *>())
+                if (name->isVisible() && name->text().isEmpty())
+                    name->setText(QStringLiteral("WIND"));
+            for (auto *button : editor->findChildren<QPushButton *>())
+                if (button->isVisible() && button->isEnabled() &&
+                    button->text().remove(QLatin1Char('&')) == QLatin1String("Create"))
+                    button->click();
+            editor->close();
+        });
+        timer->start();
+    };
+    {
+        SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+        dlg.setUndoStack(&stack);
+        dlg.findChild<QCheckBox *>(QStringLiteral("windStressBox"))->setChecked(true);
+        createNext();
+        dlg.findChild<QPushButton *>(QStringLiteral("windSpeedComboEdit"))->click();
+        QCOMPARE(dlg.findChild<QComboBox *>(QStringLiteral("windSpeedCombo"))->currentText(),
+                 QStringLiteral("WIND"));
+        QCOMPARE(swmm_table_count(e), tables0 + 1);
+        dlg.reject();
+        QCOMPARE(swmm_table_count(e), tables0);
+        QCOMPARE(stack.count(), 0);
+    }
+    {
+        SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+        dlg.setUndoStack(&stack);
+        dlg.findChild<QCheckBox *>(QStringLiteral("windStressBox"))->setChecked(true);
+        createNext();
+        dlg.findChild<QPushButton *>(QStringLiteral("windSpeedComboEdit"))->click();
+        auto *direction = dlg.findChild<QComboBox *>(QStringLiteral("windDirectionCombo"));
+        direction->setCurrentIndex(direction->findData(QStringLiteral("WIND")));
+        dlg.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Apply)->click();
+        QCOMPARE(stack.count(), 1);
+        swmm_options_get_ext(e, "WIND_SPEED_SERIES", value, sizeof value);
+        QCOMPARE(QString::fromUtf8(value), QStringLiteral("WIND"));
+        stack.undo();
+        QCOMPARE(swmm_table_count(e), tables0);
+        swmm_options_get_ext(e, "WIND_STRESS", value, sizeof value);
+        QCOMPARE(QString::fromUtf8(value), QStringLiteral("NO"));
+        stack.redo();
+        QCOMPARE(swmm_table_count(e), tables0 + 1);
+        swmm_options_get_ext(e, "WIND_STRESS", value, sizeof value);
+        QCOMPARE(QString::fromUtf8(value), QStringLiteral("YES"));
+    }
 }
 
 /*! Closing the model while a nested editor is open must invalidate both
