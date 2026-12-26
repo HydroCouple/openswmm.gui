@@ -7693,3 +7693,12 @@ add_swmmvis_gui_test(test_selection_pick_order
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
 swmmvis_link_full_app_deps(test_selection_pick_order)
+
+# A selection change on the map replaces only the objects the map owns: curves, time series and
+# mesh cells selected in other panels stay selected (owner's choice, 2026-12-24).
+add_swmmvis_gui_test(test_selection_map_keeps_others
+    test_selection_map_keeps_others.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_selection_map_keeps_others)

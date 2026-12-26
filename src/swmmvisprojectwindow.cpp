@@ -1737,6 +1737,19 @@ bool SWMMVisProjectWindow::finishModelLoad(QList<QString> &warnings, QList<QStri
                         if (e.kinds & SWMMModelLayer::kKindGage)
                             refs.insert({SWMMObjectRef::RainGage, e.name});
                     }
+                    // The layer owns nodes, links, subcatchments and rain gages only: curves,
+                    // time series and mesh refs selected in other panels stay selected.
+                    for (const SWMMObjectRef &r : mSelectionManager->selection()) {
+                        switch (r.objectType) {
+                        case SWMMObjectRef::Node:
+                        case SWMMObjectRef::Link:
+                        case SWMMObjectRef::Subcatchment:
+                        case SWMMObjectRef::RainGage:
+                            break;
+                        default:
+                            refs.insert(r);
+                        }
+                    }
                     mSelectionManager->select(refs, SelectionManager::Replace);
                     *busy = false;
                 });
