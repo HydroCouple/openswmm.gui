@@ -247,6 +247,22 @@ public:
     /*! \brief Frames rendered so far. */
     [[nodiscard]] quint64 framesRendered() const { return m_frames; }
 
+    /*!
+     * \struct Uploads
+     * \brief C-6 M2 (2026-12-25): what the passes hold on the GPU after the last rendered frame,
+     *        for the view to drop its whole copies of what is up, or bring them back.
+     */
+    struct Uploads {
+        quint64 locatorWhole = 0;      ///< The locator revision whose tables are whole on the GPU.
+        quint64 locatorHeld = 0;       ///< The revision of the locator the pass was given.
+        bool locatorWantsFull = false; ///< That locator is a slim copy the GPU lacks the tables of.
+    };
+    /*! \brief C-6 M2: what the passes held after the last rendered frame. */
+    [[nodiscard]] Uploads uploads() const { return m_uploads; }
+    /*! \brief C-6 M2: for tests (offscreen views render no frames): stands for a frame's report,
+     *         as if rendered: sets uploads() and emits frameRendered(). */
+    void reportUploadsForTests(const Uploads &uploads);
+
 signals:
     /*! \brief A frame was rendered; lastStats() describes it. */
     void frameRendered();
@@ -298,6 +314,7 @@ private:
     std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.
     std::shared_ptr<const ParticlesSnapshot> m_particles;       ///< Particle Tracer.
     GlobeRenderer::Stats m_stats;
+    Uploads m_uploads; ///< C-6 M2.
     quint64 m_frames = 0;
 };
 

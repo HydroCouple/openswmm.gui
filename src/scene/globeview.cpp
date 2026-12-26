@@ -266,6 +266,7 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_item->setCamera(m_camera);
     m_item->setImageSource(m_imagery);
     m_item->setHeightSource(m_terrain);
+    connect(m_item, &GlobeSceneItem::frameRendered, this, &GlobeView::onFrameRendered); // C-6 M2
     // P3.4: picks meet the terrain, and the network sits on it (rebuilt as its tiles arrive).
     m_heightField.setProvider(m_terrain);
     m_heightField.setMeshBed(&m_meshBed); // Datum: the 2D mesh's bed is the ground without a DEM
@@ -1055,7 +1056,8 @@ void GlobeView::rebuildMesh()
             // were built for (the job's). Done, it comes with the geometry (rebuildMeshLocator
             // hands it on); else it is the locator job pending (onMeshLocatorReady adopts it).
             if (located.isValid() && located.isFinished()) {
-                const MeshLocatorResult built = located.result();
+                // C-6 M2: taken, so no copy of the job's future keeps the whole locator.
+                const MeshLocatorResult built = located.takeResult();
                 m_meshLocator = built.locator;
                 m_meshBands = built.bands;
                 m_meshBandsOffGui = built.bands && built.offGui;
@@ -1294,12 +1296,39 @@ void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer 
     rebuildMeshBands();
 }
 
+void GlobeView::onFrameRendered()
+{
+    // C-6 M2 (2026-12-25): once the GPU holds a locator's tables whole, the view keeps a slim copy
+    // of it (the leaves and counts the frames read): the tables were held twice (0.95 GB at 10M
+    // quads, in the same memory as the GPU's copy on Apple silicon). The item takes the slim copy
+    // unless it holds none (a hidden layer's locator, kept here). A slim copy the pass holds
+    // without its tables (a device reset) is built again.
+    const GlobeSceneItem::Uploads uploads = m_item->uploads();
+    if (!m_meshLocator)
+        return;
+    if (!m_meshLocator->slim && uploads.locatorWhole == m_meshLocator->revision) {
+        const bool shown = m_item->meshLocator() == m_meshLocator;
+        m_meshLocator = slimMeshLocator(*m_meshLocator);
+        if (shown)
+            m_item->setMeshLocator(m_meshLocator);
+    } else if (m_meshLocator->slim && uploads.locatorWantsFull &&
+               uploads.locatorHeld == m_meshLocator->revision) {
+        SWMM2DResultsLayer *results = mesh2DLayer();
+        SWMM2DMeshLayer *mesh = results ? nullptr : meshLayer2D();
+        QObject *source = results ? static_cast<QObject *>(results) : mesh;
+        m_meshLocator.reset();
+        if (m_meshSnapshot && source && source == m_meshSource)
+            rebuildMeshLocator(results, mesh, mesh ? meshMetersPerUnit(*mesh) : 1.0);
+    }
+}
+
 void GlobeView::onMeshLocatorReady()
 {
     if (!m_meshLocatorPending)
         return;
     m_meshLocatorPending = false;
-    const MeshLocatorResult result = m_meshLocatorWatcher->result();
+    // C-6 M2: taken, so no copy of the job's future keeps the whole locator.
+    const MeshLocatorResult result = m_meshLocatorWatcher->future().takeResult();
     SWMM2DResultsLayer *results = mesh2DLayer();
     SWMM2DMeshLayer *mesh = results ? nullptr : meshLayer2D();
     QObject *source = results ? static_cast<QObject *>(results) : mesh;

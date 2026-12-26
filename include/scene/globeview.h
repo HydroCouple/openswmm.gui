@@ -529,6 +529,10 @@ private:
     /*! \brief S2 (B3): the worker's locator came back: adopted when the geometry and relief
      *  are still the ones it was built for, else built again for the current ones. */
     void onMeshLocatorReady();
+    /*! \brief C-6 M2 (2026-12-25): a frame was rendered: a locator whose tables the GPU holds
+     *  whole is kept as a slim copy (every whole copy dropped); a slim one the GPU lost the
+     *  tables of (a device reset) is built again. */
+    void onFrameRendered();
     /*! \brief S5e (2026-12-13): the water built beside the geometry shown came back: adopted
      *  while that geometry and the water row are shown, then published by the view's pass. */
     void onWaterReady();

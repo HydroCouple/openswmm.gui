@@ -492,6 +492,8 @@ private slots:
     void theTablesUploadFromTheLocator();
     // Long frames Step 2 (2026-12-20): the tables go up over frames
     void theTablesUploadOverFrames();
+    // C-6 M2 (2026-12-25): a slim copy of the uploaded locator draws from the GPU's tables
+    void aSlimLocatorDrawsTheUploadedTables();
     // Long frames Step 3 (2026-12-20): the per-cell textures fill with the tables; the pipelines
     // are made while they fill
     void theCellTexturesFillWithTheTables();
@@ -3248,6 +3250,85 @@ void TestSceneMeshBed::theTablesUploadOverFrames()
     QVERIFY2(tablesOf(*mesh) == sceneTables, "the tables are not the first locator's");
     QImage shown;
     QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+    QCOMPARE(differing(shown, whole, 2), 0);
+    renderer.release();
+}
+
+void TestSceneMeshBed::aSlimLocatorDrawsTheUploadedTables()
+{
+    // C-6 M2 (2026-12-25): once a locator's tables are whole on the GPU the view keeps a slim
+    // copy of it (the leaves and counts the frames read, no tables: 0.95 GB at 10M quads). The
+    // pass draws the slim copy of the revision it holds as before, uploading nothing. After a
+    // release (a device reset) it has no tables to draw from: it draws as with no locator,
+    // uploads nothing and says it wants the whole locator back.
+    Scene scene;
+    scene.quads = true;
+    scene.quadsAcross = 70;
+    scene.quadsStep = 30.0;
+    scene.quadsBedRelief = 2.0;
+    scene.plane = true;
+    scene.placement = MeshPlacement::AtBed;
+    OPEN_OR_END(scene);
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    const GlobeRenderer::FrameInput input = scene.frameInput();
+    QImage none, whole;
+    QVERIFY(scene.draw(input, 4, &none, nullptr));
+    QVERIFY(scene.draw(input, 3, &whole, nullptr));
+    QVERIFY2(differing(whole, none, 8) > 1000, "the locator adds nothing to the picture");
+
+    // The slim copy: the same revision and leaves, no tables.
+    const std::shared_ptr<const MeshLocatorSnapshot> slim = slimMeshLocator(*scene.locator);
+    QVERIFY(slim && slim->slim);
+    QCOMPARE(slim->revision, scene.locator->revision);
+    QCOMPARE(slim->leaves.size(), scene.locator->leaves.size());
+    QCOMPARE(slim->hasWalls(), scene.locator->hasWalls());
+    QVERIFY2(slim->leafVertexXY.empty() && slim->triangleWords.empty() &&
+                 slim->leafTables.empty() && slim->bins.empty() && slim->candidates.empty() &&
+                 slim->seamPoints.empty() && slim->wallFeet.empty() && slim->leafGridBins.empty() &&
+                 slim->leafGridLeaves.empty(),
+             "the slim copy holds tables");
+
+    GlobeRenderer renderer;
+    renderer.setHeightProvider(scene.provider());
+    auto owned = std::make_unique<MeshPass>();
+    MeshPass *mesh = owned.get();
+    renderer.addPass(std::move(owned));
+    scene.configure(*mesh, 3);
+    mesh->setLocator(scene.locator);
+    QImage shown;
+    QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+    QVERIFY2(mesh->stats().locator, "the whole locator did not draw");
+    QCOMPARE(mesh->stats().locatorRevision, scene.locator->revision);
+    const MeshPass::Stats wholeStats = mesh->stats();
+    QVERIFY2(wholeStats.wallLeaves > 0, "the scene draws no rim walls");
+
+    // The slim copy of that revision: the same picture, nothing uploaded.
+    mesh->setLocator(slim);
+    QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+    MeshPass::Stats stats = mesh->stats();
+    QVERIFY2(stats.locator, "the slim copy of the uploaded locator did not draw");
+    QCOMPARE(stats.locatorBytes, qint64(0));
+    QVERIFY(!stats.locatorWantsFull);
+    // The rim walls as from the whole locator, not the old skirt (which looks the same).
+    QCOMPARE(stats.wallLeaves, wholeStats.wallLeaves);
+    QCOMPARE(stats.skirtDrawn, wholeStats.skirtDrawn);
+    QCOMPARE(differing(shown, whole, 2), 0);
+
+    // A device reset: the GPU has no tables, and the slim copy has none to upload.
+    renderer.release();
+    QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+    stats = mesh->stats();
+    QVERIFY2(stats.locatorWantsFull, "the pass does not ask for the whole locator back");
+    QVERIFY2(!stats.locator, "the pass drew a locator it has no tables for");
+    QCOMPARE(stats.locatorBytes, qint64(0));
+    QCOMPARE(differing(shown, none, 2), 0);
+
+    // The whole locator again: its tables go up and it draws.
+    mesh->setLocator(scene.locator);
+    QVERIFY(scene.target->frame(renderer, input, &shown) >= 0.0);
+    stats = mesh->stats();
+    QVERIFY(stats.locator && !stats.locatorWantsFull);
     QCOMPARE(differing(shown, whole, 2), 0);
     renderer.release();
 }

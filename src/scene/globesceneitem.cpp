@@ -129,6 +129,10 @@ public:
         auto *item = static_cast<GlobeSceneItem *>(rhiItem);
         if (m_rendered) {
             item->m_stats = m_renderer.stats();
+            // C-6 M2 (2026-12-25): what the passes held on the GPU in that frame, for the view.
+            item->m_uploads.locatorWhole = m_mesh->stats().locatorRevision;
+            item->m_uploads.locatorHeld = m_mesh->locator() ? m_mesh->locator()->revision : 0;
+            item->m_uploads.locatorWantsFull = m_mesh->stats().locatorWantsFull;
             ++item->m_frames;
             QMetaObject::invokeMethod(item, &GlobeSceneItem::frameRendered, Qt::QueuedConnection);
             m_rendered = false;
@@ -528,6 +532,12 @@ void GlobeSceneItem::setParticles(std::shared_ptr<const ParticlesSnapshot> parti
         return;
     m_particles = std::move(particles);
     update();
+}
+
+void GlobeSceneItem::reportUploadsForTests(const Uploads &uploads)
+{
+    m_uploads = uploads;
+    emit frameRendered();
 }
 
 void GlobeSceneItem::setWater(std::shared_ptr<const WaterSnapshot> water)

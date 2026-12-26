@@ -203,7 +203,15 @@ struct MeshLocatorSnapshot {
     /// cross(top b - top a, feet - tops), -1 opposite (mesh_locate.frag's forward paint leaves a
     /// wall's inner face to the bed that hides it).
     std::vector<float> wallFeet;
+    /// C-6 M2 (2026-12-25): a slim copy (slimMeshLocator): the leaves and counts the frames read,
+    /// no tables. It stands for the whole locator of its revision once the GPU holds its tables,
+    /// and is never uploaded.
+    bool slim = false;
+    bool slimWalls = false; ///< C-6 M2: a slim copy's whole locator had rim walls (hasWalls()).
 
+    /*! \brief Whether there are rim walls: wallFeet holds their feet, or a slim copy's whole
+     *         locator held some. */
+    [[nodiscard]] bool hasWalls() const { return slim ? slimWalls : !wallFeet.empty(); }
     /*! \brief The bytes the GPU tables take (the textures' texels, unpadded). */
     [[nodiscard]] std::size_t gpuBytes() const;
     /*! \brief The records: the located triangles, in leaf order. */
@@ -222,6 +230,13 @@ struct MeshLocatorSnapshot {
  */
 [[nodiscard]] std::shared_ptr<const MeshLocatorSnapshot>
 buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const HeightField *relief);
+
+/*!
+ * \brief C-6 M2 (2026-12-25): a slim copy of \p locator, of the same revision: its scalars, leaves
+ *        and meeting leaves, no tables (MeshLocatorSnapshot::slim).
+ */
+[[nodiscard]] std::shared_ptr<const MeshLocatorSnapshot>
+slimMeshLocator(const MeshLocatorSnapshot &locator);
 
 /*!
  * \brief Morton sort (2026-12-19): reorders \p order, triangle ids in ascending order, by their

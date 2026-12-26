@@ -212,6 +212,11 @@ public:
         qint64 cellBytes = 0;
         /// Long frames Step 3: graphics pipelines the pass made this frame.
         int pipelinesMade = 0;
+        /// C-6 M2 (2026-12-25): the locator revision whose tables are whole on the GPU (0: none).
+        quint64 locatorRevision = 0;
+        /// C-6 M2: the locator set is a slim copy and the GPU lacks its tables (a release): it
+        /// is not drawn until the whole locator is set again.
+        bool locatorWantsFull = false;
     };
 
     /*! \brief Long frames (2026-12-19): the locator's tables (setLocator). */
@@ -231,6 +236,11 @@ public:
      *        the prism. SWMMVIS_MESH_GROUND=prism in the environment keeps the prism as well.
      */
     void setLocator(std::shared_ptr<const MeshLocatorSnapshot> locator);
+    /*! \brief C-6 M2 (2026-12-25): the locator set (setLocator); null without one. */
+    [[nodiscard]] const std::shared_ptr<const MeshLocatorSnapshot> &locator() const
+    {
+        return m_locator;
+    }
     /*!
      * \brief Scalability S2: the ground's height band under each of the locator's leaves
      *        (buildMeshLocatorBands); null, or another locator's, leaves the leaves' own bands

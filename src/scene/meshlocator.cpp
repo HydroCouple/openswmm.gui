@@ -551,6 +551,33 @@ std::size_t MeshLocatorSnapshot::gpuBytes() const
            seamPoints.size() * sizeof(float) + wallFeet.size() * sizeof(float);
 }
 
+std::shared_ptr<const MeshLocatorSnapshot> slimMeshLocator(const MeshLocatorSnapshot &locator)
+{
+    // Field by field: a copy of the whole would first take the tables' memory again.
+    auto slim = std::make_shared<MeshLocatorSnapshot>();
+    slim->revision = locator.revision;
+    slim->geomRevision = locator.geomRevision;
+    slim->cellCount = locator.cellCount;
+    slim->triangles = locator.triangles;
+    slim->originX = locator.originX;
+    slim->originY = locator.originY;
+    slim->anchor = locator.anchor;
+    slim->leaves = locator.leaves;
+    slim->leafGridSize = locator.leafGridSize;
+    slim->leafGridMinX = locator.leafGridMinX;
+    slim->leafGridMinY = locator.leafGridMinY;
+    slim->leafGridStepX = locator.leafGridStepX;
+    slim->leafGridStepY = locator.leafGridStepY;
+    slim->meetingLeaves = locator.meetingLeaves;
+    slim->farGridTested = locator.farGridTested;
+    slim->farGridClips = locator.farGridClips;
+    slim->orderAreas = locator.orderAreas;
+    slim->orderClipSides = locator.orderClipSides;
+    slim->slim = true;
+    slim->slimWalls = locator.hasWalls();
+    return slim;
+}
+
 void sortByMortonKey(std::vector<quint32> &order, const std::vector<quint32> &keys)
 {
     // Each triangle's key and id in one word, in the order's ascending ids; four stable passes

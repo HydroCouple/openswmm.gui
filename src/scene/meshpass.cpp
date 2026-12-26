@@ -673,6 +673,16 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     // leave of the budget, and the locator waits for them; meanwhile each frame makes the next
     // of what its first drawn frame needs (warmUp).
     const bool alone = m_mesh->chunks.empty();
+    // C-6 M2 (2026-12-25): a slim copy holds no tables: one of a revision the GPU lacks the
+    // tables of (after a release) draws as with no locator, and the view is asked for the whole.
+    if (m_locate && m_locator->slim && m_locator->revision != m_locatorRevision) {
+        m_stats.locatorWantsFull = true;
+        m_bedLocate = false;
+        m_locate = false;
+        m_decal = m_decal && m_cellVertexCount > 0;
+        if (alone)
+            return true; // nothing draws without the locator
+    }
     if (m_locate && (m_locator->revision != m_locatorRevision || (alone && m_cellsPending))) {
         if (!ensureLocator(rhi, updates))
             return false;
@@ -722,7 +732,8 @@ bool MeshPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const FrameC
     if (m_visible && !ensureVisibility(rhi, frame))
         return false;
     // Rim walls (G-D2b R, 2026-12-16): drawn on B-F's leaf lists, painted by its paint or Lever B's.
-    m_walls = m_forward && m_rimWallsAllowed && !m_locator->wallFeet.empty();
+    m_walls = m_forward && m_rimWallsAllowed && m_locator->hasWalls();
+    m_stats.locatorRevision = m_locatorRevision; // C-6 M2
     if (m_locate && !cullLeaves(rhi, updates, frame))
         return false;
     if (m_locate)
