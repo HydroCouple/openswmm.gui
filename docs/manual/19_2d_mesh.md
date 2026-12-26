@@ -1275,7 +1275,7 @@ The dialog lists what each roof will receive and why a roof is not ready.
 | Choice | What it does |
 | --- | --- |
 | **Automatic** | The run finds the cells around the hole that holds the roof's outline and shares the runoff by edge length. It keeps working when the mesh is generated again |
-| **Chosen cells** | For one roof at a time. Pick cells on the map or type their numbers; the shares must add up to 1. Choose them again after generating a new mesh, because cell numbers change |
+| **Chosen cells** | For one roof at a time. Pick cells on the map or type their numbers; the shares must add up to 1. Cell numbers change with a new mesh, so SWMMVis does not save one until these roofs are set to **Automatic**; choose their cells again after saving and reopening |
 
 \fig{19_roof_deliver_runoff.png, Deliver Runoff to 2D Mesh Cells with one roof ready and the reason the other two are not}
 

@@ -3095,6 +3095,7 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
                 if (externalSnapshot.isEmpty() && !chosenMesh->ownsGeneratedTopology())
                     return failSave(tr("read the external mesh"), meshReadPath,
                                     tr("the mesh file is empty"));
+                externalSnapshot = openswmmvis::roof::withoutRows(externalSnapshot);
             }
             extMeshLayer = chosenMesh;
         }

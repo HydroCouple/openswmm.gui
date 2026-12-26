@@ -48,6 +48,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   **Roof Cells** row. **Create Roof Subcatchments from Buildings…** makes one subcatchment per
   building polygon, and the mesh panel's **Building (hole)** use leaves buildings out of the mesh.
   Needs an engine with `swmm_2d_hole_cells`.
+- **A new mesh is not saved while a roof drains to cells chosen on the old one.** The rows kept
+  their old cell numbers, so the runoff could land on the wrong cells. Set those roofs to
+  **Automatic**; their cells can be chosen again once the new mesh is saved. Roof rows stored in a
+  separate mesh file now follow edits; the file's old rows used to come back at the next open. Needs
+  MeshKit 0.4.2, which `cmake/FetchMeshKit.cmake` now pins.
 - **A model with a subcatchment that has no outlet is no longer saved.** The file could not be
   opened again. The message names the subcatchments.
 - **Rainfall by region of the 2D mesh (HydroCouple/openswmm.engine#411).** Simulation Options, 2D

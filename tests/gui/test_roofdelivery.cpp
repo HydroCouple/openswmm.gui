@@ -280,6 +280,81 @@ private slots:
         QVERIFY2(reopens("roof_to_node.inp"), qPrintable(error));
     }
 
+    /** A new mesh is not saved under chosen cells, which name the old one (fault C). */
+    void newMeshRefusesChosenCells_data()
+    {
+        QTest::addColumn<bool>("external");
+        QTest::newRow("inline") << false;
+        QTest::newRow("external") << true;
+    }
+    void newMeshRefusesChosenCells()
+    {
+        QFETCH(bool, external);
+        const QString path = output(external ? "new_mesh_external.inp" : "new_mesh_inline.inp");
+        const QString meshPath = output("new_mesh_external.2dm");
+        QFile::remove(path);
+        QFile::remove(meshPath);
+        if (external) {
+            mesh->setSourcePath(meshPath);
+            mesh->setExternalMesh(true);
+        }
+        mesh->setOwnsGeneratedTopology(true);
+        const int r1 = index("R1");
+        QString error;
+        QVERIFY(roof::writeOutlet(engine(), r1, roof::cellsOutlet(engine(), model(), {{3, 1.0}})));
+        QVERIFY(!window->saveAs(path, &error));
+        QVERIFY2(error.contains("[2D_SUBCATCHMENT_CELL_MAP]"), qPrintable(error));
+        QVERIFY(!QFile::exists(path) && !QFile::exists(meshPath));
+
+        QVERIFY(roof::writeOutlet(engine(), r1, roof::cellsOutlet(engine(), model())));
+        error.clear();
+        QVERIFY2(window->saveAs(path, &error), qPrintable(error));
+        QVERIFY(open(path));
+        QCOMPARE(outlet("R1").outletTarget, DataObjectRef::CellsOutlet);
+        QVERIFY(outlet("R1").outletCells.isEmpty());
+    }
+
+    /** Roof rows kept in a separate mesh file follow the edits, not the file. */
+    void roofRowsInTheMeshFileFollowEdits()
+    {
+        const QString path = output("rows_in_mesh.inp");
+        const QString meshPath = output("rows_in_mesh.2dm");
+        QFile::remove(meshPath);
+        mesh->setSourcePath(meshPath);
+        mesh->setExternalMesh(true);
+        mesh->setOwnsGeneratedTopology(true);
+        QVERIFY(roof::writeOutlet(engine(), index("R1"), roof::cellsOutlet(engine(), model())));
+        QString error;
+        QVERIFY2(window->saveAs(path, &error), qPrintable(error));
+        // As the engine writes it: the rows stand in the mesh file.
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QByteArray text = file.readAll();
+        file.close();
+        const int at = text.indexOf("[2D_SUBCATCHMENT_CELL_MAP]");
+        QVERIFY(at >= 0);
+        int end = text.indexOf("\n[", at);
+        end = end < 0 ? text.size() : end + 1;
+        text.remove(at, end - at);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(text);
+        file.close();
+        QFile meshFile(meshPath);
+        QVERIFY(meshFile.open(QIODevice::Append));
+        meshFile.write("\n[2D_SUBCATCHMENT_CELL_MAP]\nR1 3\n");
+        meshFile.close();
+
+        QVERIFY(open(path));
+        QCOMPARE(outlet("R1").outletCells.size(), 1);
+        mesh->setSourcePath(meshPath);
+        mesh->setExternalMesh(true);
+        QVERIFY(roof::writeOutlet(engine(), index("R1"), roof::cellsOutlet(engine(), model())));
+        window->setHasChanges(true);
+        QVERIFY2(window->saveAs(path, &error), qPrintable(error));
+        QVERIFY(open(path));
+        QVERIFY2(outlet("R1").outletCells.isEmpty(), "the mesh file brought the old cells back");
+    }
+
     /** Each check of the plan's section 3.5 names its roof. */
     void checksNameTheRoofs()
     {

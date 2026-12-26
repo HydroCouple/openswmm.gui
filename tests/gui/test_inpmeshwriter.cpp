@@ -1688,6 +1688,8 @@ private slots:
         QTest::newRow("snow-tag") << QString("2D_SNOW_DEFAULTS") << QString("bank SNOWPACK Winter");
         QTest::newRow("snow-tag-prefix")
             << QString("2D_SNOW_DEFAULTS") << QString("TAG bank SNOWPACK Winter");
+        QTest::newRow("roof-cell") << QString("2D_SUBCATCHMENT_CELL_MAP") << QString("R1 4 1");
+        QTest::newRow("roof-tag") << QString("2D_SUBCATCHMENT_CELL_MAP") << QString("R1 bank");
         QTest::newRow("lowercase-header-with-comment")
             << QString("2d_initial_velocity") << QString("0 1 2");
     }
@@ -1749,7 +1751,8 @@ private slots:
                                   "[2D_INITIAL_QUALITY]\n* Lead 1\n"
                                   "[2D_COVERAGES]\n* Residential 100\n"
                                   "[2D_LOADINGS]\n* Lead 1\n"
-                                  "[2D_CURB_LENGTH]\n* 0\n";
+                                  "[2D_CURB_LENGTH]\n* 0\n"
+                                  "[2D_SUBCATCHMENT_CELL_MAP]\n\"Roof one\"\n";
         // An empty velocity section must not block the replacement either. The mesh owns that
         // section, so the replacement rewrites it from the new cells (all at rest: no section).
         const QByteArray emptyVelocity = "[2D_INITIAL_VELOCITY]\n; no authored rows\n";

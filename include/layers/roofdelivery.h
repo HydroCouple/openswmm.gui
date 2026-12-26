@@ -16,6 +16,7 @@
 
 #include "ui/properties/dataobjectref.h"
 
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QHash>
 #include <QPair>
@@ -40,6 +41,10 @@ DataObjectRef readOutlet(SWMM_Engine engine, SWMMModelLayer *layer, int index);
 /*! Every subcatchment that delivers to 2D cells, read in one pass, with its chosen cells and shares
  *  (none for an automatic delivery). */
 QHash<int, QVector<QPair<int, double>>> cellOutlets(SWMM_Engine engine);
+
+/*! @p meshText without its [2D_SUBCATCHMENT_CELL_MAP] sections. A save writes the rows in the model
+ *  file; left in a separate mesh file, the old ones would win over them at the next open. */
+QByteArray withoutRows(const QByteArray &meshText);
 
 /*! A fingerprint of the deliveries: the roofs, their names, chosen cells and outlines. It stays the
  *  same until an edit can change where runoff lands on an unchanged mesh. */

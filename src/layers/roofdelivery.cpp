@@ -163,6 +163,33 @@ QHash<int, QVector<QPair<int, double>>> cellOutlets(SWMM_Engine engine)
     return out;
 }
 
+QByteArray withoutRows(const QByteArray &meshText)
+{
+    QByteArray out;
+    qsizetype kept = 0; // start of the text not yet copied, or -1 inside a dropped section
+    for (qsizetype at = 0; at < meshText.size();) {
+        const qsizetype newline = meshText.indexOf('\n', at);
+        const qsizetype next = newline < 0 ? meshText.size() : newline + 1;
+        const QByteArrayView line = QByteArrayView(meshText).sliced(at, next - at).trimmed();
+        if (line.startsWith('[')) {
+            const bool rows = line.first(line.indexOf(']') + 1)
+                                  .compare("[2D_SUBCATCHMENT_CELL_MAP]", Qt::CaseInsensitive) == 0;
+            if (rows && kept >= 0) {
+                out.append(QByteArrayView(meshText).sliced(kept, at - kept));
+                kept = -1;
+            } else if (!rows && kept < 0) {
+                kept = at;
+            }
+        }
+        at = next;
+    }
+    if (kept == 0)
+        return meshText;
+    if (kept > 0)
+        out.append(QByteArrayView(meshText).sliced(kept));
+    return out;
+}
+
 size_t fingerprint(SWMM_Engine engine)
 {
     const auto roofs = cellOutlets(engine);
