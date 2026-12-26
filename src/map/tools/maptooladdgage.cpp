@@ -1,50 +1,65 @@
-/*!
- * \file   maptooladdgage.cpp
- * \author Caleb Buahin <caleb.buahin@gmail.com>
- * \date   2026
+/**
+ * @file      maptooladdgage.cpp
+ * @brief     Interactive placement of rain gages on the map.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
  */
 
 #include "map/tools/maptooladdgage.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
 #include "map/mapundostack.h"
 #include "layers/openswmmvislayer.h"
 #include "layers/swmmmodellayer.h"
+#include "core/preferencesmanager.h"
 
 #include <openswmm/engine/openswmm_gages.h>
 
 #include <QMouseEvent>
 
-OpenSWMMVisMapToolAddGage::OpenSWMMVisMapToolAddGage(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolAddGage::OpenSWMMVisMapToolAddGage(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Add Rain Gage"), canvas, parent)
 {
 }
 
-QCursor OpenSWMMVisMapToolAddGage::cursor() const { return Qt::CrossCursor; }
+QCursor OpenSWMMVisMapToolAddGage::cursor() const
+{
+    return Qt::CrossCursor;
+}
 
 SWMMModelLayer *OpenSWMMVisMapToolAddGage::activeModelLayer() const
 {
-    if (!m_canvas) return nullptr;
+    if (!m_canvas)
+        return nullptr;
     for (OpenSWMMVisLayer *l : m_canvas->layers())
-        if (auto *ml = qobject_cast<SWMMModelLayer *>(l)) return ml;
+        if (auto *ml = qobject_cast<SWMMModelLayer *>(l))
+            return ml;
     return nullptr;
 }
 
 QString OpenSWMMVisMapToolAddGage::nextAvailableName(SWMMModelLayer *layer) const
 {
+    // Feedback C12 — honor Preferences → Naming like the node/link tools
+    // do (this used to hard-code "RG").
+    const QString prefix =
+        PreferencesManager::instance()->elementNamePrefix(QStringLiteral("raingage"));
     for (int n = 1; n < 100000; ++n) {
-        const QString candidate = QStringLiteral("RG") + QString::number(n);
+        const QString candidate = prefix + QString::number(n);
         const QByteArray utf8 = candidate.toUtf8();
         if (swmm_gage_index(layer->engine(), utf8.constData()) < 0)
             return candidate;
     }
-    return QStringLiteral("RG_X");
+    return prefix + QStringLiteral("_X");
 }
 
 void OpenSWMMVisMapToolAddGage::mousePressEvent(QMouseEvent *event)
 {
-    if (event->button() != Qt::LeftButton || !m_canvas) return;
+    if (event->button() != Qt::LeftButton || !m_canvas)
+        return;
     SWMMModelLayer *layer = activeModelLayer();
-    if (!layer) return;
+    if (!layer)
+        return;
 
     double mx = 0, my = 0;
     toMapCoords(event->pos().x(), event->pos().y(), mx, my);
@@ -66,6 +81,6 @@ void OpenSWMMVisMapToolAddGage::mousePressEvent(QMouseEvent *event)
 
     layer->setSelectedElements({{name, SWMMModelLayer::kKindGage}});
     emit gageAdded(name, px, py);
-    m_canvas->invalidate(MapCanvas::Scene | MapCanvas::Overlay,
-                          QStringLiteral("addgage-commit"));
+    m_canvas->invalidate(IMapSurface::Scene | IMapSurface::Overlay,
+                         QStringLiteral("addgage-commit"));
 }

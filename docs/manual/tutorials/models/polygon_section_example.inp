@@ -1,0 +1,58 @@
+[TITLE]
+Synthetic POLYGON cross-section demonstration; uncalibrated CMS model.
+C1 is an open compound channel (PCOMPOUND): floodplain berms on both sides of a
+main channel with a round bottom (bulge 0.3). C2 is a closed box culvert with a
+half-circle roof (PARCH, bulge 1).
+
+[OPTIONS]
+FLOW_UNITS           CMS
+FLOW_ROUTING         DYNWAVE
+START_DATE           01/01/2020
+START_TIME           00:00:00
+END_DATE             01/01/2020
+END_TIME             01:00:00
+REPORT_STEP          00:05:00
+ROUTING_STEP         0:00:05
+
+[JUNCTIONS]
+;;Name  Elevation  MaxDepth  InitDepth  SurDepth  Aponded
+J1      12         3         0          0         0
+J2      11         3         0          0         0
+
+[OUTFALLS]
+;;Name  Elevation  Type  Stage  Gated
+O1      10         FREE        NO
+
+[CONDUITS]
+;;Name  From  To  Length  Roughness  InOffset  OutOffset
+C1      J1    J2  200     0.030      0         0
+C2      J2    O1  100     0.013      0         0
+
+[XSECTIONS]
+;;Link  Shape     Scale  Open  Geom3  Geom4  Barrels  Curve
+C1      POLYGON   1.0    1     0      0      1        PCOMPOUND
+C2      POLYGON   1.0    0     0      0      1        PARCH
+
+[CURVES]
+;;Name     Type      X     Y     Bulge
+PCOMPOUND  XPOLYGON  -6    2.5
+PCOMPOUND            -5    1.2
+PCOMPOUND            -2    1.2
+PCOMPOUND            -1.5  0.45  0.3
+PCOMPOUND            1.5   0.45
+PCOMPOUND            2     1.2
+PCOMPOUND            5     1.2
+PCOMPOUND            6     2.5
+PARCH      XPOLYGON  -1    0
+PARCH                1     0
+PARCH                1     1     1
+PARCH                -1    1
+
+[DWF]
+;;Node  Constituent  Baseline
+J1      FLOW         0.5
+
+[COORDINATES]
+J1  0    0
+J2  200  0
+O1  300  0

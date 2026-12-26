@@ -1,105 +1,127 @@
-# OpenSWMM GUI
+# SWMMVis
 
-<p align="center">
-  <img src="resources/images/screenshot1.png" alt="OpenSWMM GUI" width="1200"> 
-</p>
+SWMMVis is HydroCouple’s Qt desktop interface for stormwater modeling. [OpenSWMM Engine](https://github.com/HydroCouple/openswmm.engine) is developed by Caleb Buahin and HydroCouple Developers. It builds on EPA SWMM 5.
 
-**Qt6/C++ graphical user interface for the OpenSWMM storm-water simulation engine (v6.0.0)**
-
-[![Build and Package](../../actions/workflows/build_and_test.yml/badge.svg?branch=swmm6_gui)](../../actions/workflows/build_and_test.yml)
-[![Documentation](../../actions/workflows/documentation.yml/badge.svg?branch=swmm6_gui)](../../actions/workflows/documentation.yml)
-[![CodeQL](../../actions/workflows/codeql.yml/badge.svg?branch=swmm6_gui)](../../actions/workflows/codeql.yml)
+[![Build and Package](https://github.com/HydroCouple/openswmm.gui/actions/workflows/build_and_test.yml/badge.svg?branch=swmm6_gui)](https://github.com/HydroCouple/openswmm.gui/actions/workflows/build_and_test.yml)
+[![Documentation](https://github.com/HydroCouple/openswmm.gui/actions/workflows/documentation.yml/badge.svg?branch=swmm6_gui)](https://github.com/HydroCouple/openswmm.gui/actions/workflows/documentation.yml)
+[![CodeQL](https://github.com/HydroCouple/openswmm.gui/actions/workflows/codeql.yml/badge.svg?branch=swmm6_gui)](https://github.com/HydroCouple/openswmm.gui/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/HydroCouple/openswmm.gui/badge)](https://securityscorecards.dev/viewer/?uri=github.com/HydroCouple/openswmm.gui)
+[![Issues](https://img.shields.io/github/issues/HydroCouple/openswmm.gui)](https://github.com/HydroCouple/openswmm.gui/issues)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="https://raw.githubusercontent.com/HydroCouple/openswmm.gui/swmm6_gui/resources/images/bellinge-3d.gif" alt="SWMMVis flying through a 3D view of the Bellinge model as flood water spreads: the sewer network at its true depths under the terrain, flow streaks on the water, and the sewer and ground profiles filling in step">
+    </td>
+    <td width="50%">
+      <img src="https://raw.githubusercontent.com/HydroCouple/openswmm.gui/swmm6_gui/resources/images/outfall-plume.gif" alt="3D view of a storm sewer discharging into a river: a red tracer plume leaves the outfall, hugs the near bank and stretches downstream, then drains away once the release stops">
+    </td>
+  </tr>
+  <tr>
+    <td valign="top"><em>Bellinge, Denmark: the 29 June 2012 storm scaled to ten times the rain, heights drawn four times.</em></td>
+    <td valign="top"><em>Example on a made-up river reach: a tracer enters the sewer at 100 mg/L for 20 minutes. Simulated with the full 2D shallow-water solver; heights drawn two and a half times.</em></td>
+  </tr>
+</table>
+
+[GUI documentation](https://www.hydrocouple.org/openswmm.gui/) · [Engine documentation](https://hydrocouple.org/openswmm.engine) · [Engine source](https://github.com/HydroCouple/openswmm.engine)
+
+> **Alpha software.** SWMMVis 6.0 is in alpha testing. Expect rough edges, keep copies of your
+> models, and please [report what you find](https://github.com/HydroCouple/openswmm.gui/issues).
 
 ---
 
-## Overview
+## Download and install
 
-A new GIS-based graphical user interface being developed for SWMM 6.0. The application is built with C++20 and the Qt 6 framework, providing tight integration with the next-generation OpenSWMM computational engine.
+Installers are on the [Releases page](https://github.com/HydroCouple/openswmm.gui/releases). Each
+release lists a `SHA256SUMS` file for checking a download.
 
-Key capabilities:
-
-- Interactive map canvas with pan/zoom, CRS reprojection, and layer management (vector, raster, WMS/WMTS, XYZ tiles, SWMM model & results layers)
-- SWMM model setup, editing, and validation
-- Simulation control and results visualization
-- GIS data import/export via GDAL
-
-## Dependencies
-
-| Dependency | Version | Notes |
+| Platform | File | Install |
 |---|---|---|
-| [Qt](https://www.qt.io/) | 6.5+ | Widgets, OpenGL, Network, Concurrent, Svg, Charts |
-| [GDAL](https://gdal.org/) | 3.x | GIS/CRS support — installed via vcpkg |
-| [openswmm.engine](https://github.com/HydroCouple/openswmm.engine) | branch `swmm6_rel` | Engine — expected at `../openswmm.engine` |
-| [QPropertyModel](https://github.com/cbuahin/QPropertyModel) | branch `dev` | Property editor — expected at `../QPropertyModel` |
-| [vcpkg](https://github.com/microsoft/vcpkg) | `2025.03.19` | Package manager |
-| CMake | 3.21+ | Build system |
+| macOS 14 or later (Apple Silicon or Intel) | `.dmg` | Open it and drag SWMMVis to Applications. Pick the file for your processor. |
+| Windows 10 and 11 (64-bit) | `.exe` | Run the installer. See the note below. |
+| Linux (x86-64) | `.AppImage` or `.tar.gz` | Make the AppImage executable (`chmod +x`) and run it, or unpack the archive and run `bin/SWMMVis`. |
 
-## Building
+**Windows: the installer is not signed yet.** Windows shows a blue "Windows protected your PC"
+panel; choose **More info**, then **Run anyway**. On Windows 11 with Smart App Control turned on,
+unsigned programs are blocked and there is no override: the installer runs only with Smart App
+Control off. To check that your download is the file we published, compare its hash with
+`SHA256SUMS`:
 
-### 1. Clone sibling repositories
-
-All three repos must be siblings in the same parent directory:
-
-```bash
-# From the directory that will contain all repos:
-git clone -b swmm6_gui  https://github.com/HydroCouple/openswmm.gui.git
-git clone -b swmm6_rel  https://github.com/HydroCouple/openswmm.engine.git openswmm.engine
-git clone -b dev        https://github.com/cbuahin/QPropertyModel.git QPropertyModel
-git clone               https://github.com/microsoft/vcpkg.git
-
-cd vcpkg
-./bootstrap-vcpkg.sh   # Windows: bootstrap-vcpkg.bat
-cd ..
+```powershell
+Get-FileHash .\SWMMVis-<version>-win64.exe -Algorithm SHA256
 ```
 
-### 2. Install Qt 6
+## What it does
 
-Download and install Qt 6.5+ via the [Qt Online Installer](https://www.qt.io/download), then set the `QT_ROOT_DIR` environment variable to point to the kit directory:
+- **Network models.** Build, edit and validate SWMM models on a map, with undo, and open and save standard `.inp` files.
+- **GIS map.** Vector, raster, WMS/WMTS and XYZ tile layers with coordinate-system reprojection; import and export through GDAL.
+- **2D overland flow.** Generate a 2D mesh, assign cell data by layer or selection, and couple the mesh to the network.
+- **3D view.** The network at its true depths under the terrain, the water surface, flow streaks and particles, on your own terrain or online terrain.
+- **Results, live and saved.** Maps, time-series plots, profile plots along the network and across the mesh, and tables, updating during a run or read from a saved one.
+- **Scenarios.** Named runs, compared side by side in plots and reports.
+- **Groundwater.** Options, boundaries and layer assignments for the 2D aquifer, with the water table and unsaturated zone drawn in the profiles.
+- **Particle tracking.** Trace paths through the 2D velocity field.
+- **Flow-unit conversion.** Change a model's flow units and convert its values in one step.
+- **Two engines.** Run a model with OpenSWMM Engine 6 or with the bundled EPA SWMM 5.2.4.
+- **GPU acceleration.** The 2D solver runs on multi-core CPUs, on Apple GPUs (Metal, macOS 15 or later) and, experimentally, on NVIDIA GPUs (CUDA).
+- **Automation (Python).** Run scripts against open models and write your own Analysis Toolbox tools; ships with its own Python.
+- **Data Sources.** A bundled extension that finds USGS monitoring locations and 3DEP elevation products for the map area and downloads the observations or elevation tiles you select.
+- **Extensions.** A public SDK for adding ribbon commands, panels and views as plugins.
+
+## Build from source
+
+Build and install [OpenSWMM Engine](https://github.com/HydroCouple/openswmm.engine) first, set
+`VCPKG_ROOT` and `QT_ROOT_DIR` (Qt 6.9.3), then:
 
 ```bash
-# Linux example
-export QT_ROOT_DIR=$HOME/Qt/6.7.0/gcc_64
-# macOS example
-export QT_ROOT_DIR=$HOME/Qt/6.7.0/macos
-```
-
-### 3. Configure and build
-
-```bash
+git clone -b swmm6_gui https://github.com/HydroCouple/openswmm.gui.git
 cd openswmm.gui
-
-# macOS (Release)
-cmake --preset=Darwin
+cmake --preset=Darwin            # or Linux, Windows
 cmake --build --preset=Darwin
-
-# Linux (Release)
-cmake --preset=Linux
-cmake --build --preset=Linux
-
-# Windows (Release) — from a Visual Studio Developer Prompt
-cmake --preset=Windows
-cmake --build --preset=Windows
 ```
 
-Debug builds append `-debug` to the preset name (e.g., `Darwin-debug`).
+The full instructions, the dependency versions, the plugin options and the tests are in
+[docs/development/BUILDING.md](docs/development/BUILDING.md).
 
-### 4. Run tests
+## Documentation
 
-```bash
-cmake --preset=Darwin -DSWMMVIS_BUILD_TESTS=ON
-cmake --build --preset=Darwin
-ctest --test-dir build/darwin -C Release --output-on-failure
-```
+The [GUI documentation](https://www.hydrocouple.org/openswmm.gui/) holds the user manual, the
+**GUI Extensions** author guide and the SDK reference.
 
-## API Documentation
+## How to cite
 
-Generated with Doxygen and published to GitHub Pages on every push to `main`/`swmm6_gui`:
+Cite [SWMMVis (OpenSWMM GUI)](CITATION.cff) with its version or full commit. For simulations, also cite the [OpenSWMM Engine version used](https://github.com/HydroCouple/openswmm.engine#how-to-cite).
 
-```bash
-doxygen docs/Doxyfile   # output → docs/html/
-```
+## Contributing
+
+Contributions are welcome: bug reports, fixes, new features, docs, tests, and examples.
+
+1. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow and the [Code of Conduct](CODE_OF_CONDUCT.md).
+2. Fork the repo and create a feature branch.
+3. Build the application and ensure the relevant unit and GUI tests pass with `ctest` (see [BUILDING.md](docs/development/BUILDING.md#tests)).
+4. Follow existing style and naming, and update documentation for user-facing changes.
+5. Open a PR against `dev`.
+
+### Contributor License Agreement
+
+First-time contributors must sign the project [CLA](CLA.md) before a pull request can be merged. The CLA grants the project a perpetual, royalty-free copyright and patent license to your contributions and preserves the project's ability to relicense in the future; **you retain full copyright ownership** of your work.
+
+Sign by posting the following comment on your pull request, or by email as described in [CLA §9](CLA.md#9-how-to-sign):
+
+> I have read the CLA Document and I hereby sign the CLA.
+
+Once signed, the CLA covers future contributions to this project. Automated CLA signing is not yet enabled; see the CLA for current instructions.
+
+Organizations contributing through their employees or designated contributors must also submit a [Corporate CLA (CCLA)](CCLA.md), as described in [CLA §6](CLA.md#6-corporate-contributors). The CCLA supplements the individual CLA. Complete Schedules A, B, and C and submit the agreement using the instructions in those documents.
+
+## License
+
+SWMMVis is distributed under the **GNU General Public License, version 3 or later**. See [LICENSE](LICENSE).
+
+## Acknowledgments
+
+SWMMVis builds on the [OpenSWMM engine](https://github.com/HydroCouple/openswmm.engine) and uses Qt and GDAL for its interface and GIS capabilities. See [AUTHORS.md](AUTHORS.md) for project contributors and acknowledgments.
 
 ## Disclaimer
 

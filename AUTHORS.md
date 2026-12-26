@@ -2,15 +2,21 @@
 
 OpenSWMM is an independent open-source project. The contributors listed below have developed and extended the software.
 
-## Project Lead
+## Architect and Director
 
-- **Caleb Buahin** <caleb.buahin@gmail.com> -- Project lead, architect, and primary developer of SWMMVis, the Qt6/C++ GUI for OpenSWMM 6.x (MVC document/layer architecture, scene-graph map renderer, 2D mesh generation and visualization, GIS layer support, engine editor bindings).
+- **Caleb Buahin** <caleb.buahin@gmail.com> -- Architect and primary developer of SWMMVis, the Qt6/C++ GUI for OpenSWMM 6.x (MVC document/layer architecture, scene-graph map renderer, 2D mesh generation and visualization, GIS layer support, engine editor bindings).
+
+## Chief Scientist
+
+- **Corinne Wiesner-Friedman** ([@corinne-wf-home](https://github.com/corinne-wf-home))
 
 ## Contributors
 
-No external code contributors yet beyond the project lead.
+No external code contributors yet beyond the Architect and Director.
 
-## Acknowledgements
+The roles above are roles in the project. The authors to cite for SWMMVis are listed in `CITATION.cff`.
+
+## Acknowledgments
 
 SWMMVis is built on [`openswmm.engine`](https://github.com/HydroCouple/openswmm.engine);
 see that repository's `AUTHORS.md` for engine contributors and issue reporters whose work

@@ -1,0 +1,3 @@
+# kind	file	text  (labels that are correct whatever the project units; one per line, same key as the baseline)
+paren-unit	src/ui/panels/groundwaterchemistrypage.cpp	addField(grid, Section::GwParams, 4, -1, tr("Dispersivity along (m)"),
+paren-unit	src/ui/panels/groundwaterchemistrypage.cpp	addField(grid, Section::GwParams, 5, -1, tr("Dispersivity across (m)"),

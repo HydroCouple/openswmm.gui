@@ -1,0 +1,28 @@
+# I5 surface sweep allowlist (test_units_surface_sweep): strings in fixed units by definition.
+# surface prefix<TAB>text substring<TAB>reason
+	SI units / °C	Heat process overrides are authored in SI by definition (heat dialogs, engine heat model).
+	Authored heat override in SI units	Same, the column header tooltip.
+	Heat: 	Heat process fields are SI by definition.
+	Frozen Ground: 	Frozen-ground fields are SI by definition.
+	default 1.2 m / 4 ft	States the default in both unit systems.
+	default 0.02 m / 0.066 ft	States the default in both unit systems.
+Editor Hydrograph Group Editor	temperature drives recovery variation	RDII initial-abstraction temperatures are °C in the engine (RDII.hpp T_ref, T_freeze); the depth terms say "project rain-depth units".
+Editor LID Control Editor	alpha 1/m	Richards LID retention parameters are kernel SI as authored (LidNode.hpp readRichards).
+actionTemperature / Radiation		Heat-model radiation inputs are SI by definition (HeatComponent site elevation in metres, W/m², °C met files).
+Editor Snowpack Editor / UEB		UEB snow fields are SI by definition.
+actionOptions / TwoDPage	Movement threshold	2D solver options are SI always (plan section 3.8).
+actionOptions / HydraulicsPage	Enter ft² for US units or m² for SI units	The MIN_SURFAREA help states both systems and both defaults.
+actionOptions / HydraulicsPage / Finite Volume	Default 100 ft/s = 30.48 m/s in either unit system	States the default in both unit systems.
+actionOptions / HydraulicsPage / Dynamic Wave	DPS_CELERITY	DPS_CELERITY is m/s in either unit system (DynamicWave.cpp divides it by FT_TO_M).
+actionOptions / HydraulicsPage / Dynamic Wave	0.005 ft (0.0015 m)	States the default in both unit systems.
+actionOptions / TwoDPage	Head-difference regularization	2D solver options are SI always (plan section 3.8).
+actionOptions / TwoDPage	Height above the rim over which the pond area ramps	COUPLING_RIM_BAND: 2D coupling bands are SI always (plan section 5).
+actionOptions / TwoDPage	(clamped 0.05–2 m²)	The coupling-area clamp is the engine's SI bound.
+actionOptions / TwoDPage	150 m / 492 ft	States the automatic value in both unit systems.
+actionOptions / TwoDPage	150 m (492 ft)	States the automatic value in both unit systems.
+actionOptions / QualityPage / Reserved Species		Heat transport (temperature °C, water density kg/m³) is SI by definition.
+actionOptions / TwoDPage	Dry depth threshold	2D solver options (dry depth) are SI always (plan section 5).
+actionOptions / TwoDPage / Adaptive Mesh	The bed-height mismatch a coarsened family may hide outright	AMR_TERRAIN_TOL is meters in the engine whatever the flow units (Options2DHandler: "expected meters >= 0").
+actionOptions / TwoDPage / Adaptive Mesh	The spread of the children's water surfaces	AMR_SURFACE_TOL is meters in the engine whatever the flow units (Options2DHandler: "expected meters >= 0").
+actionOptions / TwoDPage / Wind		Wind options are SI in the engine whatever the flow units (WIND_MIN_DEPTH in m, densities in kg/m³), and the speed series carries its own units (WIND_SPEED_UNITS).
+actionOptions / TwoDPage / Transport	Dispersion coefficient (m²/s)	The 2D DISPERSION option is m²/s in the engine whatever the flow units (Options2DHandler: "m2/s, finite and >= 0").

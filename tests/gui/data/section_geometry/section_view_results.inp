@@ -1,0 +1,60 @@
+[TITLE]
+The Section View dock's results depth (issue #15 Phase 7): an inflow at J1 rises for half an hour
+and falls again, so C1 (POLYGON PARCH) and C2 (CIRCULAR 1 m) carry a depth that changes from one
+report step to the next.
+
+[OPTIONS]
+FLOW_UNITS           CMS
+FLOW_ROUTING         DYNWAVE
+START_DATE           01/01/2020
+START_TIME           00:00:00
+END_DATE             01/01/2020
+END_TIME             01:00:00
+REPORT_STEP          00:05:00
+ROUTING_STEP         0:00:05
+
+[JUNCTIONS]
+;;Name  Elevation  MaxDepth  InitDepth  SurDepth  Aponded
+J1      10         3         0          0         0
+J2      9          3         0          0         0
+
+[OUTFALLS]
+;;Name  Elevation  Type  Stage  Gated
+O1      8          FREE        NO
+
+[CONDUITS]
+;;Name  From  To  Length  Roughness  InOffset  OutOffset
+C1      J1    J2  100     0.013      0         0
+C2      J2    O1  100     0.013      0         0
+
+[XSECTIONS]
+;;Link  Shape      Geom1  Geom2  Geom3  Geom4  Barrels  Curve
+C1      POLYGON    1.0    0      0      0      1        PARCH
+C2      CIRCULAR   1.0    0      0      0      1
+
+[CURVES]
+;;Name  Type      X     Y    Bulge
+PARCH   XPOLYGON  -1    0
+PARCH             1     0
+PARCH             1     1    1
+PARCH             -1    1
+
+[INFLOWS]
+;;Node  Constituent  Time Series  Type  Mfactor  Sfactor
+J1      FLOW         RISE         FLOW  1        1
+
+[TIMESERIES]
+;;Name  Time   Value
+RISE    0:00   0
+RISE    0:30   0.8
+RISE    1:00   0.1
+
+[REPORT]
+NODES ALL
+LINKS ALL
+
+[COORDINATES]
+;;Node  X    Y
+J1      0    0
+J2      100  0
+O1      200  0

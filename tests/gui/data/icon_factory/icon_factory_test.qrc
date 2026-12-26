@@ -1,0 +1,7 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <!-- test_icon_factory only: a glyph-gray half and an accent half, read pixel by pixel -->
+    <qresource prefix="/swmmvis">
+        <file alias="IconFactoryTestTwoTone">two_tone.svg</file>
+    </qresource>
+</RCC>
