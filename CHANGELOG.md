@@ -46,6 +46,7 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   triplets in `packaging/macos/vcpkg-triplets`), and a new step,
   `scripts/check_macos_minimum.py`, reads the stamp of every executable and library in the
   package and fails on one that needs anything newer. 14 is what the bundled NumPy needs.
+  The optional Metal worker is the exception: its LLVM needs macOS 15.
 - **Roofs can drain straight onto the 2D mesh.** A subcatchment's **Outlet** can now be **2D mesh
   cells**: the cells around its building, found by the run, or cells you choose with their shares.
   Set it in the properties, the attribute table or **Deliver Roof Runoff to Cells…** for many roofs

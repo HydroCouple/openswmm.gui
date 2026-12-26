@@ -64,7 +64,7 @@ Get-FileHash .\SWMMVis-<version>-win64.exe -Algorithm SHA256
 - **Particle tracking.** Trace paths through the 2D velocity field.
 - **Flow-unit conversion.** Change a model's flow units and convert its values in one step.
 - **Two engines.** Run a model with OpenSWMM Engine 6 or with the bundled EPA SWMM 5.2.4.
-- **GPU acceleration.** The 2D solver runs on multi-core CPUs, on Apple GPUs (Metal) and, experimentally, on NVIDIA GPUs (CUDA).
+- **GPU acceleration.** The 2D solver runs on multi-core CPUs, on Apple GPUs (Metal, macOS 15 or later) and, experimentally, on NVIDIA GPUs (CUDA).
 - **Automation (Python).** Run scripts against open models and write your own Analysis Toolbox tools; ships with its own Python.
 - **Data Sources.** A bundled extension that finds USGS monitoring locations and 3DEP elevation products for the map area and downloads the observations or elevation tiles you select.
 - **Extensions.** A public SDK for adding ribbon commands, panels and views as plugins.

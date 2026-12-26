@@ -60,6 +60,14 @@ class MacosMinimumTest(unittest.TestCase):
         self.assertEqual(check.too_new([(12, 3)], "12.0"), "12.3")
         self.assertEqual(check.too_new([], "12.0"), None)
 
+    def test_an_optional_folder_has_its_own_limit(self):
+        optional = [("Frameworks/OpenSWMMMetal", "15.0")]
+        inside = Path("dist/SWMMVis.app/Contents/Frameworks/OpenSWMMMetal/lib/libLLVM.dylib")
+        self.assertEqual(check.limit_for(inside, "14.0", optional), "15.0")
+        for outside in ("dist/SWMMVis.app/Contents/Frameworks/libomp.dylib",
+                        "dist/SWMMVis.app/Contents/Frameworks/OpenSWMMMetalOther/lib.dylib"):
+            self.assertEqual(check.limit_for(Path(outside), "14.0", optional), "14.0")
+
 
 if __name__ == "__main__":
     unittest.main()

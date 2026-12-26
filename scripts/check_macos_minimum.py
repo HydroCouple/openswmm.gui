@@ -47,6 +47,14 @@ def too_new(found, limit):
     return '.'.join(str(part) for part in highest)
 
 
+def limit_for(file, limit, optional):
+    """The limit for file: that of the optional folder it is in, else the package's."""
+    for folder, folder_limit in optional:
+        if f'/{folder}/' in f'/{file.as_posix()}':
+            return folder_limit
+    return limit
+
+
 def binaries(paths):
     for path in paths:
         for file in ([path] if path.is_file() else sorted(path.rglob('*'))):
@@ -62,6 +70,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('paths', type=Path, nargs='+', help='files or folders to read')
     parser.add_argument('--max', required=True, help='the highest minimum allowed, e.g. 12.0')
+    parser.add_argument('--optional', nargs=2, action='append', default=[],
+                        metavar=('FOLDER', 'MAX'),
+                        help='a folder the app runs without, and its own highest minimum')
     parser.add_argument('--output', type=Path, help='write every file and its minimum as JSON')
     arguments = parser.parse_args()
     report, failures = {}, {}
@@ -70,13 +81,13 @@ def main():
                                  check=False).stdout
         found = minimums(listing)
         report[str(binary)] = '.'.join(str(part) for part in max(found)) if found else None
-        newer = too_new(found, arguments.max)
+        newer = too_new(found, limit_for(binary, arguments.max, arguments.optional))
         if newer:
             failures[str(binary)] = newer
     if arguments.output:
         arguments.output.write_text(json.dumps(report, indent=1) + '\n')
     print(f'{len(report)} Mach-O files and static libraries read; '
-          f'{len(failures)} need a macOS newer than {arguments.max}')
+          f'{len(failures)} need a macOS newer than allowed ({arguments.max})')
     for binary, newer in failures.items():
         print(f'  macOS {newer}: {binary}')
     return 1 if failures else 0
