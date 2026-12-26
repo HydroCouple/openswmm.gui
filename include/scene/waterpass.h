@@ -74,6 +74,10 @@ public:
         qint64 uploadedBytes = 0;
         bool tableDrawn = false; ///< The groundwater table drew this frame.
         bool tableGhost = false; ///< Its part under the ground drew too (ground not opaque).
+        /// C-6 M2 (2026-12-25): the water revision whose vertices are whole on the GPU.
+        quint64 geometryRevision = 0;
+        /// C-6 M2: the water given is a slim copy whose vertices the GPU lacks (it drew none).
+        bool wantsFull = false;
     };
 
     WaterPass();
@@ -83,6 +87,8 @@ public:
 
     /*! \brief The surface's triangles; null draws nothing. */
     void setWater(std::shared_ptr<const WaterSnapshot> water);
+    /*! \brief C-6 M2 (2026-12-25): the water set (setWater); null without one. */
+    [[nodiscard]] const std::shared_ptr<const WaterSnapshot> &water() const { return m_water; }
     /*! \brief The vertices' water; null, or another vertex count's, draws nothing. */
     void setLevels(std::shared_ptr<const WaterLevelsSnapshot> levels);
     /*! \brief How the water looks; an opacity of 0 draws nothing. */

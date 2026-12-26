@@ -334,6 +334,9 @@ struct WaterSnapshot {
     int vertexCount = 0;        ///< The mesh's vertices: the texels the levels hold.
     quint64 revision = 0;       ///< New for every build.
     quint64 geomRevision = 0;   ///< SWMM2DResultsLayer::geomRevision the geometry came from.
+    /// C-6 M2 (2026-12-25): a copy without the chunks' vertices (slimWaterSnapshot), kept once
+    /// the GPU holds them; never uploaded.
+    bool slim = false;
 };
 
 /*! \brief Texels per row of the water levels texture (RGBA32F). */
@@ -416,6 +419,13 @@ buildWaterSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
 buildWaterSnapshot(const MeshTopology &topology, quint64 geomRevision, const GeoFrame &frame,
                    const HeightField *relief = nullptr, const SpatialReferenceSystem *srs = nullptr,
                    int range = 1 << 18);
+
+/*!
+ * \brief C-6 M2 (2026-12-25): \p water without its vertices, of the same revision: the header
+ *        and each chunk's anchor, up and planar offset, all the frames read once the vertices are
+ *        on the GPU (0.93 GB at 10M quads, held twice otherwise).
+ */
+[[nodiscard]] std::shared_ptr<const WaterSnapshot> slimWaterSnapshot(const WaterSnapshot &water);
 
 /*!
  * \brief P5.7: the water at the layer's current time. GUI thread. Null without cells.

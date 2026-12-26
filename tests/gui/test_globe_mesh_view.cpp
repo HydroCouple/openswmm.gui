@@ -1416,6 +1416,7 @@ private slots:
     void onGroundMeshHasALocator();
     // C-6 M2 (2026-12-25): once the GPU holds the tables the view keeps a slim locator
     void theViewKeepsASlimLocatorOnceItIsUp();
+    void theViewKeepsASlimWaterOnceItIsUp(); // C-6 M2 (2026-12-25)
     void aBurstOfTilesRebuildsTheBandsAlone();
     // Scalability S2 (B3, 2026-12-11): the locator is built off the GUI thread
     void theLocatorBuildsOffTheGuiThread();
@@ -5663,6 +5664,80 @@ void TestGlobeMeshView::theViewKeepsASlimLocatorOnceItIsUp()
     QCOMPARE(h.globe->meshLocatorBuilds(), builds + 1);
     QVERIFY(h.globe->meshLocator()->revision != revision);
     QTRY_VERIFY(item->meshLocator() == h.globe->meshLocator());
+}
+
+void TestGlobeMeshView::theViewKeepsASlimWaterOnceItIsUp()
+{
+    // C-6 M2 (2026-12-25): the 3D view held the water's vertices after the GPU had them (0.93 GB
+    // at 10M quads; on Apple silicon the GPU's copy is in the same memory). Once the scene item
+    // reports a revision whole on the GPU, the view keeps a slim copy of it (no vertices) and
+    // every copy of the whole one goes. A report that the pass holds that slim copy without its
+    // vertices (a device reset) brings the whole water back: one build, on a worker. Offscreen
+    // views render no frames: the item's seam stands for a frame's report.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY2(h.waitForWater(), "the view published no water");
+    QTRY_VERIFY(!h.globe->waterPending());
+    std::weak_ptr<const WaterSnapshot> whole = h.globe->water();
+    const quint64 revision = h.globe->water()->revision;
+    const quint64 jobBuilds = h.globe->waterJobBuilds();
+    const quint64 guiBuilds = h.globe->waterGuiBuilds();
+    QVERIFY(!h.globe->water()->slim);
+    GlobeSceneItem *item = h.globe->sceneItem();
+
+    // A report of another revision: nothing changes.
+    GlobeSceneItem::Uploads stale;
+    stale.waterWhole = revision + 1;
+    stale.waterHeld = revision + 1;
+    item->reportUploadsForTests(stale);
+    QTest::qWait(50);
+    QVERIFY2(!h.globe->water()->slim, "a report of another revision slimmed the water");
+
+    // Whole on the GPU: a slim copy of the same revision, the item's too; the whole one is gone.
+    GlobeSceneItem::Uploads up;
+    up.waterWhole = revision;
+    up.waterHeld = revision;
+    item->reportUploadsForTests(up);
+    QTRY_VERIFY2(h.globe->water() && h.globe->water()->slim, "the view kept the whole water");
+    QCOMPARE(h.globe->water()->revision, revision);
+    QVERIFY(item->water() == h.globe->water());
+    QVERIFY2(whole.expired(), "a copy of the whole water is still held");
+
+    // A reset report of another revision: the slim copy stays.
+    GlobeSceneItem::Uploads other;
+    other.waterHeld = revision + 1;
+    other.waterWantsFull = true;
+    item->reportUploadsForTests(other);
+    QTest::qWait(50);
+    QVERIFY2(h.globe->water() && h.globe->water()->slim,
+             "a reset report of another revision dropped the slim water");
+    QCOMPARE(h.globe->waterJobBuilds(), jobBuilds);
+
+    // The pass lost its vertices (a device reset): the whole water comes back from one build on
+    // a worker; reported again while it builds, no second one starts.
+    GlobeSceneItem::Uploads lost;
+    lost.waterHeld = revision;
+    lost.waterWantsFull = true;
+    item->reportUploadsForTests(lost);
+    item->reportUploadsForTests(lost);
+    QTRY_VERIFY2(h.globe->water() && !h.globe->water()->slim, "the whole water did not come back");
+    QCOMPARE(h.globe->waterJobBuilds(), jobBuilds + 1);
+    QCOMPARE(h.globe->waterGuiBuilds(), guiBuilds);
+    QVERIFY(h.globe->water()->revision != revision);
+    QTRY_VERIFY(item->water() == h.globe->water());
+    QVERIFY(sameWater(*h.globe->water(),
+                      *buildWaterSnapshot(*h.results, *h.globe->frame(), &h.globe->heightField())));
+
+    // Up again: the copy that came back from the worker goes as well.
+    std::weak_ptr<const WaterSnapshot> rebuilt = h.globe->water();
+    GlobeSceneItem::Uploads upAgain;
+    upAgain.waterWhole = h.globe->water()->revision;
+    upAgain.waterHeld = upAgain.waterWhole;
+    item->reportUploadsForTests(upAgain);
+    QTRY_VERIFY2(h.globe->water() && h.globe->water()->slim, "the view kept the rebuilt water");
+    QVERIFY2(rebuilt.expired(), "a copy of the rebuilt water is still held");
 }
 
 void TestGlobeMeshView::onGroundMeshHasALocator()

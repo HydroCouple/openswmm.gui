@@ -2687,6 +2687,28 @@ buildWaterSnapshot(const MeshTopology &topology, quint64 geomRevision, const Geo
                              relief, srs, range);
 }
 
+std::shared_ptr<const WaterSnapshot> slimWaterSnapshot(const WaterSnapshot &water)
+{
+    auto out = std::make_shared<WaterSnapshot>();
+    out->chunks.reserve(water.chunks.size());
+    for (const WaterChunk &chunk : water.chunks) {
+        WaterChunk slim;
+        slim.anchor = chunk.anchor;
+        slim.up = chunk.up;
+        slim.planar = chunk.planar;
+        out->chunks.push_back(std::move(slim));
+    }
+    out->east = water.east;
+    out->north = water.north;
+    out->metersPerUnit = water.metersPerUnit;
+    out->heightScale = water.heightScale;
+    out->vertexCount = water.vertexCount;
+    out->revision = water.revision;
+    out->geomRevision = water.geomRevision;
+    out->slim = true;
+    return out;
+}
+
 std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsLayer &layer)
 {
     return buildWaterLevels(layer, captureWaterStep(layer));

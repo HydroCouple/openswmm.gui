@@ -588,6 +588,8 @@ private slots:
     // Long frames Step 2 (2026-12-20): the vertices and a step's levels go up over frames
     void theVerticesUploadOverFrames();
     void theLevelsUploadOverFrames();
+    // C-6 M2 (2026-12-25): a slim copy of the water draws the vertices on the GPU
+    void aSlimWaterDrawsTheUploadedVertices();
     void aVertexOfWetCellsTakesTheirMeanLevel();
     void aRingVertexTakesTheHighestNeighborLevel();
     void twoRingsOutThereIsNoWater();
@@ -1002,6 +1004,94 @@ void TestSceneWater::theLevelsUploadOverFrames()
     QVERIFY2(!scene.water->stats().uploadsPending, "the third step never became whole");
     QVERIFY2(frames >= 3, "the budget sliced nothing");
     QVERIFY2(shownLevels() == bytesOf(steps[2]), "the levels shown are not the third step's");
+    scene.renderer.release();
+}
+
+void TestSceneWater::aSlimWaterDrawsTheUploadedVertices()
+{
+    // C-6 M2 (2026-12-25): once the vertices are whole on the GPU the view keeps a slim copy of
+    // the water (each chunk's anchor and frame, no vertices: 0.93 GB at 10M quads). The pass
+    // draws it as before, uploading nothing; after a release (a device reset) it has no vertices:
+    // it draws no water and wants the whole copy back.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    const auto bed = [](double x, double y) {
+        return kBaseHeight + 1e-3 * (x - kX0) + 5e-4 * (y - kY0);
+    };
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const auto differing = [](const QImage &a, const QImage &b) {
+        int n = 0;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x)
+                n += colorDistance(a.pixelColor(x, y), b.pixelColor(x, y)) > 2 ? 1 : 0;
+        return n;
+    };
+    const auto same = [](const Vec3d &p, const Vec3d &q) {
+        return p.x == q.x && p.y == q.y && p.z == q.z;
+    };
+
+    WaterScene scene(grid(4, 4, 15000.0, bed), {std::vector<float>(32, 1.0f)});
+    scene.lookDown(30000.0, 30000.0, 120000.0);
+    const GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    const auto water = buildWaterSnapshot(scene.layer, scene.frame, nullptr);
+    QVERIFY(water && !water->slim);
+    scene.water->setWater(nullptr);
+    const QImage dry = offscreen.draw(scene.renderer, input);
+    scene.water->setWater(water);
+    const QImage whole = offscreen.draw(scene.renderer, input);
+    QVERIFY(!dry.isNull() && !whole.isNull());
+    QVERIFY2(differing(whole, dry) > 1000, "the water adds nothing to the picture");
+    const WaterPass::Stats wholeStats = scene.water->stats();
+    QVERIFY(wholeStats.triangles > 0);
+    QCOMPARE(wholeStats.geometryRevision, water->revision);
+    QVERIFY(!wholeStats.wantsFull);
+
+    // The slim copy: the header and each chunk's anchor, up and planar offset; no vertices.
+    const auto slim = slimWaterSnapshot(*water);
+    QVERIFY(slim && slim->slim);
+    QCOMPARE(slim->revision, water->revision);
+    QCOMPARE(slim->geomRevision, water->geomRevision);
+    QCOMPARE(slim->vertexCount, water->vertexCount);
+    QCOMPARE(slim->heightScale, water->heightScale);
+    QCOMPARE(slim->metersPerUnit, water->metersPerUnit);
+    QVERIFY(same(slim->east, water->east) && same(slim->north, water->north));
+    QCOMPARE(slim->chunks.size(), water->chunks.size());
+    for (std::size_t c = 0; c < water->chunks.size(); ++c) {
+        const WaterChunk &p = slim->chunks[c];
+        const WaterChunk &q = water->chunks[c];
+        QVERIFY(same(p.anchor, q.anchor) && same(p.up, q.up));
+        QVERIFY(p.planar.x() == q.planar.x() && p.planar.y() == q.planar.y());
+        QVERIFY2(p.vertices.empty(), "the slim copy holds vertices");
+    }
+
+    // Drawn from the slim copy: the same picture, nothing uploaded.
+    scene.water->setWater(slim);
+    const QImage fromSlim = offscreen.drawOnce(scene.renderer, input);
+    WaterPass::Stats stats = scene.water->stats();
+    QCOMPARE(stats.uploadedBytes, qint64(0));
+    QVERIFY(!stats.uploadedGeometry);
+    QVERIFY(!stats.wantsFull);
+    QCOMPARE(stats.triangles, wholeStats.triangles);
+    QCOMPARE(stats.geometryRevision, water->revision);
+    QCOMPARE(differing(fromSlim, whole), 0);
+
+    // Released (a device reset): no vertices to draw from; no water, and the whole copy wanted.
+    scene.renderer.release();
+    const QImage released = offscreen.draw(scene.renderer, input);
+    stats = scene.water->stats();
+    QVERIFY2(stats.wantsFull, "the slim water did not ask for the whole copy");
+    QCOMPARE(stats.triangles, 0);
+    QCOMPARE(stats.uploadedBytes, qint64(0));
+    QCOMPARE(stats.geometryRevision, quint64(0));
+    QCOMPARE(differing(released, dry), 0);
+
+    // The whole copy back: it goes up and draws as before.
+    scene.water->setWater(water);
+    const QImage back = offscreen.draw(scene.renderer, input);
+    QVERIFY(!scene.water->stats().wantsFull);
+    QCOMPARE(differing(back, whole), 0);
     scene.renderer.release();
 }
 

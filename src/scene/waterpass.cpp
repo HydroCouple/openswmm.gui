@@ -203,11 +203,18 @@ bool WaterPass::prepare(QRhi *rhi, QRhiResourceUpdateBatch *updates, const Frame
     // The vertex shader reads the levels as floats; a device without them draws no water.
     if (!rhi->isTextureFormatSupported(QRhiTexture::RGBA32F))
         return true;
+    // C-6 M2 (2026-12-25): a slim copy holds no vertices: one of a revision the GPU lacks the
+    // vertices of (after a release) draws no water, and the view is asked for the whole copy.
+    if (m_water->slim && m_water->revision != m_geometryRevision) {
+        m_stats.wantsFull = true;
+        return true;
+    }
     // Long frames Step 2 (2026-12-20): the vertices go up first, then the levels with what the
     // vertices left of the frame's budget; the water draws once its vertices and a whole step
     // are up.
     if (!ensureGeometry(rhi, updates))
         return false;
+    m_stats.geometryRevision = m_geometryRevision; // C-6 M2
     const bool vertices = m_geometryRevision == m_water->revision;
     if (!vertices) {
         m_stats.uploadsPending = true;

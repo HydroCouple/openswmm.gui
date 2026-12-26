@@ -133,6 +133,9 @@ public:
             item->m_uploads.locatorWhole = m_mesh->stats().locatorRevision;
             item->m_uploads.locatorHeld = m_mesh->locator() ? m_mesh->locator()->revision : 0;
             item->m_uploads.locatorWantsFull = m_mesh->stats().locatorWantsFull;
+            item->m_uploads.waterWhole = m_water->stats().geometryRevision;
+            item->m_uploads.waterHeld = m_water->water() ? m_water->water()->revision : 0;
+            item->m_uploads.waterWantsFull = m_water->stats().wantsFull;
             ++item->m_frames;
             QMetaObject::invokeMethod(item, &GlobeSceneItem::frameRendered, Qt::QueuedConnection);
             m_rendered = false;

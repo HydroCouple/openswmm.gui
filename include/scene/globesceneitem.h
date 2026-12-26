@@ -256,6 +256,9 @@ public:
         quint64 locatorWhole = 0;      ///< The locator revision whose tables are whole on the GPU.
         quint64 locatorHeld = 0;       ///< The revision of the locator the pass was given.
         bool locatorWantsFull = false; ///< That locator is a slim copy the GPU lacks the tables of.
+        quint64 waterWhole = 0;        ///< The water revision whose vertices are whole on the GPU.
+        quint64 waterHeld = 0;         ///< The revision of the water the pass was given.
+        bool waterWantsFull = false;   ///< That water is a slim copy the GPU lacks the vertices of.
     };
     /*! \brief C-6 M2: what the passes held after the last rendered frame. */
     [[nodiscard]] Uploads uploads() const { return m_uploads; }

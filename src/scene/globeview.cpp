@@ -1092,7 +1092,8 @@ void GlobeView::rebuildMesh()
             // geometry's still pending is not wanted (onMeshGeometryReady keeps it for the close).
             m_waterPending = false;
             if (water.isValid() && water.isFinished()) {
-                if (std::shared_ptr<const WaterSnapshot> built = water.result()) {
+                // C-6 M2: taken, so no copy of the job's future keeps the whole water.
+                if (std::shared_ptr<const WaterSnapshot> built = water.takeResult()) {
                     m_waterSnapshot = std::move(built);
                     m_waterFromJob = true;
                     m_waterMeshRevision = m_meshSnapshot->revision;
@@ -1304,6 +1305,35 @@ void GlobeView::onFrameRendered()
     // unless it holds none (a hidden layer's locator, kept here). A slim copy the pass holds
     // without its tables (a device reset) is built again.
     const GlobeSceneItem::Uploads uploads = m_item->uploads();
+    // The water likewise (its vertices, 0.93 GB at 10M quads). A slim copy the pass holds without
+    // them is built again by the water's job alone (S5e's, without a geometry): the cells'
+    // topology read here, as rebuildMeshLocator reads it, the rest on a worker; onWaterReady
+    // adopts it, the slim copy staying meanwhile, and the close waits for it (keepWaterJob).
+    if (m_waterSnapshot && !m_waterSnapshot->slim &&
+        uploads.waterWhole == m_waterSnapshot->revision) {
+        const bool shown = m_item->water() == m_waterSnapshot;
+        m_waterSnapshot = slimWaterSnapshot(*m_waterSnapshot);
+        if (shown)
+            m_item->setWater(m_waterSnapshot);
+    } else if (m_waterSnapshot && m_waterSnapshot->slim && uploads.waterWantsFull &&
+               uploads.waterHeld == m_waterSnapshot->revision && !m_waterPending) {
+        SWMM2DResultsLayer *results = mesh2DLayer();
+        if (results && m_meshSource == results && m_meshSnapshot) {
+            auto topology = std::make_shared<const MeshTopology>(meshTopology(*results));
+            auto srs = std::make_shared<SpatialReferenceSystem>(*m_canvas->canvasSRS());
+            const HeightField relief = m_heightField.forWorker();
+            const quint64 geomRevision = results->geomRevision();
+            ++m_waterJobBuilds;
+            m_waterPending = true;
+            const QFuture<std::shared_ptr<const WaterSnapshot>> job =
+                QtConcurrent::run([topology = std::move(topology), srs, relief, geomRevision]() {
+                    const GeoFrame frame(srs.get());
+                    return buildWaterSnapshot(*topology, geomRevision, frame, &relief, srs.get());
+                });
+            keepWaterJob(job);
+            m_waterWatcher->setFuture(job);
+        }
+    }
     if (!m_meshLocator)
         return;
     if (!m_meshLocator->slim && uploads.locatorWhole == m_meshLocator->revision) {
@@ -1561,7 +1591,8 @@ void GlobeView::onWaterReady()
     if (!m_waterPending)
         return;
     m_waterPending = false;
-    std::shared_ptr<const WaterSnapshot> built = m_waterWatcher->result();
+    // C-6 M2: taken, so no copy of the job's future keeps the whole water.
+    std::shared_ptr<const WaterSnapshot> built = m_waterWatcher->future().takeResult();
     SWMM2DResultsLayer *results = mesh2DLayer();
     if (built && results && m_meshSource == results && waterGeometryWanted(results) &&
         m_meshSnapshot) {
