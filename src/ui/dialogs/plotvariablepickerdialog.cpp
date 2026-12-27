@@ -9,6 +9,8 @@
 
 #include "ui/dialogs/plotvariablepickerdialog.h"
 
+#include "plot/reportseries.h"
+
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -17,7 +19,10 @@
 #include <QSignalBlocker>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace openswmmvis::ui
 {
@@ -63,6 +68,30 @@ bool isCheckableLeaf(const QTreeWidgetItem *item)
 {
     return item->childCount() == 0 && (item->flags() & Qt::ItemIsUserCheckable) &&
            (item->flags() & Qt::ItemIsEnabled);
+}
+
+/// The variables of @p tree, at any depth, in display order.
+QList<QTreeWidgetItem *> leaves(QTreeWidget *tree)
+{
+    QList<QTreeWidgetItem *> out;
+    for (QTreeWidgetItemIterator it(tree); *it; ++it)
+        if ((*it)->childCount() == 0)
+            out.append(*it);
+    return out;
+}
+
+/// Hide what @p needle does not match. A group whose title matches shows all of it; one that
+/// holds a match opens. Returns whether @p item stays visible.
+bool filterItem(QTreeWidgetItem *item, const QString &needle, bool parentHit)
+{
+    const bool hit = parentHit || item->text(0).contains(needle, Qt::CaseInsensitive);
+    bool visible = hit && item->childCount() == 0;
+    for (int i = 0; i < item->childCount(); ++i)
+        visible = filterItem(item->child(i), needle, hit) || visible;
+    item->setHidden(!visible);
+    if (visible && !hit)
+        item->setExpanded(true);
+    return visible;
 }
 
 } // namespace
@@ -119,7 +148,9 @@ PlotVariablePickerDialog::PlotVariablePickerDialog(const QVector<ObjectRef> &fea
     connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
-    m_tree->expandAll();
+    // Groups inside an object start closed: they can hold dozens of variables.
+    for (int g = 0; g < m_tree->topLevelItemCount(); ++g)
+        m_tree->topLevelItem(g)->setExpanded(true);
     updateOkEnabled();
 }
 
@@ -147,9 +178,11 @@ void PlotVariablePickerDialog::addDescriptorLeaf(QTreeWidgetItem *group, const O
     if (d.isMeshVariable()) {
         // A keyed result (R4 pollutant load): label and units travel with it.
         auto *leaf = new QTreeWidgetItem(group);
+        const QString inGroup = reportseries::shortLabel(d.variableKey);
+        const QString text = inGroup.isEmpty() ? d.label() : inGroup;
         leaf->setText(0, d.variableUnits.isEmpty()
-                             ? d.label()
-                             : QStringLiteral("%1 (%2)").arg(d.label(), d.variableUnits));
+                             ? text
+                             : QStringLiteral("%1 (%2)").arg(text, d.variableUnits));
         leaf->setData(0, kRoleAttr, static_cast<int>(PlotAttribute::Unknown));
         leaf->setData(0, kRoleKind, static_cast<int>(ref.kind));
         leaf->setData(0, kRoleName, ref.name);
@@ -194,7 +227,7 @@ void PlotVariablePickerDialog::buildTree(const QVector<ObjectRef> &features,
         // any species the open .out carries. With no availability layer
         // the fixed set alone appears (a legacy run's behavior).
         const QVector<ResultDescriptor> descriptors =
-            availability ? availability->resultDescriptorsForKind(ref.kind)
+            availability ? availability->resultDescriptorsFor(ref)
                          : resultDescriptorsForKind(ref.kind, QStringList());
         if (descriptors.isEmpty())
             continue;
@@ -202,35 +235,46 @@ void PlotVariablePickerDialog::buildTree(const QVector<ObjectRef> &features,
         group->setText(0, groupLabelFor(ref));
         group->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsAutoTristate);
         group->setCheckState(0, Qt::Unchecked);
-        for (const ResultDescriptor &d : descriptors)
-            addDescriptorLeaf(group, ref, d, availability, units);
+        QHash<QStringList, QTreeWidgetItem *> groups; // RDII and land use series, by path
+        for (const ResultDescriptor &d : descriptors) {
+            const QStringList path = reportseries::groupPath(d.variableKey);
+            QTreeWidgetItem *parent = group;
+            for (qsizetype n = 1; n <= path.size(); ++n) {
+                QTreeWidgetItem *&item = groups[path.first(n)];
+                if (!item) {
+                    item = new QTreeWidgetItem(parent);
+                    item->setText(0, path[n - 1]);
+                    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable |
+                                   Qt::ItemIsAutoTristate);
+                    item->setCheckState(0, Qt::Unchecked);
+                }
+                parent = item;
+            }
+            addDescriptorLeaf(parent, ref, d, availability, units);
+        }
     }
 }
 
 QVector<PlotVariablePickerDialog::Entry> PlotVariablePickerDialog::checkedEntries() const
 {
     QVector<Entry> out;
-    for (int g = 0; g < m_tree->topLevelItemCount(); ++g) {
-        const QTreeWidgetItem *group = m_tree->topLevelItem(g);
-        for (int i = 0; i < group->childCount(); ++i) {
-            const QTreeWidgetItem *leaf = group->child(i);
-            if (leaf->checkState(0) != Qt::Checked)
-                continue;
-            Entry e;
-            e.attribute = static_cast<PlotAttribute>(leaf->data(0, kRoleAttr).toInt());
-            e.species = leaf->data(0, kRoleSpecies).toString();
-            const QStringList variable = leaf->data(0, kRoleVariable).toStringList();
-            if (variable.size() == 3) {
-                e.variableKey = variable[0];
-                e.variableLabel = variable[1];
-                e.variableUnits = variable[2];
-            }
-            const auto kind = static_cast<ObjectRef::Kind>(leaf->data(0, kRoleKind).toInt());
-            e.ref = (kind == ObjectRef::Kind::System)
-                        ? ObjectRef::forSystem()
-                        : ObjectRef(kind, leaf->data(0, kRoleName).toString());
-            out.push_back(e);
+    for (const QTreeWidgetItem *leaf : leaves(m_tree)) {
+        if (leaf->checkState(0) != Qt::Checked)
+            continue;
+        Entry e;
+        e.attribute = static_cast<PlotAttribute>(leaf->data(0, kRoleAttr).toInt());
+        e.species = leaf->data(0, kRoleSpecies).toString();
+        const QStringList variable = leaf->data(0, kRoleVariable).toStringList();
+        if (variable.size() == 3) {
+            e.variableKey = variable[0];
+            e.variableLabel = variable[1];
+            e.variableUnits = variable[2];
         }
+        const auto kind = static_cast<ObjectRef::Kind>(leaf->data(0, kRoleKind).toInt());
+        e.ref = (kind == ObjectRef::Kind::System)
+                    ? ObjectRef::forSystem()
+                    : ObjectRef(kind, leaf->data(0, kRoleName).toString());
+        out.push_back(e);
     }
     return out;
 }
@@ -238,49 +282,27 @@ QVector<PlotVariablePickerDialog::Entry> PlotVariablePickerDialog::checkedEntrie
 void PlotVariablePickerDialog::setAllChecked(bool checked)
 {
     const QSignalBlocker blocker(m_tree);
-    for (int g = 0; g < m_tree->topLevelItemCount(); ++g) {
-        QTreeWidgetItem *group = m_tree->topLevelItem(g);
-        for (int i = 0; i < group->childCount(); ++i) {
-            QTreeWidgetItem *leaf = group->child(i);
-            if (isCheckableLeaf(leaf) && !leaf->isHidden())
-                leaf->setCheckState(0, checked ? Qt::Checked : Qt::Unchecked);
-        }
-    }
+    for (QTreeWidgetItem *leaf : leaves(m_tree))
+        if (isCheckableLeaf(leaf) && !leaf->isHidden())
+            leaf->setCheckState(0, checked ? Qt::Checked : Qt::Unchecked);
     updateOkEnabled();
 }
 
 void PlotVariablePickerDialog::invertChecked()
 {
     const QSignalBlocker blocker(m_tree);
-    for (int g = 0; g < m_tree->topLevelItemCount(); ++g) {
-        QTreeWidgetItem *group = m_tree->topLevelItem(g);
-        for (int i = 0; i < group->childCount(); ++i) {
-            QTreeWidgetItem *leaf = group->child(i);
-            if (isCheckableLeaf(leaf) && !leaf->isHidden())
-                leaf->setCheckState(0, leaf->checkState(0) == Qt::Checked ? Qt::Unchecked
-                                                                          : Qt::Checked);
-        }
-    }
+    for (QTreeWidgetItem *leaf : leaves(m_tree))
+        if (isCheckableLeaf(leaf) && !leaf->isHidden())
+            leaf->setCheckState(0,
+                                leaf->checkState(0) == Qt::Checked ? Qt::Unchecked : Qt::Checked);
     updateOkEnabled();
 }
 
 void PlotVariablePickerDialog::applyFilter(const QString &text)
 {
     const QString needle = text.trimmed();
-    for (int g = 0; g < m_tree->topLevelItemCount(); ++g) {
-        QTreeWidgetItem *group = m_tree->topLevelItem(g);
-        // A group whose title matches shows all of its children.
-        const bool groupHit =
-            needle.isEmpty() || group->text(0).contains(needle, Qt::CaseInsensitive);
-        bool anyChildVisible = false;
-        for (int i = 0; i < group->childCount(); ++i) {
-            QTreeWidgetItem *leaf = group->child(i);
-            const bool hit = groupHit || leaf->text(0).contains(needle, Qt::CaseInsensitive);
-            leaf->setHidden(!hit);
-            anyChildVisible = anyChildVisible || hit;
-        }
-        group->setHidden(!anyChildVisible);
-    }
+    for (int g = 0; g < m_tree->topLevelItemCount(); ++g)
+        filterItem(m_tree->topLevelItem(g), needle, needle.isEmpty());
 }
 
 void PlotVariablePickerDialog::updateOkEnabled()
@@ -288,17 +310,10 @@ void PlotVariablePickerDialog::updateOkEnabled()
     QPushButton *ok = m_buttons->button(QDialogButtonBox::Ok);
     if (!ok)
         return;
-    bool anyChecked = false;
-    for (int g = 0; g < m_tree->topLevelItemCount() && !anyChecked; ++g) {
-        const QTreeWidgetItem *group = m_tree->topLevelItem(g);
-        for (int i = 0; i < group->childCount(); ++i) {
-            if (group->child(i)->checkState(0) == Qt::Checked) {
-                anyChecked = true;
-                break;
-            }
-        }
-    }
-    ok->setEnabled(anyChecked);
+    const auto all = leaves(m_tree);
+    ok->setEnabled(std::any_of(all.begin(), all.end(), [](const QTreeWidgetItem *leaf) {
+        return leaf->checkState(0) == Qt::Checked;
+    }));
 }
 
 } // namespace openswmmvis::ui

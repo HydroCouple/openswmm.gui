@@ -13,6 +13,7 @@
 #include "layers/swmmresultslayer.h"
 #include "plot/gwnetworkexchangesource.h"
 #include "plot/pollutantload.h"
+#include "plot/reportseries.h"
 
 #include <QAction>
 #include <QFileInfo>
@@ -267,6 +268,61 @@ void AttributePickerMenu::appendGroundwaterExchange(QMenu *menu, const SWMM2DRes
     if (allAction)
         menu->insertSeparator(allAction);
     menu->setToolTipsVisible(true);
+}
+
+void AttributePickerMenu::appendReportSeries(QMenu *menu, const IRunLayer &run,
+                                             const ObjectRef &ref)
+{
+    if (!menu)
+        return;
+    QAction *allAction = nullptr;
+    for (QAction *act : menu->actions())
+        if (act->data().typeId() == QMetaType::Int &&
+            act->data().toInt() == static_cast<int>(PlotAttribute::Unknown))
+            allAction = act;
+    const auto addEntry = [menu](QMenu *to, const QString &text, const QStringList &data,
+                                 const QString &note = QString()) {
+        auto *act = new QAction(text, menu);
+        act->setData(data);
+        act->setToolTip(note);
+        to->addAction(act);
+    };
+    QMenu *top = nullptr, *group = nullptr;
+    QString groupName, groupKey;
+    const auto closeGroup = [&] {
+        if (!group)
+            return;
+        group->addSeparator();
+        addEntry(group, QObject::tr("All of %1").arg(groupName), {groupKey, groupName, QString()});
+    };
+    for (const ResultDescriptor &d : run.resultDescriptorsFor(ref)) {
+        const QStringList path = plot::reportseries::groupPath(d.variableKey);
+        if (path.isEmpty())
+            continue;
+        if (!top) {
+            top = new QMenu(path[0], menu);
+            top->setToolTipsVisible(true);
+            menu->insertMenu(allAction, top);
+            if (allAction)
+                menu->insertSeparator(allAction);
+        }
+        const QString key =
+            path.size() > 1 ? plot::reportseries::groupKey(d.variableKey) : QString();
+        if (key != groupKey) {
+            closeGroup();
+            if (!group)
+                top->addSeparator();
+            groupKey = key;
+            groupName = path.last();
+            group = top->addMenu(groupName);
+            group->setToolTipsVisible(true);
+        }
+        addEntry(group ? group : top,
+                 QStringLiteral("%1 (%2)").arg(plot::reportseries::shortLabel(d.variableKey),
+                                               d.variableUnits),
+                 {d.variableKey, d.variableLabel, d.variableUnits}, d.variableNote);
+    }
+    closeGroup();
 }
 
 PlotAttribute AttributePickerMenu::attributeFrom(const QAction *action)

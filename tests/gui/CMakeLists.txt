@@ -1094,6 +1094,7 @@ add_swmmvis_gui_test(test_comparisonplot_export
 add_swmmvis_gui_test(test_plotvariablepickerdialog
     test_plotvariablepickerdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/plotvariablepickerdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/reportseries.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/plotattribute.cpp
     # Y2b-2: species leaves label/unit through the descriptor authorities.
     ${CMAKE_SOURCE_DIR}/src/plot/resultdescriptor.cpp
@@ -1971,6 +1972,7 @@ add_swmmvis_gui_test(test_comparisonplot_scatter
     test_comparisonplot_scatter.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/seriespairing.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/comparisonplotmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/reportseries.cpp
     # Y2b-2: deriveRows_ labels species rows through the descriptor
     # authorities (unitLabel), so the model now needs these TUs.
     ${CMAKE_SOURCE_DIR}/src/plot/resultdescriptor.cpp
@@ -1993,6 +1995,7 @@ target_link_libraries(test_comparisonplot_scatter PRIVATE Qt6::Charts)
 add_swmmvis_gui_test(test_comparisonplot_pairs
     test_comparisonplot_pairs.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/comparisonplotmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/reportseries.cpp
     # Y2b-2: deriveRows_ labels species rows through the descriptor
     # authorities (unitLabel), so the model now needs these TUs.
     ${CMAKE_SOURCE_DIR}/src/plot/resultdescriptor.cpp
@@ -2012,6 +2015,7 @@ add_swmmvis_gui_test(test_comparisonplot_pairs
 add_swmmvis_gui_test(test_speciesplotting
     test_speciesplotting.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/comparisonplotmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/reportseries.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/seriesstyle.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/plotattribute.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
@@ -2038,6 +2042,7 @@ target_link_libraries(test_comparisonplot_pairs PRIVATE Qt6::Charts)
 add_swmmvis_gui_test(test_comparisonplot_seriestree
     test_comparisonplot_seriestree.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/comparisonplotmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/reportseries.cpp
     # Y2b-2: deriveRows_ labels species rows through the descriptor
     # authorities (unitLabel), so the model now needs these TUs.
     ${CMAKE_SOURCE_DIR}/src/plot/resultdescriptor.cpp
@@ -6251,6 +6256,7 @@ add_swmmvis_gui_test(test_dialog_layout_persistence
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/dialoglayoutwatcher.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/plotvariablepickerdialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/plotvariablepickerdialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/reportseries.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/plotattribute.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/resultdescriptor.cpp
     ${CMAKE_SOURCE_DIR}/src/layers/speciesattributes.cpp
@@ -7691,6 +7697,10 @@ add_swmmvis_gui_test(test_result_deltas
     ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/gpkgrunlayer.h
     ${CMAKE_SOURCE_DIR}/src/plot/gpkgrunlayer.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/reportseries.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/pollutantload.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/resultdescriptor.cpp
+    ${CMAKE_SOURCE_DIR}/src/layers/speciesattributes.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/plotattribute.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
     ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
@@ -7700,6 +7710,19 @@ target_compile_definitions(test_result_deltas PRIVATE
     SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
     RESULT_DELTAS_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/result_deltas")
 set_tests_properties(test_result_deltas PROPERTIES TIMEOUT 300)
+# The optional series of [REPORT] SERIES (RDII by unit hydrograph group, buildup and washoff by land
+# use): one run's .out and GeoPackage list and give the same series. The model and its results go
+# to tests/output/report_series for review.
+add_swmmvis_gui_test(test_reportseries
+    test_reportseries.cpp
+    scenario_fixture.h
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_reportseries)
+target_compile_definitions(test_reportseries PRIVATE
+    REPORT_SERIES_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    REPORT_SERIES_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/report_series")
+set_tests_properties(test_reportseries PROPERTIES TIMEOUT 300)
 # Scenario management G11: SimulationRunner keeps a native run of a GeoPackage project in its
 # history when asked (run actor and run writers), and keeps nothing otherwise. The projects and
 # run files go to tests/output/run_recording for review.

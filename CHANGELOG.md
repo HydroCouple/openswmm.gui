@@ -18,6 +18,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **RDII and land use results can be plotted.** A node's RDII is listed in total and by unit
+  hydrograph group with its short, medium and long responses; a subcatchment's buildup and washoff
+  are listed in total and by land use, for each pollutant. They are in the Plot Variables picker
+  and the map's Plot Time Series menu, from the `.out` and from runs kept in a GeoPackage project.
+  **Stack Parts** on the plot toolbar stacks the parts of one total. Runs started in SWMMVis keep
+  these series when the model has them, so their results files are larger; the model is unchanged.
 - **The catalogue can gain tiers.** SWMMVis knows the new **Official** tier, for HydroCouple
   extensions that are downloaded on request. It shows a listing with a tier it does not know as
   **Community**. Before, one such listing made it refuse the whole catalogue.

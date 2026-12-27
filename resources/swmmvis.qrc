@@ -85,6 +85,7 @@
         <file alias="Plot1v1">images/plot_1v1.svg</file>
         <file alias="Configure1v1">images/configure_1v1.svg</file>
         <file alias="ChartsOnly">images/charts_only.svg</file>
+        <file alias="StackParts">images/stack_parts.svg</file>
         <file alias="CellBoundaries">images/cell_boundaries.svg</file>
         <file alias="ProfileMarker">images/profile_marker.svg</file>
         <file alias="Rename">images/rename.svg</file>

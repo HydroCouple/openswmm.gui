@@ -16,6 +16,7 @@
 #include "map/imapsurface.h"
 #include "map/mapsurfacenotifier.h"
 #include "swmmvisprojectwindow.h"
+#include "plot/swmmoutrunlayer.h"
 #include "ui/widgets/attributepickermenu.h"
 
 #include <QAction>
@@ -166,6 +167,10 @@ void OpenSWMMVisMapToolPlotPick::mousePressEvent(QMouseEvent *event)
                 qobject_cast<SWMMVisProjectWindow *>(m_canvas->surfaceWidget()->parent()))
             openswmmvis::ui::AttributePickerMenu::appendGroundwaterExchange(
                 menu, pw->active2DResultsLayer(), ref.name);
+    if (hit.results)
+        openswmmvis::ui::AttributePickerMenu::appendReportSeries(
+            menu, openswmmvis::plot::SwmmOutRunLayer(hit.results),
+            openswmmvis::plot::ObjectRef(kind, ref.name));
     QAction *picked = menu->exec(globalPt);
     const auto d = openswmmvis::ui::AttributePickerMenu::descriptorFrom(picked);
     delete menu;

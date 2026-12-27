@@ -137,6 +137,16 @@ public:
     static void appendGroundwaterExchange(QMenu *menu, const SWMM2DResultsLayer *results,
                                           const QString &node);
 
+    /*! \brief Append the run's RDII and land use series of \p ref as submenus before "All
+     *  attributes": the object's totals, then one submenu per unit hydrograph group or land use
+     *  with an "All of" entry (reportseries::groupKey). Every action's parent is \p menu, as for
+     *  the other entries. Adds nothing to a run without them.
+     * @param[in,out] menu Menu built by createForObjectKind(); null is ignored.
+     * @param[in] run The run the menu plots from.
+     */
+    static void appendReportSeries(QMenu *menu, const openswmmvis::plot::IRunLayer &run,
+                                   const openswmmvis::plot::ObjectRef &ref);
+
     /*! \brief Extract the chosen PlotAttribute from a picked action.
      *  Returns `PlotAttribute::Unknown` for the "All attributes" sentinel
      *  or when the action is null / nonconvertible.

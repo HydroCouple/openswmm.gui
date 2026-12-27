@@ -55,6 +55,7 @@
 #include "plot/plotattribute.h"
 #include "ui/dialogs/profileoptionsdialog.h"
 #include "ui/dialogs/profileresultsources.h"
+#include "plot/swmmoutrunlayer.h"
 #include "ui/widgets/attributepickermenu.h"
 #include "ui/widgets/profilelayerpanel.h"
 #include "selection/selectionmanager.h"
@@ -1153,6 +1154,10 @@ void ProfilePlotDialog::buildLayout()
                 QAction *zoomAct = menu.addAction(tr("Zoom to on map"));
                 QMenu *plotSubmenu = speciesForMenu(openswmmvis::plot::ObjectRef::Kind::Node,
                                                     resolvePlotUnitSystem(), &menu);
+                if (auto *rl = m_projectWindow ? m_projectWindow->activeResultsLayer() : nullptr)
+                    openswmmvis::ui::AttributePickerMenu::appendReportSeries(
+                        plotSubmenu, openswmmvis::plot::SwmmOutRunLayer(rl),
+                        openswmmvis::plot::ObjectRef::forNode(m_pathStatic.nodes[idx].name));
                 if (plotSubmenu) {
                     plotSubmenu->setTitle(tr("Plot Time Series…"));
                     plotSubmenu->setIcon(

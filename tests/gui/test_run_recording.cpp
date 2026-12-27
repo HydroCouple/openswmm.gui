@@ -20,6 +20,9 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <openswmm/engine/openswmm_geopackage.h>
+#include <openswmm/engine/openswmm_output.h>
+
 using openswmmvis::history::State;
 
 namespace
@@ -67,6 +70,7 @@ class TestRunRecording : public QObject
 private slots:
     void aRecordedRunIsKeptAtItsRevision();
     void anUnrecordedRunIsNotKept();
+    void aRunHoldsRdiiAndLandUseSeries();
 };
 
 void TestRunRecording::aRecordedRunIsKeptAtItsRevision()
@@ -111,6 +115,46 @@ void TestRunRecording::anUnrecordedRunIsNotKept()
     const State after = openswmmvis::history::engine::readState(b.project());
     QVERIFY2(after.ok(), qPrintable(after.error));
     QCOMPARE(after.runs.size(), 0);
+}
+
+// The runner asks for the RDII and land use series itself: the files hold them, and the run still
+// belongs to the user's commit.
+void TestRunRecording::aRunHoldsRdiiAndLandUseSeries()
+{
+    const QString dir = kOutput + QStringLiteral("/series");
+    scenario_fixture::Builder b(dir, QStringLiteral(SCENARIO_TEST_MODEL));
+    QVERIFY2(b.save({{QStringLiteral("^\\[REPORT\\]\\n"),
+                      QStringLiteral("[HYDROGRAPHS]\nUH1 RainGage\nUH1 ALL SHORT 0.05 0.5 2\n\n"
+                                     "[RDII]\nJ1 UH1 10\n\n[REPORT]\n")}}),
+             qPrintable(b.error()));
+    const QString base = b.commit(QStringLiteral("Imported"));
+    QVERIFY2(!base.isEmpty(), qPrintable(b.error()));
+
+    const Outcome o = runThrough(dir, b.project(), true);
+    QVERIFY2(o.success, qPrintable(o.message));
+    const State after = openswmmvis::history::engine::readState(b.project());
+    QVERIFY2(after.ok(), qPrintable(after.error));
+    QCOMPARE(after.runs.size(), 1);
+    QCOMPARE(after.runs[0].revisionId, base);
+    QCOMPARE(after.revisions.size(), 1);
+
+    const SWMM_Output out =
+        swmm_output_open((dir + QStringLiteral("/project.out")).toUtf8().constData());
+    QVERIFY(out);
+    const int columns = swmm_output_column_count(out);
+    swmm_output_close(out);
+    QVERIFY(columns > 0);
+
+    const SWMM_Gpkg gpkg = swmm_gpkg_open(b.project().toUtf8().constData());
+    QVERIFY(gpkg);
+    for (const char *type : {"RDII", "COVERAGE"}) {
+        SWMM_GpkgResultObjects objects = nullptr;
+        swmm_gpkg_result_objects(gpkg, after.runs[0].id.toUtf8().constData(), type, &objects);
+        const int count = objects ? swmm_gpkg_result_object_count(objects) : 0;
+        swmm_gpkg_result_objects_free(objects);
+        QVERIFY2(count > 0, type);
+    }
+    swmm_gpkg_close(gpkg);
 }
 
 QTEST_MAIN(TestRunRecording)

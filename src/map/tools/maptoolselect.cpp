@@ -30,6 +30,7 @@
 
 #include "core/editgeometry.h"
 #include "core/unitsystem.h"
+#include "plot/swmmoutrunlayer.h"
 #include "ui/widgets/attributepickermenu.h"
 #include "ui/dialogs/typeconversionflow.h"
 #include "ui/theme/iconfactory.h"
@@ -1745,6 +1746,10 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
                 only ? only->flowUnits() : -1);
             openswmmvis::ui::AttributePickerMenu::appendGroundwaterExchange(plotSubmenu, active2D,
                                                                             ref.name);
+            if (only)
+                openswmmvis::ui::AttributePickerMenu::appendReportSeries(
+                    plotSubmenu, openswmmvis::plot::SwmmOutRunLayer(only),
+                    openswmmvis::plot::ObjectRef(plotKind, ref.name));
             if (plotSubmenu) {
                 plotSubmenu->setTitle(QObject::tr("Plot Time Series…"));
                 plotSubmenu->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("Chart")));
@@ -1760,6 +1765,9 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
                     openswmmvis::ui::AttributePickerMenu::runCatalog(r, catalog2D), r->flowUnits());
                 if (!attrMenu)
                     continue;
+                openswmmvis::ui::AttributePickerMenu::appendReportSeries(
+                    attrMenu, openswmmvis::plot::SwmmOutRunLayer(r),
+                    openswmmvis::plot::ObjectRef(plotKind, ref.name));
                 attrMenu->setTitle(r->name());
                 topPlot->addMenu(attrMenu);
                 perLayerSubmenus.push_back(attrMenu);

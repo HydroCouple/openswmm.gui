@@ -9,6 +9,9 @@
 
 #include "plot/gpkgrunlayer.h"
 
+#include "layers/speciesattributes.h"
+#include "plot/reportseries.h"
+
 #include <openswmm/engine/openswmm_geopackage.h>
 
 #include <algorithm>
@@ -55,6 +58,34 @@ QString objectTypeOf(ObjectRef::Kind kind)
     default:
         return {};
     }
+}
+
+struct StoredVariable {
+    QString name, units;
+    bool quality = false; ///< A concentration, named for its pollutant.
+};
+
+/// The variables @p run kept for @p type, with the units of its values.
+QVector<StoredVariable> variablesOf(SWMM_Gpkg g, const QString &run, const QString &type,
+                                    int flowUnits)
+{
+    QVector<StoredVariable> out;
+    SWMM_GpkgResultVariables list = nullptr;
+    if (swmm_gpkg_result_variables(g, run.toUtf8().constData(), type.toUtf8().constData(), &list) !=
+        SWMM_GPKG_OK)
+        return out;
+    const bool us = flowUnits < 0 || unitSystemFromFlowUnits(flowUnits) == UnitSystem::US;
+    SWMM_GpkgResultVariable v;
+    for (int i = 0, n = swmm_gpkg_result_variable_count(list); i < n; ++i)
+        if (swmm_gpkg_result_variable_get(list, i, &v) == SWMM_GPKG_OK) {
+            QString units = QString::fromUtf8(us ? v.units_us : v.units);
+            if (units == QLatin1String("FLOW_UNITS"))
+                units = unitsFor(PlotAttribute::SystemRdiiInflow,
+                                 us ? UnitSystem::US : UnitSystem::SI, flowUnits);
+            out.append({QString::fromUtf8(v.name), units, qstrcmp(v.category, "QUALITY") == 0});
+        }
+    swmm_gpkg_result_variables_free(list);
+    return out;
 }
 
 } // namespace
@@ -204,30 +235,47 @@ void GpkgRunLayer::getSeriesAt(const ObjectRef &ref, PlotAttribute attr, SeriesD
         out.errorMessage = QStringLiteral("%1 keeps no such series").arg(mLabel);
         return;
     }
+    read_(type, ref.kind == ObjectRef::Kind::System ? QStringLiteral("system") : ref.name, {},
+          variable, out);
+}
+
+void GpkgRunLayer::getSeriesAt(const ObjectRef &ref, const ResultDescriptor &descriptor,
+                               SeriesData &out) const
+{
+    const QString type = objectTypeOf(ref.kind);
+    if (descriptor.isSpecies() && !type.isEmpty()) {
+        read_(type, ref.name, {}, descriptor.species, out);
+        return;
+    }
+    const auto part = reportseries::parseKey(descriptor.variableKey);
+    if (descriptor.isMeshVariable() && reportseries::kindOf(part.objectType) == ref.kind &&
+        part.isValid()) {
+        read_(part.objectType, ref.name, part.subId, part.variable, out);
+        return;
+    }
+    IRunLayer::getSeriesAt(ref, descriptor, out);
+}
+
+void GpkgRunLayer::read_(const QString &type, const QString &id, const QString &sub,
+                         const QString &variable, SeriesData &out) const
+{
+    out.timesJulian.clear();
+    out.values.clear();
+    out.ok = false;
     const Gpkg g = openProject(mProject);
     if (!g) {
         out.errorMessage = QStringLiteral("Cannot open %1").arg(mProject);
         return;
     }
-    const QByteArray run = mRunId.toUtf8();
-    const QByteArray objectType = type.toUtf8();
-    const QByteArray id =
-        ref.kind == ObjectRef::Kind::System ? QByteArrayLiteral("system") : ref.name.toUtf8();
-    const QByteArray name = variable.toUtf8();
-    const int count = swmm_gpkg_result_ts_count(g.get(), run.constData(), objectType.constData(),
-                                                id.constData(), name.constData());
-    if (count <= 0) {
-        out.errorMessage =
-            QStringLiteral("%1 kept no %2 series for %3").arg(mLabel, variable, ref.name);
-        return;
-    }
-    std::vector<double> times(static_cast<std::size_t>(count));
-    std::vector<double> values(static_cast<std::size_t>(count));
-    const int read =
-        swmm_gpkg_read_result_ts(g.get(), run.constData(), objectType.constData(), id.constData(),
-                                 name.constData(), times.data(), values.data(), count);
+    // Every series of a run has its report steps.
+    std::vector<double> times(static_cast<std::size_t>(std::max(1, mPeriods)));
+    std::vector<double> values(times.size());
+    const int read = swmm_gpkg_read_result_part_ts(
+        g.get(), mRunId.toUtf8().constData(), type.toUtf8().constData(), id.toUtf8().constData(),
+        sub.toUtf8().constData(), variable.toUtf8().constData(), times.data(), values.data(),
+        int(times.size()));
     if (read <= 0) {
-        out.errorMessage = QStringLiteral("Cannot read %1's %2 series").arg(mLabel, variable);
+        out.errorMessage = QStringLiteral("%1 kept no %2 series for %3").arg(mLabel, variable, id);
         return;
     }
     times.resize(std::size_t(read));
@@ -238,6 +286,54 @@ void GpkgRunLayer::getSeriesAt(const ObjectRef &ref, PlotAttribute attr, SeriesD
     out.values = std::move(values);
     out.recordedReportDates = true;
     out.ok = true;
+}
+
+QVector<ResultDescriptor> GpkgRunLayer::resultDescriptorsForKind(ObjectRef::Kind kind) const
+{
+    QVector<ResultDescriptor> result;
+    for (const ResultDescriptor &d : plot::resultDescriptorsForKind(kind, {}))
+        if (supportsAttribute(d.attr))
+            result.append(d);
+    const QString type = objectTypeOf(kind);
+    if (const Gpkg g = openProject(mProject); g && !type.isEmpty())
+        for (const StoredVariable &v : variablesOf(g.get(), mRunId, type, mFlowUnits)) {
+            const auto d = reportseries::descriptor({type, {}, v.name}, v.units);
+            if (d.isValid()) {
+                result.append(d);
+            } else if (v.quality) {
+                result.append(ResultDescriptor::forSpecies(v.name));
+                result.last().variableUnits = v.units;
+                result.last().variableLabel = OpenSWMMVis::Species::speciesDisplayLabel(v.name);
+            }
+        }
+    return result;
+}
+
+QVector<ResultDescriptor> GpkgRunLayer::resultDescriptorsFor(const ObjectRef &ref) const
+{
+    QVector<ResultDescriptor> result = resultDescriptorsForKind(ref.kind);
+    const QString type = ref.kind == ObjectRef::Kind::Node       ? QStringLiteral("RDII")
+                         : ref.kind == ObjectRef::Kind::Subcatch ? QStringLiteral("COVERAGE")
+                                                                 : QString();
+    const Gpkg g = openProject(mProject);
+    if (!g || type.isEmpty())
+        return result;
+    const auto variables = variablesOf(g.get(), mRunId, type, mFlowUnits);
+    SWMM_GpkgResultObjects objects = nullptr;
+    if (variables.isEmpty() ||
+        swmm_gpkg_result_objects(g.get(), mRunId.toUtf8().constData(), type.toUtf8().constData(),
+                                 &objects) != SWMM_GPKG_OK)
+        return result;
+    const QByteArray id = ref.name.toUtf8();
+    SWMM_GpkgResultObject o;
+    for (int i = 0, n = swmm_gpkg_result_object_count(objects); i < n; ++i)
+        if (swmm_gpkg_result_object_get(objects, i, &o) == SWMM_GPKG_OK && o.sub_id &&
+            id == o.object_id)
+            for (const StoredVariable &v : variables)
+                result.append(
+                    reportseries::descriptor({type, QString::fromUtf8(o.sub_id), v.name}, v.units));
+    swmm_gpkg_result_objects_free(objects);
+    return result;
 }
 
 } // namespace openswmmvis::plot

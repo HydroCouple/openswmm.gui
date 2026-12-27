@@ -231,6 +231,7 @@
 #include "ui/dialogs/rainfallvisualizationdialog.h"
 #include "ui/dialogs/plotvariablepickerdialog.h"
 #include "plot/gwnetworkexchangesource.h"
+#include "plot/reportseries.h"
 #include "plot/swmmoutrunlayer.h"
 #include "plot/comparisonplotmodel.h"
 #include "ui/dialogs/addbasemapdialog.h"
@@ -3784,6 +3785,11 @@ void SWMMVis::openTimeSeriesPlotFor(const SWMMObjectRef &ref)
             openswmmvis::ui::AttributePickerMenu::appendGroundwaterExchange(
                 menu, pw->active2DResultsLayer(), ref.name);
 
+    if (auto *pw = activeProjectWindow(); pw && pw->activeResultsLayer())
+        openswmmvis::ui::AttributePickerMenu::appendReportSeries(
+            menu, openswmmvis::plot::SwmmOutRunLayer(pw->activeResultsLayer()),
+            ObjectRef(kind, ref.name));
+
     menu->setTitle(tr("Plot %1 …").arg(ref.name));
     // Pop at the cursor so the menu lands on the user's pointer
     // (works for ObjectBrowserPanel right-click + MapToolSelect both).
@@ -3851,6 +3857,9 @@ void SWMMVis::openTimeSeriesPlotForOnLayer(const SWMMObjectRef &ref, SWMMResults
         if (auto *pw = activeProjectWindow())
             openswmmvis::ui::AttributePickerMenu::appendGroundwaterExchange(
                 menu, pw->active2DResultsLayer(), ref.name);
+
+    openswmmvis::ui::AttributePickerMenu::appendReportSeries(
+        menu, openswmmvis::plot::SwmmOutRunLayer(layer), ObjectRef(kind, ref.name));
 
     menu->setTitle(tr("Plot %1 (%2) …").arg(ref.name, layer->name()));
     QAction *picked = menu->exec(QCursor::pos());
@@ -4168,11 +4177,13 @@ void SWMMVis::openComparisonPlotForDescriptorOnLayer(
 
     openswmmvis::plot::ObjectRef objRef(kind, ref.name);
 
-    if (!descriptor.isValid()) {
+    namespace reportseries = openswmmvis::plot::reportseries;
+    if (!descriptor.isValid() || reportseries::isGroupKey(descriptor.variableKey)) {
         // "All attributes" sentinel — fan out across everything THIS run
-        // can plot for the kind: the fixed set plus its species (Y2b-2).
+        // can plot for the kind: the fixed set plus its species (Y2b-2),
+        // or across one unit hydrograph group or land use.
         const openswmmvis::plot::SwmmOutRunLayer probe(resultsLayer);
-        const auto all = probe.resultDescriptorsForKind(kind);
+        const auto all = reportseries::choicesOf(probe, objRef, descriptor.variableKey);
         QVector<QPair<openswmmvis::plot::ObjectRef, openswmmvis::plot::ResultDescriptor>> items;
         for (const auto &d : all)
             items.append({objRef, d});
@@ -4942,11 +4953,13 @@ void SWMMVis::openComparisonPlotOverlayForProfile(
 
     openswmmvis::plot::ObjectRef objRef(kind, ref.name);
 
-    if (!descriptor.isValid()) {
+    namespace reportseries = openswmmvis::plot::reportseries;
+    if (!descriptor.isValid() || reportseries::isGroupKey(descriptor.variableKey)) {
         // "All attributes" sentinel — fan out across everything THIS run
-        // can plot for the kind: the fixed set plus its species (Y2b-2).
+        // can plot for the kind: the fixed set plus its species (Y2b-2),
+        // or across one unit hydrograph group or land use.
         const openswmmvis::plot::SwmmOutRunLayer probe(resultsLayer);
-        const auto all = probe.resultDescriptorsForKind(kind);
+        const auto all = reportseries::choicesOf(probe, objRef, descriptor.variableKey);
         QVector<QPair<openswmmvis::plot::ObjectRef, openswmmvis::plot::ResultDescriptor>> items;
         for (const auto &d : all)
             items.append({objRef, d});

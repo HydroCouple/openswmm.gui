@@ -55,6 +55,7 @@
 #include <QLabel>
 #include <QLegendMarker>
 #include <QLineEdit>
+#include <QAreaSeries>
 #include <QLineSeries>
 #include <QMap>
 #include <QMenu>
@@ -492,6 +493,20 @@ void ComparisonPlotDialog::buildToolBar()
             &ComparisonPlotDialog::onConfigure1v1Clicked);
     m_toolBar->addAction(m_actConfig1v1);
 
+    m_actStackParts = new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("StackParts")),
+                                  tr("Stack Parts"), this);
+    m_actStackParts->setObjectName(QStringLiteral("stackParts"));
+    m_actStackParts->setCheckable(true);
+    m_actStackParts->setStatusTip(tr("Stack the parts of one total on one chart: buildup or "
+                                     "washoff of a pollutant by land use, or the RDII responses "
+                                     "of a unit hydrograph group"));
+    m_actStackParts->setToolTip(m_actStackParts->statusTip());
+    connect(m_actStackParts, &QAction::toggled, this, [this](bool on) {
+        m_model->setStackParts(on);
+        rebuildCharts();
+    });
+    m_toolBar->addAction(m_actStackParts);
+
     m_actChartsOnly = new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ChartsOnly")),
                                   tr("Charts Only"), this);
     m_actChartsOnly->setObjectName(QStringLiteral("chartsOnly"));
@@ -558,6 +573,8 @@ void ComparisonPlotDialog::onFitClicked()
     }
 
     const QVector<plot::AttributeRow> &rows = m_model->rows();
+    auto resolved = m_model->resolveAllSeries();
+    m_model->stackSeries(resolved);
     for (int r = 0; r < m_rowWidgets.size() && r < rows.size(); ++r) {
         const auto &row = rows.at(r);
         RowWidgets &rw = m_rowWidgets[r];
@@ -567,8 +584,7 @@ void ComparisonPlotDialog::onFitClicked()
         double yMin = std::numeric_limits<double>::infinity();
         double yMax = -std::numeric_limits<double>::infinity();
         for (int sIdx : row.seriesIndices) {
-            plot::SeriesData data;
-            m_model->resolveSeries(sIdx, data);
+            const plot::SeriesData &data = resolved[sIdx];
             if (!data.ok)
                 continue;
             for (std::size_t i = 0; i < data.values.size(); ++i) {
@@ -1279,6 +1295,12 @@ void ComparisonPlotDialog::onRowsChanged()
 
 void ComparisonPlotDialog::onStyleChanged(int seriesIndex)
 {
+    // Hiding or recoloring a stacked part changes what is drawn above it.
+    for (const AttributeRow &row : m_model->rows())
+        if (row.stacked && row.seriesIndices.contains(seriesIndex)) {
+            rebuildCharts();
+            return;
+        }
     // Rebuild segmented/point-only sources so style changes retain their temporal semantics.
     for (const auto &row : m_rowWidgets)
         for (const auto &segments : row.segments)
@@ -1816,6 +1838,11 @@ void ComparisonPlotDialog::onAddSeriesClicked()
 
 void ComparisonPlotDialog::appendChartTails()
 {
+    for (const AttributeRow &row : m_model->rows())
+        if (row.stacked) {
+            rebuildCharts();
+            return;
+        }
     for (const auto &row : m_rowWidgets)
         for (const auto &segments : row.segments)
             if (segments.size() > 1) { rebuildCharts(); return; }
@@ -1943,7 +1970,8 @@ void ComparisonPlotDialog::appendChartTails()
 void ComparisonPlotDialog::rebuildCharts()
 {
     QScopedValueRollback<bool> observationRangeGuard(m_restoringObservationRange,true);
-    const auto resolved = m_model->resolveAllSeries();
+    auto resolved = m_model->resolveAllSeries();
+    m_model->stackSeries(resolved);
     QVector<QPair<ResultDescriptor, Qt::Alignment>> legendAlignments;
     for (const auto &rw : m_rowWidgets)
         if (rw.chart)
@@ -2008,6 +2036,7 @@ void ComparisonPlotDialog::rebuildCharts()
         // Aggregate y range across all child series; extend the shared X range too.
         double yMin = std::numeric_limits<double>::infinity();
         double yMax = -std::numeric_limits<double>::infinity();
+        QList<QPointF> stackTop; // the running total below the next stacked part
 
         for (int sIdx : row.seriesIndices) {
             const SeriesSpec &spec = m_model->spec(sIdx);
@@ -2058,6 +2087,37 @@ void ComparisonPlotDialog::rebuildCharts()
                         xMaxMs = ms;
                 }
                 line->replace(points);
+            }
+
+            if (row.stacked && spec.variableKey != row.variableKey && spec.style.showLine &&
+                data.ok) {
+                const QList<QPointF> top = segments.first()->points();
+                if (stackTop.size() != top.size()) {
+                    stackTop = top;
+                    for (QPointF &p : stackTop)
+                        p.setY(0.0);
+                }
+                QList<double> below; // the hover readout takes it off again
+                for (const QPointF &p : std::as_const(stackTop))
+                    below.append(p.y());
+                segments.first()->setProperty("stackBase", QVariant::fromValue(below));
+                auto *upper = new QLineSeries, *lower = new QLineSeries;
+                upper->replace(top);
+                lower->replace(stackTop);
+                auto *area = new QAreaSeries(upper, lower);
+                upper->setParent(area);
+                lower->setParent(area);
+                QColor fill = spec.style.color;
+                fill.setAlphaF(0.6f);
+                area->setBrush(fill);
+                area->setPen(Qt::NoPen);
+                rw.chart->addSeries(area);
+                area->attachAxis(rw.xAxis);
+                area->attachAxis(rw.yAxis);
+                for (auto *marker : rw.chart->legend()->markers(area))
+                    marker->setVisible(false);
+                stackTop = top;
+                yMin = std::min(yMin, 0.0);
             }
 
             for (int segment=0; segment<segments.size(); ++segment) {
@@ -2174,7 +2234,7 @@ void ComparisonPlotDialog::rebuildCharts()
         // when at least one pairing produced points, so rows without a
         // baseline/comparison overlap show the time series full-width
         // instead of an empty 0..1 scatter.
-        if (haveScatter) {
+        if (haveScatter && !row.stacked) {
             // Deferred chart creation: collect the non-empty pairings
             // first; the chart only exists when at least one pairing
             // produced points.

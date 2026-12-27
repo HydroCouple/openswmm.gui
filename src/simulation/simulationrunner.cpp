@@ -1345,6 +1345,12 @@ void SimulationRunner::start()
             // binary results in a new sibling file, after successful preflight.
             int restartCheckpoint = 0;
             swmm_restart_uses_checkpoint(eng, &restartCheckpoint);
+            // RDII by unit hydrograph group, and buildup and washoff by land use, for the plots.
+            // For this run only: the model and its history stay as they are. A model without them
+            // writes nothing more; a run on engine checkpoints cannot carry them.
+            if (restartCheckpoint == 0)
+                for (const char *family : {"RDII", "LANDUSES"})
+                    swmm_engine_set_run_series(eng, family);
             QString previousNativeOutput;
             const QString nativeOutput = QString::fromUtf8(out);
             if ((nativeImplicit || restartCheckpoint != 0) && QFileInfo::exists(nativeOutput)) {

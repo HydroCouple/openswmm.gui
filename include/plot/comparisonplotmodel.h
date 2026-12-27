@@ -134,6 +134,9 @@ struct AttributeRow {
     UnitSystem unitSystem = UnitSystem::US;
     int flowUnits = -1; ///< The run's flow-units code (names 1D flows), or -1.
     QString unitsLabel; ///< e.g. "ft", "m/s".
+    /*! Parts of one total, drawn on top of each other (setStackParts); the row is named after the
+     *  total, whose own series, if plotted, is last in seriesIndices. */
+    bool stacked = false;
 
     /*! What this row plots (chart title, tab caption, row matching).
      * @return Independent row descriptor with mesh-key, species-name, fixed-attribute priority; no result-source lookup occurs.
@@ -347,6 +350,15 @@ public:
      */
     void rebuildRows();
 
+    /*! \brief Give the parts of one total (reportseries::wholeOf) on one object of one run a
+     *  shared row, where at least two are plotted. Off by default. Emits rowsChanged(). */
+    void setStackParts(bool on);
+
+    /*! \brief Turn the parts in stacked rows into running totals, for drawing. Parts that are
+     *  hidden or have no data are left out.
+     * @param[in,out] series resolveAllSeries() output. */
+    void stackSeries(QVector<SeriesData> &series) const;
+
     // ----- Series resolution ---------------------------------------------
 
     /*! \brief Resolve a single series. Convenience wrapper over the
@@ -428,6 +440,7 @@ private:
     QVector<AttributeRow> m_rows;
     QVector<ComparisonPair> m_pairs; ///< Phase 5 — empty = auto mode.
     int m_baselineIdx = -1;
+    bool m_stackParts = false;
     QDateTime m_animTime; ///< Invalid when no AC bound / stopped.
 
     /*! \brief Populate `m_rows` from `m_specs`. Idempotent.

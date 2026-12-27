@@ -413,6 +413,16 @@ public:
         return plot::resultDescriptorsForKind(kind, QStringList());
     }
 
+    /*! \brief Everything plottable for one object: its kind's list, plus the series only this
+     *  object has (a node's unit hydrograph groups, a subcatchment's land uses).
+     *  \note INLINE for the same reason as `resultDescriptorsForKind`.
+     * @param[in] ref Object identity in this source.
+     * @return Base implementation: resultDescriptorsForKind(ref.kind). */
+    virtual QVector<ResultDescriptor> resultDescriptorsFor(const ObjectRef &ref) const
+    {
+        return resultDescriptorsForKind(ref.kind);
+    }
+
     /*! \brief Stable identity string for `.oswp` round-trip. Defaults to the
      *  scenario name; subclasses may override with a file path or layer GUID.
      * @return Source identity token; base implementation returns scenarioName(), which alone provides no uniqueness guarantee.

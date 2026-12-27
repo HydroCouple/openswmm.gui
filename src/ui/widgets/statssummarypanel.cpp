@@ -325,15 +325,16 @@ void StatsSummaryPanel::populateTab(QTableWidget *table, int rowIndex)
         }
         const auto stats = data.fullStatistics ? *data.fullStatistics : computeStatistics(filtered);
 
-        const QString legendName =
-            !spec.legendOverride.isEmpty()
-                ? spec.legendOverride
-                : QStringLiteral("%1 — %2").arg(
-                      m_model->runSource(spec.runIndex).label,
-                      spec.objectRef.kind == ObjectRef::Kind::Mesh2DCell
-                          ? QStringLiteral("Cell %1").arg(spec.objectRef.triIdx)
-                      : spec.objectRef.name.isEmpty() ? QStringLiteral("(System)")
-                                                      : spec.objectRef.name);
+        QString legendName = !spec.legendOverride.isEmpty()
+                                 ? spec.legendOverride
+                                 : QStringLiteral("%1 — %2").arg(
+                                       m_model->runSource(spec.runIndex).label,
+                                       spec.objectRef.kind == ObjectRef::Kind::Mesh2DCell
+                                           ? QStringLiteral("Cell %1").arg(spec.objectRef.triIdx)
+                                       : spec.objectRef.name.isEmpty() ? QStringLiteral("(System)")
+                                                                       : spec.objectRef.name);
+        if (row.stacked && spec.legendOverride.isEmpty()) // one object, several variables
+            legendName += QStringLiteral(" (%1)").arg(spec.descriptor().label());
 
         int col = 0;
         table->setItem(outRow, col++, new openswmmvis::ui::NumericTableWidgetItem(legendName));

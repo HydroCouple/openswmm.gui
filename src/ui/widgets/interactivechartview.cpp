@@ -752,7 +752,10 @@ void InteractiveChartView::updateHoverTooltip(const QPointF &viewportPx)
     //   4. compare pixel distance to cursor.
     // The series with the smallest pixel distance wins. Hides the tooltip
     // when no series is within ~30 px of the cursor.
-    auto *baseSeries = qobject_cast<QXYSeries *>(chart()->series().first());
+    QXYSeries *baseSeries = nullptr; // a stacked chart starts with an area
+    for (auto *s : chart()->series())
+        if ((baseSeries = qobject_cast<QXYSeries *>(s)))
+            break;
     if (!baseSeries)
         return;
     const QPointF data = chart()->mapToValue(viewportPx, baseSeries);
@@ -782,15 +785,22 @@ void InteractiveChartView::updateHoverTooltip(const QPointF &viewportPx)
             }
         }
         QPointF yPoint;
+        // A stacked part is drawn on top of the others; its own value is what is above them.
+        const auto below = line->property("stackBase").value<QList<double>>();
+        qreal base = 0.0;
         if (iLeft >= 0) {
             const QPointF &p0 = points[iLeft];
             const QPointF &p1 = points[iLeft + 1];
             const qreal denom = p1.x() - p0.x();
             const qreal t = denom > 0 ? (cursorX - p0.x()) / denom : 0.0;
             yPoint = QPointF(cursorX, p0.y() + t * (p1.y() - p0.y()));
+            if (below.size() == points.size())
+                base = below[iLeft] + t * (below[iLeft + 1] - below[iLeft]);
         } else {
             // Cursor is outside the series' X range — pick the nearest endpoint.
             yPoint = (cursorX < points.first().x()) ? points.first() : points.last();
+            if (below.size() == points.size())
+                base = (cursorX < points.first().x()) ? below.first() : below.last();
         }
 
         // Pixel distance from cursor to the (cursorX, interpY) point on this series.
@@ -800,7 +810,7 @@ void InteractiveChartView::updateHoverTooltip(const QPointF &viewportPx)
         const qreal pxDist = std::sqrt(dx * dx + dy * dy);
         if (pxDist < bestPxDist) {
             bestPxDist = pxDist;
-            bestY = yPoint.y();
+            bestY = yPoint.y() - base;
             bestName = line->name();
         }
     }

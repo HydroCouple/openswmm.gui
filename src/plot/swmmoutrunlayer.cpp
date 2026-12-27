@@ -359,6 +359,12 @@ void SwmmOutRunLayer::getSeriesAt(const ObjectRef &ref, const ResultDescriptor &
         loadSeries_(ref, loadSpecies, cumulative, out);
         return;
     }
+    if (descriptor.isMeshVariable()) {
+        if (const auto part = reportseries::parseKey(descriptor.variableKey); part.isValid()) {
+            reportSeries_(ref, part, out);
+            return;
+        }
+    }
     // Fixed attributes take the enum path unchanged.
     if (!descriptor.isSpecies()) {
         getSeriesAt(ref, descriptor.attr, out);
@@ -420,7 +426,117 @@ QVector<ResultDescriptor> SwmmOutRunLayer::resultDescriptorsForKind(ObjectRef::K
         result.append(pollutantload::rateDescriptor(s->name, units, link));
         result.append(pollutantload::cumulativeDescriptor(s->name, units, link));
     }
+    // The optional series every reported object of the kind has.
+    SWMM_Output h = handle_();
+    if (h && kind == ObjectRef::Kind::Node &&
+        swmm_output_has_node_variable(h, SWMM_OUT_NODE_RDII_INFLOW) == 1)
+        result.append(reportseries::descriptor(
+            {QStringLiteral("NODE"), {}, QStringLiteral("rdii_inflow")},
+            unitsFor(PlotAttribute::SystemRdiiInflow, unitSystem(), flowCode)));
+    if (h && kind == ObjectRef::Kind::Subcatch) {
+        QByteArray first; // each object lists the same ones
+        SWMM_OutputColumn c;
+        for (int i = 0, n = swmm_output_column_count(h); i < n; ++i) {
+            if (swmm_output_get_column(h, i, &c) != 0 || c.sub_id ||
+                qstrcmp(c.object_type, "SUBCATCH"))
+                continue;
+            if (first.isNull())
+                first = c.object_id;
+            else if (first != c.object_id)
+                break;
+            result.append(reportseries::descriptor(
+                {QStringLiteral("SUBCATCH"), {}, QString::fromUtf8(c.variable)},
+                QString::fromUtf8(c.units)));
+        }
+    }
     return result;
+}
+
+QVector<ResultDescriptor> SwmmOutRunLayer::resultDescriptorsFor(const ObjectRef &ref) const
+{
+    QVector<ResultDescriptor> result = resultDescriptorsForKind(ref.kind);
+    SWMM_Output h = handle_();
+    const QByteArray id = ref.name.toUtf8();
+    SWMM_OutputColumn c;
+    for (int i = 0, n = h ? swmm_output_column_count(h) : 0; i < n; ++i) {
+        if (swmm_output_get_column(h, i, &c) != 0 || !c.sub_id || id != c.object_id)
+            continue;
+        const reportseries::Part part{QString::fromUtf8(c.object_type), QString::fromUtf8(c.sub_id),
+                                      QString::fromUtf8(c.variable)};
+        if (reportseries::kindOf(part.objectType) == ref.kind)
+            result.append(reportseries::descriptor(
+                part, part.objectType == QLatin1String("RDII")
+                          ? unitsFor(PlotAttribute::SystemRdiiInflow, unitSystem(), flowUnits_())
+                          : QString::fromUtf8(c.units)));
+    }
+    return result;
+}
+
+void SwmmOutRunLayer::reportSeries_(const ObjectRef &ref, const reportseries::Part &part,
+                                    SeriesData &out) const
+{
+    out.ok = false;
+    out.errorMessage.clear();
+    out.timesJulian.clear();
+    out.values.clear();
+    SWMM_Output h = handle_();
+    if (!h) {
+        out.errorMessage = QStringLiteral("Result layer not available");
+        return;
+    }
+    if (reportseries::kindOf(part.objectType) != ref.kind) {
+        out.errorMessage = QStringLiteral("Attribute not applicable to object kind");
+        return;
+    }
+    if (part.objectType == QLatin1String("NODE")) {
+        if (swmm_output_has_node_variable(h, SWMM_OUT_NODE_RDII_INFLOW) == 1)
+            fetchSeriesByCode_(ref, SWMM_OUT_NODE_RDII_INFLOW, out);
+        else
+            out.errorMessage = QStringLiteral("This run kept no RDII series");
+        return;
+    }
+    const QByteArray type = part.objectType.toUtf8(), id = ref.name.toUtf8(),
+                     sub = part.subId.toUtf8(), variable = part.variable.toUtf8();
+    int column = -1;
+    SWMM_OutputColumn c;
+    for (int i = 0, n = swmm_output_column_count(h); i < n && column < 0; ++i)
+        if (swmm_output_get_column(h, i, &c) == 0 && id == c.object_id && variable == c.variable &&
+            type == c.object_type && sub == QByteArray(c.sub_id ? c.sub_id : ""))
+            column = i;
+    if (column < 0) {
+        out.errorMessage = QStringLiteral("This run kept no such series for '%1'").arg(ref.name);
+        return;
+    }
+    const int periods = periods_();
+    out.periodCount = periods;
+    const int from = std::clamp(out.firstPeriod, 0, std::max(0, periods));
+    std::vector<float> values(static_cast<std::size_t>(std::max(0, periods - from)));
+    if (!values.empty() &&
+        swmm_output_get_column_series(h, column, from, periods - 1, values.data()) != 0) {
+        out.errorMessage = QStringLiteral("Cannot read %1 for '%2'").arg(part.variable, ref.name);
+        return;
+    }
+    out.recordedReportDates = true;
+    out.ok = setSeries_(values, from, out);
+}
+
+bool SwmmOutRunLayer::setSeries_(const std::vector<float> &values, int from, SeriesData &out) const
+{
+    out.values.assign(values.begin(), values.end());
+    out.timesJulian.resize(values.size());
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        double time = std::nan("");
+        if (swmm_output_get_period_time(handle_(), from + int(i), &time) != 0 ||
+            !std::isfinite(time)) {
+            out.timesJulian.clear();
+            out.values.clear();
+            out.errorMessage =
+                QStringLiteral("Missing report time for period %1").arg(from + int(i));
+            return false;
+        }
+        out.timesJulian[i] = time;
+    }
+    return true;
 }
 
 void SwmmOutRunLayer::loadSeries_(const ObjectRef &ref, const QString &species, bool cumulative,

@@ -45,6 +45,11 @@ The picker lists:
   that kind's plottable attributes plus the run's water-quality species;
 - a group of the 14 **system-wide** variables, which need no selection.
 
+A node's RDII and a subcatchment's land use results sit in groups of their own
+inside the object's group (see [below](#manual_time_series_rdii_landuse)). They
+start closed; ticking a group ticks everything in it, and the filter box opens
+the groups that hold a match.
+
 Attributes the loaded run cannot serve are grayed out. Tick as many as you like
 and press **OK**; ticking more than 500 leaves raises a confirmation first,
 because that many series takes a while to build and clutters the charts.
@@ -91,7 +96,35 @@ Simulation Status to inspect its available subcatchment and mesh snow water
 budgets (m³) and UEB energy residuals (kJ).
 
 Every attribute menu also carries an **All attributes** entry that adds one
-series per attribute for that object in a single click.
+series per attribute for that object in a single click. It leaves out the RDII
+and land use groups, which can hold dozens of series.
+
+### RDII and land use results {#manual_time_series_rdii_landuse}
+
+| Group | Series |
+|-------|--------|
+| Node, **RDII** | Total RDII inflow; for each unit hydrograph group of the node, its total flow and its short, medium and long responses |
+| Subcatchment, **Land uses** | For each pollutant, buildup, washoff and the washoff that comes from rain and run-on; for each land use, the buildup and washoff of each pollutant |
+
+Buildup is the mass on the ground. Washoff is the load as it leaves the surface,
+before any LID units. Units follow the results file.
+
+A run started in SWMMVis keeps these series when the model has RDII or land uses
+with pollutants, in the `.out` and, for a run kept in a GeoPackage project, in
+the project. The model is not changed. Results files grow accordingly. A run that
+restores or records an engine checkpoint cannot keep them, and a run made
+elsewhere has them only if its model asks for them with `SERIES` rows in
+`[REPORT]`.
+
+On the map, right-click a node or subcatchment and choose **Plot Time Series…**:
+the groups are submenus, each with an **All of** entry.
+
+**Stack Parts** on the plot toolbar draws the parts of one total on top of each
+other in one chart: the washoff or the buildup of one pollutant by land use, or
+the three responses of one unit hydrograph group. It applies where at least two
+parts of one object are plotted. If the total is plotted too, it is the line on
+top. Hiding a part in the series tree takes it out of the stack. The hover
+read-out, the statistics and the exports keep each part's own values.
 
 ### Panel layout
 

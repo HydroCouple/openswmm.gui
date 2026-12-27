@@ -25,6 +25,7 @@
 #define OPENSWMMVIS_PLOT_SWMMOUTRUNLAYER_H
 
 #include "plot/irunlayer.h"
+#include "plot/reportseries.h"
 #include "results/runspeciescatalog.h"
 
 #include <openswmm/engine/openswmm_output.h>
@@ -160,6 +161,11 @@ public:
      */
     QVector<ResultDescriptor> resultDescriptorsForKind(ObjectRef::Kind kind) const override;
 
+    /*! \brief The kind's list, then this object's own series: RDII by unit hydrograph group at a
+     *  node, buildup and washoff by land use on a subcatchment (plot/reportseries.h).
+     * @param[in] ref Node or subcatchment identity; other kinds add nothing. */
+    QVector<ResultDescriptor> resultDescriptorsFor(const ObjectRef &ref) const override;
+
     /*! \brief Y2b-2: species series resolve NAME → index → per-kind
      *  `SWMM_OUT_*_POLLUT_BASE + index` against the run's live species
      *  list on every call (D-G1 — a stored index would repoint when a
@@ -214,6 +220,12 @@ private:
      *  message; never returns zeros for it. */
     void loadSeries_(const ObjectRef &ref, const QString &species, bool cumulative,
                      SeriesData &out) const;
+
+    /*! One optional series of [REPORT] SERIES, found in the file by its names. */
+    void reportSeries_(const ObjectRef &ref, const reportseries::Part &part, SeriesData &out) const;
+    /*! Copy @p values, which start at period @p from, with their report dates.
+     * @return False, with a message, when a date is missing. */
+    bool setSeries_(const std::vector<float> &values, int from, SeriesData &out) const;
 
     /** @return The file's handle, or the layer's, or null. */
     SWMM_Output handle_() const;

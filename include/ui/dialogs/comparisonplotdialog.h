@@ -611,6 +611,7 @@ private:
     QAction *m_actChartsOnly = nullptr; ///< Convenience: all three off
     QAction *m_actShow1v1 = nullptr;    ///< Show/hide 1v1 scatter column
     QAction *m_actConfig1v1 = nullptr;  ///< Open the 1v1 pairs editor
+    QAction *m_actStackParts = nullptr; ///< Stack the parts of one total
 
     // Cached splitter sizes for restore when a pane is re-shown.
     QList<int> m_savedSplitterSizes;    ///< outer (series | charts)

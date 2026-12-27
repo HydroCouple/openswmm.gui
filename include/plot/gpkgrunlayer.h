@@ -46,7 +46,13 @@ public:
     int periodCount() const override { return mPeriods; }
     int reportStepSeconds() const override { return mReportStep; }
     void getSeriesAt(const ObjectRef &ref, PlotAttribute attr, SeriesData &out) const override;
-    using IRunLayer::getSeriesAt;
+    /// The optional series and pollutant concentrations by name; the rest as above.
+    void getSeriesAt(const ObjectRef &ref, const ResultDescriptor &descriptor,
+                     SeriesData &out) const override;
+    /// The fixed list, then the pollutants and optional series the run kept.
+    QVector<ResultDescriptor> resultDescriptorsForKind(ObjectRef::Kind kind) const override;
+    /// The kind's list, then this object's unit hydrograph groups or land uses.
+    QVector<ResultDescriptor> resultDescriptorsFor(const ObjectRef &ref) const override;
     bool supportsAttribute(PlotAttribute attr) const override;
     QString persistenceKey() const override;
 
@@ -55,6 +61,10 @@ public:
     static std::pair<QString, QString> variableFor(PlotAttribute attr);
 
 private:
+    /// Read one stored series; @p sub is empty for the object itself.
+    void read_(const QString &type, const QString &id, const QString &sub, const QString &variable,
+               SeriesData &out) const;
+
     QString mProject;
     QString mRunId;
     QString mLabel;

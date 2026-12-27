@@ -9,6 +9,7 @@
  */
 
 #include "plot/comparisonplotmodel.h"
+#include "plot/reportseries.h"
 
 #include <QFileInfo>
 #include <QHash>
@@ -260,6 +261,32 @@ void ComparisonPlotModel::rebuildRows()
     emit rowsChanged();
 }
 
+void ComparisonPlotModel::setStackParts(bool on)
+{
+    if (m_stackParts == on)
+        return;
+    m_stackParts = on;
+    rebuildRows();
+}
+
+void ComparisonPlotModel::stackSeries(QVector<SeriesData> &series) const
+{
+    for (const AttributeRow &row : m_rows) {
+        if (!row.stacked)
+            continue;
+        std::vector<double> sum;
+        for (int s : row.seriesIndices) {
+            const SeriesSpec &spec = m_specs[s];
+            SeriesData &data = series[s];
+            if (spec.variableKey == row.variableKey || !spec.style.showLine || !data.ok)
+                continue;
+            sum.resize(data.values.size(), 0.0);
+            for (std::size_t i = 0; i < sum.size(); ++i)
+                data.values[i] = sum[i] += data.values[i];
+        }
+    }
+}
+
 void ComparisonPlotModel::deriveRows_()
 {
     // Preserve insertion order: rows are listed in the order each attribute
@@ -272,17 +299,33 @@ void ComparisonPlotModel::deriveRows_()
     // collide with a species name.
     QHash<QPair<int, QString>, int> rowIndexByKey;
 
+    // Stacked parts share a row per run, object and total.
+    const auto stackKey = [this](const SeriesSpec &spec) {
+        const QString whole = m_stackParts ? reportseries::wholeOf(spec.variableKey) : QString();
+        return whole.isEmpty() ? QString()
+                               : QStringLiteral("\x1Fstack:%1:%2:")
+                                         .arg(spec.runIndex)
+                                         .arg(int(spec.objectRef.kind)) +
+                                     spec.objectRef.name + QLatin1Char(':') + whole;
+    };
+    QHash<QString, int> partCount;
+    for (const SeriesSpec &spec : std::as_const(m_specs))
+        if (spec.isValid() && reportseries::wholeOf(spec.variableKey) != spec.variableKey)
+            ++partCount[stackKey(spec)];
+
     for (int s = 0; s < m_specs.size(); ++s) {
         const SeriesSpec &spec = m_specs[s];
         if (!spec.isValid())
             continue;
 
-        const QPair<int, QString> key(static_cast<int>(spec.attribute),
-                                      !spec.observationKey.isEmpty()
-                                          ? QStringLiteral("\x1Fobs:") + spec.observationKey
-                                          : spec.variableKey.isEmpty()
-                                          ? spec.species
-                                          : QStringLiteral("\x1Fvar:") + spec.variableKey);
+        const QString stack = stackKey(spec);
+        const bool stacked = !stack.isEmpty() && partCount.value(stack) > 1;
+        const QPair<int, QString> key(
+            static_cast<int>(spec.attribute),
+            stacked                          ? stack
+            : !spec.observationKey.isEmpty() ? QStringLiteral("\x1Fobs:") + spec.observationKey
+            : spec.variableKey.isEmpty()     ? spec.species
+                                             : QStringLiteral("\x1Fvar:") + spec.variableKey);
         int r;
         if (rowIndexByKey.contains(key)) {
             r = rowIndexByKey.value(key);
@@ -293,6 +336,13 @@ void ComparisonPlotModel::deriveRows_()
             row.variableKey = spec.variableKey;
             row.variableLabel = spec.variableLabel;
             row.variableUnits = spec.variableUnits;
+            if (stacked) {
+                row.stacked = true;
+                row.variableKey = reportseries::wholeOf(spec.variableKey);
+                row.variableLabel =
+                    reportseries::descriptor(reportseries::parseKey(row.variableKey), {})
+                        .variableLabel;
+            }
             row.observationKey = spec.observationKey;
             row.observationLabel = spec.observationLabel;
             row.observationUnits = spec.observationUnits;
@@ -310,6 +360,11 @@ void ComparisonPlotModel::deriveRows_()
         }
         rows[r].seriesIndices.push_back(s);
     }
+
+    for (AttributeRow &row : rows)
+        if (row.stacked)
+            std::stable_partition(row.seriesIndices.begin(), row.seriesIndices.end(),
+                                  [&](int s) { return m_specs[s].variableKey != row.variableKey; });
 
     // Sanitize empty axis ranges → [0, 1] so views don't see infinities.
     for (AttributeRow &row : rows) {

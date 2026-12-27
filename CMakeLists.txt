@@ -501,6 +501,7 @@ set(
         include/results/meshregionaggregate.h
         include/results/resulttable.h
         include/plot/pollutantload.h
+        include/plot/reportseries.h
         include/plot/seriesintegration.h
         include/plot/observedcsvrunlayer.h
 
@@ -1505,6 +1506,7 @@ set(
         src/results/meshregionaggregate.cpp
         src/results/resulttable.cpp
         src/plot/pollutantload.cpp
+        src/plot/reportseries.cpp
         src/plot/observedcsvrunlayer.cpp
 
         # Layers
