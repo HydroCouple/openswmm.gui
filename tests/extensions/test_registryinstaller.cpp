@@ -241,7 +241,7 @@ struct Bench : registrytest::Case {
 
     QJsonObject index;
     ComponentStore store;
-    RegistryService service;
+    registrytest::KeylessService service;
     RegistryInstaller installer;
     QString libraryProblem;
     QStringList librariesChecked;

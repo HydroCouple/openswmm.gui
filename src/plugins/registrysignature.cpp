@@ -35,9 +35,14 @@ QString RegistryTrustedKey::id() const
 
 QList<RegistryTrustedKey> RegistrySignature::builtInKeys()
 {
-    // The Foundation's signing key does not exist yet. When it does, its public half goes
-    // here as 32 bytes; the private half never enters this repository.
-    return {};
+    // The public half of the key the HydroCouple Registry signs its index with, as the
+    // registry publishes it in keys/index-signing.pub. Its identifier there is
+    // 2b9ec7376fdc3d1059a880f49a872b04ec6f4d4bb9cc3ae1fe51a8d7f2372d60. The private half never
+    // enters this repository. A replacement key is added beside this one, and this one is
+    // removed only after copies that know the new key have been out long enough.
+    return {{QStringLiteral("HydroCouple Registry"),
+             QByteArray::fromHex(
+                 "d99fe19565c7d6c75515f3fa4fe8672e954dca4faef456f90719e0d8086afa0d")}};
 }
 
 bool RegistrySignature::verifyEd25519(const QByteArray &message, const QByteArray &signature,

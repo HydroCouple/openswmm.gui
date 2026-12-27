@@ -8,6 +8,7 @@
  * @license GPL-3.0-or-later
  */
 #pragma once
+#include "plugins/registryservice.h"
 #include "plugins/registrysignature.h"
 
 #include <QCryptographicHash>
@@ -202,6 +203,31 @@ inline QByteArray signatureFileFor(const QByteArray &index, const TestKey &key =
 inline QByteArray fixture()
 {
     QFile file(QStringLiteral(REGISTRY_FIXTURE));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+/**
+ * @brief The catalogue service as a copy of SWMMVis with no built-in key has it.
+ * @details The tests sign with their own key, never the registry's, whose private half no
+ *  test can have. So each starts without a key and sets the test key where it needs one.
+ */
+class KeylessService : public openswmmvis::RegistryService
+{
+public:
+    KeylessService(QSettings *settings, QNetworkAccessManager *network,
+                   const QString &cacheDirectory)
+        : RegistryService(settings, network, cacheDirectory)
+    {
+        setTrustedKeys({});
+    }
+};
+
+/** @brief A file of the copy of the registry's index as it was published, signed, on
+ *  2026-12-27. It lets a test check the built-in key without the network. */
+inline QByteArray published(const char *name)
+{
+    QFile file(QFileInfo(QStringLiteral(REGISTRY_FIXTURE)).dir().filePath(
+        QStringLiteral("published_2026-12-27/") + QLatin1String(name)));
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 

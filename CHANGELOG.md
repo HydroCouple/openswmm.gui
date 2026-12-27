@@ -58,8 +58,9 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   updated and what was revoked.
 - **Plugin catalogue: signature, replay and fit.** A copy of SWMMVis that carries the registry's
   public key keeps a catalogue only when `index.json.sig`, an Ed25519 signature published beside
-  it, holds for that key; a kept copy changed on disk is not loaded. This build carries no key
-  yet, so it says the signature is not checked. A catalogue older than the one kept is refused
+  it, holds for that key; a kept copy changed on disk is not loaded. SWMMVis carries the
+  HydroCouple Registry's key, so a catalogue the registry did not sign is refused; a copy built
+  without the key says the signature is not checked. A catalogue older than the one kept is refused
   even after the kept copy is deleted. **Browse** now says whether a listing has a file for this
   computer, in **Status** and under **This computer**.
 - **Check margin for independent groundwater steps.** Groundwater Model Settings, **Time stepping**:

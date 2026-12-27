@@ -104,6 +104,8 @@ private slots:
     void fitSaysWhetherAListingHasAFileForAComputer();
     void modelShowsTheFitOfWhatIsNotInstalled();
     void revokedVersionsAreRead();
+    void theBuiltInKeyIsTheRegistrys();
+    void aCopyWithTheRegistrysKeyKeepsOnlyWhatTheRegistrySigned();
     void listingsAddedSinceTheyWereSeenCountAsNew();
 };
 
@@ -384,7 +386,7 @@ void TestRegistry::filterNarrowsByWordsTierAndHost()
 void TestRegistry::asksByDefaultAndRequestsNothing()
 {
     Case c(QStringLiteral("ask_by_default"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     QCOMPARE(service.checkPolicy(), RegistryService::CheckPolicy::Ask);
     QVERIFY(!service.asked());
     QVERIFY(!service.hasCatalog());
@@ -402,7 +404,7 @@ void TestRegistry::workOfflineStopsEveryRequest()
 {
     Case c(QStringLiteral("work_offline"));
     c.settings->setValue(QStringLiteral("extensions/network/offline"), true);
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     for (const auto policy : {RegistryService::CheckPolicy::Ask, RegistryService::CheckPolicy::Daily}) {
         service.setCheckPolicy(policy);
         QVERIFY(!service.blockedReason().isEmpty());
@@ -418,7 +420,7 @@ void TestRegistry::leavingWorkOfflineAllowsTheRequestTheUserAsksFor()
 {
     Case c(QStringLiteral("work_offline_then_online"));
     c.settings->setValue(QStringLiteral("extensions/network/offline"), true);
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     QVERIFY(!service.checkNow());
     QCOMPARE(c.network.requests.size(), 0);
     c.settings->setValue(QStringLiteral("extensions/network/offline"), false);
@@ -431,7 +433,7 @@ void TestRegistry::leavingWorkOfflineAllowsTheRequestTheUserAsksFor()
 void TestRegistry::neverCheckStopsEveryRequest()
 {
     Case c(QStringLiteral("never_check"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     service.setCheckPolicy(RegistryService::CheckPolicy::Never);
     QCOMPARE(c.settings->value(QStringLiteral("registry/check")).toString(), QStringLiteral("never"));
     QVERIFY(!service.blockedReason().isEmpty());
@@ -444,7 +446,7 @@ void TestRegistry::neverCheckStopsEveryRequest()
 void TestRegistry::anInsecureAddressIsNotRequested()
 {
     Case c(QStringLiteral("insecure_address"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     for (const auto *address : {"http://registry.example.org/index.json", "ftp://example.org/i.json",
                                 "file:///etc/passwd", "https://user:secret@example.org/index.json",
                                 "not an address"}) {
@@ -459,7 +461,7 @@ void TestRegistry::anInsecureAddressIsNotRequested()
 void TestRegistry::checkNowMakesOneBareRequestAndKeepsTheCatalogue()
 {
     Case c(QStringLiteral("check_now"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     QSignalSpy started(&service, &RegistryService::checkStarted);
     QSignalSpy changed(&service, &RegistryService::catalogChanged);
     QVERIFY(service.checkNow());
@@ -512,7 +514,7 @@ void TestRegistry::checkNowMakesOneBareRequestAndKeepsTheCatalogue()
 void TestRegistry::dailyChecksAtMostOnceADay()
 {
     Case c(QStringLiteral("daily"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     service.setCheckPolicy(RegistryService::CheckPolicy::Daily);
     QVERIFY(service.checkIfDue());
     QVERIFY(finish(service));
@@ -535,7 +537,7 @@ void TestRegistry::dailyChecksAtMostOnceADay()
 void TestRegistry::anOlderCatalogueIsNotKept()
 {
     Case c(QStringLiteral("older_catalogue"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     QVERIFY(service.checkNow());
     QVERIFY(finish(service));
     const auto sequence = service.catalog().sequence();
@@ -570,7 +572,7 @@ void TestRegistry::anOlderCatalogueIsNotKept()
 void TestRegistry::aDamagedDownloadIsNotKept()
 {
     Case c(QStringLiteral("damaged_download"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     c.network.body = QByteArrayLiteral("<html>Sign in to continue</html>");
     QVERIFY(service.checkNow());
     QString message;
@@ -591,7 +593,7 @@ void TestRegistry::aDamagedDownloadIsNotKept()
 void TestRegistry::aRedirectIsNotFollowed()
 {
     Case c(QStringLiteral("redirect"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     c.network.status = 302;
     QVERIFY(service.checkNow());
     QVERIFY(!finish(service));
@@ -604,13 +606,13 @@ void TestRegistry::theKeptCopyLoadsWithoutARequest()
 {
     Case c(QStringLiteral("kept_copy"));
     {
-        RegistryService service(c.settings.get(), &c.network, c.cache);
+        registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
         QVERIFY(service.checkNow());
         QVERIFY(finish(service));
     }
     QCOMPARE(c.network.requests.size(), 1);
     // The next start of the application: the kept copy is there, and nothing is asked for.
-    RegistryService next(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService next(c.settings.get(), &c.network, c.cache);
     QVERIFY(next.hasCatalog());
     QCOMPARE(next.catalog().components().size(), 9);
     QVERIFY(next.lastChecked().isValid());
@@ -623,7 +625,7 @@ void TestRegistry::theKeptCopyLoadsWithoutARequest()
     QVERIFY(damaged.open(QIODevice::WriteOnly | QIODevice::Truncate));
     damaged.write("{");
     damaged.close();
-    RegistryService afterDamage(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService afterDamage(c.settings.get(), &c.network, c.cache);
     QVERIFY(!afterDamage.hasCatalog());
     QCOMPARE(c.network.requests.size(), 1);
 }
@@ -631,7 +633,7 @@ void TestRegistry::theKeptCopyLoadsWithoutARequest()
 void TestRegistry::anOrganizationsAddressIsUsed()
 {
     Case c(QStringLiteral("own_address"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     QSignalSpy changed(&service, &RegistryService::settingsChanged);
     service.setIndexUrl(QStringLiteral("  https://plugins.example-utility.org/hydrocouple/index.json "));
     QCOMPARE(changed.size(), 1);
@@ -653,7 +655,7 @@ void TestRegistry::anOrganizationsAddressIsUsed()
 void TestRegistry::anotherAddressStartsWithoutTheKeptCopy()
 {
     Case c(QStringLiteral("another_address"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     QVERIFY(service.checkNow());
     QVERIFY(finish(service));
     const auto sequence = service.catalog().sequence();
@@ -782,8 +784,8 @@ void TestRegistry::withoutAKeyNoSignatureIsRequested()
 {
     Case c(QStringLiteral("no_key"));
     c.serveSigned(fixture());
-    RegistryService service(c.settings.get(), &c.network, c.cache);
-    // This build carries no key, which is the state every test above ran in.
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
+    // A copy with no key, which is the state every test above ran in.
     QVERIFY(service.trustedKeys().isEmpty());
     QVERIFY(service.checkNow());
     QVERIFY(finish(service));
@@ -798,7 +800,7 @@ void TestRegistry::withAKeyASignedCatalogueIsKeptAndVerified()
 {
     Case c(QStringLiteral("signed"));
     c.serveSigned(fixture());
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     service.setTrustedKeys({registrytest::testKey().trusted(QStringLiteral("HydroCouple Registry"))});
     QSignalSpy started(&service, &RegistryService::checkStarted);
     QVERIFY(service.checkNow());
@@ -828,7 +830,7 @@ void TestRegistry::withAKeyASignedCatalogueIsKeptAndVerified()
 
     // Both files are kept, and a new start reads them back as verified with no request.
     QVERIFY(QFile::exists(QDir(c.cache).filePath(QStringLiteral("index.json.sig"))));
-    RegistryService again(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService again(c.settings.get(), &c.network, c.cache);
     // Before it is given the key it reads the kept copy as any catalogue, unverified.
     QVERIFY(again.hasCatalog());
     QVERIFY(!again.verified());
@@ -842,7 +844,7 @@ void TestRegistry::withAKeyAChangedCatalogueIsNotKept()
 {
     Case c(QStringLiteral("changed_catalogue"));
     c.serveSigned(fixture());
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     service.setTrustedKeys({registrytest::testKey().trusted()});
     QVERIFY(service.checkNow());
     QVERIFY(finish(service));
@@ -883,7 +885,7 @@ void TestRegistry::withAKeyAChangedCatalogueIsNotKept()
 void TestRegistry::withAKeyAMissingSignatureIsNotKept()
 {
     Case c(QStringLiteral("missing_signature"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     service.setTrustedKeys({registrytest::testKey().trusted()});
     QVERIFY(service.checkNow());
     QString message;
@@ -904,7 +906,7 @@ void TestRegistry::withAKeyAnotherKeysSignatureIsNotKept()
 {
     Case c(QStringLiteral("another_key"));
     c.serveSigned(fixture(), registrytest::otherKey());
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     service.setTrustedKeys({registrytest::testKey().trusted()});
     QVERIFY(service.checkNow());
     QString message;
@@ -940,7 +942,7 @@ void TestRegistry::aReplayedOlderSignedCatalogueIsNotKept()
         root.insert(QLatin1String("sequence"), sequence - 1);
     });
     {
-        RegistryService service(c.settings.get(), &c.network, c.cache);
+        registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
         service.setTrustedKeys(keys);
         c.serveSigned(fixture());
         QVERIFY(service.checkNow());
@@ -957,7 +959,7 @@ void TestRegistry::aReplayedOlderSignedCatalogueIsNotKept()
     // Deleting the kept copy does not open the door to the older one.
     QVERIFY(QFile::remove(QDir(c.cache).filePath(QStringLiteral("index.json"))));
     QVERIFY(QFile::remove(QDir(c.cache).filePath(QStringLiteral("index.json.sig"))));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     service.setTrustedKeys(keys);
     QVERIFY(!service.hasCatalog());
     c.serveSigned(older);
@@ -978,7 +980,7 @@ void TestRegistry::aKeptCopyChangedOnDiskIsNotLoaded()
     Case c(QStringLiteral("changed_on_disk"));
     const QList<openswmmvis::RegistryTrustedKey> keys{registrytest::testKey().trusted()};
     {
-        RegistryService service(c.settings.get(), &c.network, c.cache);
+        registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
         service.setTrustedKeys(keys);
         c.serveSigned(fixture());
         QVERIFY(service.checkNow());
@@ -994,7 +996,7 @@ void TestRegistry::aKeptCopyChangedOnDiskIsNotLoaded()
     kept.write(bytes);
     kept.close();
 
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     service.setTrustedKeys(keys);
     QVERIFY(!service.hasCatalog());
     QVERIFY(!service.verified());
@@ -1146,7 +1148,7 @@ void TestRegistry::listingsAddedSinceTheyWereSeenCountAsNew()
 {
     const auto lake = QStringLiteral("org.example.coupling.lake");
     Case c(QStringLiteral("new_listings"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     QVERIFY(service.newListings().isEmpty()); // No catalogue yet.
     QVERIFY(service.checkNow());
     QVERIFY(finish(service));
@@ -1174,8 +1176,71 @@ void TestRegistry::listingsAddedSinceTheyWereSeenCountAsNew()
     // Once seen it is new no longer, also after a restart.
     service.markListingsSeen();
     QVERIFY(service.newListings().isEmpty());
-    RegistryService next(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService next(c.settings.get(), &c.network, c.cache);
     QVERIFY(next.newListings().isEmpty());
+}
+
+void TestRegistry::theBuiltInKeyIsTheRegistrys()
+{
+    const auto keys = RegistrySignature::builtInKeys();
+    QCOMPARE(keys.size(), 1);
+    QCOMPARE(keys.first().name, QStringLiteral("HydroCouple Registry"));
+    // The identifier the registry publishes for keys/index-signing.pub.
+    QCOMPARE(keys.first().id(),
+             QStringLiteral("2b9ec7376fdc3d1059a880f49a872b04ec6f4d4bb9cc3ae1fe51a8d7f2372d60"));
+
+    // The index and signature the registry published on 2026-12-27, kept as files. Only the
+    // holder of the private key could have made a signature that holds here.
+    const auto index = registrytest::published("index.json");
+    const auto signature = registrytest::published("index.json.sig");
+    QVERIFY(!index.isEmpty() && !signature.isEmpty());
+    QString why, signedBy;
+    QVERIFY2(RegistrySignature::verify(index, signature, keys, &why, &signedBy), qPrintable(why));
+    QCOMPARE(signedBy, QStringLiteral("HydroCouple Registry"));
+
+    // One byte of the index changed, and the same signature no longer holds.
+    auto changed = index;
+    changed[changed.size() / 2] = static_cast<char>(changed.at(changed.size() / 2) ^ 1);
+    QVERIFY(!RegistrySignature::verify(changed, signature, keys, &why));
+    // The tests' own key is not the registry's.
+    QVERIFY(!RegistrySignature::verify(index, registrytest::signatureFileFor(index), keys, &why));
+}
+
+void TestRegistry::aCopyWithTheRegistrysKeyKeepsOnlyWhatTheRegistrySigned()
+{
+    // The service as SWMMVis makes it, with the key built in.
+    Case c(QStringLiteral("built_in_key"));
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    QCOMPARE(service.trustedKeys().size(), 1);
+
+    // An index with no signature, and one signed by another key, are not kept.
+    QVERIFY(service.checkNow());
+    QVERIFY(!finish(service));
+    QVERIFY(!service.hasCatalog());
+    c.serveSigned(fixture());
+    QVERIFY(service.checkNow());
+    QVERIFY(!finish(service));
+    QVERIFY(!service.hasCatalog());
+    QVERIFY(!QFile::exists(QDir(c.cache).filePath(QStringLiteral("index.json"))));
+
+    // What the registry published is kept, verified, and named as the registry's.
+    c.network.body = registrytest::published("index.json");
+    c.network.signatureStatus = 200;
+    c.network.signatureBody = registrytest::published("index.json.sig");
+    QVERIFY(service.checkNow());
+    QString message;
+    QVERIFY2(finish(service, &message), qPrintable(message));
+    QVERIFY(service.hasCatalog());
+    QVERIFY(service.verified());
+    QCOMPARE(service.signedBy(), QStringLiteral("HydroCouple Registry"));
+    QCOMPARE(service.catalog().components().size(), 6);
+    QVERIFY(service.catalog().revoked().isEmpty());
+
+    // And it is still verified when SWMMVis starts again, from the kept copy alone.
+    const auto requests = c.network.requests.size();
+    RegistryService next(c.settings.get(), &c.network, c.cache);
+    QVERIFY(next.hasCatalog() && next.verified());
+    QCOMPARE(c.network.requests.size(), requests);
 }
 
 QTEST_MAIN(TestRegistry)

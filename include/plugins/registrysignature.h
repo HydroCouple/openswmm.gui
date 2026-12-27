@@ -40,8 +40,8 @@ public:
 
     /**
      * @brief The keys built into this copy of SWMMVis.
-     * @return Empty until the Foundation's signing key exists. While it is empty a catalogue
-     *   can be read but is never reported as verified, and nothing is installed from it.
+     * @return The HydroCouple Registry's index signing key. A copy built with an empty list
+     *   can read a catalogue but never reports it as verified, and installs nothing from it.
      */
     static QList<RegistryTrustedKey> builtInKeys();
 

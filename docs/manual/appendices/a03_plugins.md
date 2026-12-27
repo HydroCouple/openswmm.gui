@@ -67,9 +67,9 @@ Engine filter and process-component rows remain informational.
 **Browse** lists the HydroCouple catalogue of components, plugins and assistant
 skills, from a copy kept on your computer. The first time you open the tab,
 SWMMVis asks whether to download the catalogue and says what is sent: a request
-for the catalogue, a public file, and one for its signature if this copy of
-SWMMVis checks it, with no account and no identifier, and nothing about you,
-your computer or your models. Nothing is requested until you choose
+for the catalogue, a public file, and one for its signature, with no account
+and no identifier, and nothing about you, your computer or your models. Nothing
+is requested until you choose
 **Check now** or **Check daily**. **Not now** leaves the tab empty until you
 press **Check now** on the tab, which downloads the catalogue once.
 
@@ -88,11 +88,11 @@ press **Check now** on the tab, which downloads the catalogue once.
 - The line above the list says which catalogue is kept and when it was last
   checked. A catalogue older than the one already kept is refused, so an old
   copy cannot be put back in its place.
-- A copy of SWMMVis that carries the registry's public key keeps a catalogue
+- SWMMVis carries the HydroCouple Registry's public key and keeps a catalogue
   only when its signature holds for that key, and the line then says **Its
   signature holds**. A catalogue that was changed after it was signed, or
   that has no signature, is refused with the reason, and the kept one stays.
-  A copy with no key says that the signature is not checked.
+  A copy built without the key says that the signature is not checked.
 
 ### Installing from the catalogue
 

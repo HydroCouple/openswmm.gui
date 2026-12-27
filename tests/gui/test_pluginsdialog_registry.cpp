@@ -190,7 +190,7 @@ void TestPluginsDialogRegistry::initTestCase()
 void TestPluginsDialogRegistry::installedTabListsWhatCanLoad()
 {
     Case c(QStringLiteral("dialog_installed"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     PluginsDialog dialog(&service, nullptr);
     const Parts p(dialog);
     QVERIFY(p.complete());
@@ -239,7 +239,7 @@ void TestPluginsDialogRegistry::installedTabListsWhatCanLoad()
 void TestPluginsDialogRegistry::nothingIsRequestedBeforeTheAnswer()
 {
     Case c(QStringLiteral("dialog_ask"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     PluginsDialog dialog(&service, nullptr);
     Asker asker;
     dialog.setAskHandler(asker.handler());
@@ -306,7 +306,7 @@ void TestPluginsDialogRegistry::theStatusLineSaysWhetherTheSignatureHolds()
 {
     Case c(QStringLiteral("dialog_signed"));
     c.serveSigned(registrytest::fixture());
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     service.setTrustedKeys({registrytest::testKey().trusted(QStringLiteral("HydroCouple Registry"))});
     service.setAsked(true);
     PluginsDialog dialog(&service, nullptr);
@@ -342,7 +342,7 @@ void TestPluginsDialogRegistry::theStatusLineSaysWhetherTheSignatureHolds()
 void TestPluginsDialogRegistry::checkDailyIsRememberedAndChecksOnOpening()
 {
     Case c(QStringLiteral("dialog_daily"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     Asker asker;
     asker.answer = Choice::CheckDaily;
     {
@@ -393,7 +393,7 @@ void TestPluginsDialogRegistry::workOfflineNeitherAsksNorRequests()
     Case c(QStringLiteral("dialog_offline"));
     c.settings->setValue(QStringLiteral("extensions/network/offline"), true);
     c.settings->setValue(QStringLiteral("registry/check"), QStringLiteral("daily"));
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     PluginsDialog dialog(&service, nullptr);
     Asker asker;
     asker.answer = Choice::CheckNow;
@@ -418,7 +418,7 @@ void TestPluginsDialogRegistry::browseListsFiltersAndDescribes()
     Case c(QStringLiteral("dialog_browse"));
     c.keepFixture();
     c.settings->setValue(QStringLiteral("registry/asked"), true);
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     QVERIFY(service.hasCatalog());
     PluginsDialog dialog(&service, nullptr);
     const Parts p(dialog);
@@ -495,7 +495,7 @@ void TestPluginsDialogRegistry::listingTextIsShownAsText()
     Case c(QStringLiteral("dialog_listing_text"));
     c.keepFixture();
     c.settings->setValue(QStringLiteral("registry/asked"), true);
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     PluginsDialog dialog(&service, nullptr);
     const Parts p(dialog);
     dialog.show();
@@ -580,7 +580,7 @@ void TestPluginsDialogRegistry::installIsOffWithTheReasonUntilTheCatalogueIsChec
     Case c(QStringLiteral("dialog_install_unchecked"));
     c.keepFixture();
     c.settings->setValue(QStringLiteral("registry/asked"), true);
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     openswmmvis::ComponentStore store(QDir(c.folder).filePath(QStringLiteral("components")));
     PluginsDialog dialog(&service, nullptr, &store);
     const Parts p(dialog);
@@ -640,7 +640,7 @@ void TestPluginsDialogRegistry::aSkillIsInstalledAndRemovedFromBrowse()
     c.serveSigned(QJsonDocument(index).toJson());
     c.network.answers[address] = {200, archive, {}};
 
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     service.setTrustedKeys({registrytest::testKey().trusted(QStringLiteral("HydroCouple Registry"))});
     service.setAsked(true);
     openswmmvis::ComponentStore store(QDir(c.folder).filePath(QStringLiteral("components")));
@@ -782,7 +782,7 @@ void TestPluginsDialogRegistry::theUpdatesTabNamesWhatIsNewerAndWhatWasRevoked()
     seen.removeLast();
     c.settings->setValue(QStringLiteral("registry/seenListings"), seen);
 
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     service.setTrustedKeys({registrytest::testKey().trusted(QStringLiteral("HydroCouple Registry"))});
     service.setAsked(true);
     PluginsDialog dialog(&service, nullptr, &store);
@@ -872,7 +872,7 @@ void TestPluginsDialogRegistry::bothDialogsPassTheAccessibilityChecks()
 {
     Case c(QStringLiteral("dialog_a11y"));
     c.keepFixture();
-    RegistryService service(c.settings.get(), &c.network, c.cache);
+    registrytest::KeylessService service(c.settings.get(), &c.network, c.cache);
     PluginsDialog plugins(&service, nullptr);
     swmmvis_test::assertDialogA11y(&plugins);
     RegistryConsentDialog consent(RegistryService::defaultIndexUrl(), true);
