@@ -10,23 +10,36 @@
  * @license GPL-3.0-or-later
  */
 #include "dialog_a11y_checks.h"
+#include "plugins/componentstore.h"
 #include "plugins/registrycatalogmodel.h"
+#include "plugins/registryinstaller.h"
 #include "plugins/registryservice.h"
 #include "registrytestsupport.h"
 #include "ui/dialogs/pluginsdialog.h"
 #include "ui/dialogs/registryconsentdialog.h"
+#include "ui/dialogs/registryinstalldialog.h"
+#include "ziptestsupport.h"
 
+#include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <QTest>
 #include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextDocument>
+#include <QTimer>
 #include <QTreeView>
 #include <QTreeWidget>
 
@@ -58,13 +71,28 @@ struct Parts {
           host(dialog.findChild<QComboBox *>(QStringLiteral("pluginsBrowseHost"))),
           splitter(dialog.findChild<QSplitter *>(QStringLiteral("pluginsBrowseSplitter"))),
           view(dialog.findChild<QTreeView *>(QStringLiteral("pluginsBrowseView"))),
-          detail(dialog.findChild<QTextBrowser *>(QStringLiteral("pluginsBrowseDetail")))
+          detail(dialog.findChild<QTextBrowser *>(QStringLiteral("pluginsBrowseDetail"))),
+          installNote(dialog.findChild<QLabel *>(QStringLiteral("pluginsInstallNote"))),
+          install(dialog.findChild<QPushButton *>(QStringLiteral("pluginsInstall"))),
+          remove(dialog.findChild<QPushButton *>(QStringLiteral("pluginsRemove")))
     {
     }
     bool complete() const
     {
         return tabs && tree && status && empty && check && search && tier && host && splitter &&
-               view && detail;
+               view && detail && installNote && install && remove;
+    }
+    /** @brief The text of every row of the Installed tree, one line a row. */
+    QString installedText() const
+    {
+        QStringList lines;
+        for (QTreeWidgetItemIterator it(tree); *it; ++it) {
+            QStringList cells;
+            for (int column = 0; column < tree->columnCount(); ++column)
+                cells << (*it)->text(column);
+            lines << cells.join(QLatin1Char('|'));
+        }
+        return lines.join(QLatin1Char('\n'));
     }
     /** @brief Select the listing with this identifier; false if the list does not show it. */
     bool select(const QString &id) const
@@ -109,6 +137,9 @@ struct Parts {
     QSplitter *splitter;
     QTreeView *view;
     QTextBrowser *detail;
+    QLabel *installNote;
+    QPushButton *install;
+    QPushButton *remove;
 };
 
 /** @brief Counts how often the first-use question is put, and answers it. */
@@ -142,6 +173,8 @@ private slots:
     void browseListsFiltersAndDescribes();
     void listingTextIsShownAsText();
     void theQuestionSaysWhatIsSent();
+    void installIsOffWithTheReasonUntilTheCatalogueIsChecked();
+    void aSkillIsInstalledAndRemovedFromBrowse();
     void bothDialogsPassTheAccessibilityChecks();
 };
 
@@ -423,7 +456,7 @@ void TestPluginsDialogRegistry::browseListsFiltersAndDescribes()
     for (const auto *expected : {"Depth Contours (test listing)", "org.example.swmmvis.contours",
                                  "Verified", "SWMMVis extension", "MIT", "2.1.0", "Example Author",
                                  "example/swmmvis-contours", "macos arm64", "windows x86_64",
-                                 "linux x86_64", "does not install"})
+                                 "linux x86_64"})
         QVERIFY2(text.contains(QLatin1String(expected)), expected);
     QVERIFY(text.contains(QStringLiteral("SHA-256 ") + QString(64, QLatin1Char('a'))));
     // Whether it has a file for the computer the test runs on, in the detail and in the list.
@@ -442,7 +475,8 @@ void TestPluginsDialogRegistry::browseListsFiltersAndDescribes()
     // A built-in listing has nothing to install, and says so by leaving the note out.
     QVERIFY(p.select(QStringLiteral("org.hydrocouple.openswmm.builtin.input")));
     QVERIFY(p.detail->toPlainText().contains(QStringLiteral("Nothing to install")));
-    QVERIFY(!p.detail->toPlainText().contains(QStringLiteral("does not install")));
+    QVERIFY(!p.install->isEnabled());
+    QVERIFY(!p.remove->isVisible());
 
     // A part installed by pip names its package.
     QVERIFY(p.select(QStringLiteral("org.example.coupling.river")));
@@ -536,6 +570,174 @@ void TestPluginsDialogRegistry::theQuestionSaysWhatIsSent()
         QVERIFY(!text.contains(QStringLiteral("GitHub")));
         QVERIFY(!text.contains(QStringLiteral("registry.hydrocouple.org")));
     }
+}
+
+void TestPluginsDialogRegistry::installIsOffWithTheReasonUntilTheCatalogueIsChecked()
+{
+    // A kept catalogue that no key vouches for is listed, and nothing is installed from it.
+    Case c(QStringLiteral("dialog_install_unchecked"));
+    c.keepFixture();
+    c.settings->setValue(QStringLiteral("registry/asked"), true);
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    openswmmvis::ComponentStore store(QDir(c.folder).filePath(QStringLiteral("components")));
+    PluginsDialog dialog(&service, nullptr, &store);
+    const Parts p(dialog);
+    QVERIFY(p.complete());
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    p.tabs->setCurrentIndex(1);
+    QVERIFY(p.select(QStringLiteral("org.example.swmmvis.contours")));
+    QVERIFY(p.install->isVisible());
+    QVERIFY(!p.install->isEnabled());
+    QVERIFY2(p.installNote->text().contains(QStringLiteral("no key")), qPrintable(p.installNote->text()));
+    QCOMPARE(p.install->toolTip(), p.installNote->text());
+    QVERIFY(!p.remove->isVisible());
+    picture(&dialog, "plugins_browse_install_off.png");
+    QCOMPARE(c.network.requests.size(), 0);
+}
+
+void TestPluginsDialogRegistry::aSkillIsInstalledAndRemovedFromBrowse()
+{
+    const auto id = QStringLiteral("org.example.skills.calibration");
+    const auto skill = QStringLiteral("calibrate-model");
+    Case c(QStringLiteral("dialog_install_skill"));
+
+    // The fixture's skill listing, given a name and one file: an archive made here.
+    const auto archive = ziptest::makeZip(
+        {{skill.toUtf8() + "/", {}, false, 0040755},
+         {skill.toUtf8() + "/SKILL.md",
+          "---\nname: calibrate-model\ndescription: Calibrate a model.\n---\n# Calibrate\n"}});
+    const auto address =
+        QStringLiteral("https://github.com/example/calibration-skill/releases/download/v0.3.0/skill.zip");
+    auto index = QJsonDocument::fromJson(registrytest::fixture()).object();
+    auto components = index.value(QStringLiteral("components")).toArray();
+    for (int i = 0; i < components.size(); ++i) {
+        auto component = components.at(i).toObject();
+        if (component.value(QStringLiteral("id")).toString() != id)
+            continue;
+        QCOMPARE(component.value(QStringLiteral("repository")).toString(),
+                 QStringLiteral("https://github.com/example/calibration-skill"));
+        auto manifest = component.value(QStringLiteral("manifest")).toObject();
+        auto parts = manifest.value(QStringLiteral("parts")).toArray();
+        auto part = parts.at(0).toObject();
+        part.insert(QStringLiteral("skill"), skill);
+        part.insert(QStringLiteral("artifacts"),
+                    QJsonArray{QJsonObject{
+                        {QStringLiteral("platform"), QStringLiteral("any")},
+                        {QStringLiteral("url"), address},
+                        {QStringLiteral("sha256"),
+                         QString::fromLatin1(
+                             QCryptographicHash::hash(archive, QCryptographicHash::Sha256).toHex())},
+                        {QStringLiteral("size"), archive.size()}}});
+        parts[0] = part;
+        manifest.insert(QStringLiteral("parts"), parts);
+        component.insert(QStringLiteral("manifest"), manifest);
+        components[i] = component;
+    }
+    index.insert(QStringLiteral("components"), components);
+    c.serveSigned(QJsonDocument(index).toJson());
+    c.network.answers[address] = {200, archive, {}};
+
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    service.setTrustedKeys({registrytest::testKey().trusted(QStringLiteral("HydroCouple Registry"))});
+    service.setAsked(true);
+    openswmmvis::ComponentStore store(QDir(c.folder).filePath(QStringLiteral("components")));
+    PluginsDialog dialog(&service, nullptr, &store);
+    const Parts p(dialog);
+    QVERIFY(p.complete());
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    p.tabs->setCurrentIndex(1);
+    QSignalSpy finished(&service, &RegistryService::checkFinished);
+    p.check->click();
+    QVERIFY(finished.wait(2000));
+    QVERIFY(service.verified());
+    QVERIFY(p.select(id));
+    QVERIFY2(p.install->isEnabled(), qPrintable(p.installNote->text()));
+    QVERIFY(!p.remove->isVisible());
+    const auto requestsBefore = c.network.requests.size();
+
+    // The installation window is modal: a timer works it, one page at a time.
+    QStringList seen;
+    bool confirmWasOffUntilTicked = false, nothingRequestedBeforeProceed = false;
+    QTimer driver;
+    driver.setInterval(20);
+    connect(&driver, &QTimer::timeout, this, [&] {
+        auto *window = qobject_cast<RegistryInstallDialog *>(QApplication::activeModalWidget());
+        if (!window)
+            return;
+        auto *pages = window->findChild<QStackedWidget *>(QStringLiteral("registryInstallPages"));
+        auto button = [&](const char *name) {
+            return window->findChild<QPushButton *>(QLatin1String(name));
+        };
+        const auto page = pages->currentIndex();
+        if (page == 0 && !seen.contains(QStringLiteral("before"))) {
+            seen << QStringLiteral("before");
+            nothingRequestedBeforeProceed = c.network.requests.size() == requestsBefore;
+            picture(window, "install_1_before.png");
+            // A failed check marks this test failed; the window is worked on regardless.
+            swmmvis_test::assertDialogA11y(window);
+            button("registryInstallProceed")->click();
+        } else if (page == 2 && !seen.contains(QStringLiteral("consent"))) {
+            seen << QStringLiteral("consent");
+            auto *second = window->findChild<QCheckBox *>(QStringLiteral("registryInstallSecondAsk"));
+            auto *confirm = button("registryInstallConfirm");
+            confirmWasOffUntilTicked = second->isVisible() && !confirm->isEnabled();
+            picture(window, "install_2_consent.png");
+            second->setChecked(true);
+            if (confirm->isEnabled())
+                confirm->click();
+        } else if (page == 3 && !seen.contains(QStringLiteral("outcome"))) {
+            seen << QStringLiteral("outcome");
+            picture(window, "install_3_outcome.png");
+            button("registryInstallClose")->click();
+        }
+    });
+    driver.start();
+    p.install->click(); // Returns when the installation window closes.
+    driver.stop();
+
+    QCOMPARE(seen, (QStringList{QStringLiteral("before"), QStringLiteral("consent"), QStringLiteral("outcome")}));
+    QVERIFY(nothingRequestedBeforeProceed);
+    QVERIFY(confirmWasOffUntilTicked);
+    QCOMPARE(c.network.requests.size(), requestsBefore + 1);
+    QVERIFY(store.isInstalled(id, QStringLiteral("0.3.0")));
+    QVERIFY(QFileInfo::exists(
+        QDir(store.folderFor(id, QStringLiteral("0.3.0"))).filePath(skill + QStringLiteral("/SKILL.md"))));
+
+    // The window says so: in the list, beside the buttons and on the Installed tab.
+    QVERIFY(p.select(id));
+    QCOMPARE(p.view->currentIndex().siblingAtColumn(RegistryCatalogModel::Status).data().toString(),
+             QStringLiteral("Installed"));
+    QVERIFY2(p.installNote->text().contains(QStringLiteral("0.3.0 is installed")),
+             qPrintable(p.installNote->text()));
+    QVERIFY(!p.install->isEnabled());
+    QVERIFY(p.remove->isVisible());
+    QVERIFY2(p.installedText().contains(QStringLiteral("Installed from the catalogue")),
+             qPrintable(p.installedText()));
+    QVERIFY(p.installedText().contains(QStringLiteral("Catalogue, Community")));
+    picture(&dialog, "plugins_browse_installed.png");
+
+    // Remove asks first. Cancel keeps it; Remove deletes it.
+    for (const bool agree : {false, true}) {
+        QTimer::singleShot(50, this, [agree] {
+            auto *question = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!question)
+                return;
+            for (auto *each : question->buttons())
+                if ((question->buttonRole(each) == QMessageBox::DestructiveRole) == agree) {
+                    each->click();
+                    return;
+                }
+        });
+        p.remove->click();
+        QCOMPARE(store.isInstalled(id, QStringLiteral("0.3.0")), !agree);
+    }
+    QVERIFY(p.select(id));
+    QVERIFY(!p.remove->isVisible());
+    QVERIFY2(p.install->isEnabled(), qPrintable(p.installNote->text()));
+    QVERIFY(!p.installedText().contains(QStringLiteral("Installed from the catalogue")));
+    QVERIFY(QDir(store.incoming()).isEmpty());
 }
 
 void TestPluginsDialogRegistry::bothDialogsPassTheAccessibilityChecks()

@@ -36,8 +36,10 @@ class QTreeView;
 class QTreeWidget;
 namespace openswmmvis
 {
+class ComponentStore;
 class RegistryCatalogModel;
 class RegistryFilterModel;
+class RegistryInstaller;
 class RegistryService;
 }
 
@@ -65,7 +67,9 @@ public:
      * @param[in] parent Optional QWidget owner.
      * @brief As above, over a given service.
      */
-    PluginsDialog(openswmmvis::RegistryService *service, QWidget *parent);
+    /// `store` is where installed components are kept; none means the per-user one.
+    PluginsDialog(openswmmvis::RegistryService *service, QWidget *parent,
+                  openswmmvis::ComponentStore *store = nullptr);
     /**
      * @brief Destroy owned view and disconnect receiver; shared registry/plugins remain owned
      *   elsewhere.
@@ -74,6 +78,8 @@ public:
 
     /** @brief Replace how the first-use question is put. */
     void setAskHandler(AskHandler handler) { m_ask = std::move(handler); }
+    /// The installer behind the Install button, so a test can set its host and checks.
+    openswmmvis::RegistryInstaller *installer() const { return m_installer; }
 
 protected:
     /** @brief On first show, lets the service check if the Daily setting says one is due. */
@@ -92,6 +98,8 @@ private slots:
     void onCheckNow();
     /** @brief A tab was chosen: the first time it is Browse, put the first-use question. */
     void onTabChanged(int index);
+    void onInstall();
+    void onRemove();
 
 private:
     /**
@@ -117,8 +125,11 @@ private:
     void refreshBrowse();
     /** @brief Show the selected listing in the detail pane. Listing text is escaped. */
     void showDetail();
+    void refreshInstallRow();
 
     openswmmvis::RegistryService *m_service = nullptr; ///< Borrowed.
+    openswmmvis::ComponentStore *m_store = nullptr;     ///< Borrowed.
+    openswmmvis::RegistryInstaller *m_installer = nullptr; ///< Owned, as a child.
     AskHandler m_ask;
     bool m_shown = false;
     QString m_checkMessage; ///< What the last check reported, for the status line.
@@ -136,6 +147,9 @@ private:
     QTreeView *m_browseView = nullptr;
     QTextBrowser *m_detail = nullptr;
     QLabel *m_browseEmpty = nullptr;
+    QLabel *m_installNote = nullptr;   ///< Why the selected listing can or cannot be installed.
+    QPushButton *m_install = nullptr;
+    QPushButton *m_remove = nullptr;
 };
 
 #endif // PLUGINSDIALOG_H

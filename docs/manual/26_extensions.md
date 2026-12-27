@@ -23,8 +23,10 @@ user plugin directory.
 
 The **Browse** tab lists the HydroCouple catalogue of components, plugins and assistant
 skills. SWMMVis asks before it requests the catalogue for the first time, and requests
-nothing until you choose **Check now** or **Check daily**; see \ref manual_plugins. This
-version lists the catalogue and does not install from it.
+nothing until you choose **Check now** or **Check daily**; see \ref manual_plugins.
+**Install…** downloads a listing's files from its author's release page, checks them
+against the signed catalogue, and asks before anything is installed. An installed SWMMVis
+extension is loaded the next time SWMMVis starts.
 
 Enable or disable an extension with its checkbox, then restart SWMMVis. The same
 switches are in **Preferences → Extensions → Installed** (see \ref manual_preferences),

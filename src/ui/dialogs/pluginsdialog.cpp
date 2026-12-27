@@ -9,10 +9,13 @@
 
 #include "ui/dialogs/pluginsdialog.h"
 
+#include "plugins/componentstore.h"
 #include "plugins/filefilterregistry.h"
 #include "plugins/extensionmanager.h"
 #include "plugins/registrycatalogmodel.h"
+#include "plugins/registryinstaller.h"
 #include "plugins/registryservice.h"
+#include "ui/dialogs/registryinstalldialog.h"
 #include <openswmm/engine/openswmm_process_components.h>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -30,6 +33,7 @@
 #include <QHash>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSet>
 #include <QSplitter>
@@ -87,9 +91,19 @@ PluginsDialog::PluginsDialog(QWidget *parent)
 {
 }
 
-PluginsDialog::PluginsDialog(openswmmvis::RegistryService *service, QWidget *parent)
-    : QDialog(parent), m_service(service), m_ask(&RegistryConsentDialog::ask)
+PluginsDialog::PluginsDialog(openswmmvis::RegistryService *service, QWidget *parent,
+                             openswmmvis::ComponentStore *store)
+    : QDialog(parent), m_service(service),
+      m_store(store ? store : openswmmvis::ComponentStore::instance()),
+      m_ask(&RegistryConsentDialog::ask)
 {
+    // The same network object and settings as the catalogue check, so Work offline and the
+    // request rules hold for a download as they do for the catalogue.
+    m_installer = new openswmmvis::RegistryInstaller(m_service, m_store, m_service->network(),
+                                                     m_service->settings(), this);
+    m_installer->setLibraryCheck([](const QString &path) {
+        return openswmmvis::ExtensionManager::instance()->installProblem(path);
+    });
     setWindowTitle(tr("Plugins"));
     // Iteration 2 (D3) — naming wires the app-wide layout persistence.
     setObjectName(QStringLiteral("PluginsDialog"));
@@ -299,8 +313,27 @@ QWidget *PluginsDialog::buildBrowseTab()
                                  "checked, or point to your own copy, in Preferences, Network."),
                               page);
     footer->setWordWrap(true);
+
+    // Under the list and the detail pane: what can be done with the selected listing.
+    auto *installRow = new QHBoxLayout;
+    m_installNote = new QLabel(page);
+    m_installNote->setObjectName(QStringLiteral("pluginsInstallNote"));
+    m_installNote->setTextFormat(Qt::PlainText);
+    m_installNote->setWordWrap(true);
+    installRow->addWidget(m_installNote, 1);
+    m_remove = new QPushButton(tr("Remove"), page);
+    m_remove->setObjectName(QStringLiteral("pluginsRemove"));
+    m_remove->setAutoDefault(false);
+    installRow->addWidget(m_remove);
+    m_install = new QPushButton(tr("Install…"), page);
+    m_install->setObjectName(QStringLiteral("pluginsInstall"));
+    m_install->setAutoDefault(false);
+    installRow->addWidget(m_install);
+    layout->addLayout(installRow);
     layout->addWidget(footer);
 
+    connect(m_install, &QPushButton::clicked, this, &PluginsDialog::onInstall);
+    connect(m_remove, &QPushButton::clicked, this, &PluginsDialog::onRemove);
     connect(m_checkNow, &QPushButton::clicked, this, &PluginsDialog::onCheckNow);
     connect(m_search, &QLineEdit::textChanged, this, [this](const QString &text) {
         m_filterModel->setSearchText(text);
@@ -429,6 +462,7 @@ void PluginsDialog::showDetail()
     const auto &catalog = m_catalogModel->catalog();
     const auto *component = catalog.find(
         m_browseView->currentIndex().data(RegistryCatalogModel::IdRole).toString());
+    refreshInstallRow();
     if (!component) {
         m_detail->clear();
         return;
@@ -494,11 +528,98 @@ void PluginsDialog::showDetail()
     if (!files.isEmpty())
         html += QStringLiteral("<p><b>%1</b></p><ul>%2</ul>")
                     .arg(esc(tr("Files in the author's release")), files.join(QString()));
-    if (component->tier != QLatin1String("built-in"))
-        html += QStringLiteral("<p>%1</p>")
-                    .arg(esc(tr("This version of SWMMVis lists the catalogue and does not install "
-                                "from it. The author publishes the files at the source above.")));
     m_detail->setHtml(html);
+}
+
+void PluginsDialog::refreshInstallRow()
+{
+    using openswmmvis::RegistryCatalogModel;
+    const auto *component = m_catalogModel->catalog().find(
+        m_browseView->currentIndex().data(RegistryCatalogModel::IdRole).toString());
+    const bool listed = component != nullptr;
+    m_installNote->setVisible(listed);
+    m_install->setVisible(listed);
+    m_remove->setVisible(listed);
+    if (!listed)
+        return;
+    QStringList versions;
+    for (const auto &receipt : m_store->versionsOf(component->id))
+        versions << receipt.version;
+    const bool thisVersion = versions.contains(component->version);
+    QString why;
+    const bool installable = m_installer->plan(component->id, &why).has_value();
+    m_install->setEnabled(installable && !m_installer->busy());
+    m_install->setToolTip(installable ? QString() : why);
+    m_remove->setEnabled(!versions.isEmpty());
+    m_remove->setVisible(!versions.isEmpty());
+    if (thisVersion)
+        m_installNote->setText(tr("Version %1 is installed from the catalogue. The program it "
+                                  "attaches to uses it from that program's next start.")
+                                   .arg(component->version));
+    else if (!versions.isEmpty())
+        m_installNote->setText(tr("Version %1 is installed; the catalogue lists %2.")
+                                   .arg(versions.join(QStringLiteral(", ")), component->version));
+    else if (component->tier == QLatin1String("built-in"))
+        m_installNote->setText(tr("It is part of the engine or of SWMMVis: there is nothing to install."));
+    else
+        m_installNote->setText(installable ? tr("It can be installed on this computer.") : why);
+}
+
+void PluginsDialog::onInstall()
+{
+    using openswmmvis::RegistryCatalogModel;
+    const auto id = m_browseView->currentIndex().data(RegistryCatalogModel::IdRole).toString();
+    QString why;
+    const auto plan = m_installer->plan(id, &why);
+    if (!plan) {
+        refreshInstallRow();
+        return;
+    }
+    const auto &catalog = m_catalogModel->catalog();
+    RegistryInstallDialog dialog(m_installer, *plan,
+                                 catalog.label(QStringLiteral("tiers"), plan->component.tier),
+                                 catalog.description(QStringLiteral("tiers"), plan->component.tier), this);
+    dialog.exec();
+    populate();
+    refreshBrowse();
+}
+
+void PluginsDialog::onRemove()
+{
+    using openswmmvis::RegistryCatalogModel;
+    const auto *component = m_catalogModel->catalog().find(
+        m_browseView->currentIndex().data(RegistryCatalogModel::IdRole).toString());
+    if (!component)
+        return;
+    const auto versions = m_store->versionsOf(component->id);
+    if (versions.isEmpty())
+        return;
+    QStringList names;
+    for (const auto &receipt : versions)
+        names << receipt.version;
+    QMessageBox ask(QMessageBox::Question, tr("Remove plugin"),
+                    tr("Remove %1 %2 from this computer?").arg(component->caption, names.join(QStringLiteral(", "))),
+                    QMessageBox::NoButton, this);
+    ask.setObjectName(QStringLiteral("pluginsRemoveQuestion"));
+    ask.setTextFormat(Qt::PlainText);
+    ask.setInformativeText(tr("Its files are deleted. If it is loaded now, it stays in use until "
+                              "SWMMVis is restarted."));
+    auto *remove = ask.addButton(tr("Remove"), QMessageBox::DestructiveRole);
+    ask.setDefaultButton(ask.addButton(QMessageBox::Cancel));
+    ask.exec();
+    if (ask.clickedButton() != remove)
+        return;
+    QStringList failures;
+    for (const auto &receipt : versions) {
+        QString why;
+        if (!m_store->remove(receipt.id, receipt.version, &why))
+            failures << why;
+    }
+    if (!failures.isEmpty())
+        QMessageBox::warning(this, tr("Remove plugin"), failures.join(QLatin1Char('\n')));
+    openswmmvis::ExtensionManager::instance()->rescan();
+    populate();
+    refreshBrowse();
 }
 
 void PluginsDialog::populate()
@@ -596,6 +717,38 @@ void PluginsDialog::populate()
             row->setText(ColVersion, child.version);
             row->setText(ColVendor, child.vendor);
             row->setText(ColLicense, child.licenseType);
+        }
+    }
+    // What was installed from the catalogue, by its receipts. A folder whose receipt cannot
+    // be trusted is listed with the reason, so that it is not silently ignored.
+    QStringList problems;
+    const auto receipts = m_store->installed(&problems);
+    if (!receipts.isEmpty() || !problems.isEmpty()) {
+        auto *storeRoot = new QTreeWidgetItem(m_tree, {tr("Installed from the catalogue")});
+        storeRoot->setExpanded(true);
+        const auto &catalog = m_service->catalog();
+        for (const auto &receipt : receipts) {
+            const auto *listing = catalog.find(receipt.id);
+            auto *item = new QTreeWidgetItem(storeRoot);
+            item->setText(ColName, listing ? listing->caption : receipt.id);
+            item->setToolTip(ColName, receipt.id);
+            item->setText(ColVersion, receipt.version);
+            item->setText(ColFrom, tr("Catalogue, %1").arg(catalog.label(QStringLiteral("tiers"), receipt.tier)));
+            item->setToolTip(ColFrom, receipt.repository);
+            if (listing) {
+                item->setText(ColVendor, listing->vendor);
+                item->setText(ColLicense, listing->license);
+            }
+            item->setText(ColStatus, tr("Installed"));
+            item->setText(ColDetails, QDir::toNativeSeparators(receipt.folder));
+            installedIds.insert(receipt.id);
+        }
+        for (const auto &problem : problems) {
+            auto *item = new QTreeWidgetItem(storeRoot);
+            item->setText(ColName, tr("Not used"));
+            item->setText(ColStatus, tr("Not used"));
+            item->setText(ColDetails, problem);
+            item->setToolTip(ColDetails, problem);
         }
     }
     if (m_catalogModel)

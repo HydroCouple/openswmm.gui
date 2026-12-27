@@ -201,6 +201,12 @@ if(NOT SWMMVIS_SDK_ONLY)
         "${PROJECT_SOURCE_DIR}/src/plugins/registryservice.cpp"
         "${PROJECT_SOURCE_DIR}/include/plugins/registrysignature.h"
         "${PROJECT_SOURCE_DIR}/src/plugins/registrysignature.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/componentstore.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/componentstore.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/registryinstaller.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/registryinstaller.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/strictzip.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/strictzip.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionattributes.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionevents.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionstateregistry.cpp"
@@ -220,4 +226,7 @@ if(NOT SWMMVIS_SDK_ONLY)
     # The plugin catalogue's signature is an Ed25519 signature, checked with OpenSSL.
     find_package(OpenSSL REQUIRED)
     target_link_libraries(openswmmvis_extensions PRIVATE OpenSSL::Crypto)
+    # A downloaded plugin archive is inflated with zlib (strictzip.cpp).
+    find_package(ZLIB REQUIRED)
+    target_link_libraries(openswmmvis_extensions PRIVATE ZLIB::ZLIB)
 endif()

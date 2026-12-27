@@ -92,7 +92,48 @@ press **Check now** on the tab, which downloads the catalogue once.
   signature holds**. A catalogue that was changed after it was signed, or
   that has no signature, is refused with the reason, and the kept one stays.
   A copy with no key says that the signature is not checked.
-- This version lists the catalogue and does not install from it.
+
+### Installing from the catalogue
+
+Select a listing and press **Install…**. The button is off, with the reason
+beside it, when the listing cannot be installed: the catalogue's signature
+was not checked, **Work offline** is set, the listing has no file for this
+computer, or that version is already installed.
+
+1. A window shows the plugin, its version, author, source and tier, the
+   files that would be downloaded with their sizes, and what the download
+   sends. Nothing is requested until you press **Download and check**.
+2. SWMMVis downloads each file from the author's release page on GitHub and
+   refuses to be sent to any other host. It stops a download that grows past
+   the size the catalogue lists.
+3. It compares the file's SHA-256 with the one in the signed catalogue. A
+   file that differs is deleted, both checksums are shown, and it is not
+   fetched again from anywhere else.
+4. It unpacks the archive into a holding folder. An archive with a path that
+   leaves that folder, a link, or a file that is too large is refused. No
+   script in the package is run.
+5. It checks that the package is the listed one: the same identifier,
+   version and kinds of part. A SWMMVis extension's library must have been
+   built for this copy of SWMMVis.
+6. It shows what the package holds and asks. A plugin's native code runs
+   with the same rights as SWMMVis. A **Community** listing was not checked
+   by the registry, so its box must be ticked before **Install** is enabled.
+7. On **Install** the plugin is moved into place in one step and a receipt
+   is written beside it. **Do not install**, **Cancel** or any refused check
+   leaves nothing behind.
+
+A part that is installed with `pip` is not installed by SWMMVis; the window
+names it and the command stays with you.
+
+Installed plugins are kept per user, in `hydrocouple/components` in your
+account's data folder, one folder per plugin and version. The receipt lists
+the SHA-256 of every file. When SWMMVis starts, it loads an installed
+extension's library only while the file still has the checksum in its
+receipt. A library that was changed, or added to the folder later, is listed
+on the **Installed** tab as **Not loaded** with the reason.
+
+**Remove** deletes an installed plugin's files after asking. If the plugin is
+loaded, it stays in use until SWMMVis is restarted.
 
 With **Check daily**, the catalogue is requested when you open the window, at
 most once a day; it is never requested when SWMMVis starts. **Preferences →

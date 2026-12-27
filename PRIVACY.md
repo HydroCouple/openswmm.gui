@@ -4,7 +4,7 @@
 
 This statement explains what personal information the openswmm.gui software handles, and what personal information the project keeps about the people who contribute to it. In short:
 
-- **The software collects no personal information for us.** It has no accounts, telemetry, analytics, crash reporting, or advertising. It runs on your own machine. The only network connections are ones you set up or agree to yourself, described in Section 3. One of them, the plugin catalogue, contacts an address the project publishes; it is off until you turn it on, and it sends nothing about you.
+- **The software collects no personal information for us.** It has no accounts, telemetry, analytics, crash reporting, or advertising. It runs on your own machine. The only network connections are ones you set up or agree to yourself, described in Section 3. One of them, the plugin catalogue, contacts an address the project publishes; it is off until you turn it on, and it sends nothing about you. Installing a plugin from it downloads the plugin's files from its author's release page on GitHub, and only when you ask for that plugin.
 - **We keep a small amount of information about contributors**, mainly GitHub identities and contributor-agreement records. Most of it is public by nature, because it lives in a public Git repository.
 - **We never sell personal information or share it for advertising.**
 
@@ -69,9 +69,15 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
   - the standard details any web request carries, such as the application's name and version.
 - The request is for one public file, the catalogue. A copy of SWMMVis that carries the registry's public key then makes a second request to the same address for another public file, the catalogue's signature, and keeps the catalogue only if the signature holds. Neither request carries an account, an identifier or a query, or anything about you, your computer, your models or which plugins you have.
 - **The project receives nothing.** GitHub Pages gives us no record of who requested either file. GitHub handles the request under its own privacy statement.
-- **This version lists the catalogue and does not install from it.** A listing's links open in your web browser only when you click them, and they lead to its author's own pages.
+- **Installing a plugin, when you ask for one.** *Install…* on a listing first shows what would be downloaded, from where, and how large it is. Nothing is requested until you press *Download and check*. SWMMVis then requests each file from the plugin author's release page on GitHub (`github.com`), which passes the request on to GitHub's file servers (`objects.githubusercontent.com` or `release-assets.githubusercontent.com`). SWMMVis refuses to be sent anywhere else.
+- **What GitHub receives for a download**, directly from your computer:
+  - your IP address;
+  - the standard details any web request carries, such as the application's name and version;
+  - the address of the file, which shows which plugin and which version you asked for.
+- A download carries no account, no cookie and no identifier, and nothing about your computer or your models. GitHub adds one to the file's public download count, which shows how many downloads there were and not who made them. The project receives nothing. *Work offline* stops every download.
+- SWMMVis installs only from a catalogue whose signature it has checked, and only a file whose size and SHA-256 are the ones that catalogue lists. It asks you once more, showing what the package holds, before anything is installed. A listing's links open in your web browser only when you click them, and they lead to its author's own pages.
 - **An organization can use its own copy.** *Preferences ▸ Network ▸ Catalogue address* takes the address of a copy kept inside your own network. SWMMVis then contacts that address and not ours.
-- **Software in the catalogue is not ours unless it says so.** A listing marked *Verified* or *Community* is written and published by someone else. What it does with your data, including any connection it makes, is governed by its author's terms, not by this statement.
+- **Software in the catalogue is not ours unless it says so.** A listing marked *Verified* or *Community* is written and published by someone else. An installed plugin runs with the same rights on your computer as SWMMVis itself. What it does with your data, including any connection it makes, is governed by its author's terms, not by this statement.
 
 **Links you click.** The Welcome page and About dialog contain links to the project website (hydrocouple.org) and GitHub. They open in your web browser only when you click them.
 
@@ -96,6 +102,7 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
 **Other local files.**
 
 - A mesh cache (`.meshcache/`) next to the model.
+- Plugins you install from the catalogue, in a `hydrocouple/components` folder in your user account's data folder. Each has a receipt that names the plugin, its version, where it was downloaded from, when, and the SHA-256 of every file. The receipt holds nothing about you, and none of it is sent anywhere. Other HydroCouple software on the same account, such as the OpenSWMM MCP server, reads that folder to find what is installed.
 - Example projects and styles copied into the application's data folder.
 - A temporary file for unsaved models.
 - Map tiles are cached in memory only, never on disk.
@@ -140,7 +147,7 @@ We do not use contributor information for marketing, profiling, or automated dec
 
 - **GitHub, Inc.** hosts the repositories, issues, discussions, the CLA Assistant workflow, and (for the project website) GitHub Pages. GitHub acts under its own privacy statement and is based in the United States.
 - **Our email provider** delivers and stores mail sent to the project address.
-- **Third-party services you connect the software to** (Section 3) receive what is described there, directly from your device. We are not a party to those exchanges. This includes GitHub Pages as the host of the plugin catalogue, if you turn the catalogue on.
+- **Third-party services you connect the software to** (Section 3) receive what is described there, directly from your device. We are not a party to those exchanges. This includes GitHub Pages as the host of the plugin catalogue, if you turn the catalogue on, and GitHub as the host of a plugin's files, if you install one.
 - **Authorities**, only where we are legally required to disclose information.
 - **A successor steward.** When the HydroCouple Foundation is incorporated, contributor records will be transferred to it. Records may also be transferred to any later successor that takes over stewardship of the project.
 

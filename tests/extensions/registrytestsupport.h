@@ -16,6 +16,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFileInfo>
+#include <QHash>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QScopedPointer>
@@ -28,40 +29,76 @@
 namespace registrytest
 {
 /** @brief A reply that holds its answer in memory and finishes on the next event-loop turn. */
+/// What became of the last answer a `CountingNetwork` gave.
+struct Delivery {
+    qint64 handedOut = 0; ///< Bytes the reader took.
+    bool aborted = false; ///< Whether the reader stopped it.
+};
+
 class MemoryReply final : public QNetworkReply
 {
 public:
-    MemoryReply(const QNetworkRequest &request, int status, const QByteArray &body, QObject *parent)
-        : QNetworkReply(parent), mBody(body)
+    /// With `chunk` above zero the body arrives that many bytes at a time, as a download
+    /// does; otherwise all of it is there at once.
+    MemoryReply(const QNetworkRequest &request, int status, const QByteArray &body, QObject *parent,
+                const QByteArray &location = {}, qint64 chunk = 0, Delivery *delivery = nullptr)
+        : QNetworkReply(parent), mBody(body), mChunk(chunk), mDelivery(delivery),
+          mReleased(chunk > 0 ? 0 : body.size())
     {
+        if (!location.isEmpty())
+            setRawHeader("Location", location);
         setRequest(request);
         setUrl(request.url());
         setOperation(QNetworkAccessManager::GetOperation);
         setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
-        QTimer::singleShot(0, this, [this] {
-            setFinished(true);
-            emit finished();
-        });
+        step();
     }
-    void abort() override {}
+    void abort() override
+    {
+        mAborted = true;
+        if (mDelivery)
+            mDelivery->aborted = true;
+    }
     bool isSequential() const override { return true; }
-    qint64 bytesAvailable() const override { return mBody.size() - mOffset; }
+    qint64 bytesAvailable() const override { return mReleased - mOffset; }
 
 protected:
     qint64 readData(char *data, qint64 maxSize) override
     {
-        const qint64 count = qMin(maxSize, qint64(mBody.size()) - mOffset);
+        const qint64 count = qMin(maxSize, mReleased - mOffset);
         if (count <= 0)
             return -1;
         std::memcpy(data, mBody.constData() + mOffset, size_t(count));
         mOffset += count;
+        if (mDelivery)
+            mDelivery->handedOut += count;
         return count;
     }
 
 private:
+    void step()
+    {
+        QTimer::singleShot(0, this, [this] {
+            if (mAborted)
+                return;
+            if (mReleased < mBody.size()) {
+                mReleased = qMin(qint64(mBody.size()), mReleased + mChunk);
+                emit readyRead();
+                step();
+                return;
+            }
+            setFinished(true);
+            emit finished();
+        });
+    }
+
     QByteArray mBody;
+    qint64 mChunk = 0;
+    Delivery *mDelivery = nullptr;
+    qint64 mReleased = 0;
     qint64 mOffset = 0;
+    bool mAborted = false;
 };
 
 /** @brief Counts every request it is given and answers it without any network. */
@@ -74,15 +111,31 @@ public:
     /// What a request for an address ending in `.sig` is answered with.
     int signatureStatus = 404;
     QByteArray signatureBody;
+    /// What a request for one exact address is answered with; looked up before the rest.
+    struct Answer {
+        int status = 200;
+        QByteArray body;
+        QByteArray location; ///< The Location header of a redirect.
+    };
+    QHash<QString, Answer> answers;
     QList<QNetworkRequest> requests;
+    /// Above zero, bodies arrive this many bytes at a time.
+    qint64 chunk = 0;
+    /// What became of the answer to the last request.
+    Delivery delivery;
 
 protected:
     QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override
     {
         requests.append(request);
+        delivery = {};
+        const auto answer = answers.constFind(request.url().toString());
+        if (answer != answers.constEnd())
+            return new MemoryReply(request, answer->status, answer->body, this, answer->location, chunk,
+                                   &delivery);
         if (request.url().path().endsWith(QLatin1String(".sig")))
-            return new MemoryReply(request, signatureStatus, signatureBody, this);
-        return new MemoryReply(request, status, body, this);
+            return new MemoryReply(request, signatureStatus, signatureBody, this, {}, chunk, &delivery);
+        return new MemoryReply(request, status, body, this, {}, chunk, &delivery);
     }
 };
 

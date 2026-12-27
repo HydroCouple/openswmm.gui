@@ -36,6 +36,30 @@ target_compile_definitions(test_registry PRIVATE
 add_test(NAME test_registry COMMAND test_registry)
 set_tests_properties(test_registry PROPERTIES LABELS "gui;sdk;registry"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+# The strict ZIP reader a downloaded plugin archive is unpacked with: what it unpacks and every
+# kind of archive it refuses. Each archive is built by the test; zlib packs their data.
+add_executable(test_strictzip test_strictzip.cpp ziptestsupport.h)
+set_target_properties(test_strictzip PROPERTIES AUTOMOC ON)
+target_link_libraries(test_strictzip PRIVATE openswmmvis_extensions Qt6::Test ZLIB::ZLIB)
+target_compile_definitions(test_strictzip PRIVATE
+    STRICTZIP_OUTPUT_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/output/registry/strictzip")
+add_test(NAME test_strictzip COMMAND test_strictzip)
+set_tests_properties(test_strictzip PROPERTIES LABELS "gui;sdk;registry"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+# An installation from the plugin catalogue: each of its checks with a package it must refuse.
+# No network: the stand-in answers every request from archives the tests build in memory.
+add_executable(test_registryinstaller test_registryinstaller.cpp registrytestsupport.h ziptestsupport.h)
+set_target_properties(test_registryinstaller PROPERTIES AUTOMOC ON)
+target_link_libraries(test_registryinstaller PRIVATE openswmmvis_extensions Qt6::Test OpenSSL::Crypto ZLIB::ZLIB)
+target_compile_definitions(test_registryinstaller PRIVATE
+    REGISTRY_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/data/registry/index.json"
+    REGISTRY_OUTPUT_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/output/registry/installer"
+    SDK_CONFORMANCE_LIBRARY="$<TARGET_FILE:sdk_conformance>")
+# The load gate is tried on a real extension library: the SDK's conformance plugin.
+add_dependencies(test_registryinstaller sdk_conformance)
+add_test(NAME test_registryinstaller COMMAND test_registryinstaller)
+set_tests_properties(test_registryinstaller PROPERTIES LABELS "gui;sdk;registry"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 add_executable(test_gui_extension_events test_events.cpp)
 set_target_properties(test_gui_extension_events PROPERTIES AUTOMOC ON)
 target_link_libraries(test_gui_extension_events PRIVATE openswmmvis_extensions Qt6::Test)

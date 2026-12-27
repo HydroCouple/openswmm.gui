@@ -74,6 +74,7 @@ QString readPart(const QJsonObject &object, const QSet<QString> &kinds, Registry
         part.artifacts.append(artifact);
     }
     const auto install = object.value(QLatin1String("install")).toObject();
+    part.skill = object.value(QLatin1String("skill")).toString();
     part.installMethod = install.value(QLatin1String("method")).toString();
     part.installRequirement = install.value(QLatin1String("requirement")).toString();
     const auto compatibility = object.value(QLatin1String("compatibility"));
@@ -260,6 +261,7 @@ std::optional<RegistryCatalog> RegistryCatalog::parse(const QByteArray &json, QS
         seen.insert(component.id);
         if (manifest.value(QLatin1String("id")).toString() != component.id)
             return refuse(tr("the release manifest is for another identifier"));
+        component.manifestJson = QJsonDocument(manifest).toJson(QJsonDocument::Indented);
         component.repository = entry.value(QLatin1String("repository")).toString();
         if (!isHttps(component.repository))
             return refuse(tr("the repository address is not a secure address"));

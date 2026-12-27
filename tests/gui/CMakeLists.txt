@@ -6279,6 +6279,8 @@ add_swmmvis_gui_test(test_dialog_a11y_standalone
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/pluginsdialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/registryconsentdialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryconsentdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/registryinstalldialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryinstalldialog.cpp
     ${CMAKE_SOURCE_DIR}/include/plugins/filefilterregistry.h
     ${CMAKE_SOURCE_DIR}/src/plugins/filefilterregistry.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/licenseagreementdialog.h
@@ -6294,13 +6296,16 @@ add_swmmvis_gui_test(test_pluginsdialog_registry
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/pluginsdialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/registryconsentdialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryconsentdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/registryinstalldialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryinstalldialog.cpp
     ${CMAKE_SOURCE_DIR}/include/plugins/filefilterregistry.h
     ${CMAKE_SOURCE_DIR}/src/plugins/filefilterregistry.cpp
 )
 target_include_directories(test_pluginsdialog_registry PRIVATE
     ${CMAKE_SOURCE_DIR}/tests/extensions)
-# OpenSSL signs the fixture for the signature case, with a published test key.
-target_link_libraries(test_pluginsdialog_registry PRIVATE OpenSSL::Crypto)
+# OpenSSL signs the fixture for the signature case, with a published test key. zlib packs
+# the archive the install case downloads from the stand-in network.
+target_link_libraries(test_pluginsdialog_registry PRIVATE OpenSSL::Crypto ZLIB::ZLIB)
 target_compile_definitions(test_pluginsdialog_registry PRIVATE
     REGISTRY_FIXTURE="${CMAKE_SOURCE_DIR}/tests/extensions/data/registry/index.json"
     REGISTRY_OUTPUT_DIRECTORY="${CMAKE_SOURCE_DIR}/tests/output/registry/window")

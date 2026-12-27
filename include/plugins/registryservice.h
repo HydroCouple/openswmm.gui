@@ -86,6 +86,9 @@ public:
 
     /** @brief Why no request can be made now, in words for the user; empty if one can. */
     QString blockedReason() const;
+    /// The network object and settings requests are made with; an installation uses the same.
+    QNetworkAccessManager *network() const { return mNetwork; }
+    QSettings *settings() const { return mSettings; }
 
     /** @brief Fetch now, because the user asked.
      * @return False, with no request made, if blockedReason() is not empty or a fetch is

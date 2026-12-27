@@ -35,6 +35,7 @@ struct RegistryPart {
     QString installMethod;            ///< "pip" for a Python part; otherwise empty.
     QString installRequirement;       ///< The package requirement for `installMethod`.
     QHash<QString, QString> compatibility; ///< What the part was built against, by key.
+    QString skill;                    ///< The skill's name, for an assistant-skill part.
 };
 
 /** @brief One listing: the registry's entry joined with the author's release manifest. */
@@ -54,6 +55,7 @@ struct RegistryComponent {
     QString url;              ///< Project page; may be empty.
     QString citation;         ///< Address of the citation; may be empty.
     QList<RegistryPart> parts; ///< At least one.
+    QByteArray manifestJson;  ///< The release manifest as the index gave it, as JSON text.
 
     /** @brief The kinds of this listing's parts, each once, in the order listed. */
     QStringList kinds() const;

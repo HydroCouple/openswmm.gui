@@ -1121,6 +1121,7 @@ set(
         include/ui/dialogs/installedextensionspage.h
         include/ui/dialogs/pluginsdialog.h
         include/ui/dialogs/registryconsentdialog.h
+        include/ui/dialogs/registryinstalldialog.h
         include/ui/dialogs/preferencesdialog.h
         # Object Defaults preferences page (self-contained widget).
         include/ui/dialogs/objectdefaultspage.h
@@ -2100,6 +2101,7 @@ set(
         src/ui/dialogs/installedextensionspage.cpp
         src/ui/dialogs/pluginsdialog.cpp
         src/ui/dialogs/registryconsentdialog.cpp
+        src/ui/dialogs/registryinstalldialog.cpp
         src/ui/dialogs/preferencesdialog.cpp
         # Object Defaults preferences page (self-contained widget).
         src/ui/dialogs/objectdefaultspage.cpp

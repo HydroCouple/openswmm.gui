@@ -30,6 +30,15 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   request and makes none until you choose **Check now** or **Check daily**; **Preferences →
   Network** has the setting, a **Catalogue address** for an organization's own copy, and **Work
   offline**, which stops it. Privacy statement updated to version 1.2.
+- **Install a plugin from the catalogue.** **Install…** on the **Browse** tab downloads a
+  listing's files from its author's release page on GitHub, and nowhere else. The download is
+  refused unless the catalogue's signature was checked, the file has the size and SHA-256 the
+  catalogue lists, the archive unpacks without leaving its folder, and the package is the listed
+  identifier, version and kinds. SWMMVis shows what the package holds and asks before anything is
+  installed; a **Community** listing asks twice. Plugins are kept per user with a receipt that
+  lists every file's SHA-256, and an extension's library is loaded at the next start only while
+  it still matches its receipt. **Remove** deletes an installed plugin. **Work offline** stops
+  every download. Privacy statement updated.
 - **Plugin catalogue: signature, replay and fit.** A copy of SWMMVis that carries the registry's
   public key keeps a catalogue only when `index.json.sig`, an Ed25519 signature published beside
   it, holds for that key; a kept copy changed on disk is not loaded. This build carries no key
