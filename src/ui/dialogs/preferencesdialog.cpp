@@ -64,9 +64,13 @@
 #include <QRadioButton>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include "ai/aiconnections.h"
+#include "ai/systemcredentialstore.h"
 #include "plugins/extensionmanager.h"
+#include "plugins/extensionnetwork.h"
 #include "plugins/extensionpreferences.h"
 #include "plugins/registryservice.h"
+#include "ui/dialogs/aiproviderspage.h"
 #include "ui/dialogs/installedextensionspage.h"
 #include <QVBoxLayout>
 
@@ -133,6 +137,14 @@ void PreferencesDialog::buildUi()
     addCategory(tr("Naming"), buildNamingPage());
     addCategory(tr("Appearance"), buildAppearancePage());
     addCategory(tr("Keyboard"), buildKeyboardPage());
+    // One model for the session, so a key kept only for the session outlives this dialog.
+    static openswmmvis::AiConnections *const aiConnections = [] {
+        auto *settings = new QSettings(qApp);
+        return new openswmmvis::AiConnections(new openswmmvis::ExtensionNetwork(settings, qApp),
+                                              settings, openswmmvis::makeCredentialStore(), qApp);
+    }();
+    auto *aiProviders = new AiProvidersPage(aiConnections, this);
+    addCategory(tr("AI providers"), aiProviders);
     // Keep the offline preference visible even when no extension is currently enabled.
     auto *extensionNetwork = new QWidget(this);
     auto *networkLayout = new QVBoxLayout(extensionNetwork);
@@ -187,6 +199,8 @@ void PreferencesDialog::buildUi()
         new InstalledExtensionsPage(openswmmvis::ExtensionManager::instance(), this);
     addCategory(tr("Installed"), m_installedExtensions);
     addCategory(tr("Network"), extensionNetwork);
+    connect(aiProviders, &AiProvidersPage::networkRequested, this,
+            [this, row = m_categoryList->count() - 1] { m_categoryList->setCurrentRow(row); });
     for (const auto &entry : openswmmvis::extensionPreferences()) {
         if (!entry.owner)
             continue;

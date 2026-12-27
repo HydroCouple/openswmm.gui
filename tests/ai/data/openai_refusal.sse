@@ -1,0 +1,8 @@
+data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"refusal":"I can't "},"finish_reason":null}]}
+
+data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"refusal":"help."},"finish_reason":null}]}
+
+data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

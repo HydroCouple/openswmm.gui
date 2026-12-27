@@ -211,8 +211,8 @@ void TestPreferencesDialogRoundtrip::applyWithNoEditsWritesNothing()
                                              .arg(describeDiff(before, after))));
 }
 
-/*! Test 10 — the thirteen rows and the two inner tab sets, in PLAN §3 order. */
-/** @brief Verify all thirteen sidebar labels and the exact rendering/simulation-default tab labels/order. */
+/*! Test 10 — the sidebar rows and the two inner tab sets, in PLAN §3 order. */
+/** @brief Verify all sidebar labels and the exact rendering/simulation-default tab labels/order. */
 void TestPreferencesDialogRoundtrip::structure()
 {
     PreferencesDialog dlg(nullptr);
@@ -236,6 +236,7 @@ void TestPreferencesDialogRoundtrip::structure()
         QStringLiteral("Naming"),
         QStringLiteral("Appearance"),
         QStringLiteral("Keyboard"),
+        QStringLiteral("AI providers"),
         // A section header, the installed extensions' enable switches, then the offline
         // switch's page (0191a03f8); extension pages follow it.
         QStringLiteral("Extensions"),
@@ -246,6 +247,16 @@ void TestPreferencesDialogRoundtrip::structure()
     for (int i = 0; i < cats->count(); ++i)
         actual << cats->item(i)->text();
     QCOMPARE(actual, expected);
+    // The AI providers page's Work offline link leads to the Network page.
+    auto *notice = dlg.findChild<QLabel *>(QStringLiteral("aiNotice"));
+    QVERIFY(notice);
+    cats->setCurrentRow(int(expected.indexOf(QStringLiteral("AI providers"))));
+    dlg.resize(1000, 640);
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    QVERIFY(dlg.grab().save(QDir(settingsDir()).filePath("ai-providers.png")));
+    emit notice->linkActivated(QStringLiteral("network"));
+    QCOMPARE(cats->currentItem()->text(), QStringLiteral("Network"));
 
     // tabText() is the source text: a literal ampersand in a tab label is
     // "&&", since QTabBar reads a single "&" as a mnemonic (30e1c839).
@@ -319,7 +330,7 @@ void TestPreferencesDialogRoundtrip::extensionsSection()
     const int header = rows.indexOf(QStringLiteral("Extensions"));
     QVERIFY2(header > 0, qPrintable(rows.join(QStringLiteral(" | "))));
     QCOMPARE(rows.mid(header - 1),
-             (QStringList{QStringLiteral("Keyboard"), QStringLiteral("Extensions"),
+             (QStringList{QStringLiteral("AI providers"), QStringLiteral("Extensions"),
                           QStringLiteral("Installed"), QStringLiteral("Network"),
                           QStringLiteral("Data sources")}));
     QCOMPARE(cats->item(header)->flags() & (Qt::ItemIsSelectable | Qt::ItemIsEnabled),

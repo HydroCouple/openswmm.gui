@@ -1,0 +1,10 @@
+data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"model","tool_calls":[{"extra_content":{"google":{"thought_signature":"SIG_A"}},"id":"f-1","type":"function","function":{"name":"get_results","arguments":"{\"outfall\": \"O1\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"id":"f-2","type":"function","function":{"name":"describe_model","arguments":"{}"}}]},"finish_reason":null}]}
+
+data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":4}}}
+
+data: [DONE]
+

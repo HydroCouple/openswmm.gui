@@ -79,6 +79,14 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
 - **An organization can use its own copy.** *Preferences ▸ Network ▸ Catalogue address* takes the address of a copy kept inside your own network. SWMMVis then contacts that address and not ours.
 - **Software in the catalogue is not ours unless it says so.** A listing marked *Verified* or *Community* is written and published by someone else. An installed plugin runs with the same rights on your computer as SWMMVis itself. What it does with your data, including any connection it makes, is governed by its author's terms, not by this statement.
 
+**AI providers, if you add one.**
+
+- You can add connections to AI providers under *Preferences ▸ AI providers*, with your own key. There are none until you add one. *Work offline* stops them all.
+- *Test* asks the provider for its list of models and sends nothing about your models or projects. Other requests are sent only when you use a feature that needs one.
+- **What the provider receives**, directly from your computer: your IP address, your key, and what the feature you use sends. The provider handles it under its own terms. The project receives nothing.
+- Your key is kept in your system's password store (macOS Keychain, Windows Credential Manager, or the desktop's store on Linux). It is never written to settings, project files or logs. If your computer has no such store, it is kept only until you close SWMMVis.
+- The connection's name, address and model, and a count of the tokens used this month, are kept in the application's settings on your computer.
+
 **Links you click.** The Welcome page and About dialog contain links to the project website (hydrocouple.org) and GitHub. They open in your web browser only when you click them.
 
 **Coordinate data.** The bundled PROJ configuration has network access turned off (`network = off`). It contacts cdn.proj.org only if you enable that yourself, for example with `PROJ_NETWORK=ON`.

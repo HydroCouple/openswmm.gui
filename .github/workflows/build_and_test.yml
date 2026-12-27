@@ -237,9 +237,10 @@ jobs:
         # PrintSupport requires on Linux (its config runs find_package(Cups)).
         # Without it the GUI Configure fails: "Failed to find required Qt
         # component PrintSupport" (PrintSupport is a required component and is
-        # linked in CMakeLists.txt). patchelf: SWMMVis Automation's runtime
+        # linked in CMakeLists.txt). libsecret-1-dev: QtKeychain, which keeps AI
+        # provider keys (cmake/FetchQtKeychain.cmake). patchelf: SWMMVis Automation's runtime
         # staging removes the build machine's RUNPATH from the openswmm wheel.
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libcups2-dev patchelf
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libcups2-dev libsecret-1-dev patchelf
 
       - name: Install system dependencies (macOS)
         if: runner.os == 'macOS'
@@ -1991,7 +1992,7 @@ jobs:
           chmod +x vcpkg
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libcups2-dev patchelf ccache
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libcups2-dev libsecret-1-dev patchelf ccache
 
       - name: Install Qt 6
         uses: jurplel/install-qt-action@v4

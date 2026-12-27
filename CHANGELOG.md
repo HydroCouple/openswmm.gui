@@ -28,6 +28,9 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   so the command did nothing. When a model's coordinate system was corrected after opening, its mesh
   and output layers kept the old one and could not be drawn or zoomed to; they now take the new one.
   When a layer cannot be placed on the map, the status bar and the message log say why.
+- **AI provider connections.** *Preferences → AI providers* keeps connections to the AI models you
+  have access to, with your own keys, for extensions to use. Keys go into the system's password
+  store and never into settings or projects.
 - **The catalogue can gain tiers.** SWMMVis knows the new **Official** tier, for HydroCouple
   extensions that are downloaded on request. It shows a listing with a tier it does not know as
   **Community**. Before, one such listing made it refuse the whole catalogue.
