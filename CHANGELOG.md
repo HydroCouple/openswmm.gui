@@ -388,6 +388,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Fixed
 
+- **A model with no `[MAP]` section opens in local coordinates.** A model file that names no
+  coordinate system and has no `[MAP]` section (one that holds only a 2D mesh, for example) was
+  taken for latitude and longitude: the mesh was drawn in the wrong place and the log filled with
+  projection errors. It now opens as Local (m) or Local (ft), from its flow units. When the model
+  has no node coordinates the map zooms to the 2D mesh once it loads, and a project file saved
+  while the fault was present no longer restores the wrong coordinate system or view.
 - **Select by Location no longer crashes on Intel and AMD computers** when the targets are nodes
   spread over more than about 2 km (2,100 map units).
 - **Zooming a profile on Linux keeps the profile in view.** GCC 15.2, which builds the Linux

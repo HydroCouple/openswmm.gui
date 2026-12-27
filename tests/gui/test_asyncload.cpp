@@ -15,6 +15,7 @@
 
 #include "layers/swmmmodellayer.h"
 #include "project/openswmmvisworkspace.h"
+#include "project/projectserializer.h"
 #include "swmmvisprojectwindow.h"
 
 #include <openswmm/engine/openswmm_engine.h>
@@ -22,6 +23,7 @@
 
 #include "core/preferencesmanager.h"
 #include "map/mapcanvas.h"
+#include "map/mapextent.h"
 #include "map/spatialreferencesystem.h"
 #include "map/swmm2dmeshqsgrenderer.h"
 #include "map/swmm2dresultsqsgrenderer.h"
@@ -32,6 +34,8 @@
 #include "ui/panels/objectbrowserpanel.h"
 
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QQmlEngine>
 #include <QQuickWidget>
 #include <QSurfaceFormat>
@@ -129,6 +133,31 @@ QString dataDir()
 QString fixturePath()
 {
     return QDir(dataDir()).filePath(QStringLiteral("typed_selection_fixture.inp"));
+}
+
+/** @brief Write the fixture without its [MAP] section and with @p flowUnits as tests/output/asyncload_inp_no_map_crs/<name>.inp.
+ * @return The written file, or empty when the fixture lacks the section or flow units line, or cannot be written. */
+QString writeInpWithoutMapSection(const QString &name, const QString &flowUnits)
+{
+    const QString dir = QDir::cleanPath(
+        QDir(dataDir()).absoluteFilePath(QStringLiteral("../../output/asyncload_inp_no_map_crs")));
+    QFile source(fixturePath());
+    if (!QDir().mkpath(dir) || !source.open(QIODevice::ReadOnly | QIODevice::Text))
+        return {};
+    QString text = QString::fromUtf8(source.readAll());
+    // Drop the [MAP] section, up to the next section header.
+    const qsizetype mapAt = text.indexOf(QStringLiteral("[MAP]"));
+    const qsizetype nextAt = mapAt < 0 ? -1 : text.indexOf(QLatin1Char('['), mapAt + 1);
+    const QString flowLine = QStringLiteral("FLOW_UNITS           ");
+    if (nextAt < 0 || !text.contains(flowLine + QStringLiteral("CFS")))
+        return {};
+    text.remove(mapAt, nextAt - mapAt);
+    text.replace(flowLine + QStringLiteral("CFS"), flowLine + flowUnits);
+    QFile out(QDir(dir).filePath(name + QStringLiteral(".inp")));
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return {};
+    out.write(text.toUtf8());
+    return out.fileName();
 }
 
 /** @brief Locate the lenient-open fixture with an undefined-node diagnostic.
@@ -917,6 +946,86 @@ private slots:
             // Derived, not assigned: a save does not write it back.
             QVERIFY(!layer.crsAssigned());
         }
+    }
+
+    // 7c. An .inp with no CRS and no [MAP] section (a deck that holds only a 2D mesh, for one):
+    //     the CRS derives Local (ft)/(m) from the flow units, as for a new project, instead of
+    //     the EPSG preference (EPSG:4326 by default), which takes local coordinates for degrees.
+    //     Work files go to tests/output/asyncload_inp_no_map_crs.
+    /** @brief Verify a CRS-less .inp with no [MAP] section derives Local (ft)/Local (m) from its flow units. */
+    void inpWithoutMapSectionDerivesLocalCrsFromFlowUnits()
+    {
+        if (PreferencesManager::instance()->defaultCrsMode() != QStringLiteral("LocalAuto"))
+            QSKIP("the default CRS mode is not LocalAuto");
+        struct Case {
+            QString flowUnits;
+            QString wantCrs;
+        };
+        const Case cases[] = {
+            {QStringLiteral("CFS"), QStringLiteral("Local (ft)")},
+            {QStringLiteral("CMS"), QStringLiteral("Local (m)")},
+        };
+        for (const Case &c : cases) {
+            const QString inp = writeInpWithoutMapSection(c.flowUnits.toLower(), c.flowUnits);
+            QVERIFY2(!inp.isEmpty(), "the fixture has no [MAP] section or could not be written");
+
+            SWMMModelLayer layer(inp, nullptr);
+            QList<QString> warnings, errors;
+            QVERIFY2(layer.loadModel(warnings, errors),
+                     qPrintable(errors.join(QStringLiteral("; "))));
+            QVERIFY(layer.srs() != nullptr);
+            QCOMPARE(layer.srs()->description(), c.wantCrs);
+            QVERIFY(!layer.srs()->isGeographic());
+            // Derived, not assigned: a save does not write it back.
+            QVERIFY(!layer.crsAssigned());
+        }
+    }
+
+    // 7d. A project saved while such a model was taken for a geographic one stored a real-world
+    //     canvas CRS (Web Mercator) and the whole world as its view. A model in local
+    //     coordinates has no place in that system, so the restore keeps the canvas on the
+    //     model's own system and leaves the saved view out.
+    /** @brief Verify a saved real-world canvas CRS and view are not restored over a model in local coordinates. */
+    void savedRealWorldCanvasCrsIsNotRestoredOverALocalModel()
+    {
+        if (PreferencesManager::instance()->defaultCrsMode() != QStringLiteral("LocalAuto"))
+            QSKIP("the default CRS mode is not LocalAuto");
+        const QString inp = writeInpWithoutMapSection(QStringLiteral("saved_view"),
+                                                      QStringLiteral("CMS"));
+        QVERIFY2(!inp.isEmpty(), "the fixture has no [MAP] section or could not be written");
+
+        auto *workspace = OpenSWMMVisWorkspace::newInstance(QString(), nullptr);
+        QVERIFY(workspace != nullptr);
+        auto *window = new SWMMVisProjectWindow(workspace, inp, nullptr);
+        QList<QString> warnings, errors;
+        QVERIFY2(window->loadModel(warnings, errors),
+                 qPrintable(errors.join(QStringLiteral("; "))));
+        MapCanvas *canvas = window->canvas();
+        QVERIFY(canvas && canvas->canvasSRS());
+        QCOMPARE(canvas->canvasSRS()->description(), QStringLiteral("Local (m)"));
+
+        const double world = 20037508.34;
+        QJsonObject canvasObj;
+        canvasObj.insert(QStringLiteral("crsAuthority"), QStringLiteral("EPSG"));
+        canvasObj.insert(QStringLiteral("crsCode"), 3857);
+        canvasObj.insert(QStringLiteral("extent"), QJsonArray{-world, -world, world, world});
+        QJsonObject session;
+        session.insert(QStringLiteral("inpPath"), inp);
+        QJsonObject root;
+        root.insert(QStringLiteral("schemaVersion"), 6);
+        root.insert(QStringLiteral("canvas"), canvasObj);
+        root.insert(QStringLiteral("sessions"), QJsonArray{session});
+        QString error;
+        const QString oswp = QFileInfo(inp).dir().filePath(QStringLiteral("saved_view.oswp"));
+        QVERIFY2(ProjectSerializer::applyFromJson(root, oswp, window, &error), qPrintable(error));
+
+        QVERIFY(canvas->canvasSRS() != nullptr);
+        QCOMPARE(canvas->canvasSRS()->description(), QStringLiteral("Local (m)"));
+        QVERIFY2(canvas->extent().width() < world,
+                 qPrintable(QStringLiteral("the saved world view was restored: width %1")
+                                .arg(canvas->extent().width())));
+        delete window;
+        delete workspace;
     }
 
     // 8. initializeBlankModel via the project window: pathless, untitled,

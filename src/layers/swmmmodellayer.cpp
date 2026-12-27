@@ -1573,11 +1573,6 @@ bool SWMMModelLayer::adoptOpenEngine(SWMM_Engine engine, QList<QString> &warning
         if (!layerSRS) {
             auto *prefs = PreferencesManager::instance();
             if (prefs->defaultCrsMode() == QStringLiteral("LocalAuto")) {
-                // Pathless (in-memory new project): there is no .inp to scan,
-                // so derive the map units from the engine's flow units —
-                // the same ft/m rule the synthetic [MAP] UNITS line used.
-                // Keeps the SRS a concrete "Local (ft)"/"Local (m)" so
-                // finishModelLoad never opens the CRS picker for File → New.
                 QString mapUnits;
                 const bool inpText = QFileInfo(m_modelFilePath)
                                          .suffix()
@@ -1597,7 +1592,16 @@ bool SWMMModelLayer::adoptOpenEngine(SWMM_Engine engine, QList<QString> &warning
                     char units[32] = {};
                     if (swmm_spatial_get_map_units(m_engine, units, int(sizeof units)) == SWMM_OK)
                         mapUnits = QString::fromUtf8(units).trimmed().toUpper();
-                } else {
+                }
+                // No [MAP] units to read: a new project with no file yet, or
+                // a model that leaves the section out (a deck that holds only
+                // a 2D mesh, for one). Derive them from the engine's flow
+                // units, the same ft/m rule the synthetic [MAP] UNITS line
+                // used. That keeps the SRS a concrete "Local (ft)"/"Local (m)",
+                // so finishModelLoad never opens the CRS picker for File → New,
+                // and local coordinates are not taken for degrees by the EPSG
+                // preference below (EPSG:4326 by default).
+                if (mapUnits.isEmpty()) {
                     char fu[16] = {};
                     swmm_options_get(m_engine, "FLOW_UNITS", fu, sizeof(fu));
                     const QString flow = QString::fromUtf8(fu).trimmed().toUpper();

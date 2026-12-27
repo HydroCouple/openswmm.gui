@@ -2162,19 +2162,27 @@ bool ProjectSerializer::applyFromJson(const QJsonObject &root, const QString &os
     // --- Canvas block (project-scope, same shape v1→v4) -------------------
     if (canvas) {
         const QJsonObject canvasObj = root.value(kCanvas).toObject();
+        SpatialReferenceSystem *savedSrs = nullptr;
         if (!canvasObj.value("crsWkt").toString().isEmpty()) {
-            if (auto *srs = SpatialReferenceSystem::fromWktOrProj(canvasObj.value("crsWkt").toString(), canvas))
-                canvas->setCanvasSRS(srs, true);
+            savedSrs = SpatialReferenceSystem::fromWktOrProj(canvasObj.value("crsWkt").toString(), canvas);
         } else if (canvasObj.contains(kCrsAuthority) && canvasObj.contains(kCrsCode)) {
             const QString auth = canvasObj.value(kCrsAuthority).toString();
             const int code = canvasObj.value(kCrsCode).toInt();
-            if (!auth.isEmpty() && code > 0) {
-                if (auto *srs = SpatialReferenceSystem::fromAuthCode(auth, code, canvas))
-                    canvas->setCanvasSRS(srs, true);
-            }
+            if (!auth.isEmpty() && code > 0)
+                savedSrs = SpatialReferenceSystem::fromAuthCode(auth, code, canvas);
         }
+        // A model in local coordinates has no place in a real-world system. A project saved
+        // while such a model was taken for a geographic one (a deck with no [MAP] section,
+        // before 6.0.0-alpha.4) stored one: keep the canvas on the model's own system, and
+        // leave out the view, which was saved in the other system's numbers.
+        const bool savedSrsUnusable = savedSrs && layer && layer->srs() &&
+                                      layer->srs()->isLocal() && !savedSrs->isLocal();
+        if (savedSrsUnusable)
+            delete savedSrs;
+        else if (savedSrs)
+            canvas->setCanvasSRS(savedSrs, true);
         const QJsonArray bbox = canvasObj.value(kExtent).toArray();
-        if (bbox.size() == 4) {
+        if (bbox.size() == 4 && !savedSrsUnusable) {
             const MapExtent e(bbox[0].toDouble(), bbox[1].toDouble(), bbox[2].toDouble(),
                               bbox[3].toDouble());
             // Restoring the saved view is not a user navigation step.

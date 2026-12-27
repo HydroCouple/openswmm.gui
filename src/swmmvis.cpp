@@ -7981,6 +7981,19 @@ void SWMMVis::attachMesh2DLayersAsync(SWMMVisProjectWindow *window, const QStrin
             }
             window->clearPendingMeshLayersRestore();
             window->canvas()->addLayer(meshLayer, /*pushUndo=*/false);
+            // A model with no node coordinates (a deck that holds only a 2D mesh)
+            // gave the open nothing to frame, so the map is still on its default
+            // view, or on a view a project saved from it. Frame the mesh, unless
+            // the view already shows it at a usable size.
+            if (!window->modelLayer()->extent().isValid()) {
+                const MapExtent view = window->canvas()->extent();
+                const MapExtent mesh = window->canvas()->layerExtentInCanvasCRS(meshLayer);
+                const bool shown = view.isValid() && mesh.isValid() && view.intersects(mesh) &&
+                                   (mesh.width() * 100.0 >= view.width() ||
+                                    mesh.height() * 100.0 >= view.height());
+                if (!shown)
+                    window->zoomToFullExtent();
+            }
             // Mesh edits must dirty the project, or Run's auto-save is skipped and
             // the engine re-reads the stale .inp.
             //
