@@ -187,7 +187,8 @@ void SWMMVis::initializeExtensions()
                                     nullptr, static_cast<int>(switchedOff.size())),
                                  20000);
     // Installed components reach the engine this process hosts: model components through its
-    // component search path, compute backends through its backend search path. Only a version
+    // component search path, compute backends through its backend search path, file-format
+    // plugins through its plugin search path. Only a version
     // whose folder still matches its receipt is handed over, because the engine may load every
     // library it finds there. With nothing installed, nothing is scanned.
     const auto handed = openswmmvis::InstalledComponents::read(*installedStore);
@@ -203,6 +204,11 @@ void SWMMVis::initializeExtensions()
     if (!handed.backendFolders.isEmpty())
         qputenv("OPENSWMM_GPU_PLUGIN_PATH",
                 handed.backendSearchPath(qEnvironmentVariable("OPENSWMM_GPU_PLUGIN_PATH")).toLocal8Bit());
+    // Read by each engine, and each file-format listing, made after this point. An engine
+    // without a plugin search path does not read the variable.
+    if (!handed.ioPluginFolders.isEmpty())
+        qputenv("OPENSWMM_PLUGIN_PATH",
+                handed.ioPluginSearchPath(qEnvironmentVariable("OPENSWMM_PLUGIN_PATH")).toLocal8Bit());
     manager->start(
         [this, sharedRibbon](const QString &id) -> std::unique_ptr<ExtensionHost> {
             ExtensionUiBridge bridge;

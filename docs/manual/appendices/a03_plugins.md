@@ -146,6 +146,7 @@ next start:
 | SWMMVis extension | SWMMVis, at its next start |
 | Model component, adapter, workflow | The engine SWMMVis hosts (its component search path) and Composer's palette when you choose **Analysis → Open in Composer…** |
 | Compute backend | The engine SWMMVis hosts, which searches the plugin's folder for the backend a model asks for, after any folder named in `OPENSWMM_GPU_PLUGIN_PATH` and before its own |
+| Engine file-format plugin | The engine SWMMVis hosts, which searches the plugin's folder after its own folders and after any folder named in `OPENSWMM_PLUGIN_PATH` |
 | Assistant skill | The OpenSWMM MCP server and other assistants that read the plugin folder |
 
 The engine and Composer load every library in a folder they are given. So
@@ -153,8 +154,14 @@ SWMMVis hands over a plugin's folder only while it holds exactly the files of
 its receipt, each unchanged. If one file was changed or added, the whole
 version is withheld and the message log says which file.
 
-An engine file-format plugin from the catalogue is not yet connected to a
-model's `[PLUGINS]` table by SWMMVis.
+An installed engine file-format plugin is then listed with the engine's own:
+in the file dialogs, in the writer, output and report lists of **Simulation
+Options → Files / Output / Plugins**, and by its id in the model's `[PLUGINS]`
+table. The model stores the id and no path, so it opens on another computer
+where the plugin is installed. A plugin the engine ships keeps its id when an
+installed plugin has the same one. This needs an engine that has a plugin
+search path. An older engine does not read `OPENSWMM_PLUGIN_PATH`, and an
+installed file-format plugin is then named in `[PLUGINS]` by its library path.
 
 ### Updates and revoked versions
 

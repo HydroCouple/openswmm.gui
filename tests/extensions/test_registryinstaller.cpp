@@ -299,6 +299,7 @@ private slots:
     void onlyTheVersionInUseIsOfferedForLoading();
     void componentsAreHandedToTheirLoadersOnlyWhileTheyMatchTheirReceipts();
     void aBackendFolderJoinsTheEnginesSearchPathOnce();
+    void anIoPluginFolderJoinsTheEnginesPluginSearchPathOnce();
 };
 
 void TestRegistryInstaller::nothingIsInstalledFromACatalogueThatWasNotChecked()
@@ -1253,6 +1254,45 @@ void TestRegistryInstaller::aBackendFolderJoinsTheEnginesSearchPathOnce()
     QCOMPARE(handed.backendSearchPath(QStringLiteral("/opt/gpu") + sep + native),
              QStringLiteral("/opt/gpu") + sep + native);
     QCOMPARE(InstalledComponents().backendSearchPath(QStringLiteral("/opt/gpu")), QStringLiteral("/opt/gpu"));
+}
+
+void TestRegistryInstaller::anIoPluginFolderJoinsTheEnginesPluginSearchPathOnce()
+{
+    using openswmmvis::InstalledComponents;
+    Bench b(QStringLiteral("io_plugin_search_path"));
+    // The river listing, republished as an engine file-format plugin for this test.
+    b.edit(kRiver, [](QJsonObject &manifest) {
+        manifest.insert(QStringLiteral("parts"),
+                        QJsonArray{QJsonObject{{QStringLiteral("kind"), QStringLiteral("engine-io")}}});
+    });
+    b.publish(kRiver, ziptest::makeZip({{"hydrocouple-component.json",
+                                         manifestBytes(kRiver, QStringLiteral("1.4.2"),
+                                                       {QStringLiteral("engine-io")})},
+                                        {libraryName("libopenswmm_io_test"), QByteArray(2048, 'I'), true, 0100755}}));
+    QVERIFY2(b.install(kRiver), qPrintable(b.installer.message()));
+    const auto folder = b.store.folderFor(kRiver, QStringLiteral("1.4.2"));
+    auto handed = InstalledComponents::read(b.store);
+    QCOMPARE(handed.ioPluginFolders, QStringList{folder});
+    QVERIFY(handed.componentFolders.isEmpty() && handed.backendFolders.isEmpty());
+
+    const auto native = QDir::toNativeSeparators(folder);
+    const QString sep(QDir::listSeparator());
+    QCOMPARE(handed.ioPluginSearchPath(QString()), native);
+    // What the user set stays first; the installed folder is added once.
+    QCOMPARE(handed.ioPluginSearchPath(QStringLiteral("/opt/io")), QStringLiteral("/opt/io") + sep + native);
+    QCOMPARE(handed.ioPluginSearchPath(QStringLiteral("/opt/io") + sep + native),
+             QStringLiteral("/opt/io") + sep + native);
+    QCOMPARE(handed.backendSearchPath(QStringLiteral("/opt/gpu")), QStringLiteral("/opt/gpu"));
+
+    // A file changed after the install: the engine would load it, so the folder is withheld.
+    QFile changed(QDir(folder).filePath(QStringLiteral("libopenswmm_io_test.dylib")));
+    QVERIFY(changed.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    changed.write(QByteArray(2048, 'X'));
+    changed.close();
+    handed = InstalledComponents::read(b.store);
+    QVERIFY(handed.ioPluginFolders.isEmpty());
+    QCOMPARE(handed.withheld.size(), 1);
+    QCOMPARE(handed.ioPluginSearchPath(QStringLiteral("/opt/io")), QStringLiteral("/opt/io"));
 }
 
 QTEST_MAIN(TestRegistryInstaller)

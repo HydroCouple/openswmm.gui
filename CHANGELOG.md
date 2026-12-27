@@ -18,6 +18,13 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **Installed file-format plugins reach the engine.** At start, SWMMVis adds the folders of
+  installed engine file-format plugins to `OPENSWMM_PLUGIN_PATH`, after any folder already
+  named there. An engine that has a plugin search path then lists such a plugin with its own:
+  in the file dialogs, in the writer, output and report lists of **Simulation Options**, and by
+  id in the model's `[PLUGINS]` table, so the model stores no path. A version is handed over
+  only while its folder holds exactly the files of its receipt, unchanged. An engine without a
+  plugin search path does not read the variable, and nothing changes there.
 - **Wind on the 2D surface.** *Simulation Options → 2D Surface Routing* has a **Wind** tab. Wind comes
   from a speed and a direction time series, or from a program during the run. The tab shows the
   strongest wind in the series with the way it pushes the water, and sets the drag law, the depth
