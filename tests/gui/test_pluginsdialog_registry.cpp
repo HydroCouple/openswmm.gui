@@ -175,6 +175,7 @@ private slots:
     void theQuestionSaysWhatIsSent();
     void installIsOffWithTheReasonUntilTheCatalogueIsChecked();
     void aSkillIsInstalledAndRemovedFromBrowse();
+    void theUpdatesTabNamesWhatIsNewerAndWhatWasRevoked();
     void bothDialogsPassTheAccessibilityChecks();
 };
 
@@ -193,9 +194,10 @@ void TestPluginsDialogRegistry::installedTabListsWhatCanLoad()
     PluginsDialog dialog(&service, nullptr);
     const Parts p(dialog);
     QVERIFY(p.complete());
-    QCOMPARE(p.tabs->count(), 2);
+    QCOMPARE(p.tabs->count(), 3);
     QCOMPARE(p.tabs->tabText(0), QStringLiteral("Installed"));
     QCOMPARE(p.tabs->tabText(1), QStringLiteral("Browse"));
+    QCOMPARE(p.tabs->tabText(2), QStringLiteral("Updates"));
     QCOMPARE(p.tabs->currentIndex(), 0);
 
     QCOMPARE(p.tree->columnCount(), 7);
@@ -738,6 +740,132 @@ void TestPluginsDialogRegistry::aSkillIsInstalledAndRemovedFromBrowse()
     QVERIFY2(p.install->isEnabled(), qPrintable(p.installNote->text()));
     QVERIFY(!p.installedText().contains(QStringLiteral("Installed from the catalogue")));
     QVERIFY(QDir(store.incoming()).isEmpty());
+}
+
+void TestPluginsDialogRegistry::theUpdatesTabNamesWhatIsNewerAndWhatWasRevoked()
+{
+    const auto skill = QStringLiteral("org.example.skills.calibration");   // Listed at 0.3.0, Community.
+    const auto extension = QStringLiteral("org.example.swmmvis.contours"); // Listed at 2.1.0, Verified.
+    const auto reason = QStringLiteral("It crashes SWMMVis <b>when</b> a model has no outfall.");
+    Case c(QStringLiteral("dialog_updates"));
+    openswmmvis::ComponentStore store(QDir(c.folder).filePath(QStringLiteral("components")));
+    // Two versions installed from an earlier catalogue, as their receipts say.
+    const auto put = [&](const QString &id, const QString &version, const QString &kind) {
+        openswmmvis::ComponentReceipt receipt;
+        receipt.id = id;
+        receipt.version = version;
+        receipt.tier = QStringLiteral("verified");
+        receipt.repository = QStringLiteral("https://github.com/example/") + id;
+        receipt.kinds = QStringList{kind};
+        receipt.indexSequence = 1;
+        receipt.installedAt = QStringLiteral("2026-12-20T09:00:00Z");
+        receipt.installedBy = QStringLiteral("a test");
+        ziptest::writeFile(store.folderFor(id, version), openswmmvis::ComponentReceipt::fileName(),
+                           receipt.toJson());
+    };
+    put(skill, QStringLiteral("0.2.9"), QStringLiteral("agent-skill"));
+    put(extension, QStringLiteral("2.1.0"), QStringLiteral("gui-extension"));
+
+    // Today's catalogue revokes the installed version of the extension.
+    auto index = QJsonDocument::fromJson(registrytest::fixture()).object();
+    index.insert(QStringLiteral("revoked"),
+                 QJsonArray{QJsonObject{{QStringLiteral("id"), extension},
+                                        {QStringLiteral("version"), QStringLiteral("2.1.0")},
+                                        {QStringLiteral("date"), QStringLiteral("2026-12-28")},
+                                        {QStringLiteral("reason"), reason}}});
+    c.serveSigned(QJsonDocument(index).toJson());
+    // All but two of its listings were there when the window was last closed.
+    QStringList seen;
+    for (const auto &value : index.value(QStringLiteral("components")).toArray())
+        seen << value.toObject().value(QStringLiteral("id")).toString();
+    seen.removeLast();
+    seen.removeLast();
+    c.settings->setValue(QStringLiteral("registry/seenListings"), seen);
+
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    service.setTrustedKeys({registrytest::testKey().trusted(QStringLiteral("HydroCouple Registry"))});
+    service.setAsked(true);
+    PluginsDialog dialog(&service, nullptr, &store);
+    const Parts p(dialog);
+    QVERIFY(p.complete());
+    auto *updates = dialog.findChild<QTreeWidget *>(QStringLiteral("pluginsUpdates"));
+    auto *note = dialog.findChild<QLabel *>(QStringLiteral("pluginsUpdatesNote"));
+    auto *review = dialog.findChild<QPushButton *>(QStringLiteral("pluginsReviewUpdate"));
+    auto *erase = dialog.findChild<QPushButton *>(QStringLiteral("pluginsDeleteRevoked"));
+    auto *detail = dialog.findChild<QLabel *>(QStringLiteral("pluginsUpdatesDetail"));
+    QVERIFY(updates && note && review && erase && detail);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    // Without a catalogue there is nothing to compare with, and nothing is switched off.
+    QCOMPARE(p.tabs->count(), 3);
+    QCOMPARE(p.tabs->tabText(2), QStringLiteral("Updates"));
+    QCOMPARE(updates->topLevelItemCount(), 0);
+    QVERIFY(!review->isEnabled() && !erase->isEnabled());
+    QVERIFY(store.isInstalled(extension, QStringLiteral("2.1.0")));
+
+    p.tabs->setCurrentIndex(1);
+    QSignalSpy finished(&service, &RegistryService::checkFinished);
+    p.check->click();
+    QVERIFY(finished.wait(2000));
+    QVERIFY(service.verified());
+
+    // The revoked version is out of use at once, and its files are kept aside.
+    QVERIFY(!store.isInstalled(extension, QStringLiteral("2.1.0")));
+    QCOMPARE(store.revoked().size(), 1);
+    QVERIFY(store.isInstalled(skill, QStringLiteral("0.2.9"))); // Nothing is updated by itself.
+    QCOMPARE(p.tabs->tabText(2), QStringLiteral("Updates (2)"));
+    QVERIFY2(p.status->text().contains(QStringLiteral("2 new, 1 to update, 1 revoked.")),
+             qPrintable(p.status->text()));
+    QVERIFY(p.select(skill));
+    QCOMPARE(p.view->currentIndex().siblingAtColumn(RegistryCatalogModel::Status).data().toString(),
+             QStringLiteral("Update listed"));
+    QCOMPARE(p.install->text(), QStringLiteral("Update…"));
+    QVERIFY2(p.installNote->text().contains(QStringLiteral("0.2.9 is installed; the catalogue lists 0.3.0")),
+             qPrintable(p.installNote->text()));
+
+    p.tabs->setCurrentIndex(2);
+    QCOMPARE(updates->topLevelItemCount(), 2);
+    QTreeWidgetItem *newer = nullptr, *revoked = nullptr;
+    for (int row = 0; row < updates->topLevelItemCount(); ++row) {
+        auto *item = updates->topLevelItem(row);
+        (item->text(2).isEmpty() ? revoked : newer) = item;
+    }
+    QVERIFY(newer && revoked);
+    QCOMPARE(newer->text(1), QStringLiteral("0.2.9"));
+    QCOMPARE(newer->text(2), QStringLiteral("0.3.0"));
+    QVERIFY2(newer->text(3).contains(QStringLiteral("0.2.9 installed, 0.3.0 listed.")), qPrintable(newer->text(3)));
+    // A tier belongs to one version: the newer one was not checked as far.
+    QVERIFY2(newer->text(3).contains(QStringLiteral("was Verified; the listed one is Community")),
+             qPrintable(newer->text(3)));
+    QCOMPARE(revoked->text(0), QStringLiteral("Depth Contours (test listing)"));
+    QCOMPARE(revoked->text(1), QStringLiteral("2.1.0"));
+    // Named with the day and the reason, and the reason is shown as the text it is.
+    QVERIFY2(revoked->text(3).contains(QStringLiteral("2026-12-28")) && revoked->text(3).contains(reason),
+             qPrintable(revoked->text(3)));
+    updates->setCurrentItem(newer);
+    QVERIFY(review->isEnabled() && !erase->isEnabled());
+    updates->setCurrentItem(revoked);
+    QVERIFY(!review->isEnabled() && erase->isEnabled());
+    // The whole reason is readable under the list, however narrow the column.
+    QVERIFY(detail->isVisible());
+    QVERIFY2(detail->text().contains(reason) && detail->wordWrap() && detail->textFormat() == Qt::PlainText,
+             qPrintable(detail->text()));
+    picture(&dialog, "plugins_updates.png");
+    swmmvis_test::assertDialogA11y(&dialog);
+
+    // Deleting its files leaves the update, and the tab counts one.
+    erase->click();
+    QVERIFY(store.revoked().isEmpty());
+    QCOMPARE(updates->topLevelItemCount(), 1);
+    QCOMPARE(p.tabs->tabText(2), QStringLiteral("Updates (1)"));
+    QVERIFY2(note->text().contains(QStringLiteral("No installed version has been revoked")),
+             qPrintable(note->text()));
+
+    // Closing the window marks the listings as seen: none is new the next time.
+    QCOMPARE(service.newListings().size(), 2);
+    dialog.reject();
+    QVERIFY(service.newListings().isEmpty());
 }
 
 void TestPluginsDialogRegistry::bothDialogsPassTheAccessibilityChecks()

@@ -32,6 +32,7 @@ constexpr qint64 kMaxIndexBytes = 8 * 1024 * 1024;
 /// The highest catalogue sequence kept from the current address, so an older catalogue is
 /// refused even after the kept copy is gone.
 const QString kSequenceFloor = QStringLiteral("registry/sequenceFloor");
+const QString kSeenListings = QStringLiteral("registry/seenListings");
 constexpr qint64 kMaxSignatureBytes = 16 * 1024;
 }
 
@@ -159,6 +160,28 @@ QNetworkReply *RegistryService::request(const QString &address)
     request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
     request.setTransferTimeout(30'000);
     return mNetwork->get(request);
+}
+
+QStringList RegistryService::newListings() const
+{
+    QStringList fresh;
+    if (!mHasCatalog || !mSettings->contains(kSeenListings))
+        return fresh;
+    const auto seen = mSettings->value(kSeenListings).toStringList();
+    for (const auto &component : mCatalog.components())
+        if (!seen.contains(component.id))
+            fresh << component.id;
+    return fresh;
+}
+
+void RegistryService::markListingsSeen()
+{
+    if (!mHasCatalog)
+        return;
+    QStringList ids;
+    for (const auto &component : mCatalog.components())
+        ids << component.id;
+    mSettings->setValue(kSeenListings, ids);
 }
 
 bool RegistryService::checkNow()

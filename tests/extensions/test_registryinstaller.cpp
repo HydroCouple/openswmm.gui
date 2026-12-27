@@ -86,6 +86,19 @@ QByteArray skillZip(const QString &folder = kSkillName, const QString &named = k
                              {folder.toUtf8() + "/SKILL.md", skillText(named)}});
 }
 
+/// A package holding a real extension library, built with this tree: the SDK's conformance plugin.
+QByteArray realExtensionZip(QString *libraryName)
+{
+    QFile built(QStringLiteral(SDK_CONFORMANCE_LIBRARY));
+    if (!built.open(QIODevice::ReadOnly))
+        return {};
+    *libraryName = QFileInfo(built).fileName();
+    return ziptest::makeZip({{"hydrocouple-component.json",
+                              manifestBytes(kExtension, QStringLiteral("2.1.0"), {QStringLiteral("gui-extension")})},
+                             {libraryName->toUtf8(), built.readAll(), true, 0100755},
+                             {"notes.txt", "A text file is no library.\n"}});
+}
+
 struct Bench : registrytest::Case {
     explicit Bench(const QString &name)
         : Case(name), store(QDir(folder).filePath(QStringLiteral("components"))),
@@ -182,6 +195,32 @@ struct Bench : registrytest::Case {
         return !asked.isEmpty();
     }
 
+    /// Check the catalogue and install a listing as it stands; true when it is in the store.
+    bool install(const QString &id)
+    {
+        if (!check() || !run(id))
+            return false;
+        installer.confirm();
+        return installer.state() == RegistryInstaller::State::Installed;
+    }
+
+    /// The next catalogue: a higher sequence number, as a later harvest gives it.
+    void next()
+    {
+        index.insert(QStringLiteral("sequence"), index.value(QStringLiteral("sequence")).toInteger() + 1);
+    }
+
+    /// List a version as revoked, as the registry does.
+    void revoke(const QString &id, const QString &version, const QString &date, const QString &reason)
+    {
+        auto list = index.value(QStringLiteral("revoked")).toArray();
+        list.append(QJsonObject{{QStringLiteral("id"), id},
+                                {QStringLiteral("version"), version},
+                                {QStringLiteral("date"), date},
+                                {QStringLiteral("reason"), reason}});
+        index.insert(QStringLiteral("revoked"), list);
+    }
+
     int requestsFor(const QString &address) const
     {
         int count = 0;
@@ -239,6 +278,14 @@ private slots:
     void aFolderWithoutAGoodReceiptIsNotListed();
     void removingDeletesTheVersion();
     void anInstalledExtensionIsOfferedOnlyWhileItMatchesItsReceipt();
+    void aRevokedVersionIsSwitchedOffAndNamed();
+    void aRevokedExtensionIsNotLoadedAtTheNextStart();
+    void anUncheckedCatalogueSwitchesNothingOff();
+    void aVersionThatCannotBeMovedAsideLosesItsReceipt();
+    void theFilesOfARevokedVersionCanBeDeleted();
+    void anUpdateTakesThePlaceOfTheInstalledVersion();
+    void theVersionInstalledLastIsTheOneInUse();
+    void onlyTheVersionInUseIsOfferedForLoading();
 };
 
 void TestRegistryInstaller::nothingIsInstalledFromACatalogueThatWasNotChecked()
@@ -767,17 +814,12 @@ void TestRegistryInstaller::removingDeletesTheVersion()
 
 void TestRegistryInstaller::anInstalledExtensionIsOfferedOnlyWhileItMatchesItsReceipt()
 {
-    // A real extension library, built with this tree, packed and installed as a listing's file.
-    QFile built(QStringLiteral(SDK_CONFORMANCE_LIBRARY));
-    QVERIFY2(built.open(QIODevice::ReadOnly), SDK_CONFORMANCE_LIBRARY);
-    const auto libraryBytes = built.readAll();
-    const auto libraryName = QFileInfo(built).fileName();
+    // A real extension library, packed and installed as a listing's file.
+    QString libraryName;
+    const auto package = realExtensionZip(&libraryName);
+    QVERIFY2(!package.isEmpty(), SDK_CONFORMANCE_LIBRARY);
     Bench b(QStringLiteral("load_gate"));
-    b.publish(kExtension,
-              ziptest::makeZip({{"hydrocouple-component.json",
-                                 manifestBytes(kExtension, QStringLiteral("2.1.0"), {QStringLiteral("gui-extension")})},
-                                {libraryName.toUtf8(), libraryBytes, true, 0100755},
-                                {"notes.txt", "A text file is no library.\n"}}));
+    b.publish(kExtension, package);
     using openswmmvis::ExtensionManager;
     ExtensionManager manager(ExtensionManager::buildManifest(), b.settings.data());
     manager.setComponentStore(&b.store);
@@ -847,6 +889,252 @@ void TestRegistryInstaller::anInstalledExtensionIsOfferedOnlyWhileItMatchesItsRe
     const auto text = ziptest::writeFile(b.folder, QStringLiteral("not-an-extension.") + QFileInfo(libraryName).suffix(),
                                          "plain text");
     QVERIFY(!manager.installProblem(text).isEmpty());
+}
+
+void TestRegistryInstaller::aRevokedVersionIsSwitchedOffAndNamed()
+{
+    const auto version = QStringLiteral("0.3.0");
+    const auto date = QStringLiteral("2026-12-27");
+    const auto reason = QStringLiteral("It sends the model to a third party.");
+    Bench b(QStringLiteral("revoked_switched_off"));
+    b.publish(kSkill, skillZip());
+    QVERIFY(b.install(kSkill));
+    const auto folder = b.store.folderFor(kSkill, version);
+    QVERIFY(QFileInfo(folder).isDir());
+    // The catalogue it was installed from revokes nothing.
+    QVERIFY(RegistryInstaller::applyRevocations(&b.service, &b.store).isEmpty());
+    QVERIFY(b.store.isInstalled(kSkill, version));
+
+    // A later catalogue revokes that version.
+    b.next();
+    b.revoke(kSkill, version, date, reason);
+    b.revoke(kRiver, QStringLiteral("1.4.2"), date, QStringLiteral("Not installed here, so nothing to do."));
+    QVERIFY(b.check());
+    const auto told = RegistryInstaller::applyRevocations(&b.service, &b.store);
+    QCOMPARE(told.size(), 1);
+    for (const auto &word : {kSkill, version, date, reason})
+        QVERIFY2(told.first().contains(word), qPrintable(told.first()));
+
+    // No program finds it any more: its folder is gone from where every reader looks.
+    QVERIFY(b.store.installed().isEmpty());
+    QVERIFY(b.store.active().isEmpty());
+    QVERIFY(!QFileInfo::exists(QDir(b.store.home()).filePath(kSkill)));
+    // Its files are kept aside with the reason, for the user to look at or delete.
+    const auto aside = b.store.revoked();
+    QCOMPARE(aside.size(), 1);
+    QCOMPARE(aside.first().id, kSkill);
+    QCOMPARE(aside.first().version, version);
+    QCOMPARE(aside.first().date, date);
+    QCOMPARE(aside.first().reason, reason);
+    QVERIFY(QFileInfo::exists(QDir(aside.first().folder).filePath(kSkillName + QStringLiteral("/SKILL.md"))));
+
+    // Said once: a second pass finds nothing left to switch off.
+    QVERIFY(RegistryInstaller::applyRevocations(&b.service, &b.store).isEmpty());
+    // And it is not installed again while the catalogue still lists that version.
+    QString why;
+    QVERIFY(!b.installer.plan(kSkill, &why));
+    QVERIFY2(why.contains(QLatin1String("revoked")) && why.contains(reason), qPrintable(why));
+    QVERIFY(!b.installer.start(kSkill));
+    QCOMPARE(b.requestsFor(b.urlFor(kSkill)), 1); // The one download of the first installation.
+}
+
+void TestRegistryInstaller::aRevokedExtensionIsNotLoadedAtTheNextStart()
+{
+    QString libraryName;
+    const auto package = realExtensionZip(&libraryName);
+    QVERIFY2(!package.isEmpty(), SDK_CONFORMANCE_LIBRARY);
+    Bench b(QStringLiteral("revoked_at_start"));
+    b.publish(kExtension, package);
+    using openswmmvis::ExtensionManager;
+    {
+        // One run of SWMMVis: the extension is installed and found fit to load.
+        ExtensionManager manager(ExtensionManager::buildManifest(), b.settings.data());
+        manager.setComponentStore(&b.store);
+        b.installer.setLibraryCheck([&](const QString &path) { return manager.installProblem(path); });
+        QVERIFY2(b.install(kExtension), qPrintable(b.installer.message()));
+        manager.rescan();
+        bool offered = false;
+        for (const auto &record : manager.records())
+            offered = offered || (record.path.startsWith(b.store.home()) && record.error.isEmpty());
+        QVERIFY(offered);
+    }
+    const auto installed = QDir(b.store.folderFor(kExtension, QStringLiteral("2.1.0"))).filePath(libraryName);
+    QVERIFY(QFileInfo::exists(installed));
+
+    // The catalogue kept on this computer comes to revoke it.
+    b.next();
+    b.revoke(kExtension, QStringLiteral("2.1.0"), QStringLiteral("2026-12-28"),
+             QStringLiteral("It crashes SWMMVis when a model has no outfall."));
+    QVERIFY(b.check());
+
+    // The next start, in the order SWMMVis keeps: revocations first, then the extensions.
+    const auto told = RegistryInstaller::applyRevocations(&b.service, &b.store);
+    QCOMPARE(told.size(), 1);
+    QVERIFY2(told.first().contains(kExtension) && told.first().contains(QLatin1String("no outfall")),
+             qPrintable(told.first()));
+    ExtensionManager manager(ExtensionManager::buildManifest(), b.settings.data());
+    manager.setComponentStore(&b.store);
+    manager.start([](const QString &) { return std::unique_ptr<OpenSWMM::Sdk::ExtensionHost>(); });
+    for (const auto &record : manager.records())
+        QVERIFY2(!record.path.startsWith(b.store.home()), qPrintable(record.path));
+    QVERIFY(!QFileInfo::exists(installed));
+    QVERIFY(!QLibrary(installed).isLoaded());
+    manager.shutdown();
+}
+
+void TestRegistryInstaller::anUncheckedCatalogueSwitchesNothingOff()
+{
+    Bench b(QStringLiteral("revoked_unchecked"));
+    b.publish(kSkill, skillZip());
+    QVERIFY(b.install(kSkill));
+    // The same list of revoked versions, in a catalogue that no key vouches for.
+    b.next();
+    b.revoke(kSkill, QStringLiteral("0.3.0"), QStringLiteral("2026-12-27"), QStringLiteral("Says who?"));
+    b.service.setTrustedKeys({});
+    b.network.body = QJsonDocument(b.index).toJson();
+    QSignalSpy done(&b.service, &RegistryService::checkFinished);
+    QVERIFY(b.service.checkNow());
+    QVERIFY(done.wait(5000));
+    QVERIFY(b.service.hasCatalog());
+    QVERIFY(!b.service.verified());
+    QCOMPARE(b.service.catalog().revoked().size(), 1);
+
+    QVERIFY(RegistryInstaller::applyRevocations(&b.service, &b.store).isEmpty());
+    QVERIFY(b.store.isInstalled(kSkill, QStringLiteral("0.3.0")));
+    QVERIFY(b.store.revoked().isEmpty());
+}
+
+void TestRegistryInstaller::aVersionThatCannotBeMovedAsideLosesItsReceipt()
+{
+    Bench b(QStringLiteral("revoked_cannot_move"));
+    b.publish(kSkill, skillZip());
+    QVERIFY(b.install(kSkill));
+    // Something is in the way of the folder revoked versions are moved to.
+    ziptest::writeFile(b.store.home(), QStringLiteral(".revoked"), "in the way");
+    QVERIFY(b.store.revoke(kSkill, QStringLiteral("0.3.0"), QStringLiteral("2026-12-27"), QStringLiteral("x")));
+    // It is still on disk, but nothing uses a folder without a receipt, and that is said.
+    QStringList problems;
+    QVERIFY(b.store.installed(&problems).isEmpty());
+    QCOMPARE(problems.size(), 1);
+    QVERIFY2(problems.first().contains(QLatin1String("no receipt")), qPrintable(problems.first()));
+    // What is not installed cannot be revoked.
+    QString why;
+    QVERIFY(!b.store.revoke(kRiver, QStringLiteral("1.4.2"), QStringLiteral("2026-12-27"), QStringLiteral("x"), &why));
+    QVERIFY(!why.isEmpty());
+}
+
+void TestRegistryInstaller::theFilesOfARevokedVersionCanBeDeleted()
+{
+    Bench b(QStringLiteral("revoked_deleted"));
+    b.publish(kSkill, skillZip());
+    QVERIFY(b.install(kSkill));
+    QVERIFY(b.store.revoke(kSkill, QStringLiteral("0.3.0"), QStringLiteral("2026-12-27"), QStringLiteral("x")));
+    QCOMPARE(b.store.revoked().size(), 1);
+    QVERIFY(b.store.removeRevoked(kSkill, QStringLiteral("0.3.0")));
+    QVERIFY(b.store.revoked().isEmpty());
+    QVERIFY(b.nothingKept());
+    QVERIFY(!QFileInfo::exists(QDir(b.store.home()).filePath(QStringLiteral(".revoked"))));
+    // A name that could leave the folder deletes nothing.
+    QVERIFY(!b.store.removeRevoked(QStringLiteral(".."), QStringLiteral("..")));
+}
+
+void TestRegistryInstaller::anUpdateTakesThePlaceOfTheInstalledVersion()
+{
+    Bench b(QStringLiteral("update_replaces"));
+    b.publish(kSkill, skillZip());
+    QVERIFY(b.install(kSkill));
+    QVERIFY(b.installer.currentPlan().replaces.isEmpty());
+
+    // A later catalogue lists the next version, which is another file.
+    b.next();
+    b.edit(kSkill, [](QJsonObject &manifest) { manifest.insert(QStringLiteral("version"), QStringLiteral("0.3.1")); });
+    const auto newer = ziptest::makeZip({{kSkillName.toUtf8() + "/", {}, false, 0040755},
+                                         {kSkillName.toUtf8() + "/SKILL.md",
+                                          skillText(kSkillName) + "\nCheck the units as well.\n"}});
+    b.publish(kSkill, newer);
+    QVERIFY(b.check());
+    // Nothing happens by itself: the installed version stays until the user asks.
+    QVERIFY(b.store.isInstalled(kSkill, QStringLiteral("0.3.0")));
+    const auto plan = b.installer.plan(kSkill);
+    QVERIFY(plan.has_value());
+    QCOMPARE(plan->replaces, QStringList{QStringLiteral("0.3.0")});
+    // The same checks as a first installation, and the same question.
+    QVERIFY(b.run(kSkill));
+    QCOMPARE(b.installer.step(), RegistryInstaller::Step::Consent);
+    QVERIFY(b.store.isInstalled(kSkill, QStringLiteral("0.3.0")));
+    b.installer.confirm();
+    QCOMPARE(b.installer.state(), RegistryInstaller::State::Installed);
+    const auto versions = b.store.versionsOf(kSkill);
+    QCOMPARE(versions.size(), 1);
+    QCOMPARE(versions.first().version, QStringLiteral("0.3.1"));
+    QFile text(QDir(versions.first().folder).filePath(kSkillName + QStringLiteral("/SKILL.md")));
+    QVERIFY(text.open(QIODevice::ReadOnly));
+    QVERIFY(text.readAll().contains("Check the units as well."));
+}
+
+void TestRegistryInstaller::theVersionInstalledLastIsTheOneInUse()
+{
+    Bench b(QStringLiteral("active_version"));
+    const auto put = [&](const QString &version, const QString &at) {
+        ComponentReceipt receipt;
+        receipt.id = kSkill;
+        receipt.version = version;
+        receipt.tier = QStringLiteral("community");
+        receipt.repository = QStringLiteral("https://github.com/example/calibration-skill");
+        receipt.kinds = QStringList{QStringLiteral("agent-skill")};
+        receipt.indexSequence = 1;
+        receipt.installedAt = at;
+        receipt.installedBy = QStringLiteral("a test");
+        ziptest::writeFile(b.store.folderFor(kSkill, version), ComponentReceipt::fileName(), receipt.toJson());
+    };
+    // An update that could not delete the version before it leaves both on disk.
+    put(QStringLiteral("0.3.0"), QStringLiteral("2026-12-26T10:00:00Z"));
+    put(QStringLiteral("0.2.9"), QStringLiteral("2026-12-27T10:00:00Z"));
+    QCOMPARE(b.store.installed().size(), 2);
+    auto inUse = b.store.active();
+    QCOMPARE(inUse.size(), 1);
+    QCOMPARE(inUse.first().version, QStringLiteral("0.2.9")); // The later installation, not the higher number.
+    // At the next start the other one goes.
+    b.store.sweepSuperseded();
+    const auto left = b.store.installed();
+    QCOMPARE(left.size(), 1);
+    QCOMPARE(left.first().version, QStringLiteral("0.2.9"));
+}
+
+void TestRegistryInstaller::onlyTheVersionInUseIsOfferedForLoading()
+{
+    QString libraryName;
+    const auto package = realExtensionZip(&libraryName);
+    QVERIFY2(!package.isEmpty(), SDK_CONFORMANCE_LIBRARY);
+    Bench b(QStringLiteral("load_gate_one_version"));
+    b.publish(kExtension, package);
+    using openswmmvis::ExtensionManager;
+    ExtensionManager manager(ExtensionManager::buildManifest(), b.settings.data());
+    manager.setComponentStore(&b.store);
+    b.installer.setLibraryCheck([&](const QString &path) { return manager.installProblem(path); });
+    QVERIFY2(b.install(kExtension), qPrintable(b.installer.message()));
+
+    // A second version of it is on disk, installed later: an update whose predecessor could
+    // not be deleted yet. Its receipt vouches for its own copy of the library.
+    const auto first = b.store.versionsOf(kExtension).first();
+    const QDir newer(b.store.folderFor(kExtension, QStringLiteral("2.2.0")));
+    QVERIFY(QDir().mkpath(newer.path()));
+    QVERIFY(QFile::copy(QDir(first.folder).filePath(libraryName), newer.filePath(libraryName)));
+    auto receipt = first;
+    receipt.version = QStringLiteral("2.2.0");
+    receipt.installedAt = QStringLiteral("2099-01-01T00:00:00Z");
+    receipt.files = {{libraryName, ComponentStore::sha256Of(newer.filePath(libraryName)),
+                      QFileInfo(newer.filePath(libraryName)).size()}};
+    ziptest::writeFile(newer.path(), ComponentReceipt::fileName(), receipt.toJson());
+    QCOMPARE(b.store.installed().size(), 2);
+
+    manager.rescan();
+    QStringList offered;
+    for (const auto &record : manager.records())
+        if (record.path.startsWith(b.store.home()))
+            offered << record.path;
+    // One library, of the version in use: two versions of one extension never both load.
+    QCOMPARE(offered, QStringList{newer.filePath(libraryName)});
 }
 
 QTEST_MAIN(TestRegistryInstaller)

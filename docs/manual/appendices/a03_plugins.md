@@ -34,7 +34,8 @@ The following mechanisms have different roles:
 
 ### The Tools → Plugins… dialog
 
-Window title **Plugins**, with two tabs.
+Window title **Plugins**, with three tabs: **Installed**, **Browse** and
+**Updates**.
 
 **Installed** lists what this copy of SWMMVis and its engine can load now. The
 three roots are **File formats**, **Engine process components**, and
@@ -134,6 +135,45 @@ on the **Installed** tab as **Not loaded** with the reason.
 
 **Remove** deletes an installed plugin's files after asking. If the plugin is
 loaded, it stays in use until SWMMVis is restarted.
+
+### Updates and revoked versions
+
+Nothing is updated by itself. When the catalogue lists another version of a
+plugin you installed, **Browse** shows **Update listed** in its **Status**
+column, and the **Updates** tab lists it with the installed and the listed
+version. The tab's title counts what it holds, for example **Updates (2)**.
+
+1. On the **Updates** tab, select the row and choose **Review update…** (or
+   select the listing on **Browse** and choose **Update…**).
+2. The same window as for a first install opens, with a **Replaces** line that
+   names the installed version. The update passes the same checks and asks the
+   same questions.
+3. After you agree, the new version takes the place of the old one. If a
+   running program still holds the old files, they are deleted the next time
+   SWMMVis starts.
+
+How far a plugin was checked belongs to one version. A newer version of a
+**Verified** plugin can be listed as **Community** until it has been checked;
+the row says so.
+
+The registry can revoke a version, for example one that turned out to be
+harmful. The catalogue names revoked versions with the day and the reason.
+SWMMVis acts on that list only in a catalogue whose signature it has checked:
+
+- When a check brings such a catalogue, and every time SWMMVis starts, an
+  installed version that the catalogue revokes is switched off. Its folder is
+  moved to `.revoked` inside the plugin folder, where no program looks.
+- At start, each version that was switched off is named in the message log
+  and counted in the status bar. No window opens.
+- The **Updates** tab lists it with the day and the reason. The full text of
+  the selected row is shown under the list. **Delete its files** deletes what
+  was kept.
+- A revoked version is not offered for installation again.
+
+A revocation reaches a computer only when the catalogue is fetched, which
+happens while the Plugins window is open. The line above the **Browse** list
+counts what is new since you last closed the window, what can be updated and
+what was revoked.
 
 With **Check daily**, the catalogue is requested when you open the window, at
 most once a day; it is never requested when SWMMVis starts. **Preferences →

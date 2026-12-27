@@ -62,6 +62,11 @@ public:
     void setAsked(bool asked);
     /** @brief When the catalogue was last fetched; invalid if never. */
     QDateTime lastChecked() const;
+    /** @brief Listings that were not there when the listings were last marked as seen.
+     * Nothing counts as new before the first mark. */
+    QStringList newListings() const;
+    /** @brief Remember the listings of the kept catalogue as seen. */
+    void markListingsSeen();
 
     /** @brief The kept catalogue; empty until one was fetched on this computer. */
     const RegistryCatalog &catalog() const { return mCatalog; }

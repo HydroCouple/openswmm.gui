@@ -97,6 +97,10 @@ QWidget *RegistryInstallDialog::buildBeforePage(const QString &tierLabel, const 
     facts->addRow(tr("Checked how far"),
                   plain(QStringLiteral("%1. %2").arg(tierLabel, tierDescription), page));
     facts->addRow(tr("License"), plain(component.license, page));
+    if (!m_plan.replaces.isEmpty())
+        facts->addRow(tr("Replaces"), plain(tr("Version %1, which is installed now").arg(
+                                                m_plan.replaces.join(QStringLiteral(", "))),
+                                            page));
     facts->addRow(tr("Download"),
                   plain(tr("%n file(s), %1 in all", nullptr, int(m_plan.downloads.size()))
                             .arg(QLocale().formattedDataSize(m_plan.bytes)),

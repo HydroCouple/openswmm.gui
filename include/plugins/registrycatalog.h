@@ -98,6 +98,14 @@ struct RegistryFit {
 };
 
 /** @brief A parsed index. Immutable after parse(). */
+/// One version the registry has revoked.
+struct RegistryRevocation {
+    QString id;
+    QString version;
+    QString date;   ///< The day it was revoked, as the registry wrote it.
+    QString reason; ///< Why, in the registry's words. Plain text.
+};
+
 class RegistryCatalog
 {
 public:
@@ -120,6 +128,10 @@ public:
     const QList<RegistryComponent> &components() const { return mComponents; }
     /** @brief The listing with this identifier, or null. Valid while the catalogue lives. */
     const RegistryComponent *find(const QString &id) const;
+    /// Versions the registry has revoked; empty for an index from before it listed them.
+    const QList<RegistryRevocation> &revoked() const { return mRevoked; }
+    /// The revocation of one version, or nothing.
+    const RegistryRevocation *revocation(const QString &id, const QString &version) const;
 
     /** @brief Display label of a token.
      * @param[in] list "kinds", "functions", "domains" or "tiers".
@@ -139,6 +151,7 @@ private:
     qint64 mSequence = 0;
     QString mGenerated;
     QList<RegistryComponent> mComponents;
+    QList<RegistryRevocation> mRevoked;
     QHash<QString, QHash<QString, Category>> mCategories;
     QHash<QString, QStringList> mCategoryOrder;
 };

@@ -13,13 +13,19 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
+
+#include <algorithm>
 
 namespace openswmmvis
 {
 
 namespace
 {
+const QString kRevokedFolder = QStringLiteral(".revoked");
+const QString kRevokedNote = QStringLiteral("revoked.json");
+
 QString text(const char *source)
 {
     return QCoreApplication::translate("ComponentStore", source);
@@ -191,6 +197,21 @@ QList<ComponentReceipt> ComponentStore::installed(QStringList *problems) const
     return found;
 }
 
+QList<ComponentReceipt> ComponentStore::active(QStringList *problems) const
+{
+    QList<ComponentReceipt> latest;
+    for (const auto &receipt : installed(problems)) {
+        const auto same = std::find_if(latest.begin(), latest.end(), [&](const ComponentReceipt &other) {
+            return other.id == receipt.id;
+        });
+        if (same == latest.end())
+            latest.append(receipt);
+        else if (receipt.installedAt >= same->installedAt) // Both are UTC in ISO 8601, so text order is time order.
+            *same = receipt;
+    }
+    return latest;
+}
+
 QList<ComponentReceipt> ComponentStore::versionsOf(const QString &id) const
 {
     QList<ComponentReceipt> versions;
@@ -256,6 +277,86 @@ bool ComponentStore::remove(const QString &id, const QString &version, QString *
 void ComponentStore::sweepIncoming() const
 {
     QDir(incoming()).removeRecursively();
+}
+
+void ComponentStore::sweepSuperseded() const
+{
+    const auto inUse = active();
+    for (const auto &receipt : installed()) {
+        const bool kept = std::any_of(inUse.begin(), inUse.end(), [&](const ComponentReceipt &other) {
+            return other.id == receipt.id && other.version == receipt.version;
+        });
+        if (!kept)
+            QDir(receipt.folder).removeRecursively();
+    }
+}
+
+bool ComponentStore::revoke(const QString &id, const QString &version, const QString &date,
+                            const QString &reason, QString *why)
+{
+    const auto folder = folderFor(id, version);
+    if (folder.isEmpty() || !QFileInfo(folder).isDir()) {
+        if (why)
+            *why = text("That version is not installed.");
+        return false;
+    }
+    const QDir aside(QDir(mHome).filePath(kRevokedFolder + QLatin1Char('/') + id));
+    const auto target = aside.filePath(version);
+    QDir(target).removeRecursively(); // What an earlier revocation of the same version left.
+    if (!QDir().mkpath(aside.path()) || !QDir().rename(folder, target)) {
+        // It cannot be moved. Without its receipt no program uses the folder.
+        if (QFile::remove(QDir(folder).filePath(ComponentReceipt::fileName())))
+            return true;
+        if (why)
+            *why = text("Its files could not be moved out of use.");
+        return false;
+    }
+    QDir(mHome).rmdir(id); // Succeeds only when no other version is left.
+    QSaveFile note(QDir(target).filePath(kRevokedNote));
+    const auto json = QJsonDocument(QJsonObject{{QStringLiteral("schema"), QStringLiteral("hydrocouple.revoked/1")},
+                                                {QStringLiteral("id"), id},
+                                                {QStringLiteral("version"), version},
+                                                {QStringLiteral("date"), date},
+                                                {QStringLiteral("reason"), reason}})
+                          .toJson();
+    if (note.open(QIODevice::WriteOnly) && note.write(json) == json.size())
+        note.commit();
+    return true;
+}
+
+QList<RevokedVersion> ComponentStore::revoked() const
+{
+    QList<RevokedVersion> found;
+    const auto filter = QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks;
+    const QDir root(QDir(mHome).filePath(kRevokedFolder));
+    for (const auto &component : root.entryInfoList(filter, QDir::Name)) {
+        const QDir versions(component.absoluteFilePath());
+        for (const auto &version : versions.entryInfoList(filter, QDir::Name)) {
+            RevokedVersion item{component.fileName(), version.fileName(), {}, {}, version.absoluteFilePath()};
+            QFile note(QDir(item.folder).filePath(kRevokedNote));
+            if (note.open(QIODevice::ReadOnly) && note.size() <= (qint64(1) << 20)) {
+                const auto object = QJsonDocument::fromJson(note.readAll()).object();
+                item.date = object.value(QStringLiteral("date")).toString();
+                item.reason = object.value(QStringLiteral("reason")).toString();
+            }
+            found.append(item);
+        }
+    }
+    return found;
+}
+
+bool ComponentStore::removeRevoked(const QString &id, const QString &version, QString *why)
+{
+    const QDir component(QDir(mHome).filePath(kRevokedFolder + QLatin1Char('/') + id));
+    if (!validNames(id, version) || !QDir(component.filePath(version)).removeRecursively()) {
+        if (why)
+            *why = text("Some of its files could not be deleted. Close what is using them and try again.");
+        return false;
+    }
+    // Each succeeds only when nothing else is left in it.
+    QDir(mHome).rmdir(kRevokedFolder + QLatin1Char('/') + id);
+    QDir(mHome).rmdir(kRevokedFolder);
+    return true;
 }
 
 } // namespace openswmmvis

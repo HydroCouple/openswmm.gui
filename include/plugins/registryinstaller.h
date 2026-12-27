@@ -65,6 +65,7 @@ public:
         qint64 indexSequence = 0;
         QList<Download> downloads;
         QStringList leftOut; ///< A sentence for each part SWMMVis does not install.
+        QStringList replaces; ///< Versions installed now, which this one takes the place of.
         qint64 bytes = 0;    ///< Sum of the download sizes.
     };
 
@@ -116,6 +117,10 @@ public:
     static QString redirectProblem(const QString &repository, const QUrl &target);
     /// One short phrase naming a check, for messages.
     static QString stepName(Step step);
+
+    /// Take out of use every installed version the catalogue has revoked, and say so: one
+    /// sentence a version. Only a catalogue whose signature was checked is obeyed.
+    static QStringList applyRevocations(const RegistryService *service, ComponentStore *store);
 
 signals:
     void stepChanged(openswmmvis::RegistryInstaller::Step step);

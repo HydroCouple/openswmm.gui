@@ -39,6 +39,14 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   lists every file's SHA-256, and an extension's library is loaded at the next start only while
   it still matches its receipt. **Remove** deletes an installed plugin. **Work offline** stops
   every download. Privacy statement updated.
+- **Plugin updates and revoked versions.** **Tools → Plugins…** gains an **Updates** tab. It
+  lists every installed plugin of which the catalogue lists another version; **Review update…**
+  runs the same checks and questions as a first install, and the new version then takes the place
+  of the old one. Nothing is updated by itself. A version the registry has revoked is switched off
+  when a signed catalogue names it and at every start, before anything is loaded: its files are
+  moved aside, it is named with the day and the reason in the message log and on the **Updates**
+  tab, and it is not offered for installation again. **Browse** counts what is new, what can be
+  updated and what was revoked.
 - **Plugin catalogue: signature, replay and fit.** A copy of SWMMVis that carries the registry's
   public key keeps a catalogue only when `index.json.sig`, an Ed25519 signature published beside
   it, holds for that key; a kept copy changed on disk is not loaded. This build carries no key

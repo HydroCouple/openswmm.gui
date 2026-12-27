@@ -103,6 +103,8 @@ private slots:
     void aKeptCopyChangedOnDiskIsNotLoaded();
     void fitSaysWhetherAListingHasAFileForAComputer();
     void modelShowsTheFitOfWhatIsNotInstalled();
+    void revokedVersionsAreRead();
+    void listingsAddedSinceTheyWereSeenCountAsNew();
 };
 
 void TestRegistry::initTestCase()
@@ -1098,6 +1100,82 @@ void TestRegistry::modelShowsTheFitOfWhatIsNotInstalled()
     // What is installed says so, whatever the computer.
     model.setInstalledIds({QStringLiteral("org.example.coupling.river")});
     QCOMPARE(status("org.example.coupling.river"), QStringLiteral("Installed"));
+}
+
+void TestRegistry::revokedVersionsAreRead()
+{
+    const auto river = QStringLiteral("org.example.coupling.river");
+    const QJsonObject good{{QStringLiteral("id"), river},
+                           {QStringLiteral("version"), QStringLiteral("1.4.1")},
+                           {QStringLiteral("date"), QStringLiteral("2026-12-27")},
+                           {QStringLiteral("reason"), QStringLiteral("Wrong sign on the exchanged flow.")}};
+    // An index from before revocations has no such list: nothing is revoked, and it is read.
+    const auto before = RegistryCatalog::parse(fixture());
+    QVERIFY(before.has_value());
+    QVERIFY(before->revoked().isEmpty());
+
+    const auto catalog = RegistryCatalog::parse(
+        altered([&](QJsonObject &root) { root.insert(QLatin1String("revoked"), QJsonArray{good}); }));
+    QVERIFY(catalog.has_value());
+    QCOMPARE(catalog->revoked().size(), 1);
+    const auto *found = catalog->revocation(river, QStringLiteral("1.4.1"));
+    QVERIFY(found);
+    QCOMPARE(found->date, QStringLiteral("2026-12-27"));
+    QCOMPARE(found->reason, QStringLiteral("Wrong sign on the exchanged flow."));
+    // Another version of the same component is not revoked by it.
+    QVERIFY(!catalog->revocation(river, QStringLiteral("1.4.2")));
+
+    // A list that cannot be read in full is not acted on in part: the catalogue is refused.
+    auto noReason = good;
+    noReason.remove(QStringLiteral("reason"));
+    auto badId = good;
+    badId.insert(QStringLiteral("id"), QStringLiteral("../river"));
+    const QList<QJsonValue> unreadable{QJsonValue(QStringLiteral("none")), QJsonValue(QJsonObject{}),
+                                       QJsonValue(QJsonArray{noReason}), QJsonValue(QJsonArray{badId}),
+                                       QJsonValue(QJsonArray{good, QStringLiteral("and this")})};
+    for (const auto &list : unreadable) {
+        QString why;
+        QVERIFY(!RegistryCatalog::parse(
+                     altered([&](QJsonObject &root) { root.insert(QLatin1String("revoked"), list); }), &why)
+                     .has_value());
+        QVERIFY2(why.contains(QLatin1String("revoked")), qPrintable(why));
+    }
+}
+
+void TestRegistry::listingsAddedSinceTheyWereSeenCountAsNew()
+{
+    const auto lake = QStringLiteral("org.example.coupling.lake");
+    Case c(QStringLiteral("new_listings"));
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    QVERIFY(service.newListings().isEmpty()); // No catalogue yet.
+    QVERIFY(service.checkNow());
+    QVERIFY(finish(service));
+    // The first catalogue: nothing was seen before it, so nothing is called new.
+    QVERIFY(service.newListings().isEmpty());
+    service.markListingsSeen();
+    QVERIFY(service.newListings().isEmpty());
+
+    // A later catalogue adds one listing.
+    c.network.body = altered([&](QJsonObject &root) {
+        root.insert(QLatin1String("sequence"), root.value(QLatin1String("sequence")).toInteger() + 1);
+        auto listings = root.value(QLatin1String("components")).toArray();
+        auto added = listings.at(8).toObject();
+        added.insert(QLatin1String("id"), lake);
+        auto manifest = added.value(QLatin1String("manifest")).toObject();
+        manifest.insert(QLatin1String("id"), lake);
+        added.insert(QLatin1String("manifest"), manifest);
+        listings.append(added);
+        root.insert(QLatin1String("components"), listings);
+    });
+    QVERIFY(service.checkNow());
+    QVERIFY(finish(service));
+    QCOMPARE(service.catalog().components().size(), 10);
+    QCOMPARE(service.newListings(), QStringList{lake});
+    // Once seen it is new no longer, also after a restart.
+    service.markListingsSeen();
+    QVERIFY(service.newListings().isEmpty());
+    RegistryService next(c.settings.get(), &c.network, c.cache);
+    QVERIFY(next.newListings().isEmpty());
 }
 
 QTEST_MAIN(TestRegistry)

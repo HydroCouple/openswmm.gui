@@ -90,7 +90,7 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
 - recently opened files (full paths), window layout, and per-model report and output paths;
 - calibration and profile file paths, and table layout;
 - recently used WMS and WMTS addresses;
-- your plugin catalogue settings: when to check, the catalogue address if you entered one, and when it was last checked. The downloaded catalogue itself is kept as a file in the application's data folder;
+- your plugin catalogue settings: when to check, the catalogue address if you entered one, when it was last checked, and the identifiers of the listings that were in it when you last closed the Plugins window, which is how the window counts new ones. The downloaded catalogue itself is kept as a file in the application's data folder;
 - **saved map connections.** Addresses, user names, and custom HTTP headers are stored **in plain text**. Passwords are encrypted with a key derived from your computer's identifier. That protects against casual viewing, not against other software running under your account. Do not put API keys in custom headers on a shared computer.
 
 **Project files (`.oswp`) you save and share.**
@@ -102,7 +102,7 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
 **Other local files.**
 
 - A mesh cache (`.meshcache/`) next to the model.
-- Plugins you install from the catalogue, in a `hydrocouple/components` folder in your user account's data folder. Each has a receipt that names the plugin, its version, where it was downloaded from, when, and the SHA-256 of every file. The receipt holds nothing about you, and none of it is sent anywhere. Other HydroCouple software on the same account, such as the OpenSWMM MCP server, reads that folder to find what is installed.
+- Plugins you install from the catalogue, in a `hydrocouple/components` folder in your user account's data folder. Each has a receipt that names the plugin, its version, where it was downloaded from, when, and the SHA-256 of every file. The receipt holds nothing about you, and none of it is sent anywhere. Other HydroCouple software on the same account, such as the OpenSWMM MCP server, reads that folder to find what is installed. If the registry revokes a version you installed, SWMMVis moves its files to a `.revoked` folder there, with the registry's reason, until you delete them. It learns of a revocation from the catalogue it already fetches; no extra request is made and nothing about what you have installed is sent.
 - Example projects and styles copied into the application's data folder.
 - A temporary file for unsaved models.
 - Map tiles are cached in memory only, never on disk.

@@ -132,6 +132,10 @@ PluginsDialog::PluginsDialog(openswmmvis::RegistryService *service, QWidget *par
     using openswmmvis::RegistryService;
     connect(m_service, &RegistryService::catalogChanged, this, [this] {
         m_catalogModel->setCatalog(m_service->catalog());
+        // A version the new catalogue revokes goes out of use now, not at the next start.
+        if (!openswmmvis::RegistryInstaller::applyRevocations(m_service, m_store).isEmpty())
+            openswmmvis::ExtensionManager::instance()->rescan();
+        populate();
         refreshBrowse();
     });
     connect(m_service, &RegistryService::settingsChanged, this, &PluginsDialog::refreshBrowse);
@@ -155,6 +159,7 @@ void PluginsDialog::buildUi()
     m_tabs->setObjectName(QStringLiteral("pluginsTabs"));
     m_tabs->addTab(buildInstalledTab(), tr("Installed"));
     m_tabs->addTab(buildBrowseTab(), tr("Browse"));
+    m_tabs->addTab(buildUpdatesTab(), tr("Updates"));
     outer->addWidget(m_tabs, 1);
 
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -352,6 +357,143 @@ QWidget *PluginsDialog::buildBrowseTab()
     return page;
 }
 
+QWidget *PluginsDialog::buildUpdatesTab()
+{
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    auto *intro = new QLabel(tr("Updates are never installed by themselves. Each one goes through the "
+                                "same checks as a first install."),
+                             page);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+
+    m_updates = new QTreeWidget(page);
+    m_updates->setObjectName(QStringLiteral("pluginsUpdates"));
+    m_updates->setAccessibleName(tr("Updates and revoked versions"));
+    m_updates->setHeaderLabels({tr("Name"), tr("Installed"), tr("Listed"), tr("What happened")});
+    m_updates->setRootIsDecorated(false);
+    m_updates->setAlternatingRowColors(true);
+    m_updates->setWordWrap(true);
+    m_updates->header()->setStretchLastSection(true);
+    layout->addWidget(m_updates, 1);
+
+    m_updatesDetail = new QLabel(page);
+    m_updatesDetail->setObjectName(QStringLiteral("pluginsUpdatesDetail"));
+    m_updatesDetail->setTextFormat(Qt::PlainText);
+    m_updatesDetail->setWordWrap(true);
+    m_updatesDetail->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(m_updatesDetail);
+
+    auto *row = new QHBoxLayout;
+    m_updatesNote = new QLabel(page);
+    m_updatesNote->setObjectName(QStringLiteral("pluginsUpdatesNote"));
+    m_updatesNote->setTextFormat(Qt::PlainText);
+    m_updatesNote->setWordWrap(true);
+    row->addWidget(m_updatesNote, 1);
+    m_deleteRevoked = new QPushButton(tr("Delete its files"), page);
+    m_deleteRevoked->setObjectName(QStringLiteral("pluginsDeleteRevoked"));
+    m_deleteRevoked->setAutoDefault(false);
+    row->addWidget(m_deleteRevoked);
+    m_reviewUpdate = new QPushButton(tr("Review update…"), page);
+    m_reviewUpdate->setObjectName(QStringLiteral("pluginsReviewUpdate"));
+    m_reviewUpdate->setAutoDefault(false);
+    row->addWidget(m_reviewUpdate);
+    layout->addLayout(row);
+
+    connect(m_reviewUpdate, &QPushButton::clicked, this, &PluginsDialog::onReviewUpdate);
+    connect(m_deleteRevoked, &QPushButton::clicked, this, &PluginsDialog::onDeleteRevoked);
+    connect(m_updates, &QTreeWidget::currentItemChanged, this, [this] {
+        const auto *item = m_updates->currentItem();
+        const bool revoked = item && item->data(0, Qt::UserRole + 1).toBool();
+        m_reviewUpdate->setEnabled(item && !revoked);
+        m_deleteRevoked->setEnabled(revoked);
+        m_updatesDetail->setText(item ? item->text(3) : QString());
+        m_updatesDetail->setVisible(item != nullptr);
+    });
+    return page;
+}
+
+void PluginsDialog::refreshUpdates()
+{
+    const auto &catalog = m_service->catalog();
+    m_updates->clear();
+    QSet<QString> updatable;
+    for (const auto &receipt : m_store->active()) {
+        const auto *listing = catalog.find(receipt.id);
+        if (!listing || listing->version == receipt.version)
+            continue;
+        updatable.insert(receipt.id);
+        QString what = tr("%1 installed, %2 listed.").arg(receipt.version, listing->version);
+        // A tier belongs to one checked version, so a newer one may stand lower.
+        if (listing->tier != receipt.tier)
+            what += QLatin1Char(' ') + tr("The installed version was %1; the listed one is %2.")
+                                           .arg(catalog.label(QStringLiteral("tiers"), receipt.tier),
+                                                catalog.label(QStringLiteral("tiers"), listing->tier));
+        auto *item = new QTreeWidgetItem(m_updates, {listing->caption, receipt.version, listing->version, what});
+        item->setData(0, Qt::UserRole, receipt.id);
+        item->setToolTip(0, receipt.id);
+        item->setToolTip(3, what);
+    }
+    const auto revoked = m_store->revoked();
+    for (const auto &version : revoked) {
+        const auto *listing = catalog.find(version.id);
+        const QString what = tr("Revoked by the registry on %1 and switched off: %2 Its files are kept "
+                                "in %3 until you delete them.")
+                                 .arg(version.date, version.reason, QDir::toNativeSeparators(version.folder));
+        auto *item = new QTreeWidgetItem(
+            m_updates, {listing ? listing->caption : version.id, version.version, QString(), what});
+        item->setData(0, Qt::UserRole, version.id);
+        item->setData(0, Qt::UserRole + 1, true);
+        item->setData(0, Qt::UserRole + 2, version.version);
+        item->setToolTip(0, version.id);
+        item->setToolTip(3, what);
+    }
+    for (int column = 0; column < 3; ++column)
+        m_updates->resizeColumnToContents(column);
+    if (m_updates->topLevelItemCount() > 0)
+        m_updates->setCurrentItem(m_updates->topLevelItem(0));
+    else {
+        m_reviewUpdate->setEnabled(false);
+        m_deleteRevoked->setEnabled(false);
+        m_updatesDetail->hide();
+    }
+    m_updatesNote->setText(revoked.isEmpty()
+                               ? tr("No installed version has been revoked. A revoked version is switched "
+                                    "off at the next start and named here with the reason.")
+                               : tr("A revoked version is not used by any program. Deleting its files "
+                                    "cannot be undone."));
+    const int count = m_updates->topLevelItemCount();
+    m_tabs->setTabText(m_tabs->indexOf(m_updates->parentWidget()),
+                       count > 0 ? tr("Updates (%1)").arg(count) : tr("Updates"));
+    m_catalogModel->setUpdatableIds(updatable);
+}
+
+void PluginsDialog::onReviewUpdate()
+{
+    if (const auto *item = m_updates->currentItem())
+        install(item->data(0, Qt::UserRole).toString());
+}
+
+void PluginsDialog::onDeleteRevoked()
+{
+    const auto *item = m_updates->currentItem();
+    if (!item || !item->data(0, Qt::UserRole + 1).toBool())
+        return;
+    QString why;
+    if (!m_store->removeRevoked(item->data(0, Qt::UserRole).toString(),
+                                item->data(0, Qt::UserRole + 2).toString(), &why))
+        QMessageBox::warning(this, tr("Delete revoked version"), why);
+    refreshUpdates();
+    refreshBrowse();
+}
+
+void PluginsDialog::done(int result)
+{
+    // What is listed now has been seen; only what is added later counts as new.
+    m_service->markListingsSeen();
+    QDialog::done(result);
+}
+
 void PluginsDialog::showEvent(QShowEvent *event)
 {
     QDialog::showEvent(event);
@@ -433,6 +575,14 @@ void PluginsDialog::refreshBrowse()
         else
             status << tr("This copy of SWMMVis has no key for the catalogue, so its signature "
                          "is not checked.");
+        int updates = 0;
+        for (const auto &receipt : m_store->active())
+            if (const auto *listing = catalog.find(receipt.id))
+                updates += listing->version != receipt.version;
+        status << tr("%1 new, %2 to update, %3 revoked.")
+                      .arg(m_service->newListings().size())
+                      .arg(updates)
+                      .arg(m_store->revoked().size());
     } else {
         status << tr("The catalogue has not been downloaded to this computer.");
     }
@@ -550,6 +700,7 @@ void PluginsDialog::refreshInstallRow()
     const bool installable = m_installer->plan(component->id, &why).has_value();
     m_install->setEnabled(installable && !m_installer->busy());
     m_install->setToolTip(installable ? QString() : why);
+    m_install->setText(versions.isEmpty() || thisVersion ? tr("Install…") : tr("Update…"));
     m_remove->setEnabled(!versions.isEmpty());
     m_remove->setVisible(!versions.isEmpty());
     if (thisVersion)
@@ -568,7 +719,11 @@ void PluginsDialog::refreshInstallRow()
 void PluginsDialog::onInstall()
 {
     using openswmmvis::RegistryCatalogModel;
-    const auto id = m_browseView->currentIndex().data(RegistryCatalogModel::IdRole).toString();
+    install(m_browseView->currentIndex().data(RegistryCatalogModel::IdRole).toString());
+}
+
+void PluginsDialog::install(const QString &id)
+{
     QString why;
     const auto plan = m_installer->plan(id, &why);
     if (!plan) {
@@ -753,4 +908,6 @@ void PluginsDialog::populate()
     }
     if (m_catalogModel)
         m_catalogModel->setInstalledIds(installedIds);
+    if (m_updates)
+        refreshUpdates();
 }

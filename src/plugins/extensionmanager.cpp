@@ -177,7 +177,7 @@ void ExtensionManager::rescan()
     // receipt and its bytes still have the SHA-256 the receipt gives. One that was changed,
     // replaced or added after installation is shown with the reason and never loaded.
     if (mStore) {
-        for (const auto &receipt : mStore->installed()) {
+        for (const auto &receipt : mStore->active()) {
             if (!receipt.kinds.contains(QStringLiteral("gui-extension")))
                 continue;
             const QDir folder(receipt.folder);

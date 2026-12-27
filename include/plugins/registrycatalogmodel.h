@@ -35,6 +35,8 @@ public:
     void setCatalog(const RegistryCatalog &catalog);
     /** @brief Identifiers this copy of SWMMVis and its engine already have; marks Status. */
     void setInstalledIds(const QSet<QString> &ids);
+    /** @brief Identifiers installed from the catalogue at another version than it lists now. */
+    void setUpdatableIds(const QSet<QString> &ids);
     /** @brief The computer listings are compared with; starts as RegistryHost::current(). */
     void setHost(const RegistryHost &host);
     const RegistryHost &host() const { return mHost; }
@@ -57,6 +59,7 @@ public:
 private:
     RegistryCatalog mCatalog;
     QSet<QString> mInstalled;
+    QSet<QString> mUpdatable;
     RegistryHost mHost = RegistryHost::current();
 };
 

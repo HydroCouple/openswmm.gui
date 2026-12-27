@@ -84,6 +84,8 @@ public:
 protected:
     /** @brief On first show, lets the service check if the Daily setting says one is due. */
     void showEvent(QShowEvent *event) override;
+    /** @brief Closing marks today's listings as seen, so only later ones count as new. */
+    void done(int result) override;
 
 private slots:
     /**
@@ -100,6 +102,10 @@ private slots:
     void onTabChanged(int index);
     void onInstall();
     void onRemove();
+    /** @brief Run the install checks for the update selected on the Updates tab. */
+    void onReviewUpdate();
+    /** @brief Delete the kept files of the revoked version selected on the Updates tab. */
+    void onDeleteRevoked();
 
 private:
     /**
@@ -110,6 +116,12 @@ private:
     QWidget *buildInstalledTab();
     /** @brief Create the Browse tab: status and Check now, filters, list and detail. */
     QWidget *buildBrowseTab();
+    /** @brief Create the Updates tab: newer listed versions and revoked versions. */
+    QWidget *buildUpdatesTab();
+    /** @brief Rebuild the Updates tab from the store and the catalogue, and its count. */
+    void refreshUpdates();
+    /** @brief Open the install window for a listing; the same path for a first install and an update. */
+    void install(const QString &id);
     /**
      * @brief Replace tree from all registry entries grouped by kind, the engine's process
      *   components and the SWMMVis extensions, each with where it came from.
@@ -150,6 +162,11 @@ private:
     QLabel *m_installNote = nullptr;   ///< Why the selected listing can or cannot be installed.
     QPushButton *m_install = nullptr;
     QPushButton *m_remove = nullptr;
+    QTreeWidget *m_updates = nullptr;  ///< Newer listed versions and revoked versions.
+    QLabel *m_updatesDetail = nullptr; ///< The selected row's last cell in full: a reason can be long.
+    QLabel *m_updatesNote = nullptr;
+    QPushButton *m_reviewUpdate = nullptr;
+    QPushButton *m_deleteRevoked = nullptr;
 };
 
 #endif // PLUGINSDIALOG_H

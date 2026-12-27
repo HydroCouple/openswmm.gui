@@ -300,7 +300,34 @@ std::optional<RegistryCatalog> RegistryCatalog::parse(const QByteArray &json, QS
         }
         catalog.mComponents.append(component);
     }
+
+    // Versions the registry has revoked. An index from before it listed them has no such key.
+    const auto revoked = root.value(QLatin1String("revoked"));
+    bool readable = revoked.isUndefined() || revoked.isArray();
+    for (const auto &value : revoked.toArray()) {
+        const auto entry = value.toObject();
+        const RegistryRevocation item{entry.value(QLatin1String("id")).toString(),
+                                      entry.value(QLatin1String("version")).toString(),
+                                      entry.value(QLatin1String("date")).toString(),
+                                      entry.value(QLatin1String("reason")).toString()};
+        readable = readable && idPattern.match(item.id).hasMatch() && !item.version.isEmpty() &&
+                   !item.reason.isEmpty();
+        catalog.mRevoked.append(item);
+    }
+    if (!readable) {
+        // Not half of it: a list that cannot be read in full is not a list to act on.
+        reason = tr("The index's list of revoked versions cannot be read.");
+        return std::nullopt;
+    }
     return catalog;
+}
+
+const RegistryRevocation *RegistryCatalog::revocation(const QString &id, const QString &version) const
+{
+    for (const auto &item : mRevoked)
+        if (item.id == id && item.version == version)
+            return &item;
+    return nullptr;
 }
 
 const RegistryComponent *RegistryCatalog::find(const QString &id) const

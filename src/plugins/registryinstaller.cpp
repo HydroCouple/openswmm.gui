@@ -199,6 +199,8 @@ std::optional<RegistryInstaller::Plan> RegistryInstaller::plan(const QString &id
         return refuse(tr("Its identifier or version cannot be used as a folder name."));
     if (mStore->isInstalled(component->id, component->version))
         return refuse(tr("This version is already installed."));
+    if (const auto *revoked = mService->catalog().revocation(component->id, component->version))
+        return refuse(tr("The registry revoked this version on %1: %2").arg(revoked->date, revoked->reason));
     const auto fit = RegistryFit::of(*component, mHost);
     if (!fit.offersAFile())
         return refuse(fit.text);
@@ -206,6 +208,8 @@ std::optional<RegistryInstaller::Plan> RegistryInstaller::plan(const QString &id
     Plan plan;
     plan.component = *component;
     plan.indexSequence = mService->catalog().sequence();
+    for (const auto &receipt : mStore->versionsOf(component->id))
+        plan.replaces << receipt.version;
     for (int i = 0; i < component->parts.size(); ++i) {
         const auto &part = component->parts.at(i);
         if (!part.installMethod.isEmpty()) {
@@ -602,12 +606,39 @@ void RegistryInstaller::confirm()
         fail(tr("The installation could not be moved into place."));
         return;
     }
+    // An update takes the place of what was there. A version that cannot be deleted now,
+    // because a program is using it, is deleted at the next start.
+    for (const auto &older : mStore->versionsOf(component.id))
+        if (older.version != component.version)
+            mStore->remove(older.id, older.version);
     cleanUp();
     mState = State::Installed;
     mMessage = tr("%1 %2 is installed. The program it attaches to uses it from that program's "
                   "next start.")
                    .arg(component.caption, component.version);
     emit finished(true, mMessage);
+}
+
+QStringList RegistryInstaller::applyRevocations(const RegistryService *service, ComponentStore *store)
+{
+    QStringList told;
+    if (!service->hasCatalog() || !service->verified())
+        return told;
+    for (const auto &receipt : store->installed()) {
+        const auto *revoked = service->catalog().revocation(receipt.id, receipt.version);
+        if (!revoked)
+            continue;
+        QString why;
+        if (store->revoke(receipt.id, receipt.version, revoked->date, revoked->reason, &why))
+            told << tr("%1 %2 was switched off. The registry revoked it on %3: %4")
+                        .arg(receipt.id, receipt.version, revoked->date, revoked->reason);
+        else
+            told << tr("%1 %2 was revoked by the registry on %3 (%4), but it could not be switched off: "
+                       "%5 Delete the folder %6.")
+                        .arg(receipt.id, receipt.version, revoked->date, revoked->reason, why,
+                             QDir::toNativeSeparators(receipt.folder));
+    }
+    return told;
 }
 
 void RegistryInstaller::cancel()

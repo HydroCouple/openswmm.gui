@@ -53,6 +53,15 @@ struct ComponentReceipt {
     static std::optional<ComponentReceipt> fromJson(const QByteArray &json, QString *why = nullptr);
 };
 
+/// A version the registry revoked, as it is kept out of use on this computer.
+struct RevokedVersion {
+    QString id;
+    QString version;
+    QString date;   ///< The day the registry revoked it.
+    QString reason; ///< Why, in the registry's words.
+    QString folder; ///< Where its files were moved. Nothing is loaded from there.
+};
+
 class ComponentStore
 {
 public:
@@ -81,6 +90,9 @@ public:
     QList<ComponentReceipt> installed(QStringList *problems = nullptr) const;
     /// The installed versions of one component, highest folder name last.
     QList<ComponentReceipt> versionsOf(const QString &id) const;
+    /// The version of each component that is in use: the one installed last. An update
+    /// replaces the version before it; this decides while the older one is still on disk.
+    QList<ComponentReceipt> active(QStringList *problems = nullptr) const;
     bool isInstalled(const QString &id, const QString &version) const;
 
     /// Empty when the file is in the receipt and its bytes still have the receipt's SHA-256.
@@ -93,6 +105,18 @@ public:
     bool remove(const QString &id, const QString &version, QString *why = nullptr);
     /// Delete what an interrupted installation left in `incoming()`.
     void sweepIncoming() const;
+    /// Delete every version that a later installation of the same component replaced.
+    void sweepSuperseded() const;
+
+    /// Take an installed version out of use. Its folder moves to `.revoked` inside `home`,
+    /// where no program looks, with the reason beside it. If it cannot be moved its receipt
+    /// is deleted instead, and a folder without a receipt is used by no program.
+    bool revoke(const QString &id, const QString &version, const QString &date, const QString &reason,
+                QString *why = nullptr);
+    /// What `revoke` moved aside and the user has not deleted yet.
+    QList<RevokedVersion> revoked() const;
+    /// Delete the files of a revoked version.
+    bool removeRevoked(const QString &id, const QString &version, QString *why = nullptr);
 
 private:
     QString mHome;

@@ -19,6 +19,13 @@ void RegistryCatalogModel::setCatalog(const RegistryCatalog &catalog)
     endResetModel();
 }
 
+void RegistryCatalogModel::setUpdatableIds(const QSet<QString> &ids)
+{
+    mUpdatable = ids;
+    if (rowCount() > 0)
+        emit dataChanged(index(0, Status), index(rowCount() - 1, Status), {Qt::DisplayRole});
+}
+
 void RegistryCatalogModel::setInstalledIds(const QSet<QString> &ids)
 {
     mInstalled = ids;
@@ -115,6 +122,8 @@ QVariant RegistryCatalogModel::data(const QModelIndex &index, int role) const
             return component.vendor;
         case Status:
             // What is installed needs no verdict; anything else says whether it could be.
+            if (mUpdatable.contains(component.id))
+                return tr("Update listed");
             if (mInstalled.contains(component.id))
                 return tr("Installed");
             if (const auto fit = RegistryFit::of(component, mHost);

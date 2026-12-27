@@ -19,6 +19,9 @@
 #endif
 #include "ui_swmmvis.h"
 #include "plugins/extensionmanager.h"
+#include "plugins/componentstore.h"
+#include "plugins/registryinstaller.h"
+#include "plugins/registryservice.h"
 #include "plugins/extensionsharedribbon.h"
 #include "plugins/guiextensionhost.h"
 #include "plugins/extensionmodelaccess.h"
@@ -42,6 +45,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QApplication>
+#include <QStatusBar>
 #include <QToolBar>
 
 namespace
@@ -166,6 +170,19 @@ void SWMMVis::initializeExtensions()
 #endif
     const bool safe = QCoreApplication::arguments().contains("--no-extensions") ||
                       QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier);
+    // Before anything is loaded: what an update replaced is deleted, and what the registry has
+    // revoked is moved out of use and named. No request is made; the kept catalogue is read.
+    auto *installedStore = openswmmvis::ComponentStore::instance();
+    installedStore->sweepSuperseded();
+    const auto switchedOff = openswmmvis::RegistryInstaller::applyRevocations(
+        openswmmvis::RegistryService::instance(), installedStore);
+    for (const auto &sentence : switchedOff)
+        onLogMessage(sentence, OpenSWMMVisLogMessage::Warning);
+    if (!switchedOff.isEmpty())
+        statusBar()->showMessage(tr("%n installed plugin(s) were switched off because the registry "
+                                    "revoked them. See Tools, Plugins, Updates.",
+                                    nullptr, static_cast<int>(switchedOff.size())),
+                                 20000);
     manager->start(
         [this, sharedRibbon](const QString &id) -> std::unique_ptr<ExtensionHost> {
             ExtensionUiBridge bridge;
