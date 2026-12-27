@@ -24,7 +24,9 @@ public:
         IdRole = Qt::UserRole + 1, ///< QString: the listing's identifier.
         TierRole,                  ///< QString: the tier token.
         HostsRole,                 ///< QStringList: host tokens, see hostsOf().
-        SearchRole                 ///< QString: lower-case text a search is matched against.
+        SearchRole,                ///< QString: lower-case text a search is matched against.
+        FitRole,                   ///< int: the RegistryFit::Verdict for the host set.
+        FitTextRole                ///< QString: that verdict in words.
     };
 
     explicit RegistryCatalogModel(QObject *parent = nullptr);
@@ -33,6 +35,9 @@ public:
     void setCatalog(const RegistryCatalog &catalog);
     /** @brief Identifiers this copy of SWMMVis and its engine already have; marks Status. */
     void setInstalledIds(const QSet<QString> &ids);
+    /** @brief The computer listings are compared with; starts as RegistryHost::current(). */
+    void setHost(const RegistryHost &host);
+    const RegistryHost &host() const { return mHost; }
     const RegistryCatalog &catalog() const { return mCatalog; }
 
     /** @brief What loads a part of each kind: "engine", "composer", "swmmvis", "assistant"
@@ -52,6 +57,7 @@ public:
 private:
     RegistryCatalog mCatalog;
     QSet<QString> mInstalled;
+    RegistryHost mHost = RegistryHost::current();
 };
 
 /** @brief Narrows a RegistryCatalogModel by search text, tier and host. */

@@ -1,6 +1,6 @@
 # Privacy Statement — openswmm.gui
 
-**Version 1.2 — last updated December 25, 2026**
+**Version 1.2 — last updated December 26, 2026**
 
 This statement explains what personal information the openswmm.gui software handles, and what personal information the project keeps about the people who contribute to it. In short:
 
@@ -67,8 +67,8 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
 - **What the catalogue host receives** (`registry.hydrocouple.org`, served by GitHub Pages), directly from your computer:
   - your IP address;
   - the standard details any web request carries, such as the application's name and version.
-- The request is for one public file. It carries no account, no identifier and no query, and nothing about you, your computer, your models or which plugins you have.
-- **The project receives nothing.** GitHub Pages gives us no record of who requested the file. GitHub handles the request under its own privacy statement.
+- The request is for one public file, the catalogue. A copy of SWMMVis that carries the registry's public key then makes a second request to the same address for another public file, the catalogue's signature, and keeps the catalogue only if the signature holds. Neither request carries an account, an identifier or a query, or anything about you, your computer, your models or which plugins you have.
+- **The project receives nothing.** GitHub Pages gives us no record of who requested either file. GitHub handles the request under its own privacy statement.
 - **This version lists the catalogue and does not install from it.** A listing's links open in your web browser only when you click them, and they lead to its author's own pages.
 - **An organization can use its own copy.** *Preferences ▸ Network ▸ Catalogue address* takes the address of a copy kept inside your own network. SWMMVis then contacts that address and not ours.
 - **Software in the catalogue is not ours unless it says so.** A listing marked *Verified* or *Community* is written and published by someone else. What it does with your data, including any connection it makes, is governed by its author's terms, not by this statement.

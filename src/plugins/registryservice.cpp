@@ -29,13 +29,29 @@ const QString kLastChecked = QStringLiteral("registry/lastChecked");
 const QString kOffline = QStringLiteral("extensions/network/offline");
 /// An index is a few kilobytes per listing; anything this large is not one.
 constexpr qint64 kMaxIndexBytes = 8 * 1024 * 1024;
+/// The highest catalogue sequence kept from the current address, so an older catalogue is
+/// refused even after the kept copy is gone.
+const QString kSequenceFloor = QStringLiteral("registry/sequenceFloor");
+constexpr qint64 kMaxSignatureBytes = 16 * 1024;
 }
 
 RegistryService::RegistryService(QSettings *settings, QNetworkAccessManager *network,
                                  const QString &cacheDirectory, QObject *parent)
-    : QObject(parent), mSettings(settings), mNetwork(network), mCacheDirectory(cacheDirectory)
+    : QObject(parent), mSettings(settings), mNetwork(network), mCacheDirectory(cacheDirectory),
+      mKeys(RegistrySignature::builtInKeys())
 {
     loadCache();
+}
+
+void RegistryService::setTrustedKeys(const QList<RegistryTrustedKey> &keys)
+{
+    mKeys = keys;
+    mCatalog = RegistryCatalog();
+    mHasCatalog = false;
+    mVerified = false;
+    mSignedBy.clear();
+    loadCache();
+    emit catalogChanged();
 }
 
 RegistryService *RegistryService::instance()
@@ -87,10 +103,15 @@ void RegistryService::setIndexUrl(const QString &address)
     const auto trimmed = address.trimmed();
     if (trimmed == mSettings->value(kIndexUrl).toString())
         return;
+    const auto before = indexUrl();
     if (trimmed.isEmpty() || trimmed == defaultIndexUrl())
         mSettings->remove(kIndexUrl);
     else
         mSettings->setValue(kIndexUrl, trimmed);
+    // The kept copy is the catalogue of the address it came from. Another address starts
+    // with none, so its first catalogue is not measured against a different one's sequence.
+    if (indexUrl() != before)
+        forget();
     emit settingsChanged();
 }
 
@@ -125,25 +146,26 @@ QString RegistryService::blockedReason() const
     return {};
 }
 
-bool RegistryService::checkNow()
+QNetworkReply *RegistryService::request(const QString &address)
 {
-    if (busy() || !blockedReason().isEmpty())
-        return false;
-    QNetworkRequest request{QUrl(indexUrl(), QUrl::StrictMode)};
-    // The request names the application and its version, as any web request does, and
-    // carries nothing else of the application's or the user's.
+    QNetworkRequest request{QUrl(address, QUrl::StrictMode)};
     request.setHeader(QNetworkRequest::UserAgentHeader,
                       QStringLiteral("SWMMVis/%1").arg(QCoreApplication::applicationVersion()));
-    // Qt would otherwise fill this in from the computer's language setting.
     request.setRawHeader("Accept-Language", "en");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
-    // A host that never answers must not leave Check now disabled for good.
     request.setTransferTimeout(30'000);
-    mReply = mNetwork->get(request);
+    return mNetwork->get(request);
+}
+
+bool RegistryService::checkNow()
+{
+    if (busy() || !blockedReason().isEmpty())
+        return false;
+    mReply = request(indexUrl());
     connect(mReply, &QNetworkReply::finished, this, &RegistryService::onReply);
     connect(mReply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64) {
         if (received > kMaxIndexBytes && mReply)
@@ -194,23 +216,106 @@ void RegistryService::onReply()
         emit checkFinished(false, tr("The downloaded file was not kept. %1").arg(why));
         return;
     }
-    if (mHasCatalog && catalog->sequence() < mCatalog.sequence()) {
+    const qint64 floor = qMax(mHasCatalog ? mCatalog.sequence() : qint64(0),
+                              mSettings->value(kSequenceFloor, 0).toLongLong());
+    if (catalog->sequence() < floor) {
         emit checkFinished(false, tr("The downloaded catalogue is older than the one kept on this "
                                      "computer, so it was not kept."));
         return;
     }
+    if (mKeys.isEmpty()) {
+        keep(*catalog, bytes, {}, {});
+        return;
+    }
+    // A key is built in, so the catalogue counts only with its signature.
+    if (const auto blocked = blockedReason(); !blocked.isEmpty()) {
+        emit checkFinished(false, blocked);
+        return;
+    }
+    mPendingIndex = bytes;
+    mReply = request(signatureUrl(indexUrl()));
+    connect(mReply, &QNetworkReply::finished, this, &RegistryService::onSignatureReply);
+    connect(mReply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64) {
+        if (received > kMaxSignatureBytes && mReply)
+            mReply->abort();
+    });
+}
+
+void RegistryService::onSignatureReply()
+{
+    QNetworkReply *reply = mReply;
+    mReply.clear();
+    const QByteArray index = mPendingIndex;
+    mPendingIndex.clear();
+    if (!reply)
+        return;
+    reply->deleteLater();
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (reply->error() != QNetworkReply::NoError) {
+        emit checkFinished(false, tr("The catalogue's signature could not be downloaded, so the "
+                                     "catalogue was not kept: %1")
+                                      .arg(reply->errorString()));
+        return;
+    }
+    if (status != 200) {
+        emit checkFinished(false, tr("The catalogue has no signature at its address (status %1), "
+                                     "so it was not kept.")
+                                      .arg(status));
+        return;
+    }
+    const auto signature = reply->read(kMaxSignatureBytes + 1);
+    QString why;
+    QString signedBy;
+    if (!RegistrySignature::verify(index, signature, mKeys, &why, &signedBy)) {
+        emit checkFinished(false, why);
+        return;
+    }
+    // Read once already in onReply(); these are the same bytes.
+    if (auto catalog = RegistryCatalog::parse(index))
+        keep(*catalog, index, signature, signedBy);
+}
+
+void RegistryService::keep(const RegistryCatalog &catalog, const QByteArray &index,
+                           const QByteArray &signature, const QString &signedBy)
+{
     QDir().mkpath(mCacheDirectory);
+    bool saved = true;
+    if (signature.isEmpty()) {
+        QFile::remove(signatureFile());
+    } else {
+        QSaveFile beside(signatureFile());
+        saved = beside.open(QIODevice::WriteOnly) && beside.write(signature) == signature.size() &&
+                beside.commit();
+    }
     QSaveFile file(cacheFile());
-    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+    if (!saved || !file.open(QIODevice::WriteOnly) || file.write(index) != index.size() ||
+        !file.commit()) {
         emit checkFinished(false, tr("The catalogue could not be saved in %1.").arg(mCacheDirectory));
         return;
     }
-    mCatalog = *catalog;
+    mCatalog = catalog;
     mHasCatalog = true;
+    mVerified = !signature.isEmpty();
+    mSignedBy = signedBy;
+    mSettings->setValue(kSequenceFloor, mCatalog.sequence());
     mSettings->setValue(kLastChecked, QDateTime::currentDateTimeUtc());
     emit catalogChanged();
     emit checkFinished(true, tr("%n listing(s) in the catalogue.", nullptr,
                                 static_cast<int>(mCatalog.components().size())));
+}
+
+void RegistryService::forget()
+{
+    QFile::remove(cacheFile());
+    QFile::remove(signatureFile());
+    mSettings->remove(kSequenceFloor);
+    const bool had = mHasCatalog;
+    mCatalog = RegistryCatalog();
+    mHasCatalog = false;
+    mVerified = false;
+    mSignedBy.clear();
+    if (had)
+        emit catalogChanged();
 }
 
 void RegistryService::loadCache()
@@ -218,14 +323,31 @@ void RegistryService::loadCache()
     QFile file(cacheFile());
     if (!file.open(QIODevice::ReadOnly))
         return;
-    if (auto catalog = RegistryCatalog::parse(file.readAll())) {
+    const auto index = file.readAll();
+    QString signedBy;
+    if (!mKeys.isEmpty()) {
+        // A kept copy counts only while its signature holds, so a copy changed on disk is
+        // not shown as the catalogue.
+        QFile beside(signatureFile());
+        if (!beside.open(QIODevice::ReadOnly) ||
+            !RegistrySignature::verify(index, beside.readAll(), mKeys, nullptr, &signedBy))
+            return;
+    }
+    if (auto catalog = RegistryCatalog::parse(index)) {
         mCatalog = *catalog;
         mHasCatalog = true;
+        mVerified = !mKeys.isEmpty();
+        mSignedBy = signedBy;
     }
 }
 
 QString RegistryService::cacheFile() const
 {
     return QDir(mCacheDirectory).filePath(QStringLiteral("index.json"));
+}
+
+QString RegistryService::signatureFile() const
+{
+    return QDir(mCacheDirectory).filePath(QStringLiteral("index.json.sig"));
 }
 }

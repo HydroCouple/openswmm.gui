@@ -8,8 +8,13 @@
  * @license GPL-3.0-or-later
  */
 #pragma once
+#include "plugins/registrysignature.h"
+
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFileInfo>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -17,6 +22,8 @@
 #include <QSettings>
 #include <QTimer>
 #include <cstring>
+
+#include <openssl/evp.h>
 
 namespace registrytest
 {
@@ -64,17 +71,81 @@ public:
     using QNetworkAccessManager::QNetworkAccessManager;
     int status = 200;
     QByteArray body;
+    /// What a request for an address ending in `.sig` is answered with.
+    int signatureStatus = 404;
+    QByteArray signatureBody;
     QList<QNetworkRequest> requests;
 
 protected:
     QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override
     {
         requests.append(request);
+        if (request.url().path().endsWith(QLatin1String(".sig")))
+            return new MemoryReply(request, signatureStatus, signatureBody, this);
         return new MemoryReply(request, status, body, this);
     }
 };
 
 /** @brief The index fixture's bytes. */
+/**
+ * @brief A signing key for tests only: the first test key of RFC 8032, section 7.1. Its
+ *   private half is published in that document, so it protects nothing.
+ */
+struct TestKey {
+    QByteArray seed;      ///< The 32 private bytes.
+    QByteArray publicKey; ///< The 32 public bytes.
+    openswmmvis::RegistryTrustedKey trusted(const QString &name = QStringLiteral("test key")) const
+    {
+        return {name, publicKey};
+    }
+};
+inline TestKey testKey()
+{
+    return {QByteArray::fromHex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"),
+            QByteArray::fromHex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")};
+}
+/** @brief A second key, RFC 8032's test 2, for a signature by someone else. */
+inline TestKey otherKey()
+{
+    return {QByteArray::fromHex("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"),
+            QByteArray::fromHex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")};
+}
+/** @brief The Ed25519 signature of a message under a private seed; empty on failure. */
+inline QByteArray signEd25519(const QByteArray &message, const QByteArray &seed)
+{
+    QByteArray signature(64, '\0');
+    size_t length = 64;
+    EVP_PKEY *key = EVP_PKEY_new_raw_private_key(
+        EVP_PKEY_ED25519, nullptr, reinterpret_cast<const unsigned char *>(seed.constData()),
+        size_t(seed.size()));
+    EVP_MD_CTX *context = EVP_MD_CTX_new();
+    const bool ok = key && context &&
+                    EVP_DigestSignInit(context, nullptr, nullptr, nullptr, key) == 1 &&
+                    EVP_DigestSign(context, reinterpret_cast<unsigned char *>(signature.data()),
+                                   &length,
+                                   reinterpret_cast<const unsigned char *>(message.constData()),
+                                   size_t(message.size())) == 1 &&
+                    length == 64;
+    EVP_MD_CTX_free(context);
+    EVP_PKEY_free(key);
+    return ok ? signature : QByteArray();
+}
+/** @brief The `index.json.sig` the registry would publish for an index, signed with a key. */
+inline QByteArray signatureFileFor(const QByteArray &index, const TestKey &key = testKey())
+{
+    QJsonObject object;
+    object.insert(QLatin1String("schema"), openswmmvis::RegistrySignature::schema());
+    object.insert(QLatin1String("algorithm"), QStringLiteral("ed25519"));
+    object.insert(QLatin1String("keyId"), key.trusted().id());
+    object.insert(QLatin1String("sequence"),
+                  QJsonDocument::fromJson(index).object().value(QLatin1String("sequence")));
+    object.insert(QLatin1String("sha256"),
+                  QString::fromLatin1(
+                      QCryptographicHash::hash(index, QCryptographicHash::Sha256).toHex()));
+    object.insert(QLatin1String("signature"),
+                  QString::fromLatin1(signEd25519(index, key.seed).toBase64()));
+    return QJsonDocument(object).toJson();
+}
 inline QByteArray fixture()
 {
     QFile file(QStringLiteral(REGISTRY_FIXTURE));
@@ -117,6 +188,13 @@ struct Case {
         QFile file(QDir(cache).filePath(QStringLiteral("index.json")));
         if (file.open(QIODevice::WriteOnly))
             file.write(fixture());
+    }
+    /** @brief Answer the next check with an index and the signature a key gives it. */
+    void serveSigned(const QByteArray &index, const TestKey &key = testKey())
+    {
+        network.body = index;
+        network.signatureStatus = 200;
+        network.signatureBody = signatureFileFor(index, key);
     }
     QString folder;
     QString cache;

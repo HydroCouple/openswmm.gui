@@ -65,9 +65,10 @@ Engine filter and process-component rows remain informational.
 
 **Browse** lists the HydroCouple catalogue of components, plugins and assistant
 skills, from a copy kept on your computer. The first time you open the tab,
-SWMMVis asks whether to download the catalogue and says what the request sends:
-one request for a public file, with no account and no identifier, and nothing
-about you, your computer or your models. Nothing is requested until you choose
+SWMMVis asks whether to download the catalogue and says what is sent: a request
+for the catalogue, a public file, and one for its signature if this copy of
+SWMMVis checks it, with no account and no identifier, and nothing about you,
+your computer or your models. Nothing is requested until you choose
 **Check now** or **Check daily**. **Not now** leaves the tab empty until you
 press **Check now** on the tab, which downloads the catalogue once.
 
@@ -79,7 +80,18 @@ press **Check now** on the tab, which downloads the catalogue once.
   was checked, its license, author and source, and the files in its author's
   release with their sizes and SHA-256 checksums. Links open in your web
   browser when you click them.
-- A listing that this copy already has shows **Installed** in **Status**.
+- A listing that this copy already has shows **Installed** in **Status**. Any
+  other listing with a file to install says whether it has one for this
+  computer: **Fits this computer**, or that it has no file for this operating
+  system or processor. The detail pane repeats it under **This computer**.
+- The line above the list says which catalogue is kept and when it was last
+  checked. A catalogue older than the one already kept is refused, so an old
+  copy cannot be put back in its place.
+- A copy of SWMMVis that carries the registry's public key keeps a catalogue
+  only when its signature holds for that key, and the line then says **Its
+  signature holds**. A catalogue that was changed after it was signed, or
+  that has no signature, is refused with the reason, and the kept one stays.
+  A copy with no key says that the signature is not checked.
 - This version lists the catalogue and does not install from it.
 
 With **Check daily**, the catalogue is requested when you open the window, at

@@ -138,6 +138,7 @@ private slots:
     void nothingIsRequestedBeforeTheAnswer();
     void checkDailyIsRememberedAndChecksOnOpening();
     void workOfflineNeitherAsksNorRequests();
+    void theStatusLineSaysWhetherTheSignatureHolds();
     void browseListsFiltersAndDescribes();
     void listingTextIsShownAsText();
     void theQuestionSaysWhatIsSent();
@@ -260,7 +261,47 @@ void TestPluginsDialogRegistry::nothingIsRequestedBeforeTheAnswer()
     QVERIFY(p.splitter->isVisible());
     QVERIFY(!p.empty->isVisible());
     QVERIFY(p.status->text().contains(QStringLiteral("9 listing")));
+    // The count is told once, and a copy with no key says the signature is not checked.
+    QCOMPARE(p.status->text().count(QStringLiteral("9 listing")), 1);
+    QVERIFY(p.status->text().contains(QStringLiteral("has no key")));
     QCOMPARE(service.checkPolicy(), RegistryService::CheckPolicy::Ask);
+}
+
+void TestPluginsDialogRegistry::theStatusLineSaysWhetherTheSignatureHolds()
+{
+    Case c(QStringLiteral("dialog_signed"));
+    c.serveSigned(registrytest::fixture());
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    service.setTrustedKeys({registrytest::testKey().trusted(QStringLiteral("HydroCouple Registry"))});
+    service.setAsked(true);
+    PluginsDialog dialog(&service, nullptr);
+    Parts p(dialog);
+    QVERIFY(p.complete());
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    p.tabs->setCurrentIndex(1);
+    QSignalSpy finished(&service, &RegistryService::checkFinished);
+    p.check->click();
+    QVERIFY(finished.wait(2000));
+    QCOMPARE(p.view->model()->rowCount(), 9);
+    QVERIFY2(p.status->text().contains(QStringLiteral("Its signature holds (HydroCouple Registry)")),
+             qPrintable(p.status->text()));
+    QVERIFY(!p.status->text().contains(QStringLiteral("has no key")));
+    picture(&dialog, "plugins_browse_signed.png");
+
+    // A catalogue changed after it was signed is not shown; the kept one stays, with the reason.
+    auto changed = registrytest::fixture();
+    changed.replace("Depth Contours", "Depth Contourz");
+    c.network.body = changed;
+    p.check->click();
+    QVERIFY(finished.wait(2000));
+    QCOMPARE(p.view->model()->rowCount(), 9);
+    QVERIFY2(p.status->text().contains(QStringLiteral("do not belong together")),
+             qPrintable(p.status->text()));
+    QVERIFY(p.status->text().contains(QStringLiteral("Its signature holds")));
+    QVERIFY(p.select(QStringLiteral("org.example.swmmvis.contours")));
+    QVERIFY(p.detail->toPlainText().contains(QStringLiteral("Depth Contours (test listing)")));
+    picture(&dialog, "plugins_browse_changed_catalogue_refused.png");
 }
 
 void TestPluginsDialogRegistry::checkDailyIsRememberedAndChecksOnOpening()
@@ -381,10 +422,19 @@ void TestPluginsDialogRegistry::browseListsFiltersAndDescribes()
     const auto text = p.detail->toPlainText();
     for (const auto *expected : {"Depth Contours (test listing)", "org.example.swmmvis.contours",
                                  "Verified", "SWMMVis extension", "MIT", "2.1.0", "Example Author",
-                                 "example/swmmvis-contours", "macos arm64", "windows x64",
-                                 "linux x64", "does not install"})
+                                 "example/swmmvis-contours", "macos arm64", "windows x86_64",
+                                 "linux x86_64", "does not install"})
         QVERIFY2(text.contains(QLatin1String(expected)), expected);
     QVERIFY(text.contains(QStringLiteral("SHA-256 ") + QString(64, QLatin1Char('a'))));
+    // Whether it has a file for the computer the test runs on, in the detail and in the list.
+    QVERIFY(text.contains(QStringLiteral("This computer")));
+    const auto fit = openswmmvis::RegistryFit::of(
+        *service.catalog().find(QStringLiteral("org.example.swmmvis.contours")),
+        openswmmvis::RegistryHost::current());
+    QVERIFY(fit.verdict != openswmmvis::RegistryFit::Verdict::NothingToInstall);
+    QVERIFY2(text.contains(fit.text), qPrintable(fit.text));
+    QCOMPARE(p.view->currentIndex().siblingAtColumn(RegistryCatalogModel::Status).data().toString(),
+             fit.text);
     QCOMPARE(p.links(), (QStringList{QStringLiteral("https://github.com/example/swmmvis-contours"),
                                      QStringLiteral("https://example.org/contours")}));
     picture(&dialog, "plugins_browse.png");
@@ -446,7 +496,7 @@ void TestPluginsDialogRegistry::theQuestionSaysWhatIsSent()
         QVERIFY(sent);
         QCOMPARE(sent->textFormat(), Qt::PlainText);
         for (const auto *expected : {"registry.hydrocouple.org", "GitHub", "no account",
-                                     "no identifier", "IP address"})
+                                     "no identifier", "IP address", "its signature"})
             QVERIFY2(sent->text().contains(QLatin1String(expected)), expected);
         // Enter must not start a request: the default button is Not now.
         auto *notNow = dialog.findChild<QPushButton *>(QStringLiteral("registryConsentNotNow"));

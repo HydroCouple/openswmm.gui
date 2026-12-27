@@ -199,6 +199,8 @@ if(NOT SWMMVIS_SDK_ONLY)
         "${PROJECT_SOURCE_DIR}/src/plugins/registrycatalogmodel.cpp"
         "${PROJECT_SOURCE_DIR}/include/plugins/registryservice.h"
         "${PROJECT_SOURCE_DIR}/src/plugins/registryservice.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/registrysignature.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/registrysignature.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionattributes.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionevents.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionstateregistry.cpp"
@@ -215,4 +217,7 @@ if(NOT SWMMVIS_SDK_ONLY)
     set_target_properties(openswmmvis_extensions PROPERTIES AUTOMOC ON)
     target_include_directories(openswmmvis_extensions PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/sdk")
     target_link_libraries(openswmmvis_extensions PUBLIC openswmmvis_sdk)
+    # The plugin catalogue's signature is an Ed25519 signature, checked with OpenSSL.
+    find_package(OpenSSL REQUIRED)
+    target_link_libraries(openswmmvis_extensions PRIVATE OpenSSL::Crypto)
 endif()

@@ -366,14 +366,14 @@
                 "url": "https://github.com/example/swmmvis-contours/releases/download/v2.1.0/contours-macos-arm64.zip"
               },
               {
-                "arch": "x64",
+                "arch": "x86_64",
                 "platform": "windows",
                 "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "size": 2097152,
                 "url": "https://github.com/example/swmmvis-contours/releases/download/v2.1.0/contours-windows-x64.zip"
               },
               {
-                "arch": "x64",
+                "arch": "x86_64",
                 "platform": "linux",
                 "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
                 "size": 1992294,

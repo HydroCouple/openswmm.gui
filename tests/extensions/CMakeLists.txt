@@ -28,7 +28,8 @@ add_dependencies(test_gui_extensions sdk_conformance sdk_failed_initialize)
 # No network: every request goes to a stand-in that counts it and answers from the fixture.
 add_executable(test_registry test_registry.cpp registrytestsupport.h)
 set_target_properties(test_registry PROPERTIES AUTOMOC ON)
-target_link_libraries(test_registry PRIVATE openswmmvis_extensions Qt6::Test)
+# OpenSSL signs the fixtures the signature cases need, with a published test key.
+target_link_libraries(test_registry PRIVATE openswmmvis_extensions Qt6::Test OpenSSL::Crypto)
 target_compile_definitions(test_registry PRIVATE
     REGISTRY_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/data/registry/index.json"
     REGISTRY_OUTPUT_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/output/registry/service")

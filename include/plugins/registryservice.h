@@ -12,6 +12,7 @@
  */
 #pragma once
 #include "plugins/registrycatalog.h"
+#include "plugins/registrysignature.h"
 #include <QDateTime>
 #include <QObject>
 #include <QPointer>
@@ -67,6 +68,22 @@ public:
     bool hasCatalog() const { return mHasCatalog; }
     bool busy() const { return !mReply.isNull(); }
 
+    /**
+     * @brief The keys a catalogue's signature is accepted from.
+     * @details Starts as RegistrySignature::builtInKeys(). With at least one key, a catalogue
+     *   is kept only if `<address>.sig` holds for one of them, and a kept copy whose
+     *   signature no longer holds is not loaded. With none, a catalogue is kept unsigned
+     *   and verified() stays false. Setting the keys re-reads the kept copy under them.
+     */
+    void setTrustedKeys(const QList<RegistryTrustedKey> &keys);
+    const QList<RegistryTrustedKey> &trustedKeys() const { return mKeys; }
+    /** @brief True if the kept catalogue's signature holds for a trusted key. */
+    bool verified() const { return mVerified; }
+    /** @brief The name of the key that signed the kept catalogue; empty if !verified(). */
+    QString signedBy() const { return mSignedBy; }
+    /** @brief The address of the signature that belongs to a catalogue address. */
+    static QString signatureUrl(const QString &indexUrl) { return indexUrl + QStringLiteral(".sig"); }
+
     /** @brief Why no request can be made now, in words for the user; empty if one can. */
     QString blockedReason() const;
 
@@ -92,13 +109,26 @@ signals:
 private:
     void loadCache();
     void onReply();
+    void onSignatureReply();
+    /** @brief Start one bare request under the catalogue's rules. */
+    QNetworkReply *request(const QString &address);
+    /** @brief Save and adopt a catalogue that passed every check. */
+    void keep(const RegistryCatalog &catalog, const QByteArray &index, const QByteArray &signature,
+              const QString &signedBy);
+    /** @brief Forget the kept copy, in memory and on disk. */
+    void forget();
     QString cacheFile() const;
+    QString signatureFile() const;
 
     QSettings *mSettings;             ///< Borrowed.
     QNetworkAccessManager *mNetwork;  ///< Borrowed.
     QString mCacheDirectory;
     RegistryCatalog mCatalog;
     bool mHasCatalog = false;
-    QPointer<QNetworkReply> mReply;
+    QList<RegistryTrustedKey> mKeys;
+    bool mVerified = false;
+    QString mSignedBy;
+    QByteArray mPendingIndex; ///< A downloaded index waiting for its signature.
+    QPointer<QNetworkReply> mReply; ///< The request in flight: the index, then its signature.
 };
 }

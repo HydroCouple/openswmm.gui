@@ -126,8 +126,9 @@ PluginsDialog::PluginsDialog(openswmmvis::RegistryService *service, QWidget *par
         refreshBrowse();
     });
     connect(m_service, &RegistryService::checkFinished, this,
-            [this](bool, const QString &message) {
-                m_checkMessage = message;
+            [this](bool ok, const QString &message) {
+                // A check that kept a catalogue is already told by the line about it.
+                m_checkMessage = ok ? QString() : message;
                 refreshBrowse();
             });
 }
@@ -394,11 +395,17 @@ void PluginsDialog::refreshBrowse()
         if (const auto last = m_service->lastChecked(); last.isValid())
             status << tr("Last checked %1.")
                           .arg(QLocale().toString(last.toLocalTime(), QLocale::ShortFormat));
+        if (m_service->verified())
+            status << tr("Its signature holds (%1).").arg(m_service->signedBy());
+        else
+            status << tr("This copy of SWMMVis has no key for the catalogue, so its signature "
+                         "is not checked.");
     } else {
         status << tr("The catalogue has not been downloaded to this computer.");
     }
     if (!m_checkMessage.isEmpty() && !m_service->busy())
-        status << m_checkMessage;
+        status << (m_service->hasCatalog() ? tr("The last check changed nothing: %1").arg(m_checkMessage)
+                                           : m_checkMessage);
     if (!blocked.isEmpty())
         status << blocked;
     m_browseStatus->setText(status.join(QLatin1Char(' ')));
@@ -458,6 +465,8 @@ void PluginsDialog::showDetail()
     html += detailRow(tr("Domains"), labels(QStringLiteral("domains"), component->domains));
     html += detailRow(tr("License"), esc(component->license));
     html += detailRow(tr("Version"), esc(component->version));
+    html += detailRow(tr("This computer"),
+                      esc(openswmmvis::RegistryFit::of(*component, m_catalogModel->host()).text));
     html += detailRow(tr("Author"), esc(component->vendor));
     html += detailRow(tr("Maintainers"), esc(component->maintainers.join(QStringLiteral(", "))));
     html += detailRow(tr("Source"), linkHtml(component->repository,

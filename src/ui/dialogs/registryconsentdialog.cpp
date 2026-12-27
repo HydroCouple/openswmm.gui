@@ -46,12 +46,15 @@ RegistryConsentDialog::RegistryConsentDialog(const QString &indexUrl, bool isDef
     boxLayout->addWidget(sent);
     sent->setText(
         (isDefaultAddress
-               ? tr("One request for a public file at %1, which GitHub hosts.").arg(host)
-               : tr("One request for a file at %1, the catalogue address set in Preferences.")
+               ? tr("A request for the catalogue, a public file at %1 which GitHub hosts, and "
+                    "one for its signature if this copy of SWMMVis checks it.")
+                     .arg(host)
+               : tr("A request for the catalogue at %1, the address set in Preferences, and one "
+                    "for its signature if this copy of SWMMVis checks it.")
                      .arg(host))
         + QLatin1Char(' ')
-        + tr("It carries no account and no identifier, and nothing about you, your computer or "
-             "your models. Like any web request, it shows that host your IP address."));
+        + tr("They carry no account and no identifier, and nothing about you, your computer or "
+             "your models. Like any web request, each shows that host your IP address."));
     outer->addWidget(box);
 
     auto *change = new QLabel(

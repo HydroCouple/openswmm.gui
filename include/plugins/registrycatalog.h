@@ -34,6 +34,7 @@ struct RegistryPart {
     QList<RegistryArtifact> artifacts; ///< Files of this part; empty for built-in parts.
     QString installMethod;            ///< "pip" for a Python part; otherwise empty.
     QString installRequirement;       ///< The package requirement for `installMethod`.
+    QHash<QString, QString> compatibility; ///< What the part was built against, by key.
 };
 
 /** @brief One listing: the registry's entry joined with the author's release manifest. */
@@ -56,6 +57,42 @@ struct RegistryComponent {
 
     /** @brief The kinds of this listing's parts, each once, in the order listed. */
     QStringList kinds() const;
+};
+
+/** @brief What a listing is compared with: this computer and what SWMMVis runs on it. */
+struct RegistryHost {
+    QString platform; ///< "macos", "linux" or "windows".
+    QString arch;     ///< "arm64" or "x86_64".
+    /// Compatibility keys this copy of SWMMVis can vouch for, such as its engine's. A key a
+    /// listing names that is absent here cannot be compared before installation.
+    QHash<QString, QString> compatibility;
+
+    /** @brief The computer SWMMVis is running on, with no compatibility keys. */
+    static RegistryHost current();
+};
+
+/** @brief Whether a listing has a file for a given computer. */
+struct RegistryFit {
+    enum class Verdict {
+        NothingToInstall, ///< No part carries a file or an install step: it is built in.
+        Fits,             ///< Every part has a file for this computer and every key agrees.
+        Unchecked,        ///< A file is offered, but a key it names cannot be compared here.
+        OtherSystem,      ///< No file for this operating system.
+        OtherProcessor,   ///< No file for this processor.
+        OtherBuild        ///< Built against something else than what SWMMVis runs.
+    };
+    Verdict verdict = Verdict::NothingToInstall;
+    QString text; ///< One short phrase for a list cell or a detail line.
+
+    /** @brief True if an install may be attempted on this computer. */
+    bool offersAFile() const { return verdict == Verdict::Fits || verdict == Verdict::Unchecked; }
+
+    /**
+     * @param[in] component The listing.
+     * @param[in] host The computer and what SWMMVis runs on it.
+     * @return The worst verdict over the listing's parts.
+     */
+    static RegistryFit of(const RegistryComponent &component, const RegistryHost &host);
 };
 
 /** @brief A parsed index. Immutable after parse(). */

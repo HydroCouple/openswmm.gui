@@ -13,6 +13,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSysInfo>
 #include <QUrl>
 #include <cmath>
 
@@ -75,8 +76,109 @@ QString readPart(const QJsonObject &object, const QSet<QString> &kinds, Registry
     const auto install = object.value(QLatin1String("install")).toObject();
     part.installMethod = install.value(QLatin1String("method")).toString();
     part.installRequirement = install.value(QLatin1String("requirement")).toString();
+    const auto compatibility = object.value(QLatin1String("compatibility"));
+    if (!compatibility.isUndefined() && !compatibility.isObject())
+        return tr("a part's compatibility is not a set of named values");
+    const auto keys = compatibility.toObject();
+    for (auto it = keys.begin(); it != keys.end(); ++it) {
+        if (it.value().isString())
+            part.compatibility.insert(it.key(), it.value().toString());
+        else if (it.value().isDouble() && it.value().toDouble() == std::floor(it.value().toDouble()))
+            part.compatibility.insert(it.key(), QString::number(static_cast<qint64>(it.value().toDouble())));
+        else
+            return tr("a part's compatibility holds a value that is neither text nor a whole number");
+    }
     return {};
 }
+
+/** @brief The name a person knows an operating system token by. */
+QString systemName(const QString &platform)
+{
+    if (platform == QLatin1String("macos"))
+        return QStringLiteral("macOS");
+    if (platform == QLatin1String("windows"))
+        return QStringLiteral("Windows");
+    if (platform == QLatin1String("linux"))
+        return QStringLiteral("Linux");
+    return platform;
+}
+}
+
+RegistryHost RegistryHost::current()
+{
+    RegistryHost host;
+#if defined(Q_OS_MACOS)
+    host.platform = QStringLiteral("macos");
+#elif defined(Q_OS_WIN)
+    host.platform = QStringLiteral("windows");
+#else
+    host.platform = QStringLiteral("linux");
+#endif
+    host.arch = QSysInfo::currentCpuArchitecture();
+    return host;
+}
+
+RegistryFit RegistryFit::of(const RegistryComponent &component, const RegistryHost &host)
+{
+    using Verdict = RegistryFit::Verdict;
+    // Later entries are worse; the listing takes the worst verdict of its parts.
+    static const QList<Verdict> order{Verdict::NothingToInstall, Verdict::Fits, Verdict::Unchecked,
+                                      Verdict::OtherBuild, Verdict::OtherProcessor,
+                                      Verdict::OtherSystem};
+    Verdict worst = Verdict::NothingToInstall;
+    for (const auto &part : component.parts) {
+        Verdict verdict = Verdict::NothingToInstall;
+        if (!part.artifacts.isEmpty()) {
+            bool system = false;
+            bool processor = false;
+            for (const auto &file : part.artifacts) {
+                if (file.platform != host.platform && file.platform != QLatin1String("any"))
+                    continue;
+                system = true;
+                processor = processor || file.arch.isEmpty() || file.arch == host.arch;
+            }
+            verdict = !system ? Verdict::OtherSystem
+                      : !processor ? Verdict::OtherProcessor : Verdict::Fits;
+        } else if (!part.installMethod.isEmpty()) {
+            verdict = Verdict::Fits;
+        }
+        if (verdict == Verdict::Fits) {
+            for (auto it = part.compatibility.begin(); it != part.compatibility.end(); ++it) {
+                const auto known = host.compatibility.constFind(it.key());
+                if (known == host.compatibility.constEnd())
+                    verdict = Verdict::Unchecked;
+                else if (*known != it.value()) {
+                    verdict = Verdict::OtherBuild;
+                    break;
+                }
+            }
+        }
+        if (order.indexOf(verdict) > order.indexOf(worst))
+            worst = verdict;
+    }
+    RegistryFit fit;
+    fit.verdict = worst;
+    switch (worst) {
+    case Verdict::NothingToInstall:
+        fit.text = tr("Nothing to install");
+        break;
+    case Verdict::Fits:
+        fit.text = tr("Fits this computer");
+        break;
+    case Verdict::Unchecked:
+        fit.text = tr("Has a file for this computer; checked further at installation");
+        break;
+    case Verdict::OtherSystem:
+        fit.text = tr("No file for %1").arg(systemName(host.platform));
+        break;
+    case Verdict::OtherProcessor:
+        fit.text = tr("No file for this processor (%1)").arg(host.arch);
+        break;
+    case Verdict::OtherBuild:
+        fit.text = tr("Built for another version of the engine or of SWMMVis");
+        break;
+    }
+    return fit;
 }
 
 QStringList RegistryComponent::kinds() const

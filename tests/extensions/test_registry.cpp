@@ -89,6 +89,20 @@ private slots:
     void aRedirectIsNotFollowed();
     void theKeptCopyLoadsWithoutARequest();
     void anOrganizationsAddressIsUsed();
+    void anotherAddressStartsWithoutTheKeptCopy();
+    void ed25519MatchesThePublishedVectors();
+    void aSignatureFileIsReadStrictly_data();
+    void aSignatureFileIsReadStrictly();
+    void aSignatureMadeByTheRegistrysToolHolds();
+    void withoutAKeyNoSignatureIsRequested();
+    void withAKeyASignedCatalogueIsKeptAndVerified();
+    void withAKeyAChangedCatalogueIsNotKept();
+    void withAKeyAMissingSignatureIsNotKept();
+    void withAKeyAnotherKeysSignatureIsNotKept();
+    void aReplayedOlderSignedCatalogueIsNotKept();
+    void aKeptCopyChangedOnDiskIsNotLoaded();
+    void fitSaysWhetherAListingHasAFileForAComputer();
+    void modelShowsTheFitOfWhatIsNotInstalled();
 };
 
 void TestRegistry::initTestCase()
@@ -632,6 +646,458 @@ void TestRegistry::anOrganizationsAddressIsUsed()
     QVERIFY(!c.settings->contains(QStringLiteral("registry/indexUrl")));
     service.setIndexUrl(RegistryService::defaultIndexUrl());
     QVERIFY(!c.settings->contains(QStringLiteral("registry/indexUrl")));
+}
+
+void TestRegistry::anotherAddressStartsWithoutTheKeptCopy()
+{
+    Case c(QStringLiteral("another_address"));
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    QVERIFY(service.checkNow());
+    QVERIFY(finish(service));
+    const auto sequence = service.catalog().sequence();
+
+    // Another address has its own catalogue, numbered in its own way.
+    QSignalSpy changed(&service, &RegistryService::catalogChanged);
+    service.setIndexUrl(QStringLiteral("https://plugins.example-utility.org/hydrocouple/index.json"));
+    QCOMPARE(changed.size(), 1);
+    QVERIFY(!service.hasCatalog());
+    QVERIFY(!QFile::exists(QDir(c.cache).filePath(QStringLiteral("index.json"))));
+    c.network.body = altered([&](QJsonObject &root) {
+        root.insert(QLatin1String("sequence"), sequence - 1000);
+    });
+    QVERIFY(service.checkNow());
+    QVERIFY(finish(service));
+    QCOMPARE(service.catalog().sequence(), sequence - 1000);
+}
+
+void TestRegistry::ed25519MatchesThePublishedVectors()
+{
+    using openswmmvis::RegistrySignature;
+    // RFC 8032, section 7.1, tests 1 to 3: public key, message, signature.
+    struct Vector {
+        const char *publicKey;
+        const char *message;
+        const char *signature;
+    };
+    const Vector vectors[] = {
+        {"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "",
+         "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+         "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"},
+        {"3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72",
+         "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da"
+         "085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"},
+        {"fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82",
+         "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac"
+         "18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"},
+    };
+    for (const auto &vector : vectors) {
+        const auto key = QByteArray::fromHex(vector.publicKey);
+        const auto message = QByteArray::fromHex(vector.message);
+        auto signature = QByteArray::fromHex(vector.signature);
+        QVERIFY(RegistrySignature::verifyEd25519(message, signature, key));
+        QVERIFY(!RegistrySignature::verifyEd25519(message + 'x', signature, key));
+        signature[5] = char(signature[5] ^ 1);
+        QVERIFY(!RegistrySignature::verifyEd25519(message, signature, key));
+    }
+    // The test helper signs as the vectors do, so the signatures it makes below are real ones.
+    QCOMPARE(registrytest::signEd25519(QByteArray(), registrytest::testKey().seed).toHex(),
+             QByteArray(vectors[0].signature));
+    // Lengths that cannot be a key or a signature are refused, not read.
+    QVERIFY(!RegistrySignature::verifyEd25519({}, QByteArray(63, 'a'), registrytest::testKey().publicKey));
+    QVERIFY(!RegistrySignature::verifyEd25519({}, QByteArray::fromHex(vectors[0].signature), QByteArray(31, 'a')));
+}
+
+void TestRegistry::aSignatureFileIsReadStrictly_data()
+{
+    QTest::addColumn<QByteArray>("file");
+    QTest::addColumn<QString>("says");
+    const auto index = fixture();
+    const auto good = QJsonDocument::fromJson(registrytest::signatureFileFor(index)).object();
+    const auto with = [&](const char *name, const QJsonValue &value) {
+        auto object = good;
+        object.insert(QLatin1String(name), value);
+        return QJsonDocument(object).toJson();
+    };
+    QTest::newRow("not JSON") << QByteArray("signature") << QStringLiteral("cannot be read");
+    QTest::newRow("a list") << QByteArray("[]") << QStringLiteral("cannot be read");
+    QTest::newRow("too large") << QByteArray(17 * 1024, ' ') << QStringLiteral("too large");
+    QTest::newRow("another schema") << with("schema", QStringLiteral("hydrocouple.registry-signature/2"))
+                                    << QStringLiteral("does not read");
+    QTest::newRow("another algorithm") << with("algorithm", QStringLiteral("rsa"))
+                                       << QStringLiteral("does not check");
+    QTest::newRow("an unknown key") << with("keyId", QString(64, QLatin1Char('0')))
+                                    << QStringLiteral("does not know");
+    QTest::newRow("no signature") << with("signature", QString()) << QStringLiteral("no usable");
+    QTest::newRow("a short signature") << with("signature", QStringLiteral("AAAA"))
+                                       << QStringLiteral("no usable");
+    QTest::newRow("another index's signature")
+        << registrytest::signatureFileFor(index + "\n") << QStringLiteral("do not belong together");
+    {
+        // Made for this index by its own account, but the signature is not this index's.
+        auto object = good;
+        auto signature = QByteArray::fromBase64(object.value(QLatin1String("signature")).toString().toLatin1());
+        signature[0] = char(signature[0] ^ 1);
+        object.insert(QLatin1String("signature"), QString::fromLatin1(signature.toBase64()));
+        QTest::newRow("a changed signature") << QJsonDocument(object).toJson()
+                                             << QStringLiteral("does not hold");
+    }
+}
+
+void TestRegistry::aSignatureFileIsReadStrictly()
+{
+    using openswmmvis::RegistrySignature;
+    QFETCH(QByteArray, file);
+    QFETCH(QString, says);
+    const QList<openswmmvis::RegistryTrustedKey> keys{registrytest::testKey().trusted()};
+    QString why;
+    QString signedBy;
+    QVERIFY(!RegistrySignature::verify(fixture(), file, keys, &why, &signedBy));
+    QVERIFY2(why.contains(says), qPrintable(why));
+    QVERIFY(signedBy.isEmpty());
+    // The well-formed file holds, and only for the index it was made for and a known key.
+    QVERIFY(RegistrySignature::verify(fixture(), registrytest::signatureFileFor(fixture()), keys, &why, &signedBy));
+    QCOMPARE(signedBy, QStringLiteral("test key"));
+    QVERIFY(!RegistrySignature::verify(fixture(), registrytest::signatureFileFor(fixture()), {}));
+}
+
+void TestRegistry::aSignatureMadeByTheRegistrysToolHolds()
+{
+    using openswmmvis::RegistrySignature;
+    // The fixture's signature was written by the registry's tools/sign_index.py, not by this
+    // test's helper, so this is the two sides agreeing on the format.
+    QFile file(QStringLiteral(REGISTRY_FIXTURE) + QStringLiteral(".sig"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto published = file.readAll();
+    QString why;
+    QVERIFY2(RegistrySignature::verify(fixture(), published, {registrytest::testKey().trusted()}, &why),
+             qPrintable(why));
+    // An Ed25519 signature has one value, so the helper's file says the same as the tool's.
+    QCOMPARE(QJsonDocument::fromJson(published).object(),
+             QJsonDocument::fromJson(registrytest::signatureFileFor(fixture())).object());
+}
+
+void TestRegistry::withoutAKeyNoSignatureIsRequested()
+{
+    Case c(QStringLiteral("no_key"));
+    c.serveSigned(fixture());
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    // This build carries no key, which is the state every test above ran in.
+    QVERIFY(service.trustedKeys().isEmpty());
+    QVERIFY(service.checkNow());
+    QVERIFY(finish(service));
+    QCOMPARE(c.network.requests.size(), 1);
+    QVERIFY(service.hasCatalog());
+    QVERIFY(!service.verified());
+    QVERIFY(service.signedBy().isEmpty());
+    QVERIFY(!QFile::exists(QDir(c.cache).filePath(QStringLiteral("index.json.sig"))));
+}
+
+void TestRegistry::withAKeyASignedCatalogueIsKeptAndVerified()
+{
+    Case c(QStringLiteral("signed"));
+    c.serveSigned(fixture());
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    service.setTrustedKeys({registrytest::testKey().trusted(QStringLiteral("HydroCouple Registry"))});
+    QSignalSpy started(&service, &RegistryService::checkStarted);
+    QVERIFY(service.checkNow());
+    QString message;
+    QVERIFY(finish(service, &message));
+    QCOMPARE(started.size(), 1);
+    QVERIFY(service.hasCatalog());
+    QVERIFY(service.verified());
+    QCOMPARE(service.signedBy(), QStringLiteral("HydroCouple Registry"));
+
+    // Two requests: the catalogue, then its signature at the same address with `.sig`. The
+    // second is as bare as the first.
+    QCOMPARE(c.network.requests.size(), 2);
+    QCOMPARE(c.network.requests.at(0).url(), QUrl(RegistryService::defaultIndexUrl()));
+    QCOMPARE(c.network.requests.at(1).url(), QUrl(RegistryService::defaultIndexUrl() + QStringLiteral(".sig")));
+    const auto second = c.network.requests.at(1);
+    QVERIFY(!second.url().hasQuery());
+    QStringList headers;
+    for (const auto &name : second.rawHeaderList())
+        headers << QString::fromLatin1(name).toLower();
+    headers.sort();
+    QCOMPARE(headers, (QStringList{QStringLiteral("accept-language"), QStringLiteral("user-agent")}));
+    QCOMPARE(second.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+             int(QNetworkRequest::ManualRedirectPolicy));
+    QCOMPARE(second.attribute(QNetworkRequest::CookieLoadControlAttribute).toInt(),
+             int(QNetworkRequest::Manual));
+
+    // Both files are kept, and a new start reads them back as verified with no request.
+    QVERIFY(QFile::exists(QDir(c.cache).filePath(QStringLiteral("index.json.sig"))));
+    RegistryService again(c.settings.get(), &c.network, c.cache);
+    // Before it is given the key it reads the kept copy as any catalogue, unverified.
+    QVERIFY(again.hasCatalog());
+    QVERIFY(!again.verified());
+    again.setTrustedKeys({registrytest::testKey().trusted()});
+    QVERIFY(again.hasCatalog());
+    QVERIFY(again.verified());
+    QCOMPARE(c.network.requests.size(), 2);
+}
+
+void TestRegistry::withAKeyAChangedCatalogueIsNotKept()
+{
+    Case c(QStringLiteral("changed_catalogue"));
+    c.serveSigned(fixture());
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    service.setTrustedKeys({registrytest::testKey().trusted()});
+    QVERIFY(service.checkNow());
+    QVERIFY(finish(service));
+    const auto sequence = service.catalog().sequence();
+
+    // A newer catalogue in which one download address was changed after it was signed.
+    const auto newer = altered([&](QJsonObject &root) {
+        root.insert(QLatin1String("sequence"), sequence + 1);
+    });
+    c.serveSigned(newer);
+    auto changed = newer;
+    QVERIFY(changed.contains("example/swmmvis-contours/releases"));
+    changed.replace("example/swmmvis-contours/releases", "exampl3/swmmvis-contours/releases");
+    c.network.body = changed;
+    QSignalSpy replaced(&service, &RegistryService::catalogChanged);
+    QVERIFY(service.checkNow());
+    QString message;
+    QVERIFY(!finish(service, &message));
+    QVERIFY2(message.contains(QStringLiteral("do not belong together")), qPrintable(message));
+    QCOMPARE(replaced.size(), 0);
+    QCOMPARE(service.catalog().sequence(), sequence);
+    QVERIFY(service.verified());
+    QFile kept(QDir(c.cache).filePath(QStringLiteral("index.json")));
+    QVERIFY(kept.open(QIODevice::ReadOnly));
+    QCOMPARE(kept.readAll(), fixture());
+
+    // The same change with a signature file that claims to be for the changed bytes.
+    auto claim = QJsonDocument::fromJson(c.network.signatureBody).object();
+    claim.insert(QLatin1String("sha256"),
+                 QString::fromLatin1(QCryptographicHash::hash(changed, QCryptographicHash::Sha256).toHex()));
+    c.network.signatureBody = QJsonDocument(claim).toJson();
+    QVERIFY(service.checkNow());
+    QVERIFY(!finish(service, &message));
+    QVERIFY2(message.contains(QStringLiteral("does not hold")), qPrintable(message));
+    QCOMPARE(service.catalog().sequence(), sequence);
+}
+
+void TestRegistry::withAKeyAMissingSignatureIsNotKept()
+{
+    Case c(QStringLiteral("missing_signature"));
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    service.setTrustedKeys({registrytest::testKey().trusted()});
+    QVERIFY(service.checkNow());
+    QString message;
+    QVERIFY(!finish(service, &message));
+    QVERIFY2(message.contains(QStringLiteral("no signature")), qPrintable(message));
+    QCOMPARE(c.network.requests.size(), 2);
+    QVERIFY(!service.hasCatalog());
+    QVERIFY(!QFile::exists(QDir(c.cache).filePath(QStringLiteral("index.json"))));
+
+    // A signature address that sends the request elsewhere is not followed either.
+    c.network.signatureStatus = 302;
+    QVERIFY(service.checkNow());
+    QVERIFY(!finish(service, &message));
+    QVERIFY(!service.hasCatalog());
+}
+
+void TestRegistry::withAKeyAnotherKeysSignatureIsNotKept()
+{
+    Case c(QStringLiteral("another_key"));
+    c.serveSigned(fixture(), registrytest::otherKey());
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    service.setTrustedKeys({registrytest::testKey().trusted()});
+    QVERIFY(service.checkNow());
+    QString message;
+    QVERIFY(!finish(service, &message));
+    QVERIFY2(message.contains(QStringLiteral("does not know")), qPrintable(message));
+    QVERIFY(!service.hasCatalog());
+
+    // Signed by the other key but naming the trusted one.
+    auto claim = QJsonDocument::fromJson(c.network.signatureBody).object();
+    claim.insert(QLatin1String("keyId"), registrytest::testKey().trusted().id());
+    c.network.signatureBody = QJsonDocument(claim).toJson();
+    QVERIFY(service.checkNow());
+    QVERIFY(!finish(service, &message));
+    QVERIFY2(message.contains(QStringLiteral("does not hold")), qPrintable(message));
+    QVERIFY(!service.hasCatalog());
+
+    // Once both keys are trusted, that first signature is accepted.
+    c.serveSigned(fixture(), registrytest::otherKey());
+    service.setTrustedKeys({registrytest::testKey().trusted(),
+                            registrytest::otherKey().trusted(QStringLiteral("next key"))});
+    QVERIFY(service.checkNow());
+    QVERIFY(finish(service));
+    QCOMPARE(service.signedBy(), QStringLiteral("next key"));
+}
+
+void TestRegistry::aReplayedOlderSignedCatalogueIsNotKept()
+{
+    Case c(QStringLiteral("replayed"));
+    const QList<openswmmvis::RegistryTrustedKey> keys{registrytest::testKey().trusted()};
+    const auto sequence = QJsonDocument::fromJson(fixture()).object().value(QLatin1String("sequence")).toInteger();
+    // Yesterday's catalogue, genuinely signed, still lists a version that today's has dropped.
+    const auto older = altered([&](QJsonObject &root) {
+        root.insert(QLatin1String("sequence"), sequence - 1);
+    });
+    {
+        RegistryService service(c.settings.get(), &c.network, c.cache);
+        service.setTrustedKeys(keys);
+        c.serveSigned(fixture());
+        QVERIFY(service.checkNow());
+        QVERIFY(finish(service));
+        c.serveSigned(older);
+        QVERIFY(service.checkNow());
+        QString message;
+        QVERIFY(!finish(service, &message));
+        QVERIFY2(message.contains(QStringLiteral("older")), qPrintable(message));
+        QCOMPARE(service.catalog().sequence(), sequence);
+        // Refused on its sequence alone: its signature was not even asked for.
+        QCOMPARE(c.network.requests.size(), 3);
+    }
+    // Deleting the kept copy does not open the door to the older one.
+    QVERIFY(QFile::remove(QDir(c.cache).filePath(QStringLiteral("index.json"))));
+    QVERIFY(QFile::remove(QDir(c.cache).filePath(QStringLiteral("index.json.sig"))));
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    service.setTrustedKeys(keys);
+    QVERIFY(!service.hasCatalog());
+    c.serveSigned(older);
+    QVERIFY(service.checkNow());
+    QString message;
+    QVERIFY(!finish(service, &message));
+    QVERIFY2(message.contains(QStringLiteral("older")), qPrintable(message));
+    QVERIFY(!service.hasCatalog());
+    // Today's is kept again.
+    c.serveSigned(fixture());
+    QVERIFY(service.checkNow());
+    QVERIFY(finish(service));
+    QCOMPARE(service.catalog().sequence(), sequence);
+}
+
+void TestRegistry::aKeptCopyChangedOnDiskIsNotLoaded()
+{
+    Case c(QStringLiteral("changed_on_disk"));
+    const QList<openswmmvis::RegistryTrustedKey> keys{registrytest::testKey().trusted()};
+    {
+        RegistryService service(c.settings.get(), &c.network, c.cache);
+        service.setTrustedKeys(keys);
+        c.serveSigned(fixture());
+        QVERIFY(service.checkNow());
+        QVERIFY(finish(service));
+    }
+    QFile kept(QDir(c.cache).filePath(QStringLiteral("index.json")));
+    QVERIFY(kept.open(QIODevice::ReadOnly));
+    auto bytes = kept.readAll();
+    kept.close();
+    QVERIFY(bytes.contains("example/swmmvis-contours/releases"));
+    bytes.replace("example/swmmvis-contours/releases", "exampl3/swmmvis-contours/releases");
+    QVERIFY(kept.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    kept.write(bytes);
+    kept.close();
+
+    RegistryService service(c.settings.get(), &c.network, c.cache);
+    service.setTrustedKeys(keys);
+    QVERIFY(!service.hasCatalog());
+    QVERIFY(!service.verified());
+    QCOMPARE(c.network.requests.size(), 2);
+}
+
+void TestRegistry::fitSaysWhetherAListingHasAFileForAComputer()
+{
+    using openswmmvis::RegistryFit;
+    using openswmmvis::RegistryHost;
+    using Verdict = RegistryFit::Verdict;
+    const auto catalog = RegistryCatalog::parse(altered([](QJsonObject &root) {
+        // The coupling component says which engine interface it was built against.
+        alterListing(root, 8, [](QJsonObject &listing) {
+            alterManifest(listing, [](QJsonObject &manifest) {
+                auto parts = manifest.value(QLatin1String("parts")).toArray();
+                auto part = parts.at(0).toObject();
+                part.insert(QLatin1String("compatibility"),
+                            QJsonObject{{QStringLiteral("engineApi"), QStringLiteral("abc")},
+                                        {QStringLiteral("level"), 3}});
+                parts.replace(0, part);
+                manifest.insert(QLatin1String("parts"), parts);
+            });
+        });
+    }));
+    QVERIFY(catalog.has_value());
+    const auto verdict = [&](const char *id, const RegistryHost &host) {
+        const auto *component = catalog->find(QLatin1String(id));
+        return component ? RegistryFit::of(*component, host).verdict : Verdict::OtherSystem;
+    };
+    const RegistryHost mac{QStringLiteral("macos"), QStringLiteral("arm64"), {}};
+    const RegistryHost intelMac{QStringLiteral("macos"), QStringLiteral("x86_64"), {}};
+    const RegistryHost windows{QStringLiteral("windows"), QStringLiteral("x86_64"), {}};
+    const RegistryHost armLinux{QStringLiteral("linux"), QStringLiteral("arm64"), {}};
+
+    // Built into the engine: no file and no install step on any computer.
+    QCOMPARE(verdict("org.hydrocouple.openswmm.builtin.input", mac), Verdict::NothingToInstall);
+    QCOMPARE(verdict("org.hydrocouple.openswmm.builtin.input", windows), Verdict::NothingToInstall);
+    // One file per system and processor.
+    QCOMPARE(verdict("org.example.swmmvis.contours", mac), Verdict::Fits);
+    QCOMPARE(verdict("org.example.swmmvis.contours", windows), Verdict::Fits);
+    QCOMPARE(verdict("org.example.swmmvis.contours", intelMac), Verdict::OtherProcessor);
+    QCOMPARE(verdict("org.example.swmmvis.contours", armLinux), Verdict::OtherProcessor);
+    // A file for any system.
+    QCOMPARE(verdict("org.example.skills.calibration", windows), Verdict::Fits);
+    QCOMPARE(verdict("org.example.skills.calibration", armLinux), Verdict::Fits);
+    // A file for one system only, with compatibility keys.
+    QCOMPARE(verdict("org.example.coupling.river", windows), Verdict::OtherSystem);
+    QCOMPARE(verdict("org.example.coupling.river", mac), Verdict::Unchecked);
+    auto knows = mac;
+    knows.compatibility = {{QStringLiteral("engineApi"), QStringLiteral("abc")},
+                           {QStringLiteral("level"), QStringLiteral("3")}};
+    QCOMPARE(verdict("org.example.coupling.river", knows), Verdict::Fits);
+    knows.compatibility.insert(QStringLiteral("engineApi"), QStringLiteral("abd"));
+    QCOMPARE(verdict("org.example.coupling.river", knows), Verdict::OtherBuild);
+    knows.compatibility.remove(QStringLiteral("level"));
+    QCOMPARE(verdict("org.example.coupling.river", knows), Verdict::OtherBuild);
+
+    // Each verdict has words, and only the ones with a file for this computer offer one.
+    const auto *river = catalog->find(QStringLiteral("org.example.coupling.river"));
+    QVERIFY(RegistryFit::of(*river, windows).text.contains(QStringLiteral("Windows")));
+    QVERIFY(!RegistryFit::of(*river, windows).offersAFile());
+    QVERIFY(RegistryFit::of(*river, mac).offersAFile());
+    QVERIFY(!RegistryFit::of(*catalog->find(QStringLiteral("org.hydrocouple.openswmm.builtin.input")), mac)
+                 .offersAFile());
+
+    // A compatibility value that is neither text nor a whole number is not a catalogue.
+    QString why;
+    QVERIFY(!RegistryCatalog::parse(altered([](QJsonObject &root) {
+        alterListing(root, 8, [](QJsonObject &listing) {
+            alterManifest(listing, [](QJsonObject &manifest) {
+                auto parts = manifest.value(QLatin1String("parts")).toArray();
+                auto part = parts.at(0).toObject();
+                part.insert(QLatin1String("compatibility"), QJsonObject{{QStringLiteral("level"), 1.5}});
+                parts.replace(0, part);
+                manifest.insert(QLatin1String("parts"), parts);
+            });
+        });
+    }), &why));
+    QVERIFY2(why.contains(QStringLiteral("compatibility")), qPrintable(why));
+}
+
+void TestRegistry::modelShowsTheFitOfWhatIsNotInstalled()
+{
+    const auto catalog = RegistryCatalog::parse(fixture());
+    QVERIFY(catalog.has_value());
+    RegistryCatalogModel model;
+    model.setCatalog(*catalog);
+    model.setHost({QStringLiteral("windows"), QStringLiteral("x86_64"), {}});
+    const auto status = [&](const char *id) {
+        for (int row = 0; row < model.rowCount(); ++row)
+            if (model.index(row, 0).data(RegistryCatalogModel::IdRole).toString() == QLatin1String(id))
+                return model.index(row, RegistryCatalogModel::Status).data().toString();
+        return QStringLiteral("not listed");
+    };
+    QCOMPARE(status("org.hydrocouple.openswmm.builtin.input"), QString());
+    QCOMPARE(status("org.example.swmmvis.contours"), QStringLiteral("Fits this computer"));
+    QCOMPARE(status("org.example.coupling.river"), QStringLiteral("No file for Windows"));
+    QSignalSpy changed(&model, &RegistryCatalogModel::dataChanged);
+    model.setHost({QStringLiteral("macos"), QStringLiteral("arm64"), {}});
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(status("org.example.coupling.river"), QStringLiteral("Fits this computer"));
+    // What is installed says so, whatever the computer.
+    model.setInstalledIds({QStringLiteral("org.example.coupling.river")});
+    QCOMPARE(status("org.example.coupling.river"), QStringLiteral("Installed"));
 }
 
 QTEST_MAIN(TestRegistry)

@@ -6299,6 +6299,8 @@ add_swmmvis_gui_test(test_pluginsdialog_registry
 )
 target_include_directories(test_pluginsdialog_registry PRIVATE
     ${CMAKE_SOURCE_DIR}/tests/extensions)
+# OpenSSL signs the fixture for the signature case, with a published test key.
+target_link_libraries(test_pluginsdialog_registry PRIVATE OpenSSL::Crypto)
 target_compile_definitions(test_pluginsdialog_registry PRIVATE
     REGISTRY_FIXTURE="${CMAKE_SOURCE_DIR}/tests/extensions/data/registry/index.json"
     REGISTRY_OUTPUT_DIRECTORY="${CMAKE_SOURCE_DIR}/tests/output/registry/window")

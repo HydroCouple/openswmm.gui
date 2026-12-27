@@ -26,6 +26,14 @@ void RegistryCatalogModel::setInstalledIds(const QSet<QString> &ids)
         emit dataChanged(index(0, Status), index(rowCount() - 1, Status), {Qt::DisplayRole});
 }
 
+void RegistryCatalogModel::setHost(const RegistryHost &host)
+{
+    mHost = host;
+    if (rowCount() > 0)
+        emit dataChanged(index(0, Status), index(rowCount() - 1, Status),
+                         {Qt::DisplayRole, FitRole, FitTextRole});
+}
+
 QStringList RegistryCatalogModel::hosts()
 {
     return {QStringLiteral("engine"), QStringLiteral("composer"), QStringLiteral("swmmvis"),
@@ -106,7 +114,13 @@ QVariant RegistryCatalogModel::data(const QModelIndex &index, int role) const
         case Author:
             return component.vendor;
         case Status:
-            return mInstalled.contains(component.id) ? tr("Installed") : QString();
+            // What is installed needs no verdict; anything else says whether it could be.
+            if (mInstalled.contains(component.id))
+                return tr("Installed");
+            if (const auto fit = RegistryFit::of(component, mHost);
+                fit.verdict != RegistryFit::Verdict::NothingToInstall)
+                return fit.text;
+            return QString();
         default:
             return {};
         }
@@ -116,6 +130,10 @@ QVariant RegistryCatalogModel::data(const QModelIndex &index, int role) const
         return component.tier;
     case HostsRole:
         return hostsOf(component);
+    case FitRole:
+        return static_cast<int>(RegistryFit::of(component, mHost).verdict);
+    case FitTextRole:
+        return RegistryFit::of(component, mHost).text;
     case SearchRole:
         return QStringList{component.id, component.caption, component.description,
                            component.vendor, component.keywords.join(QLatin1Char(' ')), kinds()}
