@@ -2710,8 +2710,8 @@ endif()
 # Placing it beside the engine lib lets the factory's dladdr/GetModuleHandleEx
 # search root find it and `auto`-select the OpenMP backend on large meshes.
 
-if(TARGET openswmm_data)
-    # Keep the module in the loader's application-relative search directory.
+if(OPENSWMM_DATA_TARGETS)
+    # Keep the modules in the loader's application-relative search directory.
     # A generated translation unit makes a Data-only rebuild re-run application
     # deployment/signing on every generator, including Visual Studio and Xcode.
     set(_data_stamp "${CMAKE_CURRENT_BINARY_DIR}/bundled-data/$<CONFIG>/plugin-revision.cpp")
@@ -2719,28 +2719,32 @@ if(TARGET openswmm_data)
         COMMAND "${CMAKE_COMMAND}" -E make_directory
                 "${CMAKE_CURRENT_BINARY_DIR}/bundled-data/$<CONFIG>"
         COMMAND "${CMAKE_COMMAND}" -E touch "${_data_stamp}"
-        DEPENDS openswmm_data
+        DEPENDS ${OPENSWMM_DATA_TARGETS}
         COMMENT "Refresh bundled Data plugin deployment"
         VERBATIM)
     target_sources(SWMMVis PRIVATE "${_data_stamp}")
-    add_dependencies(SWMMVis openswmm_data)
+    add_dependencies(SWMMVis ${OPENSWMM_DATA_TARGETS})
+    list(TRANSFORM OPENSWMM_DATA_TARGETS REPLACE "(.+)" "$<TARGET_FILE:\\1>" OUTPUT_VARIABLE _data_files)
     add_custom_command(TARGET SWMMVis POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:openswmm_data>"
-                "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/$<TARGET_FILE_NAME:openswmm_data>"
+        # The single module these three replace, left by an earlier build.
+        COMMAND "${CMAKE_COMMAND}" -E rm -f
+                "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/${CMAKE_SHARED_MODULE_PREFIX}openswmm_data${CMAKE_SHARED_MODULE_SUFFIX}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_data_files}
+                "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui"
         COMMENT "Bundle Data Sources in the GUI extension search directory"
         VERBATIM)
     if(APPLE)
         set(_data_license_dir "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/openswmm.gui.data")
     else()
         set(_data_license_dir "$<TARGET_FILE_DIR:SWMMVis>/licenses/openswmm.gui.data")
-        install(TARGETS openswmm_data
+        install(TARGETS ${OPENSWMM_DATA_TARGETS}
             LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}/plugins/gui" COMPONENT Runtime
             RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/plugins/gui" COMPONENT Runtime)
         if(UNIX)
             # Build dependencies live beside the executable; installed libraries
             # live under lib/ (or the configured GNUInstallDirs equivalent).
-            set_target_properties(openswmm_data PROPERTIES
+            set_target_properties(${OPENSWMM_DATA_TARGETS} PROPERTIES
                 BUILD_WITH_INSTALL_RPATH TRUE
                 INSTALL_RPATH "$ORIGIN/../..;$ORIGIN/../../../${CMAKE_INSTALL_LIBDIR}")
         endif()
@@ -2759,10 +2763,12 @@ if(TARGET openswmm_data)
 else()
     # Reconfiguring an existing build with bundling disabled must not ship a
     # stale module copied by the previous enabled build.
-    add_custom_command(TARGET SWMMVis POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E rm -f
-                "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/${CMAKE_SHARED_MODULE_PREFIX}openswmm_data${CMAKE_SHARED_MODULE_SUFFIX}"
-        VERBATIM)
+    foreach(_part "" _terrain _usgs _noaa)
+        add_custom_command(TARGET SWMMVis POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E rm -f
+                    "$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/${CMAKE_SHARED_MODULE_PREFIX}openswmm_data${_part}${CMAKE_SHARED_MODULE_SUFFIX}"
+            VERBATIM)
+    endforeach()
     if(APPLE)
         set(_data_license_dir "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/openswmm.gui.data")
     else()
@@ -2868,12 +2874,12 @@ if(APPLE)
     if(MACDEPLOYQT_EXECUTABLE)
         set(_data_mac_deploy_args "")
         set(_data_mac_install_arg "")
-        if(TARGET openswmm_data)
-            set(_data_mac_deploy_args
-                "-executable=$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/$<TARGET_FILE_NAME:openswmm_data>")
-            set(_data_mac_install_arg
-                "\"-executable=\${CMAKE_INSTALL_PREFIX}/SWMMVis.app/Contents/MacOS/plugins/gui/$<TARGET_FILE_NAME:openswmm_data>\"")
-        endif()
+        foreach(_data_target IN LISTS OPENSWMM_DATA_TARGETS)
+            list(APPEND _data_mac_deploy_args
+                "-executable=$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/$<TARGET_FILE_NAME:${_data_target}>")
+            string(APPEND _data_mac_install_arg
+                " \"-executable=\${CMAKE_INSTALL_PREFIX}/SWMMVis.app/Contents/MacOS/plugins/gui/$<TARGET_FILE_NAME:${_data_target}>\"")
+        endforeach()
         if(TARGET swmmvis_python)
             list(APPEND _data_mac_deploy_args
                 "-executable=$<TARGET_FILE_DIR:SWMMVis>/plugins/gui/$<TARGET_FILE_NAME:swmmvis_python>")

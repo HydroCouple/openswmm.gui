@@ -8,8 +8,8 @@ and documented with the GUI. Individual plugins can be maintained in separate
 repositories and built against the installed SDK. Use **GUI Extensions** in
 the documentation navigation for the author guide and API references.
 
-Normal GUI builds include the Data Sources extension in the application and
-installer. It is discovered from `plugins/gui` beside the executable (inside
+Normal GUI builds include the three Data Sources extensions, for elevation, USGS
+observations and NOAA precipitation, in the application and installer. They are discovered from `plugins/gui` beside the executable (inside
 `SWMMVis.app/Contents/MacOS` on macOS), before user-installed copies with the same
 plugin identity. A newer version installed from the plugin catalogue is used in its
 place, if it fits this SWMMVis. The normal enable/disable preference still applies.
@@ -107,9 +107,9 @@ tab identity and caption appear together. Removing one contribution leaves the
 other plugins' groups available. Command icons appear on ribbon buttons and in
 collapsed group menus.
 
-Data starts in **Toolbox only** mode. In **Preferences → Extensions → Data sources → Ribbon
-placement**, choose **Shared Data tab** to place Data alongside other plugins
-contributing to that tab, or **Separate Data tab** for its own tab. Apply changes
+The elevation, USGS and precipitation extensions start in **Toolbox only** mode. In
+**Preferences → Extensions**, choose one and set **Ribbon placement** to **Shared Data tab**
+to show its tools on the Data tab, together with the others set the same way. Apply changes
 the placement immediately. The registered tools and their open panels remain
 available through the Analysis Toolbox in every mode.
 
@@ -170,9 +170,9 @@ restarting the application.
 
 ## USGS observations and elevation
 
-The separate `openswmm.gui.data` extension adds **USGS time series…** and
-**Elevation raster…** under **Data sources → Download data** in Analysis Toolbox,
-with gage and terrain icons. Its optional ribbon placement exposes the same
+The **USGS observations** and **Elevation data** extensions add **USGS time series…** and
+**Elevation raster…** to the folders of the same names in Analysis Toolbox,
+with gage and terrain icons. Their optional ribbon placement exposes the same
 commands. Each tool has its own dockable panel, inputs and
 preview, allowing gages and elevation footprints to be reviewed side by side.
 Clearing one tool's preview leaves the other tool's preview and selection
@@ -228,7 +228,7 @@ Data previews, downloads and imports report their stages in the shared status
 bar and record outcomes in **Logs**. A saved download and its addition to the
 map are separate outcomes: **Saved, not added** means the files are retained
 even though the original model could not accept a new layer.
-Under **Data sources → Precipitation**, **NOAA precipitation frequency…**
+Under **Precipitation**, **NOAA precipitation frequency…**
 retrieves live Atlas 14 point estimates into memory. Enter a location or select
 a georeferenced model gage, choose PDS/AMS and display units, then Fetch/Refresh.
 The table and depth/intensity-duration-frequency charts show the accepted

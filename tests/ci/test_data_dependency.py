@@ -51,8 +51,8 @@ file(WRITE "${OpenSWMMVisSdk_MANIFEST}" "{}")
         (self.source / "CMakeLists.txt").write_text(
             'cmake_minimum_required(VERSION 3.21)\nproject(DataFetchContract LANGUAGES CXX)\n'
             + sdk_setup + f'include("{HELPER.as_posix()}")\n'
-            + 'if(TARGET openswmm_data)\n'
-              '  get_target_property(kind openswmm_data TYPE)\n'
+            + 'if(TARGET openswmm_data_usgs)\n'
+              '  get_target_property(kind openswmm_data_usgs TYPE)\n'
               '  file(WRITE "${CMAKE_BINARY_DIR}/target-kind.txt" "${kind}")\n'
               'else()\n  file(WRITE "${CMAKE_BINARY_DIR}/target-kind.txt" "absent")\nendif()\n',
             encoding="utf-8")
@@ -68,7 +68,7 @@ file(WRITE "${OpenSWMMVisSdk_MANIFEST}" "{}")
         (source / "marker.txt").write_text(marker, encoding="utf-8")
         (source / "CMakeLists.txt").write_text(
             'cmake_minimum_required(VERSION 3.21)\nproject(FakeData LANGUAGES CXX)\n'
-            'add_library(openswmm_data MODULE plugin.cpp)\n'
+            'foreach(part terrain usgs noaa)\n  add_library(openswmm_data_${part} MODULE plugin.cpp)\nendforeach()\n'
             'file(READ "${CMAKE_CURRENT_SOURCE_DIR}/marker.txt" marker)\n'
             'file(WRITE "${CMAKE_BINARY_DIR}/selected-marker.txt" "${marker}")\n'
             'file(WRITE "${CMAKE_BINARY_DIR}/selected-source.txt" "${CMAKE_CURRENT_SOURCE_DIR}")\n',
@@ -89,6 +89,16 @@ file(WRITE "${OpenSWMMVisSdk_MANIFEST}" "{}")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("checkout has no CMakeLists.txt", result.stdout)
         self.assertFalse((self.build / "_deps").exists())
+
+    def test_checkout_without_the_three_modules_fails(self):
+        """@brief A checkout from before the split is refused by name, not bundled in part."""
+        source = self.data_source("combined-data")
+        lists = source / "CMakeLists.txt"
+        lists.write_text(lists.read_text(encoding="utf-8").replace("terrain usgs noaa", "usgs"),
+                         encoding="utf-8")
+        result = self.configure(f"-DOPENSWMM_DATA_SOURCE_DIR={source}")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("openswmm_data_terrain", result.stdout)
 
     def test_standard_override_precedes_explicit_checkout(self):
         """@brief FetchContent's standard source override remains authoritative."""

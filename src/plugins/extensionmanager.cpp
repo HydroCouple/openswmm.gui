@@ -307,6 +307,36 @@ void ExtensionManager::rescan()
     emit changed();
 }
 
+namespace
+{
+/** @brief Hand the settings of the former combined Data Sources plugin to its three successors.
+ * @details Runs once: the old keys are removed. A successor's own value always stays.
+ * @param[in] settings Host settings holding the extensions/ keys. */
+void moveCombinedDataSettings(QSettings *settings)
+{
+    const QString oldGroup = QStringLiteral("extensions/openswmm.gui.data");
+    const QString oldEnabled = QStringLiteral("extensions/enabled/openswmm.gui.data");
+    const QHash<QString, QStringList> successors{
+        {"org.hydrocouple.swmmvis.data.terrain",
+         {"ribbonPlacement", "previewLimit", "toolbox/terrain/open"}},
+        {"org.hydrocouple.swmmvis.data.usgs",
+         {"ribbonPlacement", "previewLimit", "usgsApiKey", "toolbox/sites/open"}},
+        {"org.hydrocouple.swmmvis.data.noaa",
+         {"ribbonPlacement", "toolbox/precipitation/open", "toolbox/design-storm/open"}}};
+    const auto copy = [settings](const QString &from, const QString &to) {
+        if (settings->contains(from) && !settings->contains(to))
+            settings->setValue(to, settings->value(from));
+    };
+    for (auto it = successors.cbegin(); it != successors.cend(); ++it) {
+        copy(oldEnabled, "extensions/enabled/" + it.key());
+        for (const auto &key : it.value())
+            copy(oldGroup + "/" + key, "extensions/" + it.key() + "/" + key);
+    }
+    settings->remove(oldGroup);
+    settings->remove(oldEnabled);
+}
+}
+
 void ExtensionManager::start(HostFactory factory, bool safeMode)
 {
     Q_ASSERT(QThread::currentThread() == thread());
@@ -329,6 +359,7 @@ void ExtensionManager::start(HostFactory factory, bool safeMode)
         mWarnings[crashed] =
             tr("Disabled after an interrupted extension operation. Re-enable to retry.");
     }
+    moveCombinedDataSettings(mSettings);
     rescan();
     mStarted = true;
     for (auto &record : mRecords) {

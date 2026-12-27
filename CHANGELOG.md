@@ -41,6 +41,10 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   and their values.
 - **Undoing an extension's edit no longer crashes SWMMVis.** The Properties panel kept reading the
   model that the undo had closed when the same object was selected again.
+- **Data Sources is three extensions.** Elevation data, USGS observations and NOAA precipitation
+  with design storms can each be turned on, updated and released on their own. Saved settings,
+  including the USGS key, move to them at the first start. Each has its own Analysis Toolbox
+  folder, and they share one optional Data ribbon tab.
 - **The catalogue can gain tiers.** SWMMVis knows the new **Official** tier, for HydroCouple
   extensions that are downloaded on request. It shows a listing with a tier it does not know as
   **Community**. Before, one such listing made it refuse the whole catalogue.

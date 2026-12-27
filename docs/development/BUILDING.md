@@ -83,14 +83,14 @@ build the `package` target, so a build also produces the installer for the platf
 
 ## Data Sources plugin
 
-The default build also compiles the Data Sources GUI plugin against the current
-GUI SDK and bundles it in `plugins/gui` beside the executable. On macOS this is
+The default build also compiles the three Data Sources GUI plugins against the current
+GUI SDK and bundles them in `plugins/gui` beside the executable. On macOS this is
 `SWMMVis.app/Contents/MacOS/plugins/gui`; installed Windows/Linux packages use
-`bin/plugins/gui`. The same module and license notices are included by CPack.
+`bin/plugins/gui`. The same modules and license notices are included by CPack.
 A Data-only rebuild refreshes application deployment and signing automatically.
 
 Configure with `-DOPENSWMM_DATA_SOURCE_DIR=/path/to/openswmm.gui.data` to choose a
-checkout, or `-DSWMMVIS_BUNDLE_DATA_PLUGIN=OFF` to omit the bundled plugin.
+checkout, or `-DSWMMVIS_BUNDLE_DATA_PLUGIN=OFF` to omit the bundled plugins.
 `OPENSWMM_DATA_GIT_REPOSITORY` and `OPENSWMM_DATA_GIT_TAG` override the fallback
 source/revision. SDK-only builds do not fetch or build Data. Embedded Data tests
 are off by default; enable `OPENSWMM_DATA_BUILD_TESTS` to build them with the GUI.
