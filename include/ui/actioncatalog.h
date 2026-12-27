@@ -263,6 +263,8 @@ inline constexpr ActionCatalogEntry kActionCatalog[] = {
     {"sim.inspectHotstart", "actionInspectHotstart", "Simulation", "", "", "", "Analysis", NoTags},
     {"sim.componentExecution", "actionComponentExecution", "Simulation", "", "ComponentExecution",
      "", "Analysis", RequiresProject},
+    {"sim.openInComposer", "actionOpenInComposer", "Simulation", "", "", "", "Analysis",
+     RequiresProject},
     {"sim.pause", "actionPauseExecution", "Simulation", "", "PauseExecution", "home", "Analysis",
      NoTags},
     {"sim.stop", "actionCancelExecution", "Simulation", "Ctrl+.", "CancelExecution", "home",

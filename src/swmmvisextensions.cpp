@@ -16,10 +16,13 @@
 #include "swmmvisprojectwindow.h"
 #if __has_include(<openswmm/engine/openswmm_abi_tag.h>)
 #include <openswmm/engine/openswmm_abi_tag.h>
+#include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_process_components.h>
 #endif
 #include "ui_swmmvis.h"
 #include "plugins/extensionmanager.h"
 #include "plugins/componentstore.h"
+#include "plugins/installedcomponents.h"
 #include "plugins/registryinstaller.h"
 #include "plugins/registryservice.h"
 #include "plugins/extensionsharedribbon.h"
@@ -183,6 +186,23 @@ void SWMMVis::initializeExtensions()
                                     "revoked them. See Tools, Plugins, Updates.",
                                     nullptr, static_cast<int>(switchedOff.size())),
                                  20000);
+    // Installed components reach the engine this process hosts: model components through its
+    // component search path, compute backends through its backend search path. Only a version
+    // whose folder still matches its receipt is handed over, because the engine may load every
+    // library it finds there. With nothing installed, nothing is scanned.
+    const auto handed = openswmmvis::InstalledComponents::read(*installedStore);
+    for (const auto &sentence : handed.withheld)
+        onLogMessage(sentence, OpenSWMMVisLogMessage::Warning);
+    for (const auto &folder : handed.componentFolders) {
+        const int code = swmm_component_search_path_add(QDir::toNativeSeparators(folder).toUtf8().constData());
+        // SWMM_ERR_PLUGIN: this engine was built without the component layer.
+        if (code != SWMM_OK && code != SWMM_ERR_PLUGIN)
+            onLogMessage(tr("The engine did not accept the installed component folder %1.").arg(folder),
+                         OpenSWMMVisLogMessage::Warning);
+    }
+    if (!handed.backendFolders.isEmpty())
+        qputenv("OPENSWMM_GPU_PLUGIN_PATH",
+                handed.backendSearchPath(qEnvironmentVariable("OPENSWMM_GPU_PLUGIN_PATH")).toLocal8Bit());
     manager->start(
         [this, sharedRibbon](const QString &id) -> std::unique_ptr<ExtensionHost> {
             ExtensionUiBridge bridge;

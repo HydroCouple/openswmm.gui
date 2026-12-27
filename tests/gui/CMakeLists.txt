@@ -3392,6 +3392,27 @@ add_swmmvis_gui_test(test_component_execution
     ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h)
 target_link_libraries(test_component_execution PRIVATE Qt6::Concurrent)
 
+# Open in Composer: the composition written from the saved model, the command that opens
+# Composer on it, and its dialog. A stand-in program records its arguments; no real Composer.
+add_swmmvis_gui_test(test_composerlaunch
+    test_composerlaunch.cpp
+    ${CMAKE_SOURCE_DIR}/src/simulation/componentexecution.cpp
+    ${CMAKE_SOURCE_DIR}/include/simulation/componentexecution.h
+    ${CMAKE_SOURCE_DIR}/src/simulation/composerlaunch.cpp
+    ${CMAKE_SOURCE_DIR}/include/simulation/composerlaunch.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/composeropendialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/composeropendialog.h
+    ${CMAKE_SOURCE_DIR}/src/io/mesh2dlivevariables.cpp
+    ${CMAKE_SOURCE_DIR}/src/simulation/simulationrunner.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/lidstates.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/simulation/simulationrunner.h
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h)
+target_link_libraries(test_composerlaunch PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_composerlaunch PRIVATE
+    COMPOSER_OUTPUT_DIRECTORY="${CMAKE_SOURCE_DIR}/tests/output/registry/composer")
+
 # Worker-owned native checkpoint sessions; value results and path protection.
 add_swmmvis_gui_test(test_checkpointworker
     test_checkpointworker.cpp

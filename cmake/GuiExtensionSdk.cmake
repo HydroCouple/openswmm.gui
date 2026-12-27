@@ -205,6 +205,8 @@ if(NOT SWMMVIS_SDK_ONLY)
         "${PROJECT_SOURCE_DIR}/src/plugins/componentstore.cpp"
         "${PROJECT_SOURCE_DIR}/include/plugins/registryinstaller.h"
         "${PROJECT_SOURCE_DIR}/src/plugins/registryinstaller.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/installedcomponents.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/installedcomponents.cpp"
         "${PROJECT_SOURCE_DIR}/include/plugins/strictzip.h"
         "${PROJECT_SOURCE_DIR}/src/plugins/strictzip.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionattributes.cpp"

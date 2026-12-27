@@ -136,6 +136,26 @@ on the **Installed** tab as **Not loaded** with the reason.
 **Remove** deletes an installed plugin's files after asking. If the plugin is
 loaded, it stays in use until SWMMVis is restarted.
 
+### Where an installed plugin is used
+
+What you install is used by the program its kind is for, from that program's
+next start:
+
+| Kind | Used by |
+|---|---|
+| SWMMVis extension | SWMMVis, at its next start |
+| Model component, adapter, workflow | The engine SWMMVis hosts (its component search path) and Composer's palette when you choose **Analysis → Open in Composer…** |
+| Compute backend | The engine SWMMVis hosts, which searches the plugin's folder for the backend a model asks for, after any folder named in `OPENSWMM_GPU_PLUGIN_PATH` and before its own |
+| Assistant skill | The OpenSWMM MCP server and other assistants that read the plugin folder |
+
+The engine and Composer load every library in a folder they are given. So
+SWMMVis hands over a plugin's folder only while it holds exactly the files of
+its receipt, each unchanged. If one file was changed or added, the whole
+version is withheld and the message log says which file.
+
+An engine file-format plugin from the catalogue is not yet connected to a
+model's `[PLUGINS]` table by SWMMVis.
+
 ### Updates and revoked versions
 
 Nothing is updated by itself. When the catalogue lists another version of a

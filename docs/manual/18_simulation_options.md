@@ -1045,6 +1045,32 @@ component time, run manifest and declared result files before opening them.
 Coordinated component restart and arbitrary foreign-graph editing remain
 separate capabilities.
 
+### Open in Composer
+
+**Analysis → Open in Composer…** writes a composition from the saved model and
+opens HydroCoupleComposer's window on it, so that you can add components and
+connections there.
+
+1. Set the Composer application and the component library folder once, in
+   **Analysis → Component execution…**.
+2. Choose **Analysis → Open in Composer…**. Enter a name, pick the arrangement,
+   and leave **Start from the current model** ticked to make the model the
+   composition's core component. Unticked, the composition starts empty.
+3. If the project has unsaved changes, SWMMVis asks to save it first: Composer
+   is given the saved model, never the model in memory.
+4. SWMMVis writes `compositions/<name>/composition.json` beside the model and
+   starts Composer on it. A composition of the same name is never overwritten;
+   choose another name.
+
+The composition is built by the same code that builds a component run, and it
+names the model by its full path on this computer. Composer's palette holds
+the component library folder and every model component, adapter and workflow
+installed from the catalogue (**Tools → Plugins…**) whose files still match
+their receipt.
+
+This version does not read a composition back: what you save in Composer is not
+yet listed in the project or run from SWMMVis.
+
 ## Tips and gotchas
 
 - **Only changed keys are written.** Apply without touching anything writes

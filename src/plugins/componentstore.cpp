@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -14,6 +15,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -254,6 +256,30 @@ QString ComponentStore::changedSinceInstall(const ComponentReceipt &receipt, con
         return {};
     }
     return text("It was added after installation and is not in the receipt, so it is not loaded.");
+}
+
+QString ComponentStore::changedSinceInstall(const ComponentReceipt &receipt)
+{
+    QSet<QString> listed;
+    for (const auto &file : receipt.files) {
+        listed.insert(file.path);
+        if (const auto why = changedSinceInstall(receipt, file.path); !why.isEmpty())
+            return QStringLiteral("%1: %2").arg(file.path, why);
+    }
+    // Nothing else may be there: a library added later would be loaded with the rest.
+    const QDir folder(receipt.folder);
+    QDirIterator walk(receipt.folder, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot,
+                      QDirIterator::Subdirectories);
+    while (walk.hasNext()) {
+        const QFileInfo entry(walk.next());
+        const auto relative = folder.relativeFilePath(entry.filePath());
+        if (entry.isDir() && !entry.isSymLink())
+            continue;
+        if (relative == ComponentReceipt::fileName() || listed.contains(relative))
+            continue;
+        return QStringLiteral("%1: %2").arg(relative, changedSinceInstall(receipt, relative));
+    }
+    return {};
 }
 
 bool ComponentStore::remove(const QString &id, const QString &version, QString *why)

@@ -39,6 +39,15 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   lists every file's SHA-256, and an extension's library is loaded at the next start only while
   it still matches its receipt. **Remove** deletes an installed plugin. **Work offline** stops
   every download. Privacy statement updated.
+- **Installed components reach the engine and Composer.** At start, SWMMVis adds the folders of
+  installed model components, adapters and workflows to the hosted engine's component search
+  path, and the folders of installed compute backends to its backend search path. A version is
+  handed over only while its folder holds exactly the files of its receipt, unchanged; otherwise
+  the message log names the file. New **Analysis → Open in Composer…** writes a composition from
+  the saved model, by the code that builds a component run, to `compositions/<name>/` beside the
+  model and opens HydroCoupleComposer's window on it with the installed components in its
+  palette. Reading a composition back is not in this version, and an engine file-format plugin
+  from the catalogue is not yet connected to `[PLUGINS]`.
 - **Plugin updates and revoked versions.** **Tools → Plugins…** gains an **Updates** tab. It
   lists every installed plugin of which the catalogue lists another version; **Review update…**
   runs the same checks and questions as a first install, and the new version then takes the place

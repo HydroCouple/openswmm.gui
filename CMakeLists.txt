@@ -1883,6 +1883,10 @@ set(
         include/simulation/componentexecution.h
         src/ui/dialogs/componentexecutiondialog.cpp
         include/ui/dialogs/componentexecutiondialog.h
+        src/simulation/composerlaunch.cpp
+        include/simulation/composerlaunch.h
+        src/ui/dialogs/composeropendialog.cpp
+        include/ui/dialogs/composeropendialog.h
         src/simulation/modelcheck.cpp
         include/simulation/modelcheck.h
         src/ui/dialogs/modelcheckdialog.cpp

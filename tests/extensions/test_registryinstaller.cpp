@@ -7,6 +7,7 @@
  * what was refused) is under tests/output/registry/installer/<case>, where it can be read.
  */
 #include "plugins/componentstore.h"
+#include "plugins/installedcomponents.h"
 #include "plugins/extensionmanager.h"
 #include "plugins/registryinstaller.h"
 #include "plugins/registryservice.h"
@@ -286,6 +287,8 @@ private slots:
     void anUpdateTakesThePlaceOfTheInstalledVersion();
     void theVersionInstalledLastIsTheOneInUse();
     void onlyTheVersionInUseIsOfferedForLoading();
+    void componentsAreHandedToTheirLoadersOnlyWhileTheyMatchTheirReceipts();
+    void aBackendFolderJoinsTheEnginesSearchPathOnce();
 };
 
 void TestRegistryInstaller::nothingIsInstalledFromACatalogueThatWasNotChecked()
@@ -1135,6 +1138,110 @@ void TestRegistryInstaller::onlyTheVersionInUseIsOfferedForLoading()
             offered << record.path;
     // One library, of the version in use: two versions of one extension never both load.
     QCOMPARE(offered, QStringList{newer.filePath(libraryName)});
+}
+
+void TestRegistryInstaller::componentsAreHandedToTheirLoadersOnlyWhileTheyMatchTheirReceipts()
+{
+    using openswmmvis::InstalledComponents;
+    const auto riverVersion = QStringLiteral("1.4.2");
+    Bench b(QStringLiteral("handed_to_loaders"));
+    // A model component with its library in a subfolder. Beside it in the store, a skill and a
+    // SWMMVis extension, which has a library too but is no business of the engine's.
+    b.publish(kRiver, ziptest::makeZip({{"hydrocouple-component.json",
+                                         manifestBytes(kRiver, riverVersion,
+                                                       {QStringLiteral("model-component"),
+                                                        QStringLiteral("python-extension")})},
+                                        {"lib/", {}, false, 0040755},
+                                        {"lib/libriver.dylib", QByteArray(2048, 'R'), true, 0100755},
+                                        {"data/reaches.csv", "id,length\n1,120\n"}}));
+    b.publish(kSkill, skillZip());
+    b.publish(kExtension, extensionZip());
+    QVERIFY2(b.install(kRiver), qPrintable(b.installer.message()));
+    QVERIFY2(b.install(kSkill), qPrintable(b.installer.message()));
+    QVERIFY2(b.install(kExtension), qPrintable(b.installer.message()));
+    QCOMPARE(b.store.installed().size(), 3);
+    const QDir river(b.store.folderFor(kRiver, riverVersion));
+    const auto libraries = river.filePath(QStringLiteral("lib"));
+
+    // The folder that holds its library goes to the component loader and to Composer. Nothing
+    // of the skill or of the extension is handed over: each loader gets its own kinds only.
+    auto handed = InstalledComponents::read(b.store);
+    QCOMPARE(handed.componentFolders, QStringList{libraries});
+    QVERIFY(handed.backendFolders.isEmpty());
+    QVERIFY2(handed.withheld.isEmpty(), qPrintable(handed.withheld.join(QLatin1Char('\n'))));
+
+    // A changed skill is its own reader's to refuse. It is not reported here as withheld from
+    // the engine, which never had it.
+    const auto skill = b.store.versionsOf(kSkill).first();
+    ziptest::writeFile(QDir(skill.folder).filePath(kSkillName), QStringLiteral("SKILL.md"), "changed");
+    QVERIFY(!ComponentStore::changedSinceInstall(skill).isEmpty());
+    handed = InstalledComponents::read(b.store);
+    QCOMPARE(handed.componentFolders, QStringList{libraries});
+    QVERIFY2(handed.withheld.isEmpty(), qPrintable(handed.withheld.join(QLatin1Char('\n'))));
+
+    // A loader that is given the folder loads every library in it. So one file added later is
+    // enough to withhold the whole version, wherever in the version folder it is.
+    ziptest::writeFile(libraries, QStringLiteral("libadded.dylib"), QByteArray(64, 'A'));
+    handed = InstalledComponents::read(b.store);
+    QVERIFY(handed.componentFolders.isEmpty());
+    QCOMPARE(handed.withheld.size(), 1);
+    QVERIFY2(handed.withheld.first().contains(kRiver) && handed.withheld.first().contains(riverVersion) &&
+                 handed.withheld.first().contains(QLatin1String("lib/libadded.dylib")),
+             qPrintable(handed.withheld.first()));
+    QVERIFY(QFile::remove(QDir(libraries).filePath(QStringLiteral("libadded.dylib"))));
+    QCOMPARE(InstalledComponents::read(b.store).componentFolders, QStringList{libraries});
+
+    // A link is not the file that was installed, also when it points at a good library.
+    QVERIFY(QFile::link(QDir(libraries).filePath(QStringLiteral("libriver.dylib")),
+                        river.filePath(QStringLiteral("liblink.dylib"))));
+    QVERIFY(InstalledComponents::read(b.store).componentFolders.isEmpty());
+    QVERIFY(QFile::remove(river.filePath(QStringLiteral("liblink.dylib"))));
+
+    // A file of the receipt that was changed, though it is no library.
+    QVERIFY(ComponentStore::changedSinceInstall(b.store.versionsOf(kRiver).first()).isEmpty());
+    ziptest::writeFile(river.filePath(QStringLiteral("data")), QStringLiteral("reaches.csv"), "id,length\n1,999\n");
+    handed = InstalledComponents::read(b.store);
+    QVERIFY(handed.componentFolders.isEmpty());
+    QVERIFY2(handed.withheld.first().contains(QLatin1String("data/reaches.csv")), qPrintable(handed.withheld.first()));
+    ziptest::writeFile(river.filePath(QStringLiteral("data")), QStringLiteral("reaches.csv"), "id,length\n1,120\n");
+    QCOMPARE(InstalledComponents::read(b.store).componentFolders, QStringList{libraries});
+
+    // A version the registry revoked is in no loader's hands.
+    b.next();
+    b.revoke(kRiver, riverVersion, QStringLiteral("2026-12-28"), QStringLiteral("Wrong sign on the exchanged flow."));
+    QVERIFY(b.check());
+    QCOMPARE(RegistryInstaller::applyRevocations(&b.service, &b.store).size(), 1);
+    handed = InstalledComponents::read(b.store);
+    QVERIFY(handed.componentFolders.isEmpty() && handed.withheld.isEmpty());
+}
+
+void TestRegistryInstaller::aBackendFolderJoinsTheEnginesSearchPathOnce()
+{
+    using openswmmvis::InstalledComponents;
+    Bench b(QStringLiteral("backend_search_path"));
+    // The river listing, republished as a compute backend for this test.
+    b.edit(kRiver, [](QJsonObject &manifest) {
+        manifest.insert(QStringLiteral("parts"),
+                        QJsonArray{QJsonObject{{QStringLiteral("kind"), QStringLiteral("compute-backend")}}});
+    });
+    b.publish(kRiver, ziptest::makeZip({{"hydrocouple-component.json",
+                                         manifestBytes(kRiver, QStringLiteral("1.4.2"),
+                                                       {QStringLiteral("compute-backend")})},
+                                        {"libopenswmm_gpu_test.dylib", QByteArray(2048, 'G'), true, 0100755}}));
+    QVERIFY2(b.install(kRiver), qPrintable(b.installer.message()));
+    const auto folder = b.store.folderFor(kRiver, QStringLiteral("1.4.2"));
+    const auto handed = InstalledComponents::read(b.store);
+    QCOMPARE(handed.backendFolders, QStringList{folder});
+    QVERIFY(handed.componentFolders.isEmpty());
+
+    const auto native = QDir::toNativeSeparators(folder);
+    const QString sep(QDir::listSeparator());
+    QCOMPARE(handed.backendSearchPath(QString()), native);
+    // What the user set stays first; the installed folder is added once.
+    QCOMPARE(handed.backendSearchPath(QStringLiteral("/opt/gpu")), QStringLiteral("/opt/gpu") + sep + native);
+    QCOMPARE(handed.backendSearchPath(QStringLiteral("/opt/gpu") + sep + native),
+             QStringLiteral("/opt/gpu") + sep + native);
+    QCOMPARE(InstalledComponents().backendSearchPath(QStringLiteral("/opt/gpu")), QStringLiteral("/opt/gpu"));
 }
 
 QTEST_MAIN(TestRegistryInstaller)

@@ -32,11 +32,15 @@
 #include "ui/models/maptoolsmodel.h"
 #include "ui/dialogs/preferencesdialog.h"
 #include "ui/dialogs/componentexecutiondialog.h"
+#include "ui/dialogs/composeropendialog.h"
 #include "ui/dialogs/modelcheckdialog.h"
 #include "ui/dialogs/hotstartinspectordialog.h"
 #include "project/modelsnapshot.h"
 #include "selection/selectionmanager.h"
 #include "simulation/componentexecution.h"
+#include "simulation/composerlaunch.h"
+#include "plugins/componentstore.h"
+#include "plugins/installedcomponents.h"
 #include "ui/theme/iconfactory.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include "ui/toolbars/mesheditingtoolbar.h"
@@ -53,6 +57,9 @@
 #include "scene/globeview.h"
 #include "scene/sceneviewactions.h"
 
+#include <QMessageBox>
+#include <QProcess>
+#include <QSettings>
 #include <QAction>
 #include <QApplication>
 #include <QFileInfo>
@@ -86,6 +93,63 @@ void SWMMVis::registerActions()
     });
     if (ui->menuAnalysis)
         ui->menuAnalysis->addAction(componentExecution);
+    // Open in Composer: write a composition from the saved model and open HydroCouple Composer's
+    // window on it, with the components installed from the catalogue in its palette.
+    auto *openInComposer = new QAction(tr("Open in Composer…"), this);
+    openInComposer->setObjectName(QStringLiteral("actionOpenInComposer"));
+    openInComposer->setToolTip(tr("Write a composition from the saved model and open HydroCouple "
+                                  "Composer on it"));
+    connect(openInComposer, &QAction::triggered, this, [this] {
+        namespace sim = openswmmvis::simulation;
+        auto *pw = activeProjectWindow();
+        if (!pw || pw->isClosing() || !pw->modelLayer())
+            return;
+        auto *registry = sim::ComponentEngineRegistry::forProject(pw);
+        const auto installed = openswmmvis::InstalledComponents::read(*openswmmvis::ComponentStore::instance());
+        for (const auto &sentence : installed.withheld)
+            onLogMessage(sentence, OpenSWMMVisLogMessage::Warning);
+        ComposerOpenDialog dialog(QFileInfo(pw->modelLayer()->modelFilePath()).completeBaseName(),
+                                  registry->mode(), static_cast<int>(installed.componentFolders.size()), this);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        // Composer is given the saved model (never the engine in memory), so save first.
+        if (pw->hasChanges() || pw->modelLayer()->modelFilePath().isEmpty()) {
+            if (QMessageBox::question(this, tr("Open in Composer"),
+                                      tr("Composer is given the saved model. Save the project now?"),
+                                      QMessageBox::Save | QMessageBox::Cancel) != QMessageBox::Save)
+                return;
+            QString error;
+            if (!pw->save(&error) || pw->modelLayer()->modelFilePath().isEmpty()) {
+                QMessageBox::warning(this, tr("Open in Composer"),
+                                     tr("The project could not be saved:\n%1").arg(error));
+                return;
+            }
+        }
+        sim::ComposerLaunchRequest request;
+        request.name = dialog.name();
+        request.model = pw->modelLayer()->modelFilePath();
+        request.settings = registry->settings();
+        request.settings.insert(QStringLiteral("mode"), dialog.mode());
+        request.fromModel = dialog.fromModel();
+        request.program = QSettings().value(QStringLiteral("SWMMVis/Components/ComposerProgram")).toString();
+        request.components = QSettings().value(QStringLiteral("SWMMVis/Components/LibraryDirectory")).toString();
+        request.installed = installed.componentFolders;
+        QString why;
+        const auto launch = sim::prepareComposerLaunch(request, &why);
+        if (!launch) {
+            QMessageBox::warning(this, tr("Open in Composer"), why);
+            return;
+        }
+        if (!QProcess::startDetached(launch->program, launch->arguments, QFileInfo(launch->document).absolutePath())) {
+            QMessageBox::warning(this, tr("Open in Composer"),
+                                 tr("Composer could not be started. The composition was written to %1.")
+                                     .arg(launch->document));
+            return;
+        }
+        onLogMessage(tr("Opened %1 in Composer.").arg(launch->document));
+    });
+    if (ui->menuAnalysis)
+        ui->menuAnalysis->addAction(openInComposer);
     // G-09 Check Model: open and initialize a copy as a run would; one window per project.
     auto *checkModel = new QAction(tr("Check Model"), this);
     checkModel->setObjectName(QStringLiteral("actionCheckModel"));

@@ -98,6 +98,11 @@ public:
     /// Empty when the file is in the receipt and its bytes still have the receipt's SHA-256.
     /// Otherwise one sentence saying why it must not be loaded.
     static QString changedSinceInstall(const ComponentReceipt &receipt, const QString &relativePath);
+
+    /// Empty while the version folder holds exactly the files of its receipt, each with the
+    /// receipt's SHA-256. Otherwise one sentence naming the first file that differs. For a
+    /// loader that is handed the whole folder.
+    static QString changedSinceInstall(const ComponentReceipt &receipt);
     /// The SHA-256 of a file in lower-case hexadecimal, or nothing if it cannot be read.
     static QString sha256Of(const QString &file);
 
