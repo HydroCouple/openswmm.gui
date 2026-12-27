@@ -466,6 +466,14 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   the head over the highest pipe crown, which in a surcharged sewer marked most nodes. The style's
   rule reads "Surcharged (head at or over the rim)".
 
+- **Zooming to an object in the 3D view moves in to it.** Zoom To Selection, Zoom to Object and the
+  zooms of the object browser, the attribute table and the statistics dashboard often only centered
+  the object, and in a tilted view on high ground could leave it out of sight or put the camera
+  under the ground. The object now fills the view with a small margin, and a node shows about 10 m
+  of ground around it. On the 2D map these zooms keep their margins.
+- **Zooming to a node or link from the 1D profile works in the 3D view.** A double-click, or *Zoom
+  to on map* in the right-click menu, moved only the 2D map under the 3D view, and did nothing for
+  a node in either. It now zooms whichever view is shown; the 2D map uses its usual margins.
 - **An imagery layer above the 2D mesh in the Layers panel paints over the mesh in 3D.** A basemap,
   WMTS/WMS, raster (a DEM's symbology included) or drawn GIS layer placed above the mesh used to be
   drawn under the mesh's cells whatever the tree said; it now covers them at its layer opacity, and
@@ -560,6 +568,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   MeshKit `v0.3.1` is skipped: it was tagged without its version bump and has no wheels.
 - **The 3D view's water ripples run at 60 frames per second** (they ran at 30), so their motion
   no longer steps.
+- **The water in the 3D view looks like water, near and far.** By day, in a tilted view, it mirrors
+  a blue sky with white clouds that its ripples break up, over a darker body, and the sun glitters
+  on it. The waves wander and break instead of crossing in a regular weave, and far off, where a
+  ripple is smaller than a pixel, the water takes more of the sky and shows the streaks the wind
+  draws. Seen from straight above it keeps its colors. Only the sky and clouds are mirrored, not
+  banks or buildings.
 - **Document tabs show what they hold.** Each tab in the document area has an icon: the Welcome
   page, a model, or an extension's document, which shows the icon its view sets (a plain page when
   it sets none).
