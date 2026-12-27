@@ -26,8 +26,9 @@ struct RegistryArtifact {
     QString url;      ///< HTTPS address on the author's release host.
     QString sha256;   ///< 64 lower-case hexadecimal digits.
     qint64 size = 0;  ///< Bytes.
-    /// For a compiled file: the C++ toolchain it was built with, as the toolchain piece of the
-    /// engine's compatibility key names it. Empty when the file names none.
+    /// For a compiled file: the C++ toolchain it was built with. A SWMMVis extension's file has
+    /// its SDK's compiler ABI in lower case; any other file has the toolchain piece of the
+    /// engine's compatibility key. Empty when the file names none.
     QString toolchain;
 };
 
@@ -49,7 +50,7 @@ struct RegistryComponent {
     QString function;         ///< Token from the index's `functions` list.
     QStringList domains;      ///< Tokens from the index's `domains` list.
     QStringList keywords;     ///< Free search words.
-    QString tier;             ///< "built-in", "bundled", "verified" or "community".
+    QString tier;             ///< One of RegistryCatalog::tiers().
     QString caption;          ///< Display name.
     QString description;      ///< One paragraph.
     QString version;          ///< Version of the listed release.
@@ -75,11 +76,21 @@ struct RegistryHost {
     /// compatibility key. Empty when the engine does not say; a file that names a toolchain
     /// cannot then be compared before installation.
     QString toolchain;
+    /// The compiler ABI of this copy's extension SDK, in lower case; what a SWMMVis extension's
+    /// file is compared with. Empty when it is not known.
+    QString sdkToolchain;
+
+    /** @brief The toolchain a file of a part of this kind must have been built with. */
+    const QString &toolchainFor(const QString &kind) const
+    {
+        return kind == QLatin1String("gui-extension") ? sdkToolchain : toolchain;
+    }
 
     /**
      * @brief The computer SWMMVis is running on.
      *
-     * It carries the engine's compatibility key, as `engineApi` and `toolchain`, once
+     * It carries this copy's extension SDK, as `swmmvisSdkApi`, `qt` and `sdkToolchain`. It
+     * carries the engine's compatibility key, as `engineApi` and `toolchain`, once
      * setEngineCompatibilityKey() has been given one.
      */
     static RegistryHost current();
@@ -131,7 +142,8 @@ class RegistryCatalog
 public:
     /** @brief The only schema this reader accepts. */
     static QString schema() { return QStringLiteral("hydrocouple.registry-index/1"); }
-    /** @brief The tiers, from most to least checked. */
+    /** @brief The tiers this version knows, from most to least checked. A listing with any other
+     * tier is read as "community", so a later registry can add one. */
     static QStringList tiers();
 
     /** @brief Read an index, refusing anything that is not one.

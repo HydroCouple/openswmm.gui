@@ -156,6 +156,8 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/extensions/modelfiles/"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/openswmmvis-sdk/examples/modelfiles" COMPONENT GuiSdk)
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/extensions/statusbar/"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/openswmmvis-sdk/examples/statusbar" COMPONENT GuiSdk)
+install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/sdk/component_package.py"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/openswmmvis-sdk/tools" COMPONENT GuiSdk)
 set(OpenSWMMVisSdk_ACTIVITY_ADAPTER_SOURCE "${PROJECT_SOURCE_DIR}/src/sdk/ActivitySignalAdapter.cpp")
 set(OpenSWMMVisSdk_ACTIVITY_ADAPTER_HEADER "${PROJECT_SOURCE_DIR}/include/sdk/qt/ActivitySignalAdapter.hpp")
 install(FILES "${OpenSWMMVisSdk_ACTIVITY_ADAPTER_SOURCE}"

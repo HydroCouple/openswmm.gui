@@ -1,0 +1,265 @@
+name: Extension release
+
+# Builds a SWMMVis extension on the four platforms and drafts its release: a package for each
+# platform, the manifest the HydroCouple Registry reads, and SHA256SUMS. An extension's own
+# repository calls it on a version tag (docs/manual/26_extensions.md, "Releasing an extension").
+# Publish the draft as a normal release: the registry does not see a pre-release.
+
+on:
+  workflow_call:
+    inputs:
+      swmmvis_release:
+        description: SWMMVis release tag whose extension SDK the build uses, such as v6.0.0-alpha.4
+        required: true
+        type: string
+      targets:
+        description: CMake targets made with openswmmvis_add_extension(), separated by spaces
+        required: true
+        type: string
+      about_dir:
+        description: Folder with <target>.json for each target (description, url, citation, capabilities)
+        default: packaging
+        type: string
+      include:
+        description: Files or folders every package carries, separated by spaces
+        default: LICENSE
+        type: string
+      cmake_args:
+        description: Further options for the CMake configure
+        default: ""
+        type: string
+      qt_modules:
+        description: Qt add-on modules to install, separated by spaces
+        default: ""
+        type: string
+      run_tests:
+        description: Also build with BUILD_TESTING=ON and run CTest
+        default: false
+        type: boolean
+    secrets:
+      MACOS_DEVELOPER_ID_CERT_BASE64: { required: false }
+      MACOS_DEVELOPER_ID_CERT_PASSWORD: { required: false }
+      MACOS_NOTARY_KEY_P8_BASE64: { required: false }
+      MACOS_NOTARY_KEY_ID: { required: false }
+      MACOS_NOTARY_ISSUER_ID: { required: false }
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package (${{ matrix.sdk }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The runners of build_and_test.yml: an extension needs the SDK's own compiler.
+        include:
+          - { os: windows-latest, sdk: windows-x86_64, qt_arch: win64_msvc2022_64, osx_arch: "" }
+          - { os: ubuntu-24.04, sdk: linux-x86_64, qt_arch: linux_gcc_64, osx_arch: "" }
+          - { os: macos-15, sdk: macOS-arm64, qt_arch: clang_64, osx_arch: arm64 }
+          - { os: macos-15-intel, sdk: macOS-x86_64, qt_arch: clang_64, osx_arch: x86_64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      # As in build_and_test.yml.
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up the MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Download the SWMMVis extension SDK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.swmmvis_release }}
+        run: |
+          set -euo pipefail
+          mkdir sdk-download
+          cd sdk-download
+          gh release download "$RELEASE" --repo HydroCouple/openswmm.gui \
+            --pattern "SWMMVis-SDK-*-${{ matrix.sdk }}.zip" --pattern SHA256SUMS
+          python - <<'PY'
+          import hashlib, pathlib, sys, zipfile
+          sums = {}
+          for line in pathlib.Path("SHA256SUMS").read_text().splitlines():
+              digest, name = line.split(maxsplit=1)
+              sums[name.lstrip("*")] = digest
+          [archive] = pathlib.Path(".").glob("SWMMVis-SDK-*.zip")
+          if sums.get(archive.name) != hashlib.sha256(archive.read_bytes()).hexdigest():
+              sys.exit(f"{archive.name} does not match SHA256SUMS")
+          zipfile.ZipFile(archive).extractall("../sdk")
+          PY
+
+      # The Qt of build_and_test.yml. The extension's configure stops if the SDK used another.
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.9.3'
+          arch: ${{ matrix.qt_arch }}
+          modules: ${{ inputs.qt_modules }}
+          cache: true
+
+      - name: Test
+        if: inputs.run_tests
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+          CMAKE_ARGS: ${{ inputs.cmake_args }}
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-test -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DCMAKE_PREFIX_PATH="$PWD/sdk;$QT_ROOT_DIR" \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }} $CMAKE_ARGS
+          cmake --build build-test --parallel 2
+          ctest --test-dir build-test --output-on-failure --no-tests=error
+
+      # Without a build rpath: SWMMVis has already loaded Qt, and the runner's paths stay out.
+      - name: Build
+        shell: bash
+        env:
+          CMAKE_ARGS: ${{ inputs.cmake_args }}
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/sdk;$QT_ROOT_DIR" \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+            -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$PWD/build/modules" \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }} $CMAKE_ARGS
+          cmake --build build --parallel 2 --target $TARGETS
+
+      # Same secrets as build_and_test.yml. Without them the library keeps the linker's ad-hoc
+      # signature, and macOS may refuse it in a signed SWMMVis.
+      - name: Sign
+        id: sign
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CERT_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_CERT_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CERT_BASE64" ]; then
+            echo "::warning::No Developer ID certificate: the macOS package is not signed or notarized."
+            exit 0
+          fi
+          CERT_PATH=$RUNNER_TEMP/devid.p12
+          KEYCHAIN_PATH=$RUNNER_TEMP/extension.keychain-db
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
+          trap 'rm -f "$CERT_PATH"' EXIT
+          echo "$CERT_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$CERT_PASSWORD" -T /usr/bin/codesign -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" > /dev/null
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
+            | sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' | head -1)
+          [ -n "$IDENTITY" ] || { echo "::error::The certificate holds no Developer ID Application identity"; exit 1; }
+          find build/modules -type f -exec codesign --force --timestamp --options runtime --sign "$IDENTITY" {} +
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Package
+        shell: bash
+        env:
+          TARGETS: ${{ inputs.targets }}
+          ABOUT: ${{ inputs.about_dir }}
+          INCLUDE: ${{ inputs.include }}
+        run: |
+          set -euo pipefail
+          carried=()
+          for file in $INCLUDE; do carried+=(--include "$file"); done
+          for target in $TARGETS; do
+            library=$(find build/modules -type f \( -name "$target.dll" -o -name "lib$target.so" -o -name "$target.so" \))
+            metadata=$(find build -type f -path "*/$target-metadata/plugin.json")
+            python sdk/share/openswmmvis-sdk/tools/component_package.py pack \
+              --metadata "$metadata" --about "$ABOUT/$target.json" --library "$library" \
+              ${carried[@]+"${carried[@]}"} --out packages
+          done
+
+      # A library cannot carry a stapled ticket; macOS asks Apple for it by the file's hash.
+      - name: Notarize
+        if: steps.sign.outputs.signed == 'true'
+        timeout-minutes: 60
+        shell: bash
+        env:
+          NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          key=$RUNNER_TEMP/notary.p8
+          trap 'rm -f "$key"' EXIT
+          echo "$NOTARY_KEY_BASE64" | base64 --decode > "$key"
+          login=(--key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+          for package in packages/*.zip; do
+            # notarytool succeeds even when Apple rejects the file, so read its answer.
+            answer=$(xcrun notarytool submit "$package" "${login[@]}" --wait --output-format json)
+            echo "$answer"
+            if [ "$(echo "$answer" | python -c 'import json,sys; print(json.load(sys.stdin)["status"])')" != Accepted ]; then
+              xcrun notarytool log "$(echo "$answer" | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')" "${login[@]}"
+              exit 1
+            fi
+          done
+
+      - name: Remove the signing keychain
+        if: always() && runner.os == 'macOS'
+        run: security delete-keychain "$RUNNER_TEMP/extension.keychain-db" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-${{ matrix.sdk }}
+          path: packages
+          if-no-files-found: error
+
+      - name: Keep the packaging tool for the release job
+        if: matrix.sdk == 'linux-x86_64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaging-tool
+          path: sdk/share/openswmmvis-sdk/tools/component_package.py
+
+  release:
+    name: Draft the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: extension-*
+          path: packages
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaging-tool
+          path: tool
+
+      - name: Write the manifests and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tool/component_package.py join --packages packages --out dist \
+            --release-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          find packages -name '*.zip' -exec cp {} dist/ \;
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: dist/*

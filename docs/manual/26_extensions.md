@@ -11,7 +11,8 @@ the documentation navigation for the author guide and API references.
 Normal GUI builds include the Data Sources extension in the application and
 installer. It is discovered from `plugins/gui` beside the executable (inside
 `SWMMVis.app/Contents/MacOS` on macOS), before user-installed copies with the same
-plugin identity. The normal enable/disable preference still applies.
+plugin identity. A newer version installed from the plugin catalogue is used in its
+place, if it fits this SWMMVis. The normal enable/disable preference still applies.
 The installers also include SWMMVis Automation, the Python extension, with its own
 Python; the Automation (Python) chapter describes it and where it is installed.
 
@@ -260,3 +261,47 @@ The SDK and its documentation remain part of `openswmm.gui`.
 
 Extension authors should read @ref gui_extension_sdk for the public API,
 standalone CMake example, compatibility, ownership, threading and undo contracts.
+
+## Releasing an extension
+
+This section is for authors who want their extension in the HydroCouple catalogue.
+Each SWMMVis release carries the extension SDK for each platform, as
+`SWMMVis-SDK-<version>-<platform>-<processor>.zip`. The workflow
+`extension-release.yml` in the SWMMVis repository uses it to build an extension on
+all four platforms. It drafts a release with a package for each platform and the
+manifest the registry reads. Call it from the extension's own repository on a
+version tag:
+
+```yaml
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  release:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: HydroCouple/openswmm.gui/.github/workflows/extension-release.yml@<SWMMVis tag>
+    with:
+      swmmvis_release: <SWMMVis tag>
+      targets: my_extension
+      include: LICENSE PRIVACY.md
+    secrets: inherit
+```
+
+`targets` names what the project passes to `openswmmvis_add_extension()`, which
+must give `VENDOR` and `LICENSE`. For each target, `packaging/<target>.json` holds
+the text the catalogue shows:
+
+```json
+{ "description": "What the extension does, in one paragraph." }
+```
+
+It may also hold `url`, `citation` and a list of `capabilities`. The tag must be
+the extension's version with a `v` before it. Publish the draft as a normal
+release, because the registry does not see a pre-release.
+
+An extension works with one Qt minor version and one compiler, so it needs a new
+release when SWMMVis changes either. The manifest names both, and **Browse** says
+before the download whether a listing fits.

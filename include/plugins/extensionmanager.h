@@ -76,6 +76,9 @@ public:
     /// Where extensions installed from the plugin catalogue are kept. Their libraries are
     /// listed only from receipts, and loaded only while each still has its receipt's SHA-256.
     void setComponentStore(const class ComponentStore *store) { mStore = store; }
+    /// The folder of the extensions shipped with SWMMVis; `plugins/gui` beside the program
+    /// unless a test names another.
+    void setBundledDirectory(const QString &path) { mBundledDirectory = path; }
     /// Why a library must not be installed as a SWMMVis extension, or nothing if it may.
     /// Reads the metadata embedded in the file; does not load it.
     QString installProblem(const QString &path) const;
@@ -109,6 +112,7 @@ private:
     OpenSWMM::Sdk::CompatibilityManifest mManifest;
     QSettings *mSettings;
     const class ComponentStore *mStore = nullptr; ///< Borrowed; may be none.
+    QString mBundledDirectory;
     QList<GuiExtensionRecord> mRecords;
     std::vector<std::unique_ptr<Loaded>> mLoaded;
     QHash<QString, QString> mFailures, mWarnings;

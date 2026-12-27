@@ -1,4 +1,5 @@
 find_package(Qt6 REQUIRED COMPONENTS Test)
+find_package(Python3 QUIET COMPONENTS Interpreter)
 get_target_property(_sdk_qmake Qt6::qmake IMPORTED_LOCATION)
 execute_process(COMMAND "${_sdk_qmake}" -query QT_INSTALL_PLUGINS
     OUTPUT_VARIABLE _sdk_qt_plugins OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -54,7 +55,10 @@ target_link_libraries(test_registryinstaller PRIVATE openswmmvis_extensions Qt6:
 target_compile_definitions(test_registryinstaller PRIVATE
     REGISTRY_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/data/registry/index.json"
     REGISTRY_OUTPUT_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/output/registry/installer"
-    SDK_CONFORMANCE_LIBRARY="$<TARGET_FILE:sdk_conformance>")
+    SDK_CONFORMANCE_LIBRARY="$<TARGET_FILE:sdk_conformance>"
+    SDK_CONFORMANCE_METADATA="${CMAKE_CURRENT_BINARY_DIR}/sdk_conformance-metadata/plugin.json"
+    PACKAGE_TOOL="${PROJECT_SOURCE_DIR}/packaging/sdk/component_package.py"
+    PACKAGE_TOOL_PYTHON="$<$<BOOL:${Python3_Interpreter_FOUND}>:${Python3_EXECUTABLE}>")
 # The load gate is tried on a real extension library: the SDK's conformance plugin.
 add_dependencies(test_registryinstaller sdk_conformance)
 add_test(NAME test_registryinstaller COMMAND test_registryinstaller)

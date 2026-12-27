@@ -18,6 +18,17 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **The catalogue can gain tiers.** SWMMVis knows the new **Official** tier, for HydroCouple
+  extensions that are downloaded on request. It shows a listing with a tier it does not know as
+  **Community**. Before, one such listing made it refuse the whole catalogue.
+- **A newer installed extension replaces the bundled one.** When the version installed from the
+  catalogue is newer than the one shipped with SWMMVis and fits it, SWMMVis loads the installed
+  one at the next start. Before, the shipped one always won.
+- **Browse says whether an extension fits before it is downloaded.** A listing can name the
+  extension SDK, Qt and compiler it was built with, and SWMMVis compares them with its own.
+- **Extension releases.** SWMMVis releases carry the extension SDK for each platform. The SDK has
+  a packaging tool, and a reusable workflow builds an extension on four platforms and drafts its
+  release with the manifest the registry reads.
 - **A listing's compiled files are compared with the engine.** A registry listing can name the
   engine interface a part was built against and, for each file, the C++ toolchain. SWMMVis
   compares both with the compatibility key of its own engine: **Browse** says when a listing

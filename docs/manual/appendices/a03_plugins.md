@@ -74,8 +74,9 @@ is requested until you choose
 press **Check now** on the tab, which downloads the catalogue once.
 
 - **Find** narrows the list by name, identifier or keyword. **Checked how far**
-  narrows it to one tier: **Built in**, **Bundled**, **Verified** or
-  **Community**. **Attaches to** narrows it to what loads the listing: the
+  narrows it to one tier: **Built in**, **Bundled**, **Official**,
+  **Verified** or **Community**, as far as the catalogue has them. A tier this
+  version does not know is shown as **Community**. **Attaches to** narrows it to what loads the listing: the
   engine, Composer, SWMMVis, the AI assistant or Python.
 - The pane beside the list shows the selected listing: what it is, how far it
   was checked, its license, author and source, and the files in its author's
@@ -92,6 +93,9 @@ press **Check now** on the tab, which downloads the catalogue once.
   for another version of the engine or of SWMMVis**. With an engine that does
   not publish a compatibility key, the listing says **Has a file for this
   computer; checked further at installation**.
+- A SWMMVis extension works only with the Qt minor version, the compiler and
+  the major version of the extension SDK that SWMMVis was built with. A listing
+  can name them, and SWMMVis compares them in the same way.
 - The line above the list says which catalogue is kept and when it was last
   checked. A catalogue older than the one already kept is refused, so an old
   copy cannot be put back in its place.

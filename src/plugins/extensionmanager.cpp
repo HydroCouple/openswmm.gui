@@ -3,7 +3,8 @@
  * @brief Implementation of metadata-first native GUI extension loading.
  * @details Discovery reads embedded Qt metadata without executing native plugin code.
  * Canonical library paths and validated plugin IDs are deduplicated in search-path order;
- * SDK, Qt, compiler and architecture checks precede QPluginLoader::instance().
+ * SDK, Qt, compiler and architecture checks precede QPluginLoader::instance(). A newer copy
+ * installed from the catalogue is used in place of the one shipped with SWMMVis.
  *
  * Startup persists the initializing plugin identity before calling third-party code. Workers
  * and native edit scopes use additional operation markers. A surviving marker disables its
@@ -31,12 +32,25 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QThread>
+#include <QVersionNumber>
 #include <algorithm>
 #include <exception>
 
 using namespace OpenSWMM::Sdk;
 namespace openswmmvis
 {
+namespace
+{
+/** @brief True if version a is newer than b; 1.2.0-rc.1 is older than 1.2.0. */
+bool isNewerVersion(const QString &a, const QString &b)
+{
+    qsizetype endA = 0, endB = 0;
+    const auto order = QVersionNumber::compare(QVersionNumber::fromString(a, &endA).normalized(),
+                                               QVersionNumber::fromString(b, &endB).normalized());
+    return order != 0 ? order > 0 : endA == a.size() && endB < b.size();
+}
+}
+
 /** @brief One successfully initialized extension and its ordered owned lifetime resources. */
 struct ExtensionManager::Loaded {
     std::unique_ptr<QPluginLoader> loader; ///< Owning loader with PreventUnloadHint enabled.
@@ -48,7 +62,8 @@ struct ExtensionManager::Loaded {
 
 ExtensionManager::ExtensionManager(CompatibilityManifest manifest, QSettings *settings,
                                    QObject *parent)
-    : QObject(parent), mManifest(std::move(manifest)), mSettings(settings)
+    : QObject(parent), mManifest(std::move(manifest)), mSettings(settings),
+      mBundledDirectory(QDir(QCoreApplication::applicationDirPath()).filePath("plugins/gui"))
 {
     Q_ASSERT(mSettings);
     if (auto *application = QCoreApplication::instance())
@@ -121,7 +136,7 @@ QString ExtensionManager::compatibilityError(const CompatibilityManifest &h,
 
 QStringList ExtensionManager::directories() const
 {
-    QStringList paths{QDir(QCoreApplication::applicationDirPath()).filePath("plugins/gui"),
+    QStringList paths{mBundledDirectory,
                       QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
                           .filePath("plugins")};
     paths.append(mSettings->value("extensions/directories").toStringList());
@@ -167,15 +182,21 @@ void ExtensionManager::rescan()
     const QRegularExpression validId(QStringLiteral("^[A-Za-z][A-Za-z0-9_.-]*$"));
     // Every library to consider, with why it must not be loaded if that is already known.
     QList<QPair<QString, QString>> candidates;
+    QStringList bundled; // Those of them that came with SWMMVis.
     for (const auto &directory : directories()) {
         const QDir dir(directory);
         for (const auto &file : dir.entryInfoList(QDir::Files, QDir::Name))
-            if (QLibrary::isLibrary(file.fileName()))
+            if (QLibrary::isLibrary(file.fileName())) {
                 candidates.append({file.canonicalFilePath(), QString()});
+                if (directory == mBundledDirectory)
+                    bundled.append(file.canonicalFilePath());
+            }
     }
     // Installed from the plugin catalogue: a library is considered only while it is in its
     // receipt and its bytes still have the SHA-256 the receipt gives. One that was changed,
     // replaced or added after installation is shown with the reason and never loaded.
+    // The version of each extension whose installed copy is sound and fits this SWMMVis.
+    QHash<QString, QString> installedVersions;
     if (mStore) {
         for (const auto &receipt : mStore->active()) {
             if (!receipt.kinds.contains(QStringLiteral("gui-extension")))
@@ -201,6 +222,10 @@ void ExtensionManager::rescan()
                     vouched = {stamp, ComponentStore::changedSinceInstall(receipt, relative)};
                 // Not the canonical path: a link put in its place must not hide behind its target.
                 candidates.append({path, vouched.second});
+                if (vouched.second.isEmpty() && installProblem(path).isEmpty()) {
+                    const auto json = QPluginLoader(path).metaData().value("MetaData").toObject();
+                    installedVersions.insert(json["id"].toString(), json["version"].toString());
+                }
             }
         }
     }
@@ -235,10 +260,16 @@ void ExtensionManager::rescan()
                 CompatibilityManifest::fromJson(json.value("builtAgainst").toObject());
             record.requiresEngineAbi = json.value("requiresEngineAbi").toBool();
             const auto id = record.info.id;
+            const bool replaced = bundled.contains(path) && installedVersions.contains(id) &&
+                                  isNewerVersion(installedVersions.value(id), record.info.version);
             if (!validId.match(id).hasMatch() || id.contains("..") ||
                 QStringList{"enabled", "operations", "directories", "loading", "network"}.contains(
                     id))
                 record.error = tr("Invalid extension id.");
+            else if (replaced)
+                // Its id stays free for the installed copy, which comes later in the list.
+                record.error = tr("Version %1, installed from the catalogue, is used instead.")
+                                   .arg(installedVersions.value(id));
             else if (seenIds.contains(id))
                 record.error = tr("Duplicate extension id; another directory has priority.");
             else {
@@ -247,7 +278,8 @@ void ExtensionManager::rescan()
                                                   record.requiresEngineAbi, &record.warning);
             }
             record.enabled = mSettings->value("extensions/enabled/" + id, true).toBool();
-            record.state = !record.error.isEmpty() ? tr("Incompatible")
+            record.state = replaced                ? tr("Replaced")
+                           : !record.error.isEmpty() ? tr("Incompatible")
                            : mSafeMode             ? tr("Safe mode")
                            : !record.enabled       ? tr("Disabled")
                                                    : tr("Available");

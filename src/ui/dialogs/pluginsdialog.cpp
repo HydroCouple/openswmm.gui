@@ -554,8 +554,10 @@ void PluginsDialog::refreshBrowse()
         const auto chosen = m_tierFilter->currentData().toString();
         m_tierFilter->clear();
         m_tierFilter->addItem(tr("Any"), QString());
+        const auto described = catalog.tokens(QStringLiteral("tiers"));
         for (const auto &tier : RegistryCatalog::tiers())
-            m_tierFilter->addItem(catalog.label(QStringLiteral("tiers"), tier), tier);
+            if (described.isEmpty() || described.contains(tier))
+                m_tierFilter->addItem(catalog.label(QStringLiteral("tiers"), tier), tier);
         m_tierFilter->setCurrentIndex(qMax(0, m_tierFilter->findData(chosen)));
     }
 

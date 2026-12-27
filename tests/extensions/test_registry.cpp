@@ -70,6 +70,7 @@ class TestRegistry : public QObject
 private slots:
     void initTestCase();
     void readsTheIndex();
+    void anUnknownTierIsReadAsCommunity();
     void refusesWhatIsNotAnIndex_data();
     void refusesWhatIsNotAnIndex();
     void keepsOnlySecureLinks();
@@ -103,6 +104,7 @@ private slots:
     void aKeptCopyChangedOnDiskIsNotLoaded();
     void fitSaysWhetherAListingHasAFileForAComputer();
     void aCompiledFileFitsOnlyAnEngineBuiltWithItsToolchain();
+    void anExtensionIsComparedWithTheSdkBeforeItIsDownloaded();
     void theHostCarriesTheEnginesCompatibilityKey();
     void modelShowsTheFitOfWhatIsNotInstalled();
     void revokedVersionsAreRead();
@@ -135,7 +137,8 @@ void TestRegistry::readsTheIndex()
     QVERIFY(!catalog->description(QStringLiteral("tiers"), QStringLiteral("community")).isEmpty());
     QCOMPARE(RegistryCatalog::tiers(),
              (QStringList{QStringLiteral("built-in"), QStringLiteral("bundled"),
-                          QStringLiteral("verified"), QStringLiteral("community")}));
+                          QStringLiteral("official"), QStringLiteral("verified"),
+                          QStringLiteral("community")}));
 
     const auto *input = catalog->find(QStringLiteral("org.hydrocouple.openswmm.builtin.input"));
     QVERIFY(input);
@@ -158,6 +161,23 @@ void TestRegistry::readsTheIndex()
     QCOMPARE(river->parts.last().installMethod, QStringLiteral("pip"));
     QCOMPARE(river->parts.last().installRequirement, QStringLiteral("river-coupling==1.4.2"));
     QVERIFY(!catalog->find(QStringLiteral("org.example.absent")));
+}
+
+void TestRegistry::anUnknownTierIsReadAsCommunity()
+{
+    // A tier the registry adds later must not cost this version the whole catalogue.
+    const auto catalog = RegistryCatalog::parse(altered([](QJsonObject &root) {
+        alterListing(root, 0, [](QJsonObject &listing) {
+            listing.insert(QLatin1String("tier"), QStringLiteral("endorsed"));
+        });
+        alterListing(root, 1, [](QJsonObject &listing) {
+            listing.insert(QLatin1String("tier"), QStringLiteral("official"));
+        });
+    }));
+    QVERIFY(catalog.has_value());
+    QCOMPARE(catalog->components().size(), 9);
+    QCOMPARE(catalog->components().at(0).tier, QStringLiteral("community"));
+    QCOMPARE(catalog->components().at(1).tier, QStringLiteral("official"));
 }
 
 void TestRegistry::refusesWhatIsNotAnIndex_data()
@@ -202,10 +222,8 @@ void TestRegistry::refusesWhatIsNotAnIndex_data()
             listing.insert(key("repository"), QStringLiteral("http://github.com/HydroCouple/x"));
         });
     });
-    QTest::newRow("unknown tier") << altered([&](QJsonObject &root) {
-        alterListing(root, 0, [&](QJsonObject &listing) {
-            listing.insert(key("tier"), QStringLiteral("endorsed"));
-        });
+    QTest::newRow("no tier") << altered([&](QJsonObject &root) {
+        alterListing(root, 0, [&](QJsonObject &listing) { listing.remove(key("tier")); });
     });
     QTest::newRow("no version") << altered([&](QJsonObject &root) {
         alterListing(root, 0, [&](QJsonObject &listing) {
@@ -1012,7 +1030,8 @@ void TestRegistry::aCompiledFileFitsOnlyAnEngineBuiltWithItsToolchain()
     using Verdict = RegistryFit::Verdict;
     const auto id = QStringLiteral("org.example.swmmvis.contours");
     const auto libcxx = QStringLiteral("macos-arm64-64-itanium-libc++1");
-    // Every file of the test extension says which toolchain it was built with.
+    // Every file of the listing says which toolchain it was built with. It is made an engine
+    // plugin: a SWMMVis extension's file is compared with the SDK's compiler instead.
     const auto built = [&](const QJsonValue &toolchain) {
         return RegistryCatalog::parse(altered([&](QJsonObject &root) {
             const auto listings = root.value(QLatin1String("components")).toArray();
@@ -1030,6 +1049,7 @@ void TestRegistry::aCompiledFileFitsOnlyAnEngineBuiltWithItsToolchain()
                             files.replace(i, file);
                         }
                         part.insert(QLatin1String("artifacts"), files);
+                        part.insert(QLatin1String("kind"), QStringLiteral("engine-io"));
                         parts.replace(0, part);
                         manifest.insert(QLatin1String("parts"), parts);
                     });
@@ -1070,12 +1090,16 @@ void TestRegistry::theHostCarriesTheEnginesCompatibilityKey()
     using openswmmvis::RegistryHost;
     const auto api = QStringLiteral("openswmm-engine-compat/1:") + QString(64, QLatin1Char('a'));
     const auto toolchain = QStringLiteral("macos-arm64-64-itanium-libc++1");
-    QVERIFY(RegistryHost::current().compatibility.isEmpty() && RegistryHost::current().toolchain.isEmpty());
+    // The extension SDK's own entries are there with or without an engine's key.
+    const auto sdkOnly = RegistryHost::current();
+    QVERIFY(!sdkOnly.compatibility.contains(QStringLiteral("engineApi")) && sdkOnly.toolchain.isEmpty());
+    QVERIFY(!sdkOnly.sdkToolchain.isEmpty());
+    QCOMPARE(sdkOnly.compatibility.size(), 2);
 
     RegistryHost::setEngineCompatibilityKey(api + QLatin1Char(':') + toolchain);
     auto host = RegistryHost::current();
     QCOMPARE(host.compatibility.value(QStringLiteral("engineApi")), api);
-    QCOMPARE(host.compatibility.size(), 1);
+    QCOMPARE(host.compatibility.size(), 3);
     QCOMPARE(host.toolchain, toolchain);
 
     // Anything but the engine's compatibility key gives nothing to compare with.
@@ -1084,8 +1108,45 @@ void TestRegistry::theHostCarriesTheEnginesCompatibilityKey()
     for (const auto &other : others) {
         RegistryHost::setEngineCompatibilityKey(other);
         host = RegistryHost::current();
-        QVERIFY2(host.compatibility.isEmpty() && host.toolchain.isEmpty(), qPrintable(other));
+        QVERIFY2(host.compatibility == sdkOnly.compatibility && host.toolchain.isEmpty(), qPrintable(other));
     }
+}
+
+void TestRegistry::anExtensionIsComparedWithTheSdkBeforeItIsDownloaded()
+{
+    using openswmmvis::RegistryFit;
+    using openswmmvis::RegistryHost;
+    using Verdict = RegistryFit::Verdict;
+    RegistryHost host{QStringLiteral("macos"), QStringLiteral("arm64"),
+                      {{QStringLiteral("swmmvisSdkApi"), QStringLiteral("1.14")},
+                       {QStringLiteral("qt"), QStringLiteral("6.9.3")}},
+                      QStringLiteral("macos-arm64-64-itanium-libc++1"), QStringLiteral("appleclang-17-8")};
+    const auto verdict = [&](const QString &sdk, const QString &qt, const QString &toolchain) {
+        openswmmvis::RegistryPart part;
+        part.kind = QStringLiteral("gui-extension");
+        part.compatibility = {{QStringLiteral("swmmvisSdkApi"), sdk}, {QStringLiteral("qt"), qt}};
+        openswmmvis::RegistryArtifact file;
+        file.platform = host.platform;
+        file.arch = host.arch;
+        file.toolchain = toolchain;
+        part.artifacts = {file};
+        openswmmvis::RegistryComponent component;
+        component.parts = {part};
+        return RegistryFit::of(component, host).verdict;
+    };
+    const auto clang = QStringLiteral("appleclang-17-8");
+    const auto qt = QStringLiteral("6.9.3");
+    QCOMPARE(verdict(QStringLiteral("1.14"), qt, clang), Verdict::Fits);
+    // An older SDK of the same major version and another Qt patch level load; the rest does not.
+    QCOMPARE(verdict(QStringLiteral("1.9"), QStringLiteral("6.9.1"), clang), Verdict::Fits);
+    QCOMPARE(verdict(QStringLiteral("1.15"), qt, clang), Verdict::OtherBuild);
+    QCOMPARE(verdict(QStringLiteral("2.0"), qt, clang), Verdict::OtherBuild);
+    QCOMPARE(verdict(QStringLiteral("1.14"), QStringLiteral("6.10.0"), clang), Verdict::OtherBuild);
+    // Its toolchain is the SDK's compiler ABI, never the engine's toolchain.
+    QCOMPARE(verdict(QStringLiteral("1.14"), qt, QStringLiteral("appleclang-21-8")), Verdict::OtherBuild);
+    QCOMPARE(verdict(QStringLiteral("1.14"), qt, host.toolchain), Verdict::OtherBuild);
+    host.sdkToolchain.clear();
+    QCOMPARE(verdict(QStringLiteral("1.14"), qt, clang), Verdict::Unchecked);
 }
 
 void TestRegistry::fitSaysWhetherAListingHasAFileForAComputer()

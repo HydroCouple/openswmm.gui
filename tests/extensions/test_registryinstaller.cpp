@@ -20,6 +20,7 @@
 #include <QJsonObject>
 #include <QLibrary>
 #include <QRegularExpression>
+#include <QProcess>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -290,6 +291,8 @@ private slots:
     void aFolderWithoutAGoodReceiptIsNotListed();
     void removingDeletesTheVersion();
     void anInstalledExtensionIsOfferedOnlyWhileItMatchesItsReceipt();
+    void aNewerInstalledExtensionIsUsedInPlaceOfTheBundledOne();
+    void aPackageMadeByTheSdksToolFitsAndInstalls();
     void aRevokedVersionIsSwitchedOffAndNamed();
     void aRevokedExtensionIsNotLoadedAtTheNextStart();
     void anUncheckedCatalogueSwitchesNothingOff();
@@ -481,10 +484,11 @@ void TestRegistryInstaller::anExtensionInstallsWithItsReceipt()
 void TestRegistryInstaller::theFileBuiltWithTheEnginesToolchainIsTheOneInstalled()
 {
     const auto libcxx = QStringLiteral("macos-arm64-64-itanium-libc++1");
-    // The extension offers two files for this system. The first was built with another
+    // An engine plugin offers two files for this system. The first was built with another
     // toolchain, and its address answers nothing here.
     const auto offer = [&](Bench &b) {
-        b.publish(kExtension, extensionZip());
+        const auto kind = QStringLiteral("engine-io");
+        b.publish(kExtension, extensionZip(kExtension, QStringLiteral("2.1.0"), {kind}));
         const auto other = b.urlFor(kExtension, 7);
         b.edit(kExtension, [&](QJsonObject &manifest) {
             auto parts = manifest.value(QStringLiteral("parts")).toArray();
@@ -497,6 +501,7 @@ void TestRegistryInstaller::theFileBuiltWithTheEnginesToolchainIsTheOneInstalled
             theirs.insert(QStringLiteral("toolchain"), QStringLiteral("macos-arm64-64-itanium-libstdc++6"));
             theirs.insert(QStringLiteral("url"), other);
             part.insert(QStringLiteral("artifacts"), QJsonArray{theirs, mine});
+            part.insert(QStringLiteral("kind"), kind);
             parts[0] = part;
             manifest.insert(QStringLiteral("parts"), parts);
         });
@@ -951,6 +956,135 @@ void TestRegistryInstaller::anInstalledExtensionIsOfferedOnlyWhileItMatchesItsRe
     const auto text = ziptest::writeFile(b.folder, QStringLiteral("not-an-extension.") + QFileInfo(libraryName).suffix(),
                                          "plain text");
     QVERIFY(!manager.installProblem(text).isEmpty());
+}
+
+void TestRegistryInstaller::aNewerInstalledExtensionIsUsedInPlaceOfTheBundledOne()
+{
+    // The conformance extension, version 1.0.0, is the installed one. The bundled one is the same
+    // library with the version in its metadata rewritten; only its metadata is ever read.
+    QString libraryName;
+    const auto package = realExtensionZip(&libraryName);
+    QVERIFY2(!package.isEmpty(), SDK_CONFORMANCE_LIBRARY);
+    Bench b(QStringLiteral("newer_than_bundled"));
+    b.publish(kExtension, package);
+    using openswmmvis::ExtensionManager;
+    ExtensionManager manager(ExtensionManager::buildManifest(), b.settings.data());
+    manager.setComponentStore(&b.store);
+    const QDir shipped(QDir(b.folder).filePath(QStringLiteral("shipped")));
+    QVERIFY(QDir().mkpath(shipped.path()));
+    manager.setBundledDirectory(shipped.path());
+    b.installer.setLibraryCheck([&](const QString &path) { return manager.installProblem(path); });
+    QVERIFY2(b.install(kExtension), qPrintable(b.installer.message()));
+    const auto installed =
+        QDir(b.store.folderFor(kExtension, QStringLiteral("2.1.0"))).filePath(libraryName);
+
+    const auto bundledPath = shipped.filePath(libraryName);
+    const auto ship = [&](const QByteArray &version) {
+        QFile source(QStringLiteral(SDK_CONFORMANCE_LIBRARY));
+        if (!source.open(QIODevice::ReadOnly))
+            return false;
+        auto bytes = source.readAll();
+        const QByteArray stored("gversione1.0.0"); // The CBOR of "version": "1.0.0".
+        if (bytes.count(stored) != 1)
+            return false;
+        bytes.replace(stored, "gversione" + version);
+        QFile file(bundledPath);
+        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+    };
+    const auto recordFor = [&](const QString &path) {
+        for (const auto &record : manager.records())
+            if (record.path == QFileInfo(path).canonicalFilePath() || record.path == path)
+                return record;
+        return openswmmvis::GuiExtensionRecord();
+    };
+
+    // SWMMVis ships an older one: the installed one is used, and the other says why it is not.
+    QVERIFY(ship("0.9.0"));
+    manager.rescan();
+    QVERIFY2(recordFor(installed).error.isEmpty(), qPrintable(recordFor(installed).error));
+    QCOMPARE(recordFor(bundledPath).info.version, QStringLiteral("0.9.0"));
+    QCOMPARE(recordFor(bundledPath).state, QStringLiteral("Replaced"));
+    QVERIFY(recordFor(bundledPath).error.contains(QStringLiteral("1.0.0")));
+
+    // A later SWMMVis ships the same or a newer one: that one is used again.
+    for (const auto &version : {QByteArray("1.0.0"), QByteArray("1.1.0")}) {
+        QVERIFY(ship(version));
+        manager.rescan();
+        QVERIFY2(recordFor(bundledPath).error.isEmpty(), qPrintable(recordFor(bundledPath).error));
+        QVERIFY(recordFor(installed).error.contains(QStringLiteral("Duplicate")));
+    }
+
+    // An installed copy that was changed after installation replaces nothing.
+    QVERIFY(ship("0.9.0"));
+    QFile file(installed);
+    QVERIFY(file.setPermissions(file.permissions() | QFileDevice::WriteOwner));
+    QVERIFY(file.open(QIODevice::Append));
+    QCOMPARE(file.write("x"), qint64(1));
+    file.close();
+    manager.rescan();
+    QVERIFY2(recordFor(bundledPath).error.isEmpty(), qPrintable(recordFor(bundledPath).error));
+    QCOMPARE(recordFor(installed).state, QStringLiteral("Not loaded"));
+}
+
+void TestRegistryInstaller::aPackageMadeByTheSdksToolFitsAndInstalls()
+{
+    const auto python = QStringLiteral(PACKAGE_TOOL_PYTHON);
+    if (python.isEmpty())
+        QSKIP("No Python to run the packaging tool with.");
+    Bench b(QStringLiteral("sdk_tool"));
+    const QDir work(b.folder);
+    const auto run = [&](const QStringList &arguments) {
+        QProcess tool;
+        tool.setProcessChannelMode(QProcess::MergedChannels);
+        tool.start(python, QStringList{QStringLiteral(PACKAGE_TOOL)} + arguments);
+        const bool ended = tool.waitForFinished(60000);
+        return ended && tool.exitCode() == 0 ? QByteArray() : "failed: " + tool.readAll();
+    };
+    // The conformance extension's own metadata, under the listing's identity.
+    QFile metadata(QStringLiteral(SDK_CONFORMANCE_METADATA));
+    QVERIFY(metadata.open(QIODevice::ReadOnly));
+    auto built = QJsonDocument::fromJson(metadata.readAll()).object();
+    built.insert(QStringLiteral("id"), kExtension);
+    built.insert(QStringLiteral("version"), QStringLiteral("2.1.0"));
+    built.insert(QStringLiteral("vendor"), QStringLiteral("Example Author"));
+    built.insert(QStringLiteral("licenseType"), QStringLiteral("MIT"));
+    const auto plugin = ziptest::writeFile(b.folder, QStringLiteral("plugin.json"), QJsonDocument(built).toJson());
+    const auto about = ziptest::writeFile(b.folder, QStringLiteral("about.json"),
+                                          R"({"description": "Draws depth contours."})");
+    const auto license = ziptest::writeFile(b.folder, QStringLiteral("LICENSE"), "MIT\n");
+    const auto packages = work.filePath(QStringLiteral("packages"));
+    QCOMPARE(run({QStringLiteral("pack"), QStringLiteral("--metadata"), plugin, QStringLiteral("--about"), about,
+                  QStringLiteral("--library"), QStringLiteral(SDK_CONFORMANCE_LIBRARY),
+                  QStringLiteral("--include"), license, QStringLiteral("--out"), packages}),
+             QByteArray());
+    const auto release = b.repositoryOf(kExtension) + QStringLiteral("/releases/download/v2.1.0");
+    QCOMPARE(run({QStringLiteral("join"), QStringLiteral("--packages"), packages, QStringLiteral("--release-url"),
+                  release, QStringLiteral("--out"), packages}),
+             QByteArray());
+
+    // The registry lists the manifest as the tool wrote it, and the release serves the package.
+    QFile joined(QDir(packages).filePath(kExtension + QStringLiteral(".hydrocouple-component.json")));
+    QVERIFY(joined.open(QIODevice::ReadOnly));
+    const auto manifest = QJsonDocument::fromJson(joined.readAll()).object();
+    b.edit(kExtension, [&](QJsonObject &listed) { listed = manifest; });
+    const auto zips = QDir(packages).entryList({QStringLiteral("*.zip")});
+    QCOMPARE(zips.size(), 1);
+    QFile package(QDir(packages).filePath(zips.first()));
+    QVERIFY(package.open(QIODevice::ReadOnly));
+    b.network.answers[release + QLatin1Char('/') + zips.first()] = {200, package.readAll(), {}};
+
+    // This computer, with the real checks SWMMVis makes: known to fit before it is downloaded.
+    const auto host = openswmmvis::RegistryHost::current();
+    b.installer.setHost(host);
+    openswmmvis::ExtensionManager manager(openswmmvis::ExtensionManager::buildManifest(), b.settings.data());
+    b.installer.setLibraryCheck([&](const QString &path) { return manager.installProblem(path); });
+    QVERIFY(b.check());
+    QCOMPARE(openswmmvis::RegistryFit::of(*b.service.catalog().find(kExtension), host).verdict,
+             openswmmvis::RegistryFit::Verdict::Fits);
+    QVERIFY2(b.install(kExtension), qPrintable(b.installer.message()));
+    const QDir folder(b.store.folderFor(kExtension, QStringLiteral("2.1.0")));
+    QVERIFY(QFileInfo::exists(folder.filePath(QStringLiteral("LICENSE"))));
+    QVERIFY(QFileInfo::exists(folder.filePath(QFileInfo(QStringLiteral(SDK_CONFORMANCE_LIBRARY)).fileName())));
 }
 
 void TestRegistryInstaller::aRevokedVersionIsSwitchedOffAndNamed()

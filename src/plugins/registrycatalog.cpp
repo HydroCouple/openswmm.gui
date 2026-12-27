@@ -7,6 +7,7 @@
  * @license GPL-3.0-or-later
  */
 #include "plugins/registrycatalog.h"
+#include "plugins/extensionmanager.h"
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -96,6 +97,19 @@ QString readPart(const QJsonObject &object, const QSet<QString> &kinds, Registry
     return {};
 }
 
+/** @brief True if what this copy has satisfies what a part was built against. */
+bool satisfies(const QString &key, const QString &has, const QString &needs)
+{
+    // The two rules of ExtensionManager::compatibilityError(): an extension may use an older SDK
+    // of the same major version, and Qt's patch level does not matter.
+    if (key == QLatin1String("swmmvisSdkApi"))
+        return has.section(QLatin1Char('.'), 0, 0) == needs.section(QLatin1Char('.'), 0, 0) &&
+               needs.section(QLatin1Char('.'), 1, 1).toInt() <= has.section(QLatin1Char('.'), 1, 1).toInt();
+    if (key == QLatin1String("qt"))
+        return has.section(QLatin1Char('.'), 0, 1) == needs.section(QLatin1Char('.'), 0, 1);
+    return has == needs;
+}
+
 /** @brief The name a person knows an operating system token by. */
 QString systemName(const QString &platform)
 {
@@ -127,6 +141,10 @@ void RegistryHost::setEngineCompatibilityKey(const QString &key)
 RegistryHost RegistryHost::current()
 {
     RegistryHost host;
+    const auto sdk = ExtensionManager::buildManifest();
+    host.compatibility.insert(QStringLiteral("swmmvisSdkApi"), sdk.sdkApiVersion);
+    host.compatibility.insert(QStringLiteral("qt"), sdk.qtVersion);
+    host.sdkToolchain = sdk.compilerAbi.toLower();
     // The key is its API piece, a colon, and its toolchain piece, which holds no colon.
     const auto &key = engineCompatibilityKey();
     const auto split = key.lastIndexOf(QLatin1Char(':'));
@@ -159,7 +177,8 @@ RegistryFit RegistryFit::of(const RegistryComponent &component, const RegistryHo
         if (!part.artifacts.isEmpty()) {
             bool system = false;
             bool processor = false;
-            bool toolchain = false; // A file that names this engine's toolchain, or none.
+            const auto &hostToolchain = host.toolchainFor(part.kind);
+            bool toolchain = false; // A file that names this copy's toolchain, or none.
             bool unknown = false;   // A file whose toolchain cannot be compared here.
             for (const auto &file : part.artifacts) {
                 if (file.platform != host.platform && file.platform != QLatin1String("any"))
@@ -168,9 +187,9 @@ RegistryFit RegistryFit::of(const RegistryComponent &component, const RegistryHo
                 if (!file.arch.isEmpty() && file.arch != host.arch)
                     continue;
                 processor = true;
-                if (file.toolchain.isEmpty() || file.toolchain == host.toolchain)
+                if (file.toolchain.isEmpty() || file.toolchain == hostToolchain)
                     toolchain = true;
-                else if (host.toolchain.isEmpty())
+                else if (hostToolchain.isEmpty())
                     unknown = true;
             }
             verdict = !system ? Verdict::OtherSystem
@@ -185,7 +204,7 @@ RegistryFit RegistryFit::of(const RegistryComponent &component, const RegistryHo
                 const auto known = host.compatibility.constFind(it.key());
                 if (known == host.compatibility.constEnd())
                     verdict = Verdict::Unchecked;
-                else if (*known != it.value()) {
+                else if (!satisfies(it.key(), *known, it.value())) {
                     verdict = Verdict::OtherBuild;
                     break;
                 }
@@ -230,8 +249,8 @@ QStringList RegistryComponent::kinds() const
 
 QStringList RegistryCatalog::tiers()
 {
-    return {QStringLiteral("built-in"), QStringLiteral("bundled"), QStringLiteral("verified"),
-            QStringLiteral("community")};
+    return {QStringLiteral("built-in"), QStringLiteral("bundled"), QStringLiteral("official"),
+            QStringLiteral("verified"), QStringLiteral("community")};
 }
 
 std::optional<RegistryCatalog> RegistryCatalog::parse(const QByteArray &json, QString *error)
@@ -303,8 +322,11 @@ std::optional<RegistryCatalog> RegistryCatalog::parse(const QByteArray &json, QS
         if (!isHttps(component.repository))
             return refuse(tr("the repository address is not a secure address"));
         component.tier = entry.value(QLatin1String("tier")).toString();
+        if (component.tier.isEmpty())
+            return refuse(tr("it has no tier"));
+        // A tier added to the registry after this version: claim no check it cannot explain.
         if (!tiers().contains(component.tier))
-            return refuse(tr("the tier is not one this version knows"));
+            component.tier = QStringLiteral("community");
         component.function = entry.value(QLatin1String("function")).toString();
         if (!readStrings(entry.value(QLatin1String("maintainers")), component.maintainers) ||
             !readStrings(entry.value(QLatin1String("domains")), component.domains) ||

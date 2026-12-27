@@ -128,7 +128,8 @@
  * The manager scans applicationDir/plugins/gui, the user application's
  * data directory/plugins, and additional directories configured in
  * Tools → Plugins. Directory order determines priority when identities
- * collide; canonical paths prevent duplicate loading through symlinks.
+ * collide; canonical paths prevent duplicate loading through symlinks. A compatible, newer
+ * copy installed from the plugin catalogue replaces the one shipped in applicationDir/plugins/gui.
  *
  * Metadata inspection does not execute plugin code. Before instance(), the
  * host checks the root IID, SDK version, Qt major/minor, compiler ABI and

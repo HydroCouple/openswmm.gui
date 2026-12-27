@@ -2321,6 +2321,12 @@ jobs:
           pattern: swmmvis-*
           path: legs
 
+      - name: Download the extension SDKs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: openswmmvis-sdk-*
+          path: sdks
+
       - name: Collect, name and checksum the packages
         shell: bash
         run: |
@@ -2346,6 +2352,18 @@ jobs:
               fi
               cp "$file" "dist/$name"
             done < <(find "$leg" -type f)
+          done
+          # The extension SDK of each leg, which extension-release.yml fetches by these names.
+          for leg in sdks/*/; do
+            triplet=$(basename "$leg")
+            case "${triplet#openswmmvis-sdk-}" in
+              arm64-osx)   system=macOS-arm64 ;;
+              x64-osx)     system=macOS-x86_64 ;;
+              x64-linux)   system=linux-x86_64 ;;
+              x64-windows) system=windows-x86_64 ;;
+              *) echo "::error::no name for the SDK of $triplet"; exit 1 ;;
+            esac
+            (cd "$leg" && zip -qr "$GITHUB_WORKSPACE/dist/SWMMVis-SDK-$version-$system.zip" .)
           done
           (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
 

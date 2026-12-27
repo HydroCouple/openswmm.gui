@@ -222,11 +222,11 @@ std::optional<RegistryInstaller::Plan> RegistryInstaller::plan(const QString &id
         const RegistryArtifact *chosen = nullptr;
         for (const auto &artifact : part.artifacts) {
             const bool anySystem = artifact.platform == QLatin1String("any");
-            // A file built with another C++ toolchain than the engine's is not for this copy.
+            // A file built with another C++ toolchain is not for this copy.
+            const auto &toolchain = mHost.toolchainFor(part.kind);
             if ((!anySystem && artifact.platform != mHost.platform) ||
                 (!artifact.arch.isEmpty() && artifact.arch != mHost.arch) ||
-                (!artifact.toolchain.isEmpty() && !mHost.toolchain.isEmpty() &&
-                 artifact.toolchain != mHost.toolchain))
+                (!artifact.toolchain.isEmpty() && !toolchain.isEmpty() && artifact.toolchain != toolchain))
                 continue;
             // A file made for this system is preferred to one made for any.
             if (!chosen || (chosen->platform == QLatin1String("any") && !anySystem))
