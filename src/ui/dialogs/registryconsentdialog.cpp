@@ -59,7 +59,7 @@ RegistryConsentDialog::RegistryConsentDialog(const QString &indexUrl, bool isDef
 
     auto *change = new QLabel(
         tr("You can change this at any time in Preferences, Network. "
-           "<a href=\"https://github.com/HydroCouple/openswmm.gui/blob/HEAD/PRIVACY.md\">"
+           "<a href=\"https://github.com/HydroCouple/openswmm.gui/blob/swmm6_gui/PRIVACY.md\">"
            "Privacy statement</a>"),
         this);
     change->setWordWrap(true);

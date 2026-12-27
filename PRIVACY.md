@@ -103,6 +103,7 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
 
 - A mesh cache (`.meshcache/`) next to the model.
 - Plugins you install from the catalogue, in a `hydrocouple/components` folder in your user account's data folder. Each has a receipt that names the plugin, its version, where it was downloaded from, when, and the SHA-256 of every file. The receipt holds nothing about you, and none of it is sent anywhere. Other HydroCouple software on the same account, such as the OpenSWMM MCP server, reads that folder to find what is installed. If the registry revokes a version you installed, SWMMVis moves its files to a `.revoked` folder there, with the registry's reason, until you delete them. It learns of a revocation from the catalogue it already fetches; no extra request is made and nothing about what you have installed is sent.
+- A composition you make with *Analysis ▸ Open in Composer…*, in a `compositions` folder next to the model. It holds the full paths of the model and of its output folder, which can include your account name, so check it before you share it. SWMMVis starts HydroCouple Composer, a separate program on your own computer, and hands it that file and the folders of your installed plugins. SWMMVis sends none of this anywhere.
 - Example projects and styles copied into the application's data folder.
 - A temporary file for unsaved models.
 - Map tiles are cached in memory only, never on disk.
