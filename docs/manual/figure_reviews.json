@@ -186,10 +186,10 @@
     "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "a03_plugins_dialog.png": {
-    "reviewedAt": "2026-12-26T23:57:17.875201+00:00",
-    "sha256": "487e127b9a7c81d30e790f3265489b9c7140fa6d9967ddbe3f0f32cc6d3ec626",
-    "baseline": "plugins-registry-s1/offscreen-core-site-site_drainage_model",
-    "notes": "Recaptured for the Plugins window's Installed and Browse tabs (registry phase S1) from the build of that work, offscreen, with an isolated home folder so only the bundled extension is listed. Compared side by side with the previously published image and checked against the caption and the appendix text. Shows the Installed tab only. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-27T03:07:45.202986+00:00",
+    "sha256": "eb68810064ba9f218151e6e7d0360f4ae0f33aced55d580044838c15332b320f",
+    "baseline": "plugins-registry-three-tabs/offscreen-core-site-site_drainage_model",
+    "notes": "Recaptured for the Plugins window's Installed, Browse and Updates tabs (registry phases S1 to S5) from a build of swmm6_gui at f741bd258, offscreen, with an isolated home folder so only the bundled extension is listed. Compared side by side with the previously published image, which showed two tabs, and checked against the caption and the appendix text. Shows the Installed tab only. Not a claim of complete workflow or numerical validation."
   },
   "a03_plugins_table.png": {
     "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
