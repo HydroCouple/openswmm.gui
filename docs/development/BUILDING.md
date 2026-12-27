@@ -13,6 +13,7 @@ This page holds the full build instructions. The [README](../../README.md) has t
 | [MeshKit](https://github.com/HydroCouple/MeshKit) | pinned release tag | Mesh generation. A sibling `../MeshKit` checkout is used when present; otherwise it is fetched. |
 | [Data Sources](https://github.com/HydroCouple/hydrocouple.gui.data) | pinned revision | Built and bundled automatically; a sibling `../openswmm.gui.data` checkout takes precedence |
 | [SWMMVis Automation](https://github.com/HydroCouple/hydrocouple.gui.python) | pinned revision | The Python plugin; see [below](#swmmvis-automation) |
+| [QtKeychain](https://github.com/frankosterfeld/qtkeychain) | 0.14.3, pinned | Keeps AI provider keys in the system's password store. Fetched automatically; on Linux install `libsecret-1-dev` first. |
 | CMake | 3.21+ | Build system |
 | Ninja | any recent | The presets use the Ninja generator |
 

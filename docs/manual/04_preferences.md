@@ -353,6 +353,29 @@ An exact duplicate of another command's binding blocks the assignment and names
 the command holding it; a platform-reserved sequence only warns. See
 \ref manual_shortcuts.
 
+### AI providers
+
+Connections to AI models that you have access to, with your own key. SWMMVis comes
+with none. A connection does nothing by itself: an extension or assistant uses it.
+
+| Control | What it does |
+|---|---|
+| Connection list | Each connection's address, model, where its key is kept, status and tokens used this month |
+| **Add…** / **Edit…** | Choose a provider, or **Other, OpenAI-compatible** for your organization's gateway, then enter the key and model. **Test** asks the provider for its list of models |
+| **Test** | Checks the selected connection's address and key |
+| **Make default** | Uses this connection unless you pick another |
+| **Remove…** | Deletes the connection and its stored key. Revoke the key itself on the provider's site |
+
+Keys are kept in macOS Keychain, Windows Credential Manager or, on Linux, the
+desktop's password store. They are never written to settings or project files and are
+not shown again. If the computer has no password store, a key lasts until you close
+SWMMVis. You can also name an environment variable that holds the key. If you change a
+connection's address to another server, you must enter the key again.
+
+Changes on this page are saved at once, so **Cancel** does not undo them and **Reset to
+defaults** leaves them alone. **Work offline** stops every connection, including one to
+a model on your own computer.
+
 ### Extensions
 
 The **Extensions** caption in the category list groups the pages about GUI

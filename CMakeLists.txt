@@ -1119,6 +1119,7 @@ set(
         include/ui/dialogs/inletjunctionsetupdialog.h
         include/ui/dialogs/hydrographgroupeditor.h
         include/ui/dialogs/newprojectdialog.h
+        include/ui/dialogs/aiproviderspage.h
         include/ui/dialogs/installedextensionspage.h
         include/ui/dialogs/pluginsdialog.h
         include/ui/dialogs/registryconsentdialog.h
@@ -2104,6 +2105,7 @@ set(
         src/ui/dialogs/inletjunctionsetupdialog.cpp
         src/ui/dialogs/hydrographgroupeditor.cpp
         src/ui/dialogs/newprojectdialog.cpp
+        src/ui/dialogs/aiproviderspage.cpp
         src/ui/dialogs/installedextensionspage.cpp
         src/ui/dialogs/pluginsdialog.cpp
         src/ui/dialogs/registryconsentdialog.cpp
@@ -2443,10 +2445,14 @@ target_include_directories(SWMMVis
 find_package(HDF5 REQUIRED COMPONENTS C)
 target_include_directories(SWMMVis PRIVATE ${HDF5_INCLUDE_DIRS})
 
+# Connections to AI providers (Preferences → AI providers).
+include(cmake/AiProviders.cmake)
+
 target_link_libraries(SWMMVis
     PRIVATE
         meshkit::runtime meshkit::core_qt meshkit::io_qt
         openswmmvis_extensions
+        openswmmvis_ai
         swmmvis_build_info
         Qt${QT_VERSION_MAJOR}::Widgets
         Qt${QT_VERSION_MAJOR}::OpenGL
@@ -2764,6 +2770,18 @@ else()
     endif()
     add_custom_command(TARGET SWMMVis POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_data_license_dir}"
+        VERBATIM)
+endif()
+
+# The macOS app is packaged from its bundle, so QtKeychain's license goes inside it. The other
+# packages get it from the install rule in cmake/FetchQtKeychain.cmake.
+if(APPLE)
+    add_custom_command(TARGET SWMMVis POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory
+                "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/QtKeychain"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_PROPERTY:qt6keychain,BINARY_DIR>/LICENSE.txt"
+                "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/QtKeychain/LICENSE.txt"
         VERBATIM)
 endif()
 

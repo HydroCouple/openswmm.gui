@@ -101,6 +101,7 @@ add_subdirectory(unit)
 add_subdirectory(gui)
 add_subdirectory(tools)
 add_subdirectory(extensions)
+add_subdirectory(ai)
 
 add_test(NAME test_build_timestamp
     COMMAND "${CMAKE_COMMAND}"

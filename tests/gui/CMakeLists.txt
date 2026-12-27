@@ -94,7 +94,7 @@ function(_swmmvis_gui_test_app_extras TARGET)
             ${CMAKE_SOURCE_DIR}/include/ui/dialogs/hotstartinspectordialog.h
             ${CMAKE_SOURCE_DIR}/src/plugins/extensiontimeseriesaccess.cpp
             ${CMAKE_SOURCE_DIR}/src/plugins/extensionresultsreader.cpp)
-        target_link_libraries(${TARGET} PRIVATE openswmmvis_extensions)
+        target_link_libraries(${TARGET} PRIVATE openswmmvis_extensions openswmmvis_ai)
     endif()
     if("${CMAKE_SOURCE_DIR}/src/ui/dialogs/aboutdialog.cpp" IN_LIST ARGN)
         target_link_libraries(${TARGET} PRIVATE swmmvis_build_info)
@@ -3563,7 +3563,7 @@ list(FILTER _swmmvis_app_testlib_compiled EXCLUDE REGEX "^${meshkit_SOURCE_DIR}/
 add_library(swmmvis_app_testlib OBJECT ${_swmmvis_app_testlib_compiled})
 set_target_properties(swmmvis_app_testlib PROPERTIES AUTOMOC ON)
 target_link_libraries(swmmvis_app_testlib PRIVATE
-    meshkit::runtime openswmmvis_extensions swmmvis_tableclipboard
+    meshkit::runtime openswmmvis_extensions openswmmvis_ai swmmvis_tableclipboard
     Qt6::Core Qt6::Gui Qt6::Widgets)
 _swmmvis_gui_test_app_extras(swmmvis_app_testlib ${SWMMVIS_APP_TESTLIB_SOURCES})
 swmmvis_link_full_app_deps(swmmvis_app_testlib)
