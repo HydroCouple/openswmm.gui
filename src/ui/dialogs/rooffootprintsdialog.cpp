@@ -248,6 +248,10 @@ QStringList RoofFootprintsDialog::create(QString *error)
                         ? tr("The model is in degrees, so roof areas cannot be measured. Set a "
                              "projected coordinate system first.")
                         : tr("The model has no coordinate system. Set a projected one first."));
+    // A model in local coordinates has no place on the Earth, so a layer in a real-world
+    // system cannot be laid over it. Say what to do, as for a model with no system at all.
+    if (srs && srs->isLocal() && layer->srs() && !layer->srs()->isLocal())
+        return fail(tr("The model has no coordinate system. Set a projected one first."));
 
     QVector<feature::Footprint> footprints;
     QString problem;

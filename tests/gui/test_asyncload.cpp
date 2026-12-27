@@ -981,11 +981,11 @@ private slots:
         }
     }
 
-    // 7d. A project saved while such a model was taken for a geographic one stored a real-world
-    //     canvas CRS (Web Mercator) and the whole world as its view. A model in local
-    //     coordinates has no place in that system, so the restore keeps the canvas on the
-    //     model's own system and leaves the saved view out.
-    /** @brief Verify a saved real-world canvas CRS and view are not restored over a model in local coordinates. */
+    // 7d. A project saved while such a model was taken for a geographic one stored the canvas's
+    //     default CRS (Web Mercator) and a view in its numbers. The restore keeps the canvas on
+    //     the model's own system and leaves that view out. A system somebody chose is another
+    //     matter: it is restored over the same model, with its view.
+    /** @brief Verify a saved default Web Mercator canvas is not restored over a model in local coordinates, and a chosen system is. */
     void savedRealWorldCanvasCrsIsNotRestoredOverALocalModel()
     {
         if (PreferencesManager::instance()->defaultCrsMode() != QStringLiteral("LocalAuto"))
@@ -1024,6 +1024,18 @@ private slots:
         QVERIFY2(canvas->extent().width() < world,
                  qPrintable(QStringLiteral("the saved world view was restored: width %1")
                                 .arg(canvas->extent().width())));
+
+        // A chosen system (British National Grid here) and its view come back.
+        canvasObj.insert(QStringLiteral("crsCode"), 27700);
+        canvasObj.insert(QStringLiteral("extent"), QJsonArray{229000.0, 829000.0, 249000.0, 842000.0});
+        root.insert(QStringLiteral("canvas"), canvasObj);
+        QVERIFY2(ProjectSerializer::applyFromJson(root, oswp, window, &error), qPrintable(error));
+        QCOMPARE(canvas->canvasSRS()->toAuthority(), QStringLiteral("EPSG:27700"));
+        // The canvas widens a restored view to its own shape; it stays the saved place.
+        const MapExtent chosen = canvas->extent();
+        QVERIFY2(chosen.contains(239000.0, 835500.0) && chosen.width() < 100000.0,
+                 qPrintable(QStringLiteral("the chosen view was not restored: %1..%2")
+                                .arg(chosen.xMin()).arg(chosen.xMax())));
         delete window;
         delete workspace;
     }

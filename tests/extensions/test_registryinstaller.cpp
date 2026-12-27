@@ -39,11 +39,21 @@ const QString kSkillName = QStringLiteral("calibrate-model");
 
 #if defined(Q_OS_WIN)
 const QByteArray kLibrary = "contours.dll";
+const QByteArray kLibrarySuffix = ".dll";
 #elif defined(Q_OS_MACOS)
 const QByteArray kLibrary = "libcontours.dylib";
+const QByteArray kLibrarySuffix = ".dylib";
 #else
 const QByteArray kLibrary = "libcontours.so";
+const QByteArray kLibrarySuffix = ".so";
 #endif
+
+/// A file name that QLibrary::isLibrary() takes for a library on this system: only a folder
+/// that holds one is handed to a loader, and the suffix it knows differs by system.
+QByteArray libraryName(const char *stem)
+{
+    return QByteArray(stem) + kLibrarySuffix;
+}
 
 QString sha256(const QByteArray &bytes)
 {
@@ -1152,7 +1162,7 @@ void TestRegistryInstaller::componentsAreHandedToTheirLoadersOnlyWhileTheyMatchT
                                                        {QStringLiteral("model-component"),
                                                         QStringLiteral("python-extension")})},
                                         {"lib/", {}, false, 0040755},
-                                        {"lib/libriver.dylib", QByteArray(2048, 'R'), true, 0100755},
+                                        {"lib/" + libraryName("libriver"), QByteArray(2048, 'R'), true, 0100755},
                                         {"data/reaches.csv", "id,length\n1,120\n"}}));
     b.publish(kSkill, skillZip());
     b.publish(kExtension, extensionZip());
@@ -1181,21 +1191,22 @@ void TestRegistryInstaller::componentsAreHandedToTheirLoadersOnlyWhileTheyMatchT
 
     // A loader that is given the folder loads every library in it. So one file added later is
     // enough to withhold the whole version, wherever in the version folder it is.
-    ziptest::writeFile(libraries, QStringLiteral("libadded.dylib"), QByteArray(64, 'A'));
+    const auto added = QString::fromLatin1(libraryName("libadded"));
+    ziptest::writeFile(libraries, added, QByteArray(64, 'A'));
     handed = InstalledComponents::read(b.store);
     QVERIFY(handed.componentFolders.isEmpty());
     QCOMPARE(handed.withheld.size(), 1);
     QVERIFY2(handed.withheld.first().contains(kRiver) && handed.withheld.first().contains(riverVersion) &&
-                 handed.withheld.first().contains(QLatin1String("lib/libadded.dylib")),
+                 handed.withheld.first().contains(QLatin1String("lib/") + added),
              qPrintable(handed.withheld.first()));
-    QVERIFY(QFile::remove(QDir(libraries).filePath(QStringLiteral("libadded.dylib"))));
+    QVERIFY(QFile::remove(QDir(libraries).filePath(added)));
     QCOMPARE(InstalledComponents::read(b.store).componentFolders, QStringList{libraries});
 
     // A link is not the file that was installed, also when it points at a good library.
-    QVERIFY(QFile::link(QDir(libraries).filePath(QStringLiteral("libriver.dylib")),
-                        river.filePath(QStringLiteral("liblink.dylib"))));
+    const auto link = river.filePath(QString::fromLatin1(libraryName("liblink")));
+    QVERIFY(QFile::link(QDir(libraries).filePath(QString::fromLatin1(libraryName("libriver"))), link));
     QVERIFY(InstalledComponents::read(b.store).componentFolders.isEmpty());
-    QVERIFY(QFile::remove(river.filePath(QStringLiteral("liblink.dylib"))));
+    QVERIFY(QFile::remove(link));
 
     // A file of the receipt that was changed, though it is no library.
     QVERIFY(ComponentStore::changedSinceInstall(b.store.versionsOf(kRiver).first()).isEmpty());
@@ -1227,7 +1238,7 @@ void TestRegistryInstaller::aBackendFolderJoinsTheEnginesSearchPathOnce()
     b.publish(kRiver, ziptest::makeZip({{"hydrocouple-component.json",
                                          manifestBytes(kRiver, QStringLiteral("1.4.2"),
                                                        {QStringLiteral("compute-backend")})},
-                                        {"libopenswmm_gpu_test.dylib", QByteArray(2048, 'G'), true, 0100755}}));
+                                        {libraryName("libopenswmm_gpu_test"), QByteArray(2048, 'G'), true, 0100755}}));
     QVERIFY2(b.install(kRiver), qPrintable(b.installer.message()));
     const auto folder = b.store.folderFor(kRiver, QStringLiteral("1.4.2"));
     const auto handed = InstalledComponents::read(b.store);

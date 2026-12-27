@@ -2171,12 +2171,15 @@ bool ProjectSerializer::applyFromJson(const QJsonObject &root, const QString &os
             if (!auth.isEmpty() && code > 0)
                 savedSrs = SpatialReferenceSystem::fromAuthCode(auth, code, canvas);
         }
-        // A model in local coordinates has no place in a real-world system. A project saved
-        // while such a model was taken for a geographic one (a deck with no [MAP] section,
-        // before 6.0.0-alpha.4) stored one: keep the canvas on the model's own system, and
-        // leave out the view, which was saved in the other system's numbers.
-        const bool savedSrsUnusable = savedSrs && layer && layer->srs() &&
-                                      layer->srs()->isLocal() && !savedSrs->isLocal();
+        // A project saved while a model in local coordinates was taken for a geographic one (a
+        // deck with no [MAP] section, before 6.0.0-alpha.4) stored the canvas's own default,
+        // Web Mercator, with a view in its numbers. For a model that now reads as local and
+        // that nobody gave a system, keep the canvas on the model's system and leave that view
+        // out. Any other saved system is one somebody chose, and it is restored.
+        const bool savedSrsUnusable = savedSrs && layer && layer->srs() && layer->srs()->isLocal() &&
+                                      !layer->crsAssigned() &&
+                                      canvasObj.value(kCrsAuthority).toString() == QLatin1String("EPSG") &&
+                                      canvasObj.value(kCrsCode).toInt() == 3857;
         if (savedSrsUnusable)
             delete savedSrs;
         else if (savedSrs)
