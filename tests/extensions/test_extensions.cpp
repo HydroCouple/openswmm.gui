@@ -85,6 +85,41 @@ private slots:
             QStringLiteral(SDK_VERIFICATION_DIRECTORY "/settings.ini"), QSettings::IniFormat);
         settings->clear();
     }
+    void combinedDataSettingsMoveOnce()
+    {
+        const QString old = "extensions/openswmm.gui.data/", next = "extensions/org.hydrocouple.swmmvis.data.";
+        settings->setValue("extensions/enabled/openswmm.gui.data", false);
+        settings->setValue(old + "ribbonPlacement", "separate");
+        settings->setValue(old + "previewLimit", 750);
+        settings->setValue(old + "usgsApiKey", "test-key");
+        settings->setValue(old + "toolbox/sites/open", true);
+        // A value the new component already has is the user's later choice.
+        settings->setValue(next + "terrain/previewLimit", 20);
+        const auto start = [this] {
+            ExtensionManager manager(ExtensionManager::buildManifest(), settings.get());
+            manager.setBundledDirectory(QStringLiteral(SDK_VERIFICATION_DIRECTORY "/no-extensions"));
+            manager.start([](const QString &) { return nullptr; }, false);
+        };
+        start();
+        for (const QString part : {"terrain", "usgs", "noaa"}) {
+            QCOMPARE(settings->value("extensions/enabled/org.hydrocouple.swmmvis.data." + part).toBool(), false);
+            QVERIFY(settings->contains("extensions/enabled/org.hydrocouple.swmmvis.data." + part));
+            QCOMPARE(settings->value(next + part + "/ribbonPlacement").toString(), QString("separate"));
+            // The key goes only to the component that uses it.
+            QCOMPARE(settings->contains(next + part + "/usgsApiKey"), part == "usgs");
+        }
+        QCOMPARE(settings->value(next + "terrain/previewLimit").toInt(), 20);
+        QCOMPARE(settings->value(next + "usgs/previewLimit").toInt(), 750);
+        QVERIFY(!settings->contains(next + "noaa/previewLimit"));
+        QCOMPARE(settings->value(next + "usgs/usgsApiKey").toString(), QString("test-key"));
+        QCOMPARE(settings->value(next + "usgs/toolbox/sites/open").toBool(), true);
+        for (const auto &key : settings->allKeys())
+            QVERIFY2(!key.contains("openswmm.gui.data"), qPrintable(key));
+        // A later start leaves a changed choice alone.
+        settings->setValue("extensions/enabled/org.hydrocouple.swmmvis.data.usgs", true);
+        start();
+        QCOMPARE(settings->value("extensions/enabled/org.hydrocouple.swmmvis.data.usgs").toBool(), true);
+    }
     void manifestGates()
     {
         const auto expected = ExtensionManager::buildManifest();

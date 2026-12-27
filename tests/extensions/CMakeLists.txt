@@ -371,6 +371,14 @@ set_target_properties(test_gui_extension_sharedribbon PROPERTIES AUTOMOC ON)
 target_link_libraries(test_gui_extension_sharedribbon PRIVATE openswmmvis_extensions Qt6::Test)
 target_compile_definitions(test_gui_extension_sharedribbon PRIVATE
     SDK_SHARED_RIBBON_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/optional_ribbon_2026-10-31/shared")
+# The bundled precipitation component, when this build has one.
+if(TARGET openswmm_data_noaa)
+    target_compile_definitions(test_gui_extension_sharedribbon PRIVATE
+        SDK_DATA_NOAA_MODULE="$<TARGET_FILE:openswmm_data_noaa>")
+    add_dependencies(test_gui_extension_sharedribbon openswmm_data_noaa)
+else()
+    target_compile_definitions(test_gui_extension_sharedribbon PRIVATE SDK_DATA_NOAA_MODULE="")
+endif()
 add_test(NAME test_gui_extension_sharedribbon COMMAND test_gui_extension_sharedribbon)
 set_tests_properties(test_gui_extension_sharedribbon PROPERTIES LABELS "gui;sdk;ribbon"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)

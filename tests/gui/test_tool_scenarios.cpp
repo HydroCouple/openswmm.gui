@@ -274,7 +274,7 @@ void TestToolScenarios::aToolEditGoesIntoAScenarioOfItsOwn()
     }
     finished = false;
     const QString message = QStringLiteral("Apply design storm DS100\n\nMade with Design storm "
-                                           "builder (openswmm.gui.data).");
+                                           "builder (org.hydrocouple.swmmvis.data.noaa).");
     QVERIFY2(mWin->commitScenarioForSession(
                  id, message,
                  [&](const ScenarioResult &r) {

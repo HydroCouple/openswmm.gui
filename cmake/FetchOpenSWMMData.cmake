@@ -1,7 +1,7 @@
 # cmake/FetchOpenSWMMData.cmake
 #
-# Build the Data Sources GUI extension against this build's public SDK. The
-# result remains a loadable MODULE; deployment into the GUI search directory is
+# Build the Data Sources GUI extensions (terrain, USGS and NOAA) against this build's
+# public SDK. Each remains a loadable MODULE; deployment into the GUI search directory is
 # owned by the application so copying happens before platform deployment/signing.
 #
 # Resolution order: standard FetchContent source override, explicit checkout,
@@ -11,7 +11,7 @@
 
 include_guard(GLOBAL)
 
-option(SWMMVIS_BUNDLE_DATA_PLUGIN "Build and package the Data Sources GUI extension" ON)
+option(SWMMVIS_BUNDLE_DATA_PLUGIN "Build and package the Data Sources GUI extensions" ON)
 if(NOT SWMMVIS_BUNDLE_DATA_PLUGIN)
     return()
 endif()
@@ -22,7 +22,7 @@ set(OPENSWMM_DATA_SOURCE_DIR "" CACHE PATH
     "Optional Data Sources checkout; empty selects a sibling checkout or GitHub fetch.")
 set(OPENSWMM_DATA_GIT_REPOSITORY "https://github.com/HydroCouple/hydrocouple.gui.data.git" CACHE STRING
     "Git URL for the Data Sources GUI extension.")
-set(OPENSWMM_DATA_GIT_TAG "cd538908df86a990588066bd9e1bfeaab504d48a" CACHE STRING
+set(OPENSWMM_DATA_GIT_TAG "35fb273a31d692201c9029dad3502111729b047f" CACHE STRING
     "Commit SHA, tag or branch of the Data Sources GUI extension.")
 
 if(NOT TARGET OpenSWMMVis::Sdk OR NOT COMMAND openswmmvis_add_extension OR
@@ -59,8 +59,12 @@ endif()
 
 FetchContent_MakeAvailable(OpenSWMMData)
 
-if(NOT TARGET openswmm_data)
-    message(FATAL_ERROR
-        "The selected Data Sources checkout did not define the openswmm_data plugin target.")
-endif()
+set(OPENSWMM_DATA_TARGETS openswmm_data_terrain openswmm_data_usgs openswmm_data_noaa)
+foreach(_target IN LISTS OPENSWMM_DATA_TARGETS)
+    if(NOT TARGET ${_target})
+        message(FATAL_ERROR
+            "The selected Data Sources checkout did not define the ${_target} plugin target.")
+    endif()
+endforeach()
+unset(_target)
 unset(_openswmm_data_source)

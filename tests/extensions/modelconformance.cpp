@@ -737,10 +737,12 @@ private:
         auto *window = host->ui()->mainWindow();
         const auto tool = terrain ? QStringLiteral("terrain") : QStringLiteral("sites");
         const auto name = QStringLiteral("dataToolPanel.") + tool;
+        const auto command = QStringLiteral("ext.org.hydrocouple.swmmvis.data.%1.%2")
+                                 .arg(terrain ? QStringLiteral("terrain") : QStringLiteral("usgs"), tool);
         if (auto *panel = window->findChild<QWidget *>(name))
             return panel;
         for (auto *action : window->actions())
-            if (action->objectName() == QStringLiteral("ext.openswmm.gui.data.") + tool) {
+            if (action->objectName() == command) {
                 action->trigger();
                 break;
             }

@@ -238,9 +238,9 @@ private slots:
     }
     void actualDataPlacementIsOptional()
     {
-        const auto module = qEnvironmentVariable("SDK_SHARED_DATA_MODULE");
+        const auto module = qEnvironmentVariable("SDK_SHARED_DATA_MODULE", SDK_DATA_NOAA_MODULE);
         if (module.isEmpty())
-            QSKIP("Set SDK_SHARED_DATA_MODULE to the rebuilt Data module for this installed-plugin check.");
+            QSKIP("This build bundles no Data component.");
         Fixture f;
         auto *mdi = new QMdiArea(&f.window);
         f.window.setCentralWidget(mdi);
@@ -248,7 +248,7 @@ private slots:
         QSettings settings(QStringLiteral(SDK_SHARED_RIBBON_VERIFICATION_DIRECTORY "/data.ini"),
                             QSettings::IniFormat);
         settings.clear();
-        const QString pluginId = "openswmm.gui.data";
+        const QString pluginId = "org.hydrocouple.swmmvis.data.noaa";
         ExtensionUiBridge bridge;
         bridge.addTab = [&](const RibbonTabSpec &spec,
                             const QHash<QString, QPointer<QAction>> &actions) {
@@ -284,7 +284,7 @@ private slots:
         QVERIFY2(extension->initialize(host.get(), &error), qPrintable(error));
         auto *catalog = f.window.findChild<ToolboxPanel *>("analysisToolboxPanel");
         QVERIFY(catalog);
-        QCOMPARE(catalog->toolCount(), 4);
+        QCOMPARE(catalog->toolCount(), 2);
         IPreferencesPageFactory *preferences = nullptr;
         for (const auto &entry : extensionPreferences())
             if (entry.owner == host.get())
@@ -293,14 +293,13 @@ private slots:
         std::unique_ptr<QWidget> page(preferences->create(host->settings()));
         auto *placement = page->findChild<QComboBox *>("dataRibbonPlacement");
         QVERIFY(placement);
-        for (const auto &mode : {QString("toolbox"), QString("separate"), QString("shared"), QString("toolbox")}) {
+        for (const auto &mode : {QString("toolbox"), QString("shared"), QString("toolbox")}) {
             const int index = placement->findData(mode);
             QVERIFY2(index >= 0, qPrintable("Missing Data ribbon placement " + mode));
             placement->setCurrentIndex(index);
             preferences->apply();
-            QCOMPARE(f.controller->tabIds().contains("ext.openswmm.gui.data.data"), mode == "separate");
             QCOMPARE(f.controller->tabIds().contains("shared.data"), mode == "shared");
-            QCOMPARE(catalog->toolCount(), 4);
+            QCOMPARE(catalog->toolCount(), 2);
         }
         placement->setCurrentIndex(placement->findData("shared"));
         preferences->apply();

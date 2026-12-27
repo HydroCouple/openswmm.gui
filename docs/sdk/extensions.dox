@@ -1372,7 +1372,7 @@
  * at Preview, so later panning, zooming or resizing retains that review until a
  * new explicit Preview. Legacy/IModelEvents viewportChanged, layersChanged,
  * selectionChanged and boundaryChanged remain available to old consumers.
- * The current openswmm.gui.data consumer requires SDK 1.11 and uses authoritative
+ * The Data consumers (org.hydrocouple.swmmvis.data.*) require SDK 1.14 and use authoritative
  * session/view/activity metadata instead; legacy name translation alone does not establish
  * session readiness, an unambiguous attachment identity or a source revision.
  *
@@ -2010,8 +2010,8 @@
  * This reference describes the interfaces implemented in this source tree.
  * The engine now supplies a runtime ABI tag and installed manifest. The
  * broader program still calls for borrowed Python handles, external-image
- * bindings and the separate Python product. The independent openswmm.gui.data
- * consumer implements catalog previews, dated observation downloads and native
+ * bindings and the separate Python product. The independent Data
+ * components implement catalog previews, dated observation downloads and native
  * collection import, and terrain payload retrieval with exact-area raster import.
  * Live precipitation evaluation uses session-only values; see the rainfall
  * metadata capability and explicit application contract below.
@@ -2065,8 +2065,8 @@
  * SDK 1.15 adds IAiConnections for conversations with the AI providers the user has
  * connected; see @ref sdk_ai_connections.
  *
- * The current openswmm.gui.data consumer requires the newer typed capabilities;
- * its catalog review/adoption rules are documented in @ref sdk_data_invalidation.
+ * The Data components require the newer typed capabilities;
+ * their catalog review/adoption rules are documented in @ref sdk_data_invalidation.
  * The installed values example supplies a consumer-local primitive projection
  * without changing SDK 1.5 or claiming live language bindings. Borrowed
  * Python-handle/binding acceptance and the separate Python
