@@ -4984,6 +4984,9 @@ void TestGlobeMeshView::everyRowTogglesThe3DView()
                  },
                  5000),
              "no vertex markers near the mesh");
+    // The first row's state is read next: a streak that arrived after it would never match.
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->meshStreaks() != nullptr; }, 10000),
+             "no flow streaks on the mesh");
     LayerTreePanel tree;
     tree.setCanvas(h.canvas);
     const QStringList failures = toggleEveryRow(

@@ -4704,9 +4704,10 @@ void Test2DResultsVizFixes::aWorkerOpenFitsItsFirstFrameOnTheWorker()
     QTRY_VERIFY_WITH_TIMEOUT(adopted, 30000);
     QVERIFY(!shownAtAdoption);
     QVERIFY(busyAtAdoption);
-    QCOMPARE(layer.currentTimeIndex(), 5); // asked for: the last frame, as before
+    QCOMPARE(layer.requestedTimeIndex(), 5); // asked for: the last frame, as before
     // Then shown (aSavedRunOpensOffTheGuiThreadAsTheSyncOpenDoes compares the fitted frame).
     QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+    QCOMPARE(layer.currentTimeIndex(), 5);
     QCOMPARE(layer.published_key_.frame, 5);
 }
 
