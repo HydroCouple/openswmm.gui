@@ -61,7 +61,8 @@ bool computeDerivedGroundwater(const QString &dataset, const std::vector<float> 
 
 /**
  * @brief Every variable the GUI derives from a native catalog: the groundwater depths above,
- *   the unsaturated water content column average, and |v| of each paired vector result.
+ *   the unsaturated water content column average, |v| of each paired vector result, and the
+ *   refinement level of an AMR DYNAMIC run.
  * @param[in] native Source catalog without derived variables.
  * @param[out] warnings Optional, appended with reasons a derivation is unavailable.
  * @return Derived descriptors (derived = true, derivedFrom = input keys), in that order.
@@ -69,7 +70,9 @@ bool computeDerivedGroundwater(const QString &dataset, const std::vector<float> 
  *   (equal sigma thickness, so the plain layer mean) and hu / (ground - table) under closures 0
  *   and 1, and under closure 2 when the layers are not in the catalog (live runs; the engine
  *   keeps hu equal to the sigma column's storage). A column saturated to the ground (no
- *   unsaturated thickness) is NotApplicable under every closure.
+ *   unsaturated thickness) is NotApplicable under every closure. The refinement level is offered
+ *   only when the run wrote `Mesh2_face_level`; it is the level of the run cell holding each
+ *   cell, with the engine's green-half code -(level+1) read back as the level.
  */
 QVector<Mesh2DResultVariable> derivedResultVariables(const QVector<Mesh2DResultVariable> &native,
                                                      QStringList *warnings = nullptr);

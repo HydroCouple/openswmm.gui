@@ -113,6 +113,27 @@ public:
         m_participants = std::move(participants);
         m_participantOperation = operationId;
     }
+    /**
+     * @brief Keep this native run in its project's history (scenario management, G11).
+     * @details After open, the run names who started it (swmm_engine_set_run_actor) and writes
+     *   its results and report into @p projectPath as well (swmm_engine_set_run_writers), without
+     *   changing the model. A refusal is a warning: the run goes on with its .out and .rpt.
+     * @param[in] projectPath The GeoPackage project the run reads; empty records nothing.
+     * @param[in] author Person responsible for the run.
+     * @param[in] agentSession Script or AI agent acting for them; empty for none.
+     * @param[in] app Client that started the run, for example "SWMMVis 6.0.0".
+     * @pre Called on the GUI thread before start().
+     */
+    void setRunRecording(const QString &projectPath, const QString &author,
+                         const QString &agentSession, const QString &app)
+    {
+        m_recordProject = projectPath;
+        m_recordAuthor = author;
+        m_recordAgentSession = agentSession;
+        m_recordApp = app;
+    }
+    /** @return The project this run is kept in; empty when it is kept in none. */
+    QString runRecordingProject() const { return m_recordProject; }
 
     /**
      * @brief Read the request correlation ID.
@@ -479,6 +500,10 @@ private:
     std::unique_ptr<RunPathLease> m_pathLease;
     openswmmvis::simulation::RunParticipantSlots m_participants;
     QUuid m_participantOperation;
+    QString m_recordProject; ///< See setRunRecording(); empty records nothing.
+    QString m_recordAuthor;
+    QString m_recordAgentSession;
+    QString m_recordApp;
 
     std::atomic<bool> m_cancel{false};
     std::atomic<bool> m_paused{false};

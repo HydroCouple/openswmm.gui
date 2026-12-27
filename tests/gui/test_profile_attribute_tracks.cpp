@@ -160,6 +160,8 @@ private slots:
      * last one); the pane is a named chart described by its track titles.
      */
     void valuesAtNodeForScreenReaders();
+    /** @brief P4: a click on a track names it (its row in the Display panel); a drag does not. */
+    void trackAtNamesTheTrack();
 
 private:
     QTemporaryDir mSettingsDir;
@@ -488,6 +490,47 @@ void TestProfileAttributeTracks::valuesAtNodeForScreenReaders()
                 .startsWith(QStringLiteral("Tracks: Depth (ft), Flow (cfs).")));
     w.setTracks({});
     QCOMPARE(iface->text(QAccessible::Description), QStringLiteral("No tracks"));
+}
+
+void TestProfileAttributeTracks::trackAtNamesTheTrack()
+{
+    ProfileAttributeTracksWidget w;
+    ProfileAttributeTrackOptions opt;
+    w.setOptions(&opt);
+    w.setVirtualChainage({0.0, 1.0, 2.0});
+    ProfileAttributeTracksWidget::Track t1;
+    t1.attribute = PlotAttribute::NodeDepth;
+    t1.title = QStringLiteral("Depth (ft)");
+    ProfileAttributeTracksWidget::Track t2;
+    t2.attribute = PlotAttribute::LinkVelocity;
+    t2.isNodeAttribute = false;
+    t2.title = QStringLiteral("Velocity (ft/s)");
+    w.setTracks({t1, t2});
+    w.resize(600, w.minimumHeight());
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    // Down the middle the pointer meets track 0, then track 1, and nothing else.
+    QVector<int> met;
+    for (int y = 0; y < w.height(); ++y) {
+        const int t = w.trackAt(QPointF(w.width() / 2, y));
+        if (t >= 0 && !met.contains(t))
+            met << t;
+    }
+    QCOMPARE(met, QVector<int>({0, 1}));
+    QCOMPARE(w.trackAt(QPointF(w.width() / 2, w.height() + 10)), -1);
+    int y1 = -1;
+    for (int y = 0; y < w.height() && y1 < 0; ++y)
+        if (w.trackAt(QPointF(w.width() / 2, y)) == 1)
+            y1 = y + 4;
+    QSignalSpy clicked(&w, &ProfileAttributeTracksWidget::trackClicked);
+    const QPoint at(w.width() / 2, y1);
+    QTest::mouseClick(&w, Qt::LeftButton, Qt::NoModifier, at);
+    QCOMPARE(clicked.size(), 1);
+    QCOMPARE(clicked.at(0).at(0).toInt(), 1);
+    QTest::mousePress(&w, Qt::LeftButton, Qt::NoModifier, at);
+    QTest::mouseMove(&w, at + QPoint(40, 0));
+    QTest::mouseRelease(&w, Qt::LeftButton, Qt::NoModifier, at + QPoint(40, 0));
+    QCOMPARE(clicked.size(), 1); // a pan is not a click
 }
 
 QTEST_MAIN(TestProfileAttributeTracks)

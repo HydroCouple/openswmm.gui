@@ -129,6 +129,13 @@ public:
         auto *item = static_cast<GlobeSceneItem *>(rhiItem);
         if (m_rendered) {
             item->m_stats = m_renderer.stats();
+            // C-6 M2 (2026-12-25): what the passes held on the GPU in that frame, for the view.
+            item->m_uploads.locatorWhole = m_mesh->stats().locatorRevision;
+            item->m_uploads.locatorHeld = m_mesh->locator() ? m_mesh->locator()->revision : 0;
+            item->m_uploads.locatorWantsFull = m_mesh->stats().locatorWantsFull;
+            item->m_uploads.waterWhole = m_water->stats().geometryRevision;
+            item->m_uploads.waterHeld = m_water->water() ? m_water->water()->revision : 0;
+            item->m_uploads.waterWantsFull = m_water->stats().wantsFull;
             ++item->m_frames;
             QMetaObject::invokeMethod(item, &GlobeSceneItem::frameRendered, Qt::QueuedConnection);
             m_rendered = false;
@@ -162,6 +169,8 @@ public:
         m_water->setLevels(item->m_waterLevels);
         m_water->setLook(item->m_waterLook);
         m_water->setTime(item->m_waterTime);
+        m_water->setTable(item->m_groundwaterTable);
+        m_water->setTableLook(item->m_groundwaterTableLook);
         m_overlay->setVertices(item->m_meshVertices);
         m_overlay->setArrows(item->m_meshArrows);
         m_overlay->setStreaks(item->m_meshStreaks);
@@ -212,9 +221,15 @@ public:
                     << s.tilesAncestor << ", bare " << s.tilesBare << ")"
                     << (s.groundDecal ? ", imagery on the mesh bed" : "")
                     << (s.pending ? ", pending" : "")
-                    << (m_mesh->stats().uploadsPending ? ", values uploading" : "");
+                    << (m_mesh->stats().uploadsPending
+                            ? (m_mesh->stats().locatorBytes > 0 ? ", locator uploading"
+                               : m_mesh->stats().cellBytes > 0  ? ", cells uploading"
+                                                                : ", values uploading")
+                            : "")
+                    << (m_water->stats().uploadsPending ? ", water uploading" : "");
             // S3: a step's values go up over frames: the next frame is asked for until whole.
-            if (s.pending || m_mesh->stats().uploadsPending)
+            // Long frames Step 2 (2026-12-20): the locator's tables and the water likewise.
+            if (s.pending || m_mesh->stats().uploadsPending || m_water->stats().uploadsPending)
                 update();
         }
     }
@@ -522,6 +537,12 @@ void GlobeSceneItem::setParticles(std::shared_ptr<const ParticlesSnapshot> parti
     update();
 }
 
+void GlobeSceneItem::reportUploadsForTests(const Uploads &uploads)
+{
+    m_uploads = uploads;
+    emit frameRendered();
+}
+
 void GlobeSceneItem::setWater(std::shared_ptr<const WaterSnapshot> water)
 {
     if (water == m_water)
@@ -543,6 +564,22 @@ void GlobeSceneItem::setWaterLook(const WaterLook &look)
     if (look == m_waterLook)
         return;
     m_waterLook = look;
+    update();
+}
+
+void GlobeSceneItem::setGroundwaterTable(std::shared_ptr<const WaterLevelsSnapshot> table)
+{
+    if (table == m_groundwaterTable)
+        return;
+    m_groundwaterTable = std::move(table);
+    update();
+}
+
+void GlobeSceneItem::setGroundwaterTableLook(const GroundwaterTableLook &look)
+{
+    if (look == m_groundwaterTableLook)
+        return;
+    m_groundwaterTableLook = look;
     update();
 }
 

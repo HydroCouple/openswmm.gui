@@ -26,6 +26,11 @@
  *            water hides at least the minimum opacity of the bed; the foam band is measured from
  *            the minimum depth. GLOBE_WATER_LOOK_H5=<a .2d.h5> renders a real run before and after
  *            (images in tests/output/globe3d/p5/look).
+ *            Long frames (2026-12-19): theVerticesUploadChunkByChunk: the vertex buffer, read back,
+ *            holds the chunks' vertices in order; the pass copied none of them.
+ *            Long frames Step 2 (2026-12-20): theVerticesUploadOverFrames and
+ *            theLevelsUploadOverFrames: under a small upload budget the vertices and a step's
+ *            levels go up over frames, each frame within it, the water drawn only once whole.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -55,6 +60,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QImage>
 #include <QOffscreenSurface>
 #include <QJsonArray>
@@ -77,6 +84,11 @@
 #include <set>
 #include <utility>
 #include <vector>
+
+#if defined(Q_OS_MACOS)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 
 using namespace openswmmvis::scene;
 
@@ -210,6 +222,30 @@ constexpr int vid(int i, int j)
 double bedOf(int i, int j)
 {
     return slopingBed(kX0 + i * kSpacing, kY0 + j * kSpacing);
+}
+
+/*!
+ * \brief Long frames Step 2 (2026-12-20): the first \p bytes a Metal buffer holds now, read from
+ *        its MTLBuffer's contents and not through QRhi (whose readback first writes the pieces
+ *        still pending); empty off Metal, or for a buffer Qt keeps once per frame in flight.
+ */
+QByteArray inMetalBuffer(QRhiBuffer *buffer, qsizetype bytes)
+{
+#if defined(Q_OS_MACOS)
+    if (!buffer)
+        return {};
+    const QRhiBuffer::NativeBuffer native = buffer->nativeBuffer();
+    if (native.slotCount != 1 || !native.objects[0])
+        return {};
+    const id object = *static_cast<const id *>(native.objects[0]);
+    const void *contents =
+        reinterpret_cast<void *(*)(id, SEL)>(objc_msgSend)(object, sel_registerName("contents"));
+    return contents ? QByteArray(static_cast<const char *>(contents), bytes) : QByteArray();
+#else
+    Q_UNUSED(buffer);
+    Q_UNUSED(bytes);
+    return {};
+#endif
 }
 
 /*! \brief Cell \p c's level as identifyCell gives it: its corner-mean bed plus \p depth. */
@@ -548,6 +584,12 @@ class TestSceneWater : public QObject
 private slots:
     void theSurfaceStandsOnTheBed();
     void ripplesRunAcrossChunks();
+    void theVerticesUploadChunkByChunk();
+    // Long frames Step 2 (2026-12-20): the vertices and a step's levels go up over frames
+    void theVerticesUploadOverFrames();
+    void theLevelsUploadOverFrames();
+    // C-6 M2 (2026-12-25): a slim copy of the water draws the vertices on the GPU
+    void aSlimWaterDrawsTheUploadedVertices();
     void aVertexOfWetCellsTakesTheirMeanLevel();
     void aRingVertexTakesTheHighestNeighborLevel();
     void twoRingsOutThereIsNoWater();
@@ -572,6 +614,17 @@ private slots:
     void fastWaterIsRougherThanStill();
     void foamRidesTheFlowAndMarksRapids();
     void foamMarksTheShallowEdgeOnly();
+    // Owner 2026-12-25: a more realistic look
+    void theRipplesShowWithoutTheHillshade();
+    void rippledWaterGlintsInGradedFlecks();
+    void farGlitterTwinkles();
+    void theWavesNeverLineUp();
+    void theGustsShadeOnlyFarWater();
+    void farWaterMirrorsTheSkyInStreaks();
+    void farWaterHidesMoreOfItsBed();
+    void rippledWaterIsGlossyByDay();
+    void theCurrentCarriesTheRipplesWithoutAJump();
+    void theCellsEdgesDrawNoLines();
     // Owner look R37: the boundary
     void theLookCarriesTheStyle();
     void theWaterEndsAtTheMinimumDepth();
@@ -579,6 +632,8 @@ private slots:
     void anEdgeLineMarksTheBoundary();
     void shallowWaterHidesAtLeastTheMinimumOpacity();
     void bellingeLook();
+    void channelLook();
+    void theWaterCost();
     // Owner 2026-12-08: the mesh on the terrain (D5)
     void shallowWaterShowsOverItsCells();
 };
@@ -696,6 +751,348 @@ void TestSceneWater::ripplesRunAcrossChunks()
     const bool shared = std::any_of(chunksOf.begin(), chunksOf.end(),
                                     [](const auto &entry) { return entry.second.size() > 1; });
     QVERIFY2(shared, "no vertex is held by two chunks: the test proves nothing");
+}
+
+void TestSceneWater::theVerticesUploadChunkByChunk()
+{
+    // Long frames (2026-12-19): the water's vertex buffer is filled from each chunk's own
+    // vertices at its place, with nothing copied by the pass (at 10M quads it first joined every
+    // chunk into one ~960 MB vector on the GUI thread, most of a 2.1 s frame). The buffer holds
+    // the chunks' vertices in order, as before.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    // 60 km across in squares of 15 km, a gentle bed: several chunks (ripplesRunAcrossChunks),
+    // every cell 1 m deep.
+    WaterScene scene(
+        grid(4, 4, 15000.0,
+             [](double x, double y) { return kBaseHeight + 1e-3 * (x - kX0) + 5e-4 * (y - kY0); }),
+        {std::vector<float>(32, 1.0f)});
+    const auto water = buildWaterSnapshot(scene.layer, scene.frame, nullptr);
+    QVERIFY(water);
+    QVERIFY2(water->chunks.size() >= 2,
+             qPrintable(QStringLiteral("%1 chunk: the test needs more").arg(water->chunks.size())));
+    scene.water->setWater(water);
+    scene.lookDown(30000.0, 30000.0, 120000.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    QVERIFY(!offscreen.drawOnce(scene.renderer, inputFor(scene.camera)).isNull());
+    const WaterPass::Stats stats = scene.water->stats();
+    QVERIFY2(stats.uploadedGeometry, "the first frame did not make the vertex buffer");
+
+    // The buffer, read back, holds every chunk's vertices in order.
+    QByteArray want;
+    for (const WaterChunk &chunk : water->chunks)
+        want.append(reinterpret_cast<const char *>(chunk.vertices.data()),
+                    qsizetype(chunk.vertices.size() * sizeof(WaterVertex)));
+    QRhi &rhi = *device.rhi;
+    QRhiReadbackResult result;
+    QRhiCommandBuffer *commands = nullptr;
+    QCOMPARE(rhi.beginOffscreenFrame(&commands), QRhi::FrameOpSuccess);
+    QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+    batch->readBackBuffer(scene.water->verticesForTests(), 0, quint32(want.size()), &result);
+    commands->resourceUpdate(batch);
+    rhi.endOffscreenFrame();
+    QCOMPARE(result.data.size(), want.size());
+    QVERIFY2(result.data == want, "the vertex buffer is not the chunks' vertices in order");
+    // And the pass copied none of it.
+    QVERIFY2(stats.stagedBytes == 0,
+             qPrintable(QStringLiteral("the pass copied %1 bytes to upload the vertices")
+                            .arg(stats.stagedBytes)));
+    scene.renderer.release();
+}
+
+void TestSceneWater::theVerticesUploadOverFrames()
+{
+    // Long frames Step 2 (2026-12-20): the water's vertices go up over frames, at most the upload
+    // budget a frame (whole vertices, one at least), and the water draws only once all are up:
+    // until then the frame shows no water. On Metal each frame's piece is in the buffer by the
+    // end of its frame (Qt writes a static buffer's pieces at its first use otherwise: every
+    // piece in the frame that first draws the water). At 10M quads the ~960 MB went up in one
+    // frame.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    const auto bed = [](double x, double y) {
+        return kBaseHeight + 1e-3 * (x - kX0) + 5e-4 * (y - kY0);
+    };
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const auto differing = [](const QImage &a, const QImage &b) {
+        int n = 0;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x)
+                n += colorDistance(a.pixelColor(x, y), b.pixelColor(x, y)) > 2 ? 1 : 0;
+        return n;
+    };
+
+    // The references: the water whole in one frame (the default budget), and no water.
+    WaterScene reference(grid(4, 4, 15000.0, bed), {std::vector<float>(32, 1.0f)});
+    reference.lookDown(30000.0, 30000.0, 120000.0);
+    const GlobeRenderer::FrameInput input = inputFor(reference.camera);
+    const QImage whole = offscreen.draw(reference.renderer, input);
+    reference.water->setWater(nullptr);
+    const QImage dry = offscreen.draw(reference.renderer, input);
+    QVERIFY(!whole.isNull() && !dry.isNull());
+    QVERIFY2(differing(whole, dry) > 1000, "the water adds nothing to the picture");
+    reference.renderer.release();
+
+    WaterScene scene(grid(4, 4, 15000.0, bed), {std::vector<float>(32, 1.0f)});
+    scene.lookDown(30000.0, 30000.0, 120000.0);
+    const auto water = buildWaterSnapshot(scene.layer, scene.frame, nullptr);
+    QVERIFY(water);
+    scene.water->setWater(water);
+    QByteArray want; // every chunk's vertices in order
+    for (const WaterChunk &chunk : water->chunks)
+        want.append(reinterpret_cast<const char *>(chunk.vertices.data()),
+                    qsizetype(chunk.vertices.size() * sizeof(WaterVertex)));
+    constexpr qint64 kBudget = 16 * qint64(sizeof(WaterVertex)); // 16 vertices a frame
+    scene.water->setUploadBudget(kBudget);
+    QRhi &rhi = *device.rhi;
+    // Metal with compute: the buffer is kept once and its contents can be read directly.
+    const bool direct = rhi.backend() == QRhi::Metal && rhi.isFeatureSupported(QRhi::Compute);
+    int frames = 0;
+    qint64 uploaded = 0;
+    WaterPass::Stats stats;
+    do {
+        const QImage shown = offscreen.drawOnce(scene.renderer, input);
+        QVERIFY(!shown.isNull());
+        stats = scene.water->stats();
+        ++frames;
+        if (stats.uploadedGeometry) {
+            QVERIFY2(stats.uploadedBytes > 0 && stats.uploadedBytes <= kBudget,
+                     qPrintable(QStringLiteral("frame %1 wrote %2 bytes of vertices (budget %3)")
+                                    .arg(frames)
+                                    .arg(stats.uploadedBytes)
+                                    .arg(kBudget)));
+            uploaded += stats.uploadedBytes;
+        }
+        if (stats.uploadsPending) {
+            QVERIFY2(stats.triangles == 0, "the water drew before its vertices were all up");
+            QCOMPARE(differing(shown, dry), 0);
+        }
+        if (direct && uploaded > 0)
+            QVERIFY2(inMetalBuffer(scene.water->verticesForTests(), qsizetype(uploaded)) ==
+                         want.left(qsizetype(uploaded)),
+                     qPrintable(QStringLiteral("after frame %1 the first %2 bytes are not in the "
+                                               "Metal buffer")
+                                    .arg(frames)
+                                    .arg(uploaded)));
+    } while (stats.uploadsPending && frames < 200);
+    QVERIFY2(!stats.uploadsPending, "the vertices were never all up");
+    QCOMPARE(uploaded, qint64(want.size()));
+    QVERIFY2(frames >= 3, "the budget sliced nothing");
+
+    // All up: the water draws, as it does whole in one frame.
+    const QImage shown = offscreen.drawOnce(scene.renderer, input);
+    QVERIFY(scene.water->stats().triangles > 0);
+    QCOMPARE(differing(shown, whole), 0);
+    // And the buffer holds every chunk's vertices in order.
+    QRhiReadbackResult result;
+    QRhiCommandBuffer *commands = nullptr;
+    QCOMPARE(rhi.beginOffscreenFrame(&commands), QRhi::FrameOpSuccess);
+    QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+    batch->readBackBuffer(scene.water->verticesForTests(), 0, quint32(want.size()), &result);
+    commands->resourceUpdate(batch);
+    rhi.endOffscreenFrame();
+    QVERIFY2(result.data == want, "the vertex buffer is not the chunks' vertices in order");
+    scene.renderer.release();
+}
+
+void TestSceneWater::theLevelsUploadOverFrames()
+{
+    // Long frames Step 2 (2026-12-20): a step's levels go up over frames into a second texture,
+    // at most the upload budget a frame (whole rows, one at least), from the snapshot's own
+    // memory; the step before stays shown until the new one is whole, then the two swap. A newer
+    // step arriving part way starts over and is what ends up. Before the first step is whole no
+    // water draws. At 10M vertices a step's 160 MB went up in one frame, copied twice first.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    // 64 x 64 squares of 1 km: 4,225 vertices, three rows of levels; steps 0.5, 1 and 1.5 m deep.
+    const std::size_t cells = 2 * 64 * 64;
+    WaterScene scene(
+        grid(64, 64, 1000.0,
+             [](double x, double y) { return kBaseHeight + 1e-3 * (x - kX0) + 5e-4 * (y - kY0); }),
+        {std::vector<float>(cells, 0.5f), std::vector<float>(cells, 1.0f),
+         std::vector<float>(cells, 1.5f)});
+    scene.lookDown(32000.0, 32000.0, 120000.0);
+    std::vector<std::shared_ptr<const WaterLevelsSnapshot>> steps;
+    for (int time = 0; time < 3; ++time) {
+        scene.layer.setCurrentTimeIndex(time);
+        steps.push_back(buildWaterLevels(scene.layer));
+        QVERIFY(steps.back());
+    }
+    constexpr qint64 kRow = qint64(kWaterLevelsWidth) * 4 * qint64(sizeof(float));
+    QCOMPARE(qint64(steps[0]->texels.size() * sizeof(float)), 3 * kRow);
+    QVERIFY2(steps[0]->texels != steps[1]->texels && steps[1]->texels != steps[2]->texels,
+             "the steps' levels are alike");
+    const auto bytesOf = [](const std::shared_ptr<const WaterLevelsSnapshot> &step) {
+        return QByteArray(reinterpret_cast<const char *>(step->texels.data()),
+                          qsizetype(step->texels.size() * sizeof(float)));
+    };
+    QRhi &rhi = *device.rhi;
+    const auto shownLevels = [&] {
+        QRhiReadbackResult result;
+        QRhiCommandBuffer *commands = nullptr;
+        QRhiTexture *texture = scene.water->levelsForTests();
+        if (!texture || rhi.beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
+            return QByteArray();
+        QRhiResourceUpdateBatch *batch = rhi.nextResourceUpdateBatch();
+        batch->readBackTexture(QRhiReadbackDescription(texture), &result);
+        commands->resourceUpdate(batch);
+        rhi.endOffscreenFrame();
+        return result.data;
+    };
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    scene.water->setUploadBudget(kRow); // one row of levels a frame
+    scene.water->setLevels(steps[0]);
+    // One frame: within the budget, nothing copied by the pass.
+    const auto frame = [&](int at) {
+        QVERIFY(!offscreen.drawOnce(scene.renderer, input).isNull());
+        const WaterPass::Stats &stats = scene.water->stats();
+        QVERIFY2(stats.uploadedBytes <= kRow,
+                 qPrintable(QStringLiteral("frame %1 wrote %2 bytes (budget %3)")
+                                .arg(at)
+                                .arg(stats.uploadedBytes)
+                                .arg(kRow)));
+        QVERIFY2(stats.stagedBytes == 0,
+                 qPrintable(QStringLiteral("frame %1: the pass copied %2 bytes")
+                                .arg(at)
+                                .arg(stats.stagedBytes)));
+    };
+
+    // The first step (after the vertices): no water until it is whole.
+    int frames = 0;
+    do {
+        frame(++frames);
+        if (QTest::currentTestFailed())
+            return;
+        if (scene.water->stats().uploadsPending)
+            QVERIFY2(scene.water->stats().triangles == 0,
+                     "the water drew before its first step was whole");
+    } while (scene.water->stats().uploadsPending && frames < 400);
+    QVERIFY2(!scene.water->stats().uploadsPending, "the first step never became whole");
+    QVERIFY(scene.water->stats().triangles > 0);
+    QVERIFY2(shownLevels() == bytesOf(steps[0]), "the levels shown are not the first step's");
+
+    // The second step: one frame in, the first still shown and the water still drawn.
+    scene.water->setLevels(steps[1]);
+    frame(1);
+    if (QTest::currentTestFailed())
+        return;
+    QVERIFY2(scene.water->stats().uploadsPending && scene.water->stats().uploadedLevels,
+             "the second step went up in one frame");
+    QVERIFY2(scene.water->stats().triangles > 0, "the water stopped drawing for the second step");
+    QVERIFY2(shownLevels() == bytesOf(steps[0]), "the first step left before the second was whole");
+
+    // The third arrives before the second is whole: the first stays shown until the third is,
+    // and what then shows is the third, no row of the second in it.
+    scene.water->setLevels(steps[2]);
+    frames = 0;
+    do {
+        frame(++frames);
+        if (QTest::currentTestFailed())
+            return;
+        if (scene.water->stats().uploadsPending) {
+            QVERIFY(scene.water->stats().triangles > 0);
+            QVERIFY2(shownLevels() == bytesOf(steps[0]), "a step showed before it was whole");
+        }
+    } while (scene.water->stats().uploadsPending && frames < 400);
+    QVERIFY2(!scene.water->stats().uploadsPending, "the third step never became whole");
+    QVERIFY2(frames >= 3, "the budget sliced nothing");
+    QVERIFY2(shownLevels() == bytesOf(steps[2]), "the levels shown are not the third step's");
+    scene.renderer.release();
+}
+
+void TestSceneWater::aSlimWaterDrawsTheUploadedVertices()
+{
+    // C-6 M2 (2026-12-25): once the vertices are whole on the GPU the view keeps a slim copy of
+    // the water (each chunk's anchor and frame, no vertices: 0.93 GB at 10M quads). The pass
+    // draws it as before, uploading nothing; after a release (a device reset) it has no vertices:
+    // it draws no water and wants the whole copy back.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    const auto bed = [](double x, double y) {
+        return kBaseHeight + 1e-3 * (x - kX0) + 5e-4 * (y - kY0);
+    };
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const auto differing = [](const QImage &a, const QImage &b) {
+        int n = 0;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x)
+                n += colorDistance(a.pixelColor(x, y), b.pixelColor(x, y)) > 2 ? 1 : 0;
+        return n;
+    };
+    const auto same = [](const Vec3d &p, const Vec3d &q) {
+        return p.x == q.x && p.y == q.y && p.z == q.z;
+    };
+
+    WaterScene scene(grid(4, 4, 15000.0, bed), {std::vector<float>(32, 1.0f)});
+    scene.lookDown(30000.0, 30000.0, 120000.0);
+    const GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    const auto water = buildWaterSnapshot(scene.layer, scene.frame, nullptr);
+    QVERIFY(water && !water->slim);
+    scene.water->setWater(nullptr);
+    const QImage dry = offscreen.draw(scene.renderer, input);
+    scene.water->setWater(water);
+    const QImage whole = offscreen.draw(scene.renderer, input);
+    QVERIFY(!dry.isNull() && !whole.isNull());
+    QVERIFY2(differing(whole, dry) > 1000, "the water adds nothing to the picture");
+    const WaterPass::Stats wholeStats = scene.water->stats();
+    QVERIFY(wholeStats.triangles > 0);
+    QCOMPARE(wholeStats.geometryRevision, water->revision);
+    QVERIFY(!wholeStats.wantsFull);
+
+    // The slim copy: the header and each chunk's anchor, up and planar offset; no vertices.
+    const auto slim = slimWaterSnapshot(*water);
+    QVERIFY(slim && slim->slim);
+    QCOMPARE(slim->revision, water->revision);
+    QCOMPARE(slim->geomRevision, water->geomRevision);
+    QCOMPARE(slim->vertexCount, water->vertexCount);
+    QCOMPARE(slim->heightScale, water->heightScale);
+    QCOMPARE(slim->metersPerUnit, water->metersPerUnit);
+    QVERIFY(same(slim->east, water->east) && same(slim->north, water->north));
+    QCOMPARE(slim->chunks.size(), water->chunks.size());
+    for (std::size_t c = 0; c < water->chunks.size(); ++c) {
+        const WaterChunk &p = slim->chunks[c];
+        const WaterChunk &q = water->chunks[c];
+        QVERIFY(same(p.anchor, q.anchor) && same(p.up, q.up));
+        QVERIFY(p.planar.x() == q.planar.x() && p.planar.y() == q.planar.y());
+        QVERIFY2(p.vertices.empty(), "the slim copy holds vertices");
+    }
+
+    // Drawn from the slim copy: the same picture, nothing uploaded.
+    scene.water->setWater(slim);
+    const QImage fromSlim = offscreen.drawOnce(scene.renderer, input);
+    WaterPass::Stats stats = scene.water->stats();
+    QCOMPARE(stats.uploadedBytes, qint64(0));
+    QVERIFY(!stats.uploadedGeometry);
+    QVERIFY(!stats.wantsFull);
+    QCOMPARE(stats.triangles, wholeStats.triangles);
+    QCOMPARE(stats.geometryRevision, water->revision);
+    QCOMPARE(differing(fromSlim, whole), 0);
+
+    // Released (a device reset): no vertices to draw from; no water, and the whole copy wanted.
+    scene.renderer.release();
+    const QImage released = offscreen.draw(scene.renderer, input);
+    stats = scene.water->stats();
+    QVERIFY2(stats.wantsFull, "the slim water did not ask for the whole copy");
+    QCOMPARE(stats.triangles, 0);
+    QCOMPARE(stats.uploadedBytes, qint64(0));
+    QCOMPARE(stats.geometryRevision, quint64(0));
+    QCOMPARE(differing(released, dry), 0);
+
+    // The whole copy back: it goes up and draws as before.
+    scene.water->setWater(water);
+    const QImage back = offscreen.draw(scene.renderer, input);
+    QVERIFY(!scene.water->stats().wantsFull);
+    QCOMPARE(differing(back, whole), 0);
+    scene.renderer.release();
 }
 
 void TestSceneWater::aVertexOfWetCellsTakesTheirMeanLevel()
@@ -1392,13 +1789,34 @@ void TestSceneWater::grazingWaterMirrorsTheSky()
     const QImage image = offscreen.draw(scene.renderer, inputFor(scene.camera));
     QVERIFY(!image.isNull());
     image.save(outputDir() + QStringLiteral("/fresnel.png"));
-    // About 12 degrees down near, 4 far.
-    const QColor nearby = image.pixelColor(
-        pixelOf(scene.camera, worldAt(scene.frame, 45.0, 20.0, kBaseHeight + 1.0)));
+    // About 4 degrees down there; 45 at the middle of the second view.
     const QColor far = image.pixelColor(
         pixelOf(scene.camera, worldAt(scene.frame, 45.0, 85.0, kBaseHeight + 1.0)));
-    QVERIFY2(far.blue() > nearby.blue() + 30 && far.red() < nearby.red() - 30,
-             qPrintable(QStringLiteral("near %1, far %2").arg(nearby.name(), far.name())));
+    scene.camera.lookAt(worldAt(scene.frame, 45.0, 45.0, kBaseHeight + 1.0), 60.0, 0.0, 45.0);
+    const QImage tilted = offscreen.draw(scene.renderer, inputFor(scene.camera));
+    QVERIFY(!tilted.isNull());
+    tilted.save(outputDir() + QStringLiteral("/fresnel_tilted.png"));
+    const QColor middling = tilted.pixelColor(200, 150);
+    scene.camera.lookAt(worldAt(scene.frame, 45.0, 45.0, kBaseHeight + 1.0), 60.0, 0.0, 80.0);
+    // Owner 2026-12-25: by day the sky it mirrors is the daylight's, pale at the horizon, so the
+    // far water gains green and blue (its red hardly falls).
+    QVERIFY2(far.blue() > middling.blue() + 60 && far.green() > middling.green() + 60,
+             qPrintable(QStringLiteral("middling %1, far %2").arg(middling.name(), far.name())));
+    // With the sun down it mirrors the backdrop's sky: darker, and bluer than it is green.
+    GlobeRenderer::FrameInput night = inputFor(scene.camera);
+    night.sunAltitude = -10.0;
+    const QImage dark = offscreen.draw(scene.renderer, night);
+    dark.save(outputDir() + QStringLiteral("/fresnel_night.png"));
+    const QColor farNight =
+        dark.pixelColor(pixelOf(scene.camera, worldAt(scene.frame, 45.0, 85.0, kBaseHeight + 1.0)));
+    QVERIFY2(luminance(far) > luminance(farNight) + 50 && farNight.blue() > farNight.green() + 10,
+             qPrintable(QStringLiteral("day %1, night %2").arg(far.name(), farNight.name())));
+    // By day the sky is far brighter than the display's white, so a middling tilt mirrors a good
+    // share of it (Schlick's second power, not the fifth, and at the daylight's strength): blue
+    // over 56; 18 by the fifth, 30 at the display's strength. The body under it is darker (red
+    // under 200, not 255).
+    QVERIFY2(middling.blue() > 38 && middling.red() < 220,
+             qPrintable(QStringLiteral("middling %1").arg(middling.name())));
 }
 
 namespace
@@ -1531,7 +1949,8 @@ void TestSceneWater::roughWaterReflectsLessSkyAtGrazing()
     mirror.save(outputDir() + QStringLiteral("/grazing_mirror.png"));
     rough.save(outputDir() + QStringLiteral("/grazing_rough.png"));
     const QColor m = mirror.pixelColor(far), r = rough.pixelColor(far);
-    QVERIFY2(r.blue() < m.blue() - 10 && r.red() > m.red() + 10,
+    // The sky's green and blue fall (the red is the body's, which the wind's streaks shade).
+    QVERIFY2(r.blue() < m.blue() - 10 && r.green() < m.green() - 10,
              qPrintable(QStringLiteral("mirror %1, rough %2").arg(m.name(), r.name())));
 }
 
@@ -1578,32 +1997,29 @@ void TestSceneWater::theSunGlowsInTheSky()
 
 void TestSceneWater::theWaterMirrorsTheSunsGlow()
 {
-    // The water's sky (skySeen) carries the same glow as globe_sky.frag's: a mirror pool seen at
-    // a grazing angle toward a low sun is warmer where the sun's glow is mirrored than with the
-    // sun behind the eye. Opaque red water without glint, so the glow is all that changes (the
-    // body's sunlight is the same at either azimuth).
+    // The water's sky (skySeen) carries the same glow as globe_sky.frag's: a mirror pool seen
+    // toward the sun is warmer where the sun's glow is mirrored than with the sun behind the eye. Opaque black water without glint, so the glow is all that changes.
     Device device = openDevice();
     if (!device.rhi)
         QSKIP("No QRhi device with texture arrays");
     WaterScene scene(grid(30, 30, kSpacing, flatBed), {std::vector<float>(1800, 1.0f)});
     WaterLook look;
-    look.shallow = look.deep = QColor(255, 0, 0);
+    look.shallow = look.deep = QColor(0, 0, 0);
     look.clarity = 0.05;
     look.waves = 0.0;
     look.glint = 0.0;
     look.shoreline = false;
     look.edgeWidth = 0.0;
     scene.water->setLook(look);
-    // 600 m from the pool's middle, 8 degrees over the water, facing north; the far end of the
-    // pool mirrors the sky about 8 degrees over the northern horizon, where the sun stands.
+    // 60 m from the pool's middle, 40 degrees over the water, facing north; the middle mirrors the
+    // sky 40 degrees over the northern horizon, where the sun stands (lower down the mirrored
+    // daylight is near the display's white, and the glow with it).
     scene.camera.setMode(SceneCameraModel::Mode::Perspective);
-    scene.camera.lookAt(worldAt(scene.frame, 150.0, 150.0, kBaseHeight + 1.0), 600.0, 0.0, 82.0);
+    scene.camera.lookAt(worldAt(scene.frame, 150.0, 150.0, kBaseHeight + 1.0), 60.0, 0.0, 50.0);
     Offscreen offscreen(*device.rhi, QSize(400, 300));
     QVERIFY(offscreen.ok);
     GlobeRenderer::FrameInput input = inputFor(scene.camera);
-    input.sunAltitude = 8.0;
-    const QPoint far = pixelOf(scene.camera, worldAt(scene.frame, 150.0, 260.0, kBaseHeight + 1.0));
-    QVERIFY(QRect(0, 0, 400, 300).contains(far));
+    input.sunAltitude = 40.0;
     input.sunAzimuth = 180.0;
     const QImage behind = offscreen.draw(scene.renderer, input);
     QVERIFY(!behind.isNull());
@@ -1611,7 +2027,7 @@ void TestSceneWater::theWaterMirrorsTheSunsGlow()
     const QImage ahead = offscreen.draw(scene.renderer, input);
     behind.save(outputDir() + QStringLiteral("/glow_sun_behind.png"));
     ahead.save(outputDir() + QStringLiteral("/glow_sun_ahead.png"));
-    const QColor warm = ahead.pixelColor(far), cool = behind.pixelColor(far);
+    const QColor warm = ahead.pixelColor(200, 150), cool = behind.pixelColor(200, 150);
     QVERIFY2(luminance(warm) > luminance(cool) + 8 &&
                  warm.red() - warm.blue() > cool.red() - cool.blue() + 5,
              qPrintable(QStringLiteral("sun ahead %1, behind %2").arg(warm.name(), cool.name())));
@@ -1801,6 +2217,484 @@ void TestSceneWater::foamMarksTheShallowEdgeOnly()
             QCOMPARE(overNothing.pixelColor(x, y), nothing.pixelColor(x, y));
 }
 
+namespace
+{
+/*! \brief Opaque water of one color, no glint and no boundary line: what varies is the optics'. */
+WaterLook plainLook()
+{
+    WaterLook look;
+    look.shallow = look.deep = QColor(60, 120, 140);
+    look.clarity = 0.05;
+    look.glint = 0.0;
+    look.edgeWidth = 0.0;
+    return look;
+}
+
+/*! \brief The mean of |a - b|'s luminance over \p area. */
+double meanLuminanceDifference(const QImage &a, const QImage &b, const QRect &area)
+{
+    double sum = 0.0;
+    int n = 0;
+    for (int y = area.top(); y <= area.bottom(); ++y)
+        for (int x = area.left(); x <= area.right(); ++x, ++n)
+            sum += std::abs(luminance(a.pixelColor(x, y)) - luminance(b.pixelColor(x, y)));
+    return sum / std::max(1, n);
+}
+} // namespace
+
+void TestSceneWater::theRipplesShowWithoutTheHillshade()
+{
+    // Owner 2026-12-25 (a more realistic look): the ripples read all over the surface, not only
+    // where the sun glints: a facet turned to the sun is lighter, one turned away darker, with
+    // the hillshade off too. Opaque water of one color with no glint, seen from straight above
+    // (the zenith mirrored, hardly any of it): the sun in the east and in the west light opposite
+    // facets, so the two views differ by the relief; a mirror has none.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    WaterScene scene(grid(9, 9, kSpacing, flatBed), {std::vector<float>(162, 1.0f)});
+    // A pixel is about 7 cm: it resolves every ripple.
+    scene.lookDown(45.0, 45.0, 30.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    QVERIFY(!input.hillshade);
+    input.sunAltitude = 45.0;
+    const QRect area(20, 20, 360, 260);
+    double relief[2] = {0.0, 0.0};
+    for (int rippled = 0; rippled < 2; ++rippled) {
+        WaterLook look = plainLook();
+        look.waves = rippled ? 1.0 : 0.0;
+        scene.water->setLook(look);
+        input.sunAzimuth = 90.0;
+        const QImage east = offscreen.draw(scene.renderer, input);
+        input.sunAzimuth = 270.0;
+        const QImage west = offscreen.draw(scene.renderer, input);
+        QVERIFY(!east.isNull() && !west.isNull());
+        if (rippled) {
+            east.save(outputDir() + QStringLiteral("/relief_sun_east.png"));
+            west.save(outputDir() + QStringLiteral("/relief_sun_west.png"));
+        }
+        relief[rippled] = meanLuminanceDifference(east, west, area);
+    }
+    QVERIFY2(relief[0] < 0.5, qPrintable(QStringLiteral("mirror relief %1").arg(relief[0])));
+    QVERIFY2(relief[1] > 5.0, qPrintable(QStringLiteral("rippled relief %1").arg(relief[1])));
+}
+
+void TestSceneWater::rippledWaterGlintsInGradedFlecks()
+{
+    // Owner 2026-12-25: the glint on rippled water was white blobs with hard edges. The capillary
+    // waves no view resolves spread the mirrored sun, so a fleck is graded: most of the pixels the
+    // sun lights are between the body's shade and white.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    WaterScene scene(grid(9, 9, kSpacing, flatBed), {std::vector<float>(162, 1.0f)});
+    WaterLook look = plainLook();
+    look.glint = 1.0;
+    scene.water->setLook(look);
+    // Looking north 30 degrees down from 25 m (a pixel resolves the ripples), the sun ahead 30
+    // degrees up: the view ray mirrors into it.
+    scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+    scene.camera.lookAt(worldAt(scene.frame, 45.0, 45.0, kBaseHeight + 1.0), 25.0, 0.0, 60.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    input.sunAltitude = 30.0;
+    input.sunAzimuth = 0.0;
+    const QImage ahead = offscreen.draw(scene.renderer, input);
+    look.glint = 0.0;
+    scene.water->setLook(look);
+    const QImage unlit = offscreen.draw(scene.renderer, input);
+    QVERIFY(!ahead.isNull() && !unlit.isNull());
+    ahead.save(outputDir() + QStringLiteral("/glint_flecks.png"));
+    // The pixels the sun lights, and the steps between neighbors (right and down) of over a
+    // third of the range: a hard edge is one step, a graded one none.
+    int lit = 0, steps = 0;
+    for (int y = 0; y + 1 < ahead.height(); ++y)
+        for (int x = 0; x + 1 < ahead.width(); ++x) {
+            const double here = luminance(ahead.pixelColor(x, y));
+            lit += here - luminance(unlit.pixelColor(x, y)) > 20.0 ? 1 : 0;
+            steps += std::abs(here - luminance(ahead.pixelColor(x + 1, y))) > 90.0 ? 1 : 0;
+            steps += std::abs(here - luminance(ahead.pixelColor(x, y + 1))) > 90.0 ? 1 : 0;
+        }
+    // Mirror-sharp facets step at every fleck's edge: one step to seven lit pixels here.
+    QVERIFY2(lit > 4000 && steps * 10 < lit,
+             qPrintable(QStringLiteral("%1 lit pixels, %2 steps").arg(lit).arg(steps)));
+}
+
+void TestSceneWater::farGlitterTwinkles()
+{
+    // Owner 2026-12-25: far out, where a pixel resolves no ripple, the sun's glitter twinkles: its
+    // facets flash one at a time, so a fifth of a second (the wind's patches move 0.2 m, a small
+    // part of a pixel) changes it. A mirror does not twinkle.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    WaterScene scene(grid(30, 30, kSpacing, flatBed), {std::vector<float>(1800, 1.0f)});
+    // Looking north 30 degrees down from 1.5 km, the sun ahead 30 degrees up.
+    scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+    scene.camera.lookAt(worldAt(scene.frame, 150.0, 150.0, kBaseHeight + 1.0), 1500.0, 0.0, 60.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    input.sunAltitude = 30.0;
+    input.sunAzimuth = 0.0;
+    const QPoint a = pixelOf(scene.camera, worldAt(scene.frame, 40.0, 40.0, kBaseHeight + 1.0));
+    const QPoint b = pixelOf(scene.camera, worldAt(scene.frame, 260.0, 260.0, kBaseHeight + 1.0));
+    const QPoint c = pixelOf(scene.camera, worldAt(scene.frame, 100.0, 260.0, kBaseHeight + 1.0));
+    const QPoint d = pixelOf(scene.camera, worldAt(scene.frame, 200.0, 260.0, kBaseHeight + 1.0));
+    const QRect pool(QPoint(c.x(), std::min(a.y(), b.y())), QPoint(d.x(), std::max(a.y(), b.y())));
+    QVERIFY2(pool.width() > 20 && pool.height() > 20,
+             qPrintable(QStringLiteral("pool %1 x %2").arg(pool.width()).arg(pool.height())));
+    for (int rippled = 0; rippled < 2; ++rippled) {
+        WaterLook look = plainLook();
+        look.glint = 1.0;
+        look.waves = rippled ? 1.0 : 0.0;
+        scene.water->setLook(look);
+        scene.water->setTime(0.0);
+        const QImage t0 = offscreen.draw(scene.renderer, input);
+        scene.water->setTime(0.2);
+        const QImage t1 = offscreen.draw(scene.renderer, input);
+        QVERIFY(!t0.isNull() && !t1.isNull());
+        if (rippled) {
+            t0.save(outputDir() + QStringLiteral("/twinkle_t0.png"));
+            t1.save(outputDir() + QStringLiteral("/twinkle_t0.2.png"));
+        }
+        const int moved = differingIn(t0, t1, pool);
+        if (!rippled) {
+            QCOMPARE(moved, 0);
+            continue;
+        }
+        QVERIFY2(moved > pool.width() * pool.height() / 4,
+                 qPrintable(QStringLiteral("%1 of %2 pixels twinkled")
+                                .arg(moved)
+                                .arg(pool.width() * pool.height())));
+        // Flecks, not a white slab: lit and unlit pixels side by side.
+        QVERIFY2(luminanceSpread(t0, pool) > 30.0,
+                 qPrintable(QStringLiteral("glitter spread %1").arg(luminanceSpread(t0, pool))));
+    }
+}
+
+void TestSceneWater::theWavesNeverLineUp()
+{
+    // Owner 2026-12-25: four trains of waves alone repeat as a lattice (the glints stood in rows)
+    // and cross as a weave. The wander shifts each along its heading and gathers them into groups,
+    // one high where the one crossing it is low, and the chop breaks their crests, so a stretch of
+    // water looks like no other: over shifts of 2 to 10 m the ripples hardly match themselves.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    WaterScene scene(grid(9, 9, kSpacing, flatBed), {std::vector<float>(162, 1.0f)});
+    scene.water->setLook(plainLook());
+    // A pixel is about 7 cm, the view 29 m by 22 m.
+    scene.lookDown(45.0, 45.0, 30.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    input.sunAltitude = 45.0;
+    input.sunAzimuth = 90.0;
+    const double meters = 2.0 * 29.0 / 400.0; // a sample: every second pixel
+    double squares = 0.0, worst = 0.0;
+    int shifts = 0;
+    for (const double time : {0.0, 20.0, 40.0}) {
+        scene.water->setTime(time);
+        const QImage image = offscreen.draw(scene.renderer, input);
+        QVERIFY(!image.isNull());
+        if (time == 0.0)
+            image.save(outputDir() + QStringLiteral("/no_lattice.png"));
+        // The luminance less its mean, and the correlation of the ripples with themselves shifted.
+        const int w = image.width() / 2, h = image.height() / 2;
+        std::vector<double> l(std::size_t(w * h));
+        double mean = 0.0, power = 0.0;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                mean += l[std::size_t(y * w + x)] = luminance(image.pixelColor(2 * x, 2 * y));
+        mean /= double(w * h);
+        for (double &v : l) {
+            v -= mean;
+            power += v * v;
+        }
+        power /= double(w * h);
+        for (int dy = -70; dy <= 70; dy += 2)
+            for (int dx = 0; dx <= 70; dx += 2) {
+                const double lag = std::hypot(dx, dy) * meters;
+                if (lag < 2.0 || lag > 10.0)
+                    continue;
+                double sum = 0.0;
+                int n = 0;
+                for (int y = std::max(0, -dy); y < std::min(h, h - dy); ++y)
+                    for (int x = 0; x < w - dx; ++x, ++n)
+                        sum += l[std::size_t(y * w + x)] * l[std::size_t((y + dy) * w + x + dx)];
+                const double correlation = sum / std::max(1, n) / power;
+                squares += correlation * correlation;
+                ++shifts;
+                if (lag >= 5.0)
+                    worst = std::max(worst, correlation);
+            }
+    }
+    const double typical = std::sqrt(squares / shifts);
+    // Without the groups 0.177, without the shifts 0.204 (and 0.47 at the worst shift).
+    QVERIFY2(typical < 0.168, qPrintable(QStringLiteral("typical correlation %1").arg(typical)));
+    QVERIFY2(worst < 0.44, qPrintable(QStringLiteral("correlation %1 at its worst").arg(worst)));
+}
+
+void TestSceneWater::theGustsShadeOnlyFarWater()
+{
+    // Owner 2026-12-25: up close the wind's patches stained the body (dark blotches tens of
+    // meters wide); there the ripples show the gusts, so the patches shade the body only where a
+    // pixel cannot resolve the ripples (farWaterKeepsItsTexture). Up close, the wind carrying
+    // another patch over the view leaves its mean shade alone.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    WaterScene scene(grid(9, 9, kSpacing, flatBed), {std::vector<float>(162, 1.0f)});
+    scene.water->setLook(plainLook());
+    scene.lookDown(45.0, 45.0, 30.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    const QRect area(20, 20, 360, 260);
+    // Over 90 s the wind carries two patches' width over the view.
+    double least = 255.0, most = 0.0;
+    for (double time : {0.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0}) {
+        scene.water->setTime(time);
+        const QImage image = offscreen.draw(scene.renderer, input);
+        QVERIFY(!image.isNull());
+        const double mean = meanLuminance(image, area);
+        least = std::min(least, mean);
+        most = std::max(most, mean);
+    }
+    // Shading the body there moves the mean by 9 steps.
+    QVERIFY2(most - least < 2.0,
+             qPrintable(QStringLiteral("mean luminance %1 to %2").arg(least).arg(most)));
+}
+
+void TestSceneWater::farWaterMirrorsTheSkyInStreaks()
+{
+    // Owner 2026-12-25 ("further away it doesn't look like water"): with every ripple under a
+    // pixel, far water was one flat tint. At a middling tilt it mirrors a good share of the day's
+    // sky, in the streaks the wind draws; a mirror has no streaks (but the clouds).
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    WaterScene scene(grid(30, 30, kSpacing, flatBed), {std::vector<float>(1800, 1.0f)});
+    // Opaque red water: what is not red is the sky.
+    WaterLook look = plainLook();
+    look.shallow = look.deep = QColor(255, 0, 0);
+    scene.water->setLook(look);
+    scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const QRect area(140, 110, 120, 80);
+    const Vec3d middle = worldAt(scene.frame, 150.0, 150.0, kBaseHeight + 1.0);
+    const auto draw = [&](double range, const char *name) {
+        scene.camera.lookAt(middle, range, 0.0, 55.0);
+        GlobeRenderer::FrameInput input = inputFor(scene.camera);
+        input.sunAzimuth = 180.0; // behind the eye: no glow in the mirrored sky
+        const QImage image = offscreen.draw(scene.renderer, input);
+        image.save(outputDir() + QStringLiteral("/far_sky_%1.png").arg(QLatin1String(name)));
+        return image;
+    };
+    const QImage far = draw(600.0, "far");
+    look.waves = 0.0;
+    scene.water->setLook(look);
+    const QImage mirror = draw(600.0, "mirror");
+    QVERIFY(!far.isNull() && !mirror.isNull());
+    // The texture across the view (along it the sky pales toward the horizon): how much pixels
+    // six apart, 10 m, differ. The gusts' 45 m patches alone hardly do.
+    const auto texture = [&area](const QImage &image) {
+        double squares = 0.0;
+        for (int y = area.top(); y <= area.bottom(); ++y)
+            for (int x = area.left(); x <= area.right() - 6; ++x) {
+                const double d =
+                    luminance(image.pixelColor(x, y)) - luminance(image.pixelColor(x + 6, y));
+                squares += d * d;
+            }
+        return std::sqrt(squares / (area.height() * (area.width() - 6)));
+    };
+    const double farSky = meanLuminance(far, area);
+    // 87; 71 at the near water's share of it, 77 at the display's strength.
+    QVERIFY2(farSky > 80.0, qPrintable(QStringLiteral("far sky %1").arg(farSky)));
+    // 3.3; without the streaks 2.3, without the sky's or the body's share of them 1.4 and 2.1.
+    const double streaked = texture(far);
+    const double still = texture(mirror);
+    QVERIFY2(streaked > 2.8 && still < 1.8,
+             qPrintable(QStringLiteral("texture %1, a mirror's %2").arg(streaked).arg(still)));
+}
+
+void TestSceneWater::rippledWaterIsGlossyByDay()
+{
+    // Owner 2026-12-25 ("missing the plastic and reflective look real water demonstrates"): tilted
+    // and up close, by day, the water mirrors white clouds on a deep blue, and its ripples break
+    // them into bright and dark flecks. Not from above (the map keeps its colors), not at night.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    WaterScene scene(grid(30, 30, kSpacing, flatBed), {std::vector<float>(1800, 1.0f)});
+    // Opaque black water: all there is to see is what it mirrors.
+    WaterLook look = plainLook();
+    look.shallow = look.deep = QColor(0, 0, 0);
+    scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const QRect area(50, 50, 300, 200);
+    const Vec3d middle = worldAt(scene.frame, 150.0, 150.0, kBaseHeight + 1.0);
+    const auto draw = [&](double waves, double range, double tilt, double altitude,
+                          const char *name) {
+        look.waves = waves;
+        scene.water->setLook(look);
+        scene.camera.lookAt(middle, range, 0.0, tilt);
+        GlobeRenderer::FrameInput input = inputFor(scene.camera);
+        input.sunAzimuth = 180.0; // behind the eye: no glow in the mirrored sky
+        input.sunAltitude = altitude;
+        const QImage image = offscreen.draw(scene.renderer, input);
+        image.save(outputDir() + QStringLiteral("/gloss_%1.png").arg(QLatin1String(name)));
+        return image;
+    };
+    const QImage mirror = draw(0.0, 30.0, 60.0, 45.0, "mirror");
+    const QImage rippled = draw(1.0, 30.0, 60.0, 45.0, "rippled");
+    const QImage closest = draw(1.0, 6.0, 60.0, 45.0, "closest");
+    const QImage above = draw(1.0, 30.0, 0.0, 45.0, "above");
+    const QImage night = draw(0.0, 30.0, 60.0, -10.0, "night");
+    // How much neighbors two pixels apart differ: at 6 m that is the finest ripples.
+    const auto fine = [&area](const QImage &image) {
+        double squares = 0.0;
+        for (int y = area.top(); y <= area.bottom(); ++y)
+            for (int x = area.left(); x <= area.right() - 2; ++x) {
+                const double d =
+                    luminance(image.pixelColor(x, y)) - luminance(image.pixelColor(x + 2, y));
+                squares += d * d;
+            }
+        return std::sqrt(squares / (area.height() * (area.width() - 2)));
+    };
+    // Without the clouds 88 and 66, at the display's strength 61 and 46.
+    QVERIFY2(meanLuminance(mirror, area) > 108.0 && meanLuminance(rippled, area) > 80.0,
+             qPrintable(QStringLiteral("mirror %1 (127), rippled %2 (93)")
+                            .arg(meanLuminance(mirror, area))
+                            .arg(meanLuminance(rippled, area))));
+    QVERIFY2(luminanceSpread(rippled, area) > 14.0, // 17.5; at the display's strength 10.6
+             qPrintable(QStringLiteral("flecks %1").arg(luminanceSpread(rippled, area))));
+    QVERIFY2(fine(closest) > 6.5, // 7.4; without the finest ripples 5.7
+             qPrintable(QStringLiteral("finest ripples %1").arg(fine(closest))));
+    // From above 3; with all of the gloss 13. At night 3; with the clouds 33.
+    QVERIFY2(meanLuminance(above, area) < 7.0,
+             qPrintable(QStringLiteral("from above %1").arg(meanLuminance(above, area))));
+    QVERIFY2(luminanceSpread(night, area) < 8.0,
+             qPrintable(QStringLiteral("at night %1").arg(luminanceSpread(night, area))));
+}
+
+void TestSceneWater::theCurrentCarriesTheRipplesWithoutAJump()
+{
+    // The flow map's two phases take turns: the one that starts over (every kFlowPeriod) weighs
+    // nothing then, so 0.02 s move the ripples hardly at all, whenever they are.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    WaterScene scene(grid(9, 9, kSpacing, flatBed), {std::vector<float>(162, 1.0f)});
+    scene.water->setLook(plainLook());
+    flowEast(scene, 1.0f);
+    scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+    scene.camera.lookAt(worldAt(scene.frame, 45.0, 45.0, kBaseHeight + 1.0), 30.0, 0.0, 55.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    const auto draw = [&](double time) {
+        scene.water->setTime(time);
+        return offscreen.draw(scene.renderer, input);
+    };
+    const QRect area(50, 50, 300, 200);
+    constexpr double kTurn = WaterPass::kFlowPeriod;
+    const double turn = meanLuminanceDifference(draw(kTurn - 0.01), draw(kTurn + 0.01), area);
+    const double second = meanLuminanceDifference(draw(kTurn), draw(kTurn + 1.0), area);
+    // 2.3 and 12; 13 where the phase that starts over is all there is.
+    QVERIFY2(
+        turn < 0.4 * second,
+        qPrintable(QStringLiteral("0.02 s move it by %1, a second by %2").arg(turn).arg(second)));
+}
+
+void TestSceneWater::theCellsEdgesDrawNoLines()
+{
+    // The surface is flat facets: where two of unlike slopes meet, the pixel's size on them jumps,
+    // and with it the share of the ripples it resolves. On level water it does not (2026-12-25).
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    // A crease across the view: level to the south, rising 8 % to the north.
+    std::vector<float> depths;
+    for (int row = 0; row < 30; ++row)
+        for (int column = 0; column < 60; ++column)
+            depths.push_back(float(1.0 + 0.08 * kSpacing * std::max(0, row - 14)));
+    WaterScene scene(grid(30, 30, kSpacing, flatBed), {depths});
+    WaterLook look = plainLook();
+    look.shallow = look.deep = QColor(0, 0, 0);
+    scene.water->setLook(look);
+    scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+    scene.camera.lookAt(worldAt(scene.frame, 150.0, 150.0, kBaseHeight + 1.0), 90.0, 0.0, 66.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const QImage image = offscreen.draw(scene.renderer, inputFor(scene.camera));
+    QVERIFY(!image.isNull());
+    image.save(outputDir() + QStringLiteral("/facet_edges.png"));
+    // A line across the view steps the same way all along its row (the ripples do not).
+    double line = 0.0;
+    for (int y = 60; y < 260; ++y) {
+        std::vector<double> steps;
+        for (int x = 50; x < 350; ++x) {
+            const auto l = [&](int row) { return luminance(image.pixelColor(x, row)); };
+            steps.push_back(l(y + 1) - l(y) - 0.5 * (l(y) - l(y - 1) + l(y + 2) - l(y + 1)));
+        }
+        std::nth_element(steps.begin(), steps.begin() + 150, steps.end());
+        line = std::max(line, std::abs(steps[150]));
+    }
+    // 0.1; by the facets' own pixel size 3.8.
+    QVERIFY2(line < 1.0, qPrintable(QStringLiteral("a line steps by %1").arg(line)));
+}
+
+void TestSceneWater::farWaterHidesMoreOfItsBed()
+{
+    // Owner 2026-12-25: far water showed so much of the cells under it that it read as a tint on
+    // them. The share of the bed that shows through (a white bed's image less a black one's) is
+    // smaller far off, in water at the least opacity and in deeper water alike.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    const QRect area(140, 110, 120, 80);
+    for (const float depth : {0.2f, 1.0f}) {
+        WaterScene scene(grid(30, 30, kSpacing, flatBed), {std::vector<float>(1800, depth)});
+        WaterLook look;
+        look.edgeWidth = 0.0;
+        look.glint = 0.0;
+        scene.water->setLook(look);
+        const auto shown = [&](double range) {
+            scene.lookDown(150.0, 150.0, range);
+            double bed[2] = {0.0, 0.0};
+            for (const int white : {0, 1}) {
+                auto colors = std::make_shared<MeshColorsSnapshot>();
+                colors->colors.assign(std::size_t(scene.layer.cellCount()),
+                                      white ? 0xffffffffu : 0xff000000u);
+                colors->cellCount = scene.layer.cellCount();
+                colors->revision = (quint64(1) << 43) + quint64(range) * 2 + quint64(white);
+                scene.mesh->setColors(colors);
+                const QImage image = offscreen.draw(scene.renderer, inputFor(scene.camera));
+                bed[white] = meanLuminance(image, area);
+            }
+            return (bed[1] - bed[0]) / 255.0;
+        };
+        const double nearby = shown(40.0);
+        const double far = shown(900.0);
+        // Shallow water by the least opacity's gain (0.49 of the near share), deeper water by the
+        // light's longer way (0.43; 0.55 by the least opacity's gain alone).
+        QVERIFY2(far < (depth < 0.5f ? 0.6 : 0.5) * nearby,
+                 qPrintable(QStringLiteral("%1 m deep: the bed shows %2 near, %3 far")
+                                .arg(depth)
+                                .arg(nearby)
+                                .arg(far)));
+    }
+}
+
 void TestSceneWater::theLookCarriesTheStyle()
 {
     // What the pass draws is the row's style and opacity, every value of it.
@@ -1948,11 +2842,14 @@ void TestSceneWater::anEdgeLineMarksTheBoundary()
             const int from = pixelOf(scene.camera, worldAt(scene.frame, 24.0, y, kLevel)).x();
             const int to = pixelOf(scene.camera, worldAt(scene.frame, 40.0, y, kLevel)).x();
             QVERIFY(from >= 0 && to < 400);
+            // The water's own green over red (the daylight it mirrors, 2026-12-25) is no line.
+            const QColor body = image.pixelColor(from, row);
+            const int sheen = body.green() - body.red();
             double width = 0.0;
             double moment = 0.0;
             for (int x = from; x <= to; ++x) {
                 const QColor c = image.pixelColor(x, row);
-                const double share = std::max(0, c.green() - c.red()) / 255.0;
+                const double share = std::max(0, c.green() - c.red() - sheen) / 255.0;
                 width += share;
                 moment += share * (x + 0.5);
             }
@@ -2129,6 +3026,203 @@ void TestSceneWater::bellingeLook()
     }
 }
 
+namespace
+{
+
+constexpr double kChannelLevel = kBaseHeight + 1.25; ///< The look review's water level, meters.
+
+/*!
+ * \brief The look review's bed: a sinuous channel 1.6 m deep in gently rolling sand, with a bar
+ *        that stands just out of the water at the channel's level.
+ */
+double channelBed(double x, double y)
+{
+    const double e = x - kX0;
+    const double n = y - kY0;
+    const double center = 100.0 + 28.0 * std::sin(2.0 * M_PI * e / 260.0);
+    const double halfWidth = 26.0 + 8.0 * std::sin(2.0 * M_PI * e / 170.0 + 1.0);
+    const double off = std::abs(n - center);
+    const double d = off / halfWidth;
+    const double bank =
+        1.6 + 0.03 * std::max(0.0, off - halfWidth) + 0.2 * std::sin(e / 17.0) * std::cos(n / 13.0);
+    const double channel = d < 1.0 ? 1.6 * (1.0 - d * d) : 0.0;
+    const double bar = 1.3 * std::exp(-((e - 150.0) * (e - 150.0) / 900.0 +
+                                        (n - center - 5.0) * (n - center - 5.0) / 50.0));
+    return kBaseHeight + bank - channel + bar;
+}
+
+/*! \brief grid()'s cells' depths under kChannelLevel over channelBed (each at its corners' mean). */
+std::vector<float> channelDepths(int nx, int ny, double spacing)
+{
+    const auto bed = [spacing](int i, int j) {
+        return channelBed(kX0 + i * spacing, kY0 + j * spacing);
+    };
+    std::vector<float> depths;
+    for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i) {
+            const double lower = (bed(i, j) + bed(i + 1, j) + bed(i + 1, j + 1)) / 3.0;
+            const double upper = (bed(i, j) + bed(i + 1, j + 1) + bed(i, j + 1)) / 3.0;
+            depths.push_back(float(std::max(0.0, kChannelLevel - lower)));
+            depths.push_back(float(std::max(0.0, kChannelLevel - upper)));
+        }
+    return depths;
+}
+
+/*! \brief Every cell one sand color (straight RGBA8, red lowest). */
+std::shared_ptr<const MeshColorsSnapshot> sandCells(int cellCount)
+{
+    static quint64 revision = quint64(1) << 41;
+    auto colors = std::make_shared<MeshColorsSnapshot>();
+    colors->colors.assign(std::size_t(cellCount), 0xff80b6d4u);
+    colors->cellCount = cellCount;
+    colors->revision = ++revision;
+    return colors;
+}
+
+} // namespace
+
+void TestSceneWater::channelLook()
+{
+    // For the owner's review, not a check (2026-12-25, "more realistic"): a channel in sand, 300 m
+    // by 200 m, flowing east at 0.5 m/s, seen low along the reach and toward the sun, with the
+    // default look, the Clear preset, and the default without its boundary line and least
+    // opacity. Images in tests/output/globe3d/p5/look/channel_<view>_<look>.png.
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    constexpr int kNx = 120;
+    constexpr int kNy = 80;
+    constexpr double kCell = 2.5;
+    WaterScene scene(grid(kNx, kNy, kCell, channelBed), {channelDepths(kNx, kNy, kCell)});
+    scene.mesh->setColors(sandCells(scene.layer.cellCount()));
+    flowEast(scene, 0.5f);
+    const QSize size(1200, 800);
+    scene.camera.setViewportSize(size);
+    scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+    Offscreen offscreen(*device.rhi, size);
+    QVERIFY(offscreen.ok);
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT "/look");
+    QDir().mkpath(dir);
+
+    WaterLook soft;
+    soft.edgeWidth = 0.0;
+    soft.minimumOpacity = 0.0;
+    WaterLook clear = lookOf(OpenSWMM::Render::WaterSurfaceStyle::Clear);
+    struct Look {
+        const char *name;
+        WaterLook look;
+    };
+    struct View {
+        const char *name;
+        double east, north, range, heading, tilt;
+    };
+    for (const View &view : {View{"along", 150.0, 100.0, 110.0, 80.0, 72.0},
+                             View{"sunward", 150.0, 100.0, 90.0, 315.0, 58.0},
+                             View{"near", 120.0, 96.0, 22.0, 300.0, 62.0},
+                             View{"far", 150.0, 100.0, 500.0, 315.0, 50.0},
+                             View{"plan", 150.0, 100.0, 330.0, 0.0, 0.0}}) {
+        scene.camera.lookAt(worldAt(scene.frame, view.east, view.north, kChannelLevel), view.range,
+                            view.heading, view.tilt);
+        GlobeRenderer::FrameInput input = inputFor(scene.camera);
+        input.hillshade = true;
+        for (const Look &look :
+             {Look{"default", WaterLook()}, Look{"clear", clear}, Look{"soft", soft}}) {
+            scene.water->setLook(look.look);
+            for (const double time : {0.0, 1.7}) {
+                if (time > 0.0 && qstrcmp(look.name, "default") != 0)
+                    continue;
+                scene.water->setTime(time);
+                const QImage image = offscreen.draw(scene.renderer, input);
+                QVERIFY(!image.isNull());
+                image.save(dir + QStringLiteral("/channel_%1_%2%3.png")
+                                     .arg(QLatin1String(view.name), QLatin1String(look.name),
+                                          time > 0.0 ? QStringLiteral("_t1.7") : QString()));
+            }
+        }
+    }
+}
+
+void TestSceneWater::theWaterCost()
+{
+    // For the owner's review, not a check (2026-12-25: "maintaining the computational efficiency"):
+    // what the water adds to a frame. A pool 3 km across fills a 3840 x 2160 target; the median
+    // time of a frame (an offscreen frame ends when the GPU has drawn it) with the water off, as
+    // a mirror (no ripples), with the default look, and with the foam on, near (a pixel resolves
+    // the ripples) and far (it resolves few). The times go to
+    // tests/output/globe3d/p5/look/water_cost_<GLOBE_WATER_COST>.txt.
+    const QString tag = qEnvironmentVariable("GLOBE_WATER_COST");
+    if (tag.isEmpty())
+        QSKIP("Optional cost review: GLOBE_WATER_COST=<a name for the run>");
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    WaterScene scene(grid(30, 30, 100.0, flatBed), {std::vector<float>(1800, 1.0f)});
+    flowEast(scene, 0.5f);
+    const QSize size(3840, 2160);
+    scene.camera.setViewportSize(size);
+    Offscreen offscreen(*device.rhi, size);
+    QVERIFY(offscreen.ok);
+    const auto median = [&](const GlobeRenderer::FrameInput &input) {
+        std::vector<double> ms;
+        for (int frame = 0; frame < 140; ++frame) {
+            scene.water->setTime(0.016 * frame);
+            QElapsedTimer timer;
+            timer.start();
+            QRhiCommandBuffer *commands = nullptr;
+            if (device.rhi->beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
+                return -1.0;
+            const bool drawn =
+                scene.renderer.render(device.rhi.get(), commands, offscreen.target.get(), input);
+            device.rhi->endOffscreenFrame();
+            if (!drawn)
+                return -1.0;
+            if (frame >= 20)
+                ms.push_back(double(timer.nsecsElapsed()) * 1e-6);
+        }
+        std::sort(ms.begin(), ms.end());
+        return ms[ms.size() / 2];
+    };
+    WaterLook off;
+    off.opacity = 0.0;
+    WaterLook mirror;
+    mirror.waves = 0.0;
+    WaterLook foam;
+    foam.shoreline = true;
+    foam.shorelineWidth = 2.0;
+    QString report;
+    for (const double range : {120.0, 2500.0}) {
+        scene.camera.setMode(SceneCameraModel::Mode::Perspective);
+        scene.camera.lookAt(worldAt(scene.frame, 1500.0, 1500.0, kBaseHeight + 1.0), range, 0.0,
+                            range < 1000.0 ? 50.0 : 0.0);
+        GlobeRenderer::FrameInput input = inputFor(scene.camera);
+        input.hillshade = true;
+        struct Case {
+            const char *name;
+            WaterLook look;
+        };
+        double base = 0.0;
+        for (const Case &c : {Case{"off", off}, Case{"mirror", mirror},
+                              Case{"default", WaterLook()}, Case{"foam", foam}}) {
+            scene.water->setLook(c.look);
+            const double time = median(input);
+            QVERIFY(time > 0.0);
+            if (qstrcmp(c.name, "off") == 0)
+                base = time;
+            report += QStringLiteral("range %1 m  %2  frame %3 ms  water %4 ms\n")
+                          .arg(range, 6, 'f', 0)
+                          .arg(QLatin1String(c.name), -8)
+                          .arg(time, 7, 'f', 3)
+                          .arg(time - base, 7, 'f', 3);
+        }
+    }
+    const QString dir = QStringLiteral(SCENE_TEST_OUTPUT "/look");
+    QDir().mkpath(dir);
+    QFile file(dir + QStringLiteral("/water_cost_%1.txt").arg(tag));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write(report.toUtf8());
+    qInfo().noquote() << report;
+}
+
 void TestSceneWater::shallowWaterShowsOverItsCells()
 {
     // Owner 2026-12-08 (the mesh on the terrain, D5): the cells take a depth bias toward the eye
@@ -2164,7 +3258,9 @@ void TestSceneWater::shallowWaterShowsOverItsCells()
                 if (!image.rect().contains(pixel))
                     continue;
                 ++samples;
-                if (colorDistance(image.pixelColor(pixel), QColor(255, 0, 0)) > 8 && lost++ == 0)
+                // Red, if a darker one under the daylight it mirrors at the tilt (2026-12-25); a
+                // cell showing through is gray, its green 128.
+                if (image.pixelColor(pixel).green() > 80 && lost++ == 0)
                     first = QStringLiteral("(%1, %2) at %3,%4: %5")
                                 .arg(x)
                                 .arg(y)

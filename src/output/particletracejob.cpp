@@ -2,7 +2,8 @@
 
 /**
  * @file      particletracejob.cpp
- * @brief     One particle tracer job: results file in, sidecar file out.
+ * @brief     One particle tracer job: results file in, sidecar file out,
+ *            through the engine's particle tracking API.
  *
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -10,37 +11,57 @@
  */
 
 #include "output/particletracejob.h"
-#include "io/mesh2dh5reader.h"
+#include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_particle_tracking.h>
 #include <QCoreApplication>
-#include <QDir>
-#include <QFileInfo>
-#include <QJsonArray>
+#include <QFile>
 
 namespace openswmmvis::particles
 {
 
-static_assert(TracerMesh::kEdgeStride == io::Mesh2DH5Reader::kEdgeStride,
-              "the tracer reads edge fluxes in the reader's layout");
-
 namespace
 {
-constexpr double kSecondsPerDay = 86400.;
 QString tr(const char *text)
 {
     return QCoreApplication::translate("ParticleTraceJob", text);
 }
+
+QString engineError()
+{
+    return QString::fromUtf8(swmm_ptrack_error());
+}
+
+struct Relay {
+    const std::atomic_bool *cancel;
+    const ParticleTraceProgress *progress;
+};
+
+/** @brief The engine's progress callback: forwards the stage, answers the cancel flag. */
+int relay(double fraction, const char *stage, void *user)
+{
+    const auto *r = static_cast<const Relay *>(user);
+    if (*r->progress)
+        (*r->progress)(fraction, tr(stage));
+    return r->cancel->load() ? 1 : 0;
+}
+
+struct TrackerHandle {
+    SWMM_ParticleTracker tracker = nullptr;
+    ~TrackerHandle() { swmm_ptrack_close(tracker); }
+};
 } // namespace
 
 QString defaultParticleTracePath(const QString &resultsPath)
 {
-    const QFileInfo info(resultsPath);
-    const QDir dir = info.dir();
-    for (int n = 1;; ++n) {
-        const QString candidate =
-            dir.filePath(QStringLiteral("%1.ptrace-%2.h5").arg(info.completeBaseName()).arg(n));
-        if (!QFileInfo::exists(candidate))
-            return candidate;
-    }
+    const QByteArray encoded = QFile::encodeName(resultsPath);
+    size_t required = 0;
+    if (swmm_ptrack_default_path(encoded.constData(), nullptr, 0, &required) != SWMM_OK)
+        return {};
+    std::string buffer(required, '\0');
+    if (swmm_ptrack_default_path(encoded.constData(), buffer.data(), required, &required) !=
+        SWMM_OK)
+        return {};
+    return QFile::decodeName(QByteArray(buffer.c_str()));
 }
 
 ParticleTraceReply runParticleTrace(const ParticleTraceRequest &request,
@@ -50,134 +71,94 @@ ParticleTraceReply runParticleTrace(const ParticleTraceRequest &request,
     ParticleTraceReply reply;
     reply.outputPath = request.outputPath.isEmpty() ? defaultParticleTracePath(request.resultsPath)
                                                     : request.outputPath;
-    const auto report = [&](double fraction, const char *stage) {
-        if (progress)
-            progress(fraction, tr(stage));
-    };
-    report(0, "Reading the mesh");
-    io::Mesh2DH5Reader reader;
-    if (!reader.open(request.resultsPath)) {
-        reply.error = tr("Could not open %1: %2").arg(request.resultsPath, reader.lastError());
+    TrackerHandle handle;
+    const QByteArray results = QFile::encodeName(request.resultsPath);
+    if (swmm_ptrack_open(results.constData(), &handle.tracker) != SWMM_OK) {
+        reply.error = tr("Could not open %1: %2").arg(request.resultsPath, engineError());
         return reply;
     }
-    if (!reader.hasFaceField("Mesh2_edge_flux")) {
-        reply.error = tr("%1 has no edge fluxes (Mesh2_edge_flux). The tracer needs them to keep "
-                         "particles out of walls; re-run the model with the default 2D report "
-                         "variables.")
-                          .arg(QFileInfo(request.resultsPath).fileName());
-        return reply;
-    }
-    std::vector<double> vx, vy, vz;
-    std::vector<std::array<int, 4>> cells;
-    std::vector<std::array<int, 3>> triangles;
-    if (!reader.readMeshGeometry(vx, vy, vz) || !reader.readCells(cells) ||
-        !reader.readTriangles(triangles)) {
-        reply.error = tr("Could not read the mesh: %1").arg(reader.lastError());
-        return reply;
-    }
-    TracerMesh mesh;
-    if (!TracerMesh::build(vx, vy, cells, triangles, reader.triangleFaceMap(), mesh, &reply.error))
-        return reply;
-    std::vector<ReleaseSource> sources;
-    if (!expandReleaseSources(request.sources, mesh, sources, &reply.error))
-        return reply;
-    const auto &dispersion = request.settings.dispersion;
-    const bool manning = dispersion.source == DispersionSource::Elder ||
-                         dispersion.source == DispersionSource::Fischer;
-    if (manning && !reader.readFaceEnvelope("Mesh2_face_mannings_n", mesh.manningN)) {
-        reply.error =
-            tr("The %1 formula needs Manning's n per cell, and the results file has no "
-               "Mesh2_face_mannings_n.")
-                .arg(dispersion.source == DispersionSource::Elder ? tr("Elder") : tr("Fischer"));
-        return reply;
-    }
-    if (dispersion.source == DispersionSource::EddyViscosity &&
-        !reader.hasFaceField("Mesh2_face_eddy_viscosity")) {
-        reply.error = tr("The results file has no eddy viscosity (Mesh2_face_eddy_viscosity); the "
-                         "run had no turbulence closure.");
-        return reply;
-    }
-    const bool coupling = reader.hasFaceField("Mesh2_face_coupling_flux");
-    std::vector<double> days;
-    if (!reader.readTimes(days) || days.size() < 2) {
-        reply.error = tr("The results file has fewer than two time steps.");
-        return reply;
-    }
-    std::vector<double> seconds(days.size());
-    for (size_t i = 0; i < days.size(); ++i)
-        seconds[i] = (days[i] - days[0]) * kSecondsPerDay;
-
-    const QFileInfo results(request.resultsPath);
-    TraceFileHeader header;
-    header.resultsPath = results.absoluteFilePath();
-    header.resultsSize = results.size();
-    header.resultsModified = results.lastModified().toMSecsSinceEpoch();
-    header.resultsFrames = int(days.size());
-    header.cellCount = mesh.cellCount;
-    io::CoordinateReference crs;
-    reader.readCoordinateReference(crs);
-    header.crs = crs.crs;
-    header.metresPerModelUnit = crs.metresPerModelUnit;
-    header.timeOriginDays = days[0];
-    if (!mesh.display->vertices.isEmpty()) {
-        double x0 = mesh.display->vertices.first().x(), x1 = x0,
-               y0 = mesh.display->vertices.first().y(), y1 = y0;
-        for (const auto &v : mesh.display->vertices) {
-            x0 = std::min(x0, v.x());
-            x1 = std::max(x1, v.x());
-            y0 = std::min(y0, v.y());
-            y1 = std::max(y1, v.y());
-        }
-        header.extent = QRectF(QPointF(x0, y0), QPointF(x1, y1));
-    }
-    header.settings = toJson(request.settings);
-    header.schedule = toJson(request.schedule);
-    for (const auto &s : request.sources)
-        header.sources.append(toJson(s));
-    for (const auto &t : request.targets)
-        header.targets.append(toJson(t));
-
-    ParticleTraceWriter writer;
-    if (!writer.create(reply.outputPath, header, &reply.error))
-        return reply;
-    QString sinkError;
-    const auto provider = [&](int index, TracerFrame &frame) {
-        if (!reader.readDepthsAt(index, frame.depth) ||
-            !reader.readEdgeFluxAt(index, frame.edgeFlux))
+    const SWMM_ParticleTracker tracker = handle.tracker;
+    const auto failed = [&](int status) {
+        if (status == SWMM_OK)
             return false;
-        if (dispersion.source == DispersionSource::EddyViscosity &&
-            !reader.readFaceFieldAt("Mesh2_face_eddy_viscosity", index, frame.eddyViscosity))
-            return false;
-        if (coupling &&
-            !reader.readFaceFieldAt("Mesh2_face_coupling_flux", index, frame.couplingFlux))
-            frame.couplingFlux.clear();
+        reply.error = engineError();
         return true;
     };
-    const auto sink = [&](const TracerOutputFrame &frame) {
-        if (sinkError.isEmpty() &&
-            !writer.appendFrame(frame, mesh, days[0] + frame.time / kSecondsPerDay, &sinkError))
-            return;
-    };
-    report(0, "Tracking particles");
-    TracerRun run(mesh, seconds, request.settings, request.schedule, sources, request.targets);
-    reply.result = run.run(provider, sink, cancel,
-                           [&](double fraction) { report(fraction, "Tracking particles"); });
-    if (reply.result.cancelled) {
+    const SWMM_ParticleSettings settings = toEngine(request.settings);
+    const SWMM_ParticleSchedule schedule = toEngine(request.schedule);
+    if (failed(swmm_ptrack_set_settings(tracker, &settings)) ||
+        failed(swmm_ptrack_set_schedule(tracker, &schedule)))
+        return reply;
+    for (const ReleaseSource &source : request.sources) {
+        std::vector<double> ring;
+        const SWMM_ParticleSource c = toEngine(source, ring);
+        if (failed(swmm_ptrack_add_source(tracker, &c, ring.empty() ? nullptr : ring.data(),
+                                          int(ring.size() / 2))))
+            return reply;
+    }
+    for (const ArrivalTarget &target : request.targets) {
+        const QByteArray name = target.name.toUtf8();
+        if (failed(swmm_ptrack_add_target(tracker, name.constData(), target.cells.data(),
+                                          int(target.cells.size()))))
+            return reply;
+    }
+
+    const Relay context{&cancel, &progress};
+    const QByteArray output = QFile::encodeName(reply.outputPath);
+    const int status = swmm_ptrack_run(tracker, output.constData(), &relay,
+                                       const_cast<Relay *>(&context));
+    if (status == SWMM_ERR_CANCELLED) {
         reply.cancelled = true;
-        writer.abandon();
         return reply;
     }
-    if (!reply.result.error.isEmpty() || !sinkError.isEmpty()) {
-        reply.error = reply.result.error.isEmpty() ? sinkError : reply.result.error;
-        if (reply.result.error.contains(QStringLiteral("result frame")))
-            reply.error = tr("%1 (%2)").arg(reply.error, reader.lastError());
-        writer.abandon();
+    if (failed(status))
         return reply;
+
+    // The run summary, then the header as the file stores it.
+    SWMM_ParticleRunInfo info{};
+    if (failed(swmm_ptrack_get_run_info(tracker, &info)))
+        return reply;
+    TracerRunResult &result = reply.result;
+    for (int term = 0; term < BalanceTermCount; ++term)
+        result.balance[size_t(term)] = info.balance[term];
+    result.unplaced = info.unplaced;
+    result.heldWarnings = info.held_warnings;
+    result.outputFrames = info.output_frames;
+    {
+        std::vector<int> triangle(size_t(info.boundary_exit_count)),
+            edge(size_t(info.boundary_exit_count));
+        std::vector<double> mass(size_t(info.boundary_exit_count));
+        if (info.boundary_exit_count &&
+            failed(swmm_ptrack_get_boundary_exits(tracker, triangle.data(), edge.data(),
+                                                  mass.data(), info.boundary_exit_count)))
+            return reply;
+        for (size_t i = 0; i < mass.size(); ++i)
+            result.boundaryExits[{triangle[i], edge[i]}] = mass[i];
     }
-    if (!writer.finish(reply.result, request.targets, &reply.error))
+    {
+        std::vector<int> cell(size_t(info.coupling_exit_count));
+        std::vector<double> mass(size_t(info.coupling_exit_count));
+        if (info.coupling_exit_count &&
+            failed(swmm_ptrack_get_coupling_exits(tracker, cell.data(), mass.data(),
+                                                  info.coupling_exit_count)))
+            return reply;
+        for (size_t i = 0; i < mass.size(); ++i)
+            result.couplingExits[cell[i]] = mass[i];
+    }
+    {
+        std::vector<int> id(size_t(info.released_count)), particles(size_t(info.released_count));
+        std::vector<double> mass(size_t(info.released_count));
+        if (info.released_count &&
+            failed(swmm_ptrack_get_released(tracker, id.data(), particles.data(), mass.data(),
+                                            info.released_count)))
+            return reply;
+        for (size_t i = 0; i < mass.size(); ++i)
+            result.released[id[i]] = {particles[i], mass[i]};
+    }
+    ParticleTraceReader reader;
+    if (!reader.open(reply.outputPath, &reply.error))
         return reply;
-    reply.header = header;
-    report(1, "Done");
+    reply.header = reader.header();
     return reply;
 }
 

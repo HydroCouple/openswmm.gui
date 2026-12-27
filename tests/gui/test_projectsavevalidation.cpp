@@ -154,6 +154,8 @@ private slots:
         QVERIFY(!ProjectSaveValidation::validate(out, nullptr, &err, &warnings));
         QVERIFY2(!err.isEmpty(), qPrintable(err));
         QVERIFY(!err.contains(".openswmm-stage-"));
+        if (which == 1) // The error names the row's file, so it must be the user's.
+            QVERIFY2(err.contains("reaction.rxn"), qPrintable(err));
         QCOMPARE(read(final), QByteArray("saved sentinel"));
         QVERIFY(!out.publicationStarted());
     }

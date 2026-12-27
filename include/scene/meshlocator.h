@@ -186,6 +186,10 @@ struct MeshLocatorSnapshot {
     std::vector<quint32> leafGridBins;
     std::vector<quint32> leafGridLeaves;
     std::vector<quint32> meetingLeaves; ///< S4c: each leaf's meeting leaves, from its firstMeeting.
+    quint64 farGridTested = 0;          ///< Step B: neighbors' triangles the far grids box-tested.
+    quint64 farGridClips = 0;           ///< Step B: edges the far grids clipped, each once a leaf.
+    quint64 orderAreas = 0;             ///< Step A: areas the bins' order took.
+    quint64 orderClipSides = 0;         ///< Step A: sides those areas clipped.
     /// Seams (owner 2026-12-12): each leaf's seam entries' places, four floats each (world about
     /// the anchor, then 0), from its firstSeam. A leaf's frame, a linearization about its
     /// center, puts its copy of a seam vertex up to millimeters from its neighbor's, and the bed
@@ -199,7 +203,15 @@ struct MeshLocatorSnapshot {
     /// cross(top b - top a, feet - tops), -1 opposite (mesh_locate.frag's forward paint leaves a
     /// wall's inner face to the bed that hides it).
     std::vector<float> wallFeet;
+    /// C-6 M2 (2026-12-25): a slim copy (slimMeshLocator): the leaves and counts the frames read,
+    /// no tables. It stands for the whole locator of its revision once the GPU holds its tables,
+    /// and is never uploaded.
+    bool slim = false;
+    bool slimWalls = false; ///< C-6 M2: a slim copy's whole locator had rim walls (hasWalls()).
 
+    /*! \brief Whether there are rim walls: wallFeet holds their feet, or a slim copy's whole
+     *         locator held some. */
+    [[nodiscard]] bool hasWalls() const { return slim ? slimWalls : !wallFeet.empty(); }
     /*! \brief The bytes the GPU tables take (the textures' texels, unpadded). */
     [[nodiscard]] std::size_t gpuBytes() const;
     /*! \brief The records: the located triangles, in leaf order. */
@@ -218,6 +230,20 @@ struct MeshLocatorSnapshot {
  */
 [[nodiscard]] std::shared_ptr<const MeshLocatorSnapshot>
 buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const HeightField *relief);
+
+/*!
+ * \brief C-6 M2 (2026-12-25): a slim copy of \p locator, of the same revision: its scalars, leaves
+ *        and meeting leaves, no tables (MeshLocatorSnapshot::slim).
+ */
+[[nodiscard]] std::shared_ptr<const MeshLocatorSnapshot>
+slimMeshLocator(const MeshLocatorSnapshot &locator);
+
+/*!
+ * \brief Morton sort (2026-12-19): reorders \p order, triangle ids in ascending order, by their
+ *        \p keys (keys[t] for triangle t), ties by id: the order of a stable sort by key. A
+ *        radix sort on the key's bytes (the Morton phase of a 10M-cell build).
+ */
+void sortByMortonKey(std::vector<quint32> &order, const std::vector<quint32> &keys);
 
 /*!
  * \struct MeshLocatorBands

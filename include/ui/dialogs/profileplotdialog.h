@@ -18,6 +18,7 @@
 #ifndef PROFILE_PLOT_DIALOG_H
 #define PROFILE_PLOT_DIALOG_H
 
+#include "plot/groundwatersectionpainter.h"
 #include "plot/plotattribute.h"
 #include "plot/resultdescriptor.h"
 #include "plot/profileattributesampler.h"
@@ -25,6 +26,7 @@
 #include "plot/profilerouter.h"
 #include "plot/profileplotwidget.h"
 #include "plot/profileplotoptions.h"
+#include "plot/profilesectionseries.h"
 #include "selection/selectionmanager.h" // SWMMObjectRef (AT.3)
 
 #include <QDateTime>
@@ -46,6 +48,9 @@
 class AnimationController;
 class GISRasterLayer;
 class MapCanvas;
+class MapToolProfileMarker;
+class MeshProfileOverlay;
+class OpenSWMMVisMapTool;
 class ProfileAttributeTrackOptions;
 class ProfileAttributeTracksWidget;
 class ProfileLayerPanel;
@@ -57,6 +62,11 @@ class QSplitter;
 class QToolButton;
 class SpatialReferenceSystem;
 class SWMMModelLayer;
+class GroundwaterSectionStyle;
+namespace openswmmvis::project
+{
+class SavedProfileBinding;
+}
 class SWMMResultsLayer;
 class SWMMVisProjectWindow;
 
@@ -100,11 +110,32 @@ public:
                       QWidget *parent = nullptr);
 
     /**
-     * @brief Save this profile's links in the model's [PROFILES] as @p name, replacing a saved
-     *   profile of that name (review G-01). "Save Profile…" asks for the name, then calls this.
-     * @return False with @p error set when the model refuses or the profile has no links.
+     * @brief Save this profile as a new entry named @p name in the project's saved profiles, tie
+     *   the tab to it, and write its links to the model's [PROFILES] under that name (replacing a
+     *   model profile of that name; review G-01) so other SWMM tools list it. Save on an unsaved
+     *   tab asks for the name, then calls this; so does Save as new.
+     * @return False with @p error set when the project or the model refuses or the profile has
+     *   no links.
      */
     bool saveProfileAs(const QString &name, QString *error = nullptr);
+    /** @brief The tie to this profile's entry in the project's saved profiles. */
+    [[nodiscard]] openswmmvis::project::SavedProfileBinding *savedBinding() const
+    {
+        return m_binding;
+    }
+    /**
+     * @brief Show the saved network profile @p id (display options, tracks and view) and tie the
+     *   tab to it; the project is not marked changed.
+     * @return False (tab unchanged) for an unknown entry or one that follows other pipes.
+     */
+    bool openSaved(const QString &id, QString *error = nullptr);
+    /** @brief How the profile is viewed: marker shown and station, zoom, groundwater display. */
+    [[nodiscard]] ProfileSection::ViewState viewState() const;
+    /**
+     * @brief This tab's groundwater display. It starts as the shared default, and its edits
+     *   become the default for the next profile.
+     */
+    [[nodiscard]] GroundwaterSectionStyle *groundwaterStyle() const { return m_gwStyle; }
 
     /*!
      * \brief  Sever every external signal/slot connection while children
@@ -181,10 +212,15 @@ signals:
      */
     void plotAttributeRequested(const SWMMObjectRef &ref,
                                 const openswmmvis::plot::ResultDescriptor &descriptor);
+    /** @brief Saved profiles (n) was pressed: show the project's saved profiles. */
+    void savedProfilesRequested();
 
 private slots:
-    /** @brief Ask for a name (and to replace a saved profile of that name), then save. */
-    void promptSaveProfile();
+    /**
+     * @brief Save: a saved tab moves its revert point; otherwise (and for Save as new) ask for a
+     *   name (and to replace a model profile of that name), then save.
+     */
+    void promptSave(bool asNew);
     /*!
      * \brief Re-fetches series for the currently-enabled sources and
      *        pushes them to the plot widget.
@@ -257,12 +293,11 @@ private:
      *  buildLayout() after the splitter and both widgets exist. */
     /**
      * @brief Install attribute/species menu, master toggle and synchronized track/options routes.
-     * @param[in,out] toolbar Required borrowed owned-toolbar instance receiving new Qt-owned
-     * buttons/actions.
-     * Persists track options app-wide, blocks menu feedback during hydration, links virtual X
-     * ranges bidirectionally and restores expanded splitter proportions.
+     * The "Add track ▾" button (m_tracksButton) and the master toggle go to the Display panel's
+     * foot (P4). Persists track options app-wide, blocks menu feedback during hydration, links
+     * virtual X ranges bidirectionally and restores expanded splitter proportions.
      */
-    void buildAttributeTracksUi(class QToolBar *toolbar);
+    void buildAttributeTracksUi();
 
     /*! Async rebuild of the tracks pane from the checked sources × visible
      *  attributes — mirrors rebindSources() (worker thread, cookie guard,
@@ -449,6 +484,65 @@ private:
     QAction *m_actLidWater = nullptr;
     QAction *m_actLidHead = nullptr;
 
+    // ── Marker on the map and in the 3D view (optional) ─────────────────
+    /*! \brief Show the station cursor and its marker in the views, draggable there (the drag
+     *         tool holds the canvas while on), or remove both. */
+    void setMapMarkerShown(bool on);
+    /*! \brief Put the marker on the map and in the 3D view and take the drag tool, or take both
+     *         away; the button and the station cursor keep their state (tab switches). */
+    void bindMapMarker(bool on);
+    /*! \brief Rebuild the marker's path and its chainage table from the current path. */
+    void refreshMapMarkerPath();
+    /*! \brief Move the marker to real chainage \p real and label it. */
+    void placeMapMarker(double real);
+    /*! \brief Real path chainage <-> the marker path's scene chainage (piecewise linear). */
+    [[nodiscard]] double markerChainageForReal(double real) const;
+    [[nodiscard]] double realForMarkerChainage(double chainage) const;
+    /*! \brief Repaint the map's overlays, through the 3D view when there is one. */
+    void repaintMapOverlay(const QString &reason);
+    QAction *m_actMapMarker = nullptr;
+
+    // ── Groundwater under the path (from the active 2D results' aquifer) ─
+    /*! \brief Find the aquifer cells under the path, then refreshGroundwater(). */
+    void rebuildGroundwaterStations();
+    /*! \brief Read the cells' soil columns at the shown time and hand them to the plot. */
+    void refreshGroundwater();
+    /** @brief Rebuild the Display panel's rows when the runs, tracks or groundwater change (P4). */
+    void refreshDisplayRows();
+    /*! \brief The water table under the marker, in metres for the 3D view; NaN where none. */
+    [[nodiscard]] double markerWaterTableMetres(double real) const;
+    GroundwaterSectionStyle *m_gwStyle = nullptr; ///< this tab's groundwater display
+
+    // ── Saved profile (the project's saved profiles and the model's [PROFILES]) ─
+    /*! \brief The binding, its live updates from every edit, and the Save controls. */
+    void setupSavedProfile();
+    /*! \brief The Save controls, title and Saved profiles count after a save or change. */
+    void refreshSavedControls();
+    /*! \brief What the tab shows, as a saved network profile. */
+    [[nodiscard]] ProfileSection::Definition savedDefinition() const;
+    /*! \brief Show a saved view: marker, station, zoom and groundwater display. */
+    void applyViewState(const ProfileSection::ViewState &view);
+    openswmmvis::project::SavedProfileBinding *m_binding = nullptr;
+    QAction *m_saveAction = nullptr;          ///< "Save ▾": Save as new…, Revert to saved
+    QAction *m_saveAsNewAction = nullptr;
+    QAction *m_revertAction = nullptr;
+    QToolButton *m_savedListButton = nullptr; ///< "Saved profiles (n)"
+    bool m_applyingView = false;              ///< showing a saved view: not the user's choice
+    QPointer<class GroundwaterDisplayPopup> m_gwPopup;
+    QPointer<class SWMM2DResultsLayer> m_gwLayer;
+    QMetaObject::Connection m_gwTimeConnection;
+    QMetaObject::Connection m_gwRowConnection;
+    QMetaObject::Connection m_gwLateConnection; ///< results that moved without a frame change
+    int m_gwGeneration = -1;      ///< the results' generation the groundwater was last read at
+    QVector<double> m_gwChainage; ///< real path chainage of each aquifer station
+    QVector<int> m_gwCells;       ///< its 2D cell, -1 off the mesh
+    QVector<bool> m_gwBreaks;     ///< no groundwater from the previous station
+    QVector<GroundwaterSection::Station> m_gwStations; ///< profile units
+    std::unique_ptr<MeshProfileOverlay> m_markerOverlay; ///< bound with MapCanvas::addOverlay while on
+    QPointer<MapToolProfileMarker> m_markerTool;
+    QPointer<OpenSWMMVisMapTool> m_markerPrevTool;
+    QVector<QPointF> m_markerStations; ///< (real chainage, marker scene chainage), increasing
+
     QPointer<SWMMModelLayer> m_model;
     QPointer<MapCanvas> m_canvas;
     QPointer<SWMMVisProjectWindow> m_projectWindow;
@@ -494,6 +588,16 @@ private:
     QSplitter *m_profileSplit = nullptr;
     QMenu *m_tracksMenu = nullptr;
     QAction *m_actShowTracks = nullptr;
+    QToolButton *m_tracksButton = nullptr; ///< "Add track ▾", at the Display panel's foot (P4)
+    QAction *m_displayAction = nullptr;    ///< "Display": shows the Display panel
+    QSplitter *m_displaySplit = nullptr;   ///< figure | Display panel
+    class ProfileDisplayPanel *m_displayPanel = nullptr;
+    class ProfileElementModel *m_displayRows = nullptr; ///< the panel's rows over the options
+    QStringList m_displayRowsKey; ///< runs, tracks and groundwater the rows were built for
+    bool m_hasGroundwater = false; ///< 2D groundwater results under the path (rows offered)
+    bool m_haveLid = false;        ///< LIDs on the path (LID rows offered)
+    QStringList m_seriesRunIds;    ///< per plot series, its run's results file
+    QStringList m_trackRowIds;     ///< per track shown, its Display panel row
     /*! The "Link attributes" section header — species node-scope entries
      *  are inserted above it so each scope's species sit with its fixed
      *  attributes. */

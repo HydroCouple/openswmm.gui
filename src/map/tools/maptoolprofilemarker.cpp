@@ -17,6 +17,9 @@
 #include <QPainter>
 #include <QPolygon>
 
+#include <algorithm>
+#include <cmath>
+
 namespace
 {
 constexpr int kGrabTolPx = 14;
@@ -55,6 +58,17 @@ QPointF MapToolProfileMarker::pixelToScene_(int px, int py) const
     return QPointF(mx, -my); // layer Y-flip (see MapToolMeshProfile)
 }
 
+double MapToolProfileMarker::grabTolerance_(const QPoint &pixel) const
+{
+    // The scene distance the grab radius spans at the click: the 3D view's scale changes across
+    // the screen, so it is measured there, through the surface's own pixel-to-map mapping.
+    const QPointF at = pixelToScene_(pixel.x(), pixel.y());
+    const QPointF right = pixelToScene_(pixel.x() + kGrabTolPx, pixel.y());
+    const QPointF down = pixelToScene_(pixel.x(), pixel.y() + kGrabTolPx);
+    return std::max(std::hypot(right.x() - at.x(), right.y() - at.y()),
+                    std::hypot(down.x() - at.x(), down.y() - at.y()));
+}
+
 void MapToolProfileMarker::mousePressEvent(QMouseEvent *event)
 {
     if (!m_canvas || !m_overlay || event->button() != Qt::LeftButton)
@@ -62,23 +76,16 @@ void MapToolProfileMarker::mousePressEvent(QMouseEvent *event)
     if (m_overlay->polyline().size() < 2)
         return;
 
+    // Grab only when the click lands within a few pixels of the line. The distance is taken in
+    // the scene at the point under the click, so it holds in the 3D view as on the map.
     const QPointF scenePt = pixelToScene_(event->pos().x(), event->pos().y());
     const double chain = m_overlay->nearestChainage(scenePt);
-
-    // Grab only when the click lands within a few pixels of the line.
     const QPointF proj = m_overlay->chainageToScene(chain);
-    int px = 0, py = 0;
-    toPixelCoords(proj.x(), -proj.y(), px, py);
-    const int dx = px - event->pos().x(), dy = py - event->pos().y();
-    if (dx * dx + dy * dy > kGrabTolPx * kGrabTolPx)
+    if (std::hypot(proj.x() - scenePt.x(), proj.y() - scenePt.y()) > grabTolerance_(event->pos()))
         return;
 
     m_dragging = true;
-    m_chainage = chain;
-    // Tool paints the live arrow; hide the scene-overlay arrow to avoid two.
-    m_overlay->setArrowChainage(-1.0);
-    emit markerChainageChanged(m_chainage);
-    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("profile-marker-grab"));
+    moveTo_(chain);
     event->accept();
 }
 
@@ -87,9 +94,7 @@ void MapToolProfileMarker::mouseMoveEvent(QMouseEvent *event)
     if (!m_dragging || !m_canvas || !m_overlay)
         return;
     const QPointF scenePt = pixelToScene_(event->pos().x(), event->pos().y());
-    m_chainage = m_overlay->nearestChainage(scenePt);
-    emit markerChainageChanged(m_chainage);
-    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("profile-marker-drag"));
+    moveTo_(m_overlay->nearestChainage(scenePt));
     event->accept();
 }
 
@@ -101,32 +106,24 @@ void MapToolProfileMarker::mouseReleaseEvent(QMouseEvent *event)
     event->accept();
 }
 
+void MapToolProfileMarker::moveTo_(double chainage)
+{
+    m_chainage = chainage;
+    // The overlay draws the marker in both views; the profile updates its label from the signal.
+    m_overlay->setArrowChainage(m_chainage);
+    emit markerChainageChanged(m_chainage);
+    m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("profile-marker-drag"));
+}
+
 void MapToolProfileMarker::endDrag_()
 {
     m_dragging = false;
-    if (m_overlay)
-        m_overlay->setArrowChainage(m_chainage); // restore persistent arrow
     if (m_canvas)
-        m_canvas->invalidate(IMapSurface::Scene, QStringLiteral("profile-marker-drop"));
+        m_canvas->invalidate(IMapSurface::Overlay, QStringLiteral("profile-marker-drop"));
 }
 
-void MapToolProfileMarker::paint(QPainter *painter, const MapExtent & /*canvasExtent*/,
+void MapToolProfileMarker::paint(QPainter * /*painter*/, const MapExtent & /*canvasExtent*/,
                                  const SpatialReferenceSystem * /*canvasSRS*/)
 {
-    if (!painter || !m_dragging || !m_canvas || !m_overlay)
-        return;
-    const QPointF proj = m_overlay->chainageToScene(m_chainage);
-    int px = 0, py = 0;
-    toPixelCoords(proj.x(), -proj.y(), px, py);
-
-    painter->save();
-    // Same downward pin as the scene overlay, tip at the marker position.
-    QPolygon pin;
-    pin << QPoint(px, py) << QPoint(px - 7, py - 16) << QPoint(px + 7, py - 16);
-    QPen outline(QColor(0xFF, 0xFF, 0xFF, 230));
-    outline.setWidthF(1.5);
-    painter->setPen(outline);
-    painter->setBrush(QColor(0xE8, 0x3A, 0x1F));
-    painter->drawPolygon(pin);
-    painter->restore();
+    // The overlay draws the marker, on the map and in the 3D view alike.
 }

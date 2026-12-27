@@ -15,6 +15,7 @@
 #include "project/projectserializer.h"
 #include "plugins/extensionstateregistry.h"
 #include "core/enginestring.h"
+#include "core/preferencesmanager.h"
 #include <QSettings>
 #include "project/profilesectionstore.h"
 #include "project/groundwaterrecipestore.h"
@@ -180,6 +181,7 @@ const QString kMeshLayers = QStringLiteral("meshLayers");
 const QString kChannelBurn = QStringLiteral("channelBurn");
 const QString kMeshCorridors = QStringLiteral("meshCorridors");
 const QString kMeshSourcePath = QStringLiteral("sourcePath");
+const QString kMeshVisible = QStringLiteral("visible");
 const QString kMeshActive = QStringLiteral("active");
 const QString kMeshShowNodes = QStringLiteral("showMeshNodes");
 const QString kMeshShowEdges = QStringLiteral("showEdges");
@@ -544,6 +546,13 @@ QJsonObject ProjectSerializer::serializeSession(SWMMVisProjectWindow *pw, const 
         obj["tracePanel"] = pw->property("tracePanelState").toJsonObject();
     obj["traceKeepPreviousRaw"] = !pw->property("traceKeepPreviousRaw").isValid() ||
                                   pw->property("traceKeepPreviousRaw").toBool();
+    // The saved profiles open in the profile docks, reopened with the project unless turned off.
+    // Neither key is written while unused, so other projects save as before.
+    const QStringList openProfiles = pw->property("openProfiles").toStringList();
+    if (!openProfiles.isEmpty())
+        obj["openProfiles"] = QJsonArray::fromStringList(openProfiles);
+    if (pw->property("reopenProfiles").isValid() && !pw->property("reopenProfiles").toBool())
+        obj["reopenProfiles"] = false;
     QJsonArray traces;
     if (pw->canvas())
         for (auto *mapLayer : pw->canvas()->layers()) {
@@ -878,6 +887,7 @@ QJsonObject ProjectSerializer::serializeSession(SWMMVisProjectWindow *pw, const 
             const QString rel = toRelativePath(ml->sourcePath(), oswpFile);
             if (!rel.isEmpty())
                 m[kMeshSourcePath] = rel;
+            m[kMeshVisible] = ml->isVisible();
             m[kMeshActive] = ml->isActiveMesh();
             m[kMeshShowNodes] = ml->showMeshNodes();
             m[kMeshShowEdges] = ml->showEdges();
@@ -997,6 +1007,53 @@ QJsonObject ProjectSerializer::serializeSession(SWMMVisProjectWindow *pw, const 
     return obj;
 }
 
+void ProjectSerializer::applyMeshLayerState(const QJsonObject &m, SWMM2DMeshLayer *ml)
+{
+    if (m.contains(kMeshVisible))
+        ml->setVisible(m.value(kMeshVisible).toBool());
+    if (m.contains(kMeshActive))
+        ml->setActiveMesh(m.value(kMeshActive).toBool());
+    if (m.contains(kMeshShowNodes))
+        ml->setShowMeshNodes(m.value(kMeshShowNodes).toBool());
+    if (m.contains(kMeshShowEdges))
+        ml->setShowEdges(m.value(kMeshShowEdges).toBool());
+
+    const QJsonObject hs = m.value(kMeshHillshade).toObject();
+    if (hs.contains(kMeshHsAzimuth))
+        ml->setHillshadeAzimuth(hs.value(kMeshHsAzimuth).toDouble());
+    if (hs.contains(kMeshHsAltitude))
+        ml->setHillshadeAltitude(hs.value(kMeshHsAltitude).toDouble());
+    if (hs.contains(kMeshHsZExag))
+        ml->setHillshadeZExag(hs.value(kMeshHsZExag).toDouble());
+    if (hs.contains(kMeshHsMinLit))
+        ml->setHillshadeMinLit(hs.value(kMeshHsMinLit).toDouble());
+
+    const QJsonObject c = m.value(kMeshContours).toObject();
+    if (c.contains(kMeshContShow))
+        ml->setShowContours(c.value(kMeshContShow).toBool());
+    if (c.contains(kMeshContIntervals))
+        ml->setContourIntervalCount(c.value(kMeshContIntervals).toInt());
+    if (c.contains(kMeshContColor)) {
+        const QColor col = QColor::fromString(c.value(kMeshContColor).toString());
+        if (col.isValid())
+            ml->setContourColor(col);
+    }
+    if (c.contains(kMeshContWidth))
+        ml->setContourLineWidth(c.value(kMeshContWidth).toDouble());
+    if (c.contains(kMeshContFilled))
+        ml->setFilledContours(c.value(kMeshContFilled).toBool());
+    if (c.contains(kMeshContFilledAlpha))
+        ml->setFilledContoursOpacity(c.value(kMeshContFilledAlpha).toDouble());
+
+    // Applied last: the hand-rolled fields above and the sublayer
+    // payload both carry visibility, and the sublayer state is the
+    // richer of the two. Absent in pre-schema projects → sublayers
+    // keep their compiled defaults.
+    if (m.contains(kMeshSublayers))
+        OpenSWMM::Render::ISublayerHost::loadSublayersFromJson(
+            *ml, m.value(kMeshSublayers).toObject());
+}
+
 bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProjectWindow *pw,
                                      const QString &oswpFile, QStringList *warningsOut)
 {
@@ -1041,6 +1098,8 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
                                      QFileInfo(oswpFile).absolutePath());
     pw->setProperty("tracePanelState", sessionObj.value("tracePanel").toObject());
     pw->setProperty("traceKeepPreviousRaw", sessionObj.value("traceKeepPreviousRaw").toBool(true));
+    pw->setProperty("openProfiles", sessionObj.value("openProfiles").toVariant().toStringList());
+    pw->setProperty("reopenProfiles", sessionObj.value("reopenProfiles").toBool(true));
     pw->setMeshGenerationOptions(
         sessionObj.value(QStringLiteral("meshGenerationOptions")).toObject());
 
@@ -1084,7 +1143,14 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
             QString value = it.value().toString();
             const auto key = it.key().toUtf8();
             if (key.endsWith("_PATH") && !value.isEmpty()) value = resolveStoredPath(value, oswpFile);
-            if (!value.isEmpty() || key.endsWith("_PATH"))
+            // An empty path clears one the model holds. Set on a model with none, it would add
+            // an empty option and so change the model (issue #24).
+            const bool clearsPath =
+                key.endsWith("_PATH") && value.isEmpty() &&
+                !openswmmvis::readEngineString([&](char *b, int n) {
+                     return swmm_options_get_ext(layer->engine(), key.constData(), b, n);
+                 }).isEmpty();
+            if (!value.isEmpty() || clearsPath)
                 swmm_options_set_ext(layer->engine(), key.constData(), value.toUtf8().constData());
             if (key == "IO_OUTPUT_PATH") settings.setValue(base + "OutputFilePath", value);
             if (key == "IO_REPORT_PATH") settings.setValue(base + "ReportFilePath", value);
@@ -1373,10 +1439,11 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
             ProjectSerializer::channelBurnFromJson(sessionObj.value(kChannelBurn).toObject()));
 
     // 2D mesh-layer display state — Slice AZ.3.7.
-    // openSingleINP has already auto-loaded the mesh layer from the .inp's
-    // [2D_MESH_FILE] reference before applySession runs. Match each saved
-    // entry to the live layer by canonical sourcePath and re-apply the
-    // display state.
+    // Match each saved entry to a live layer by canonical sourcePath and
+    // re-apply the display state. On project open the mesh is not there yet
+    // (its auto-load is asynchronous and runs AFTER applySession), so stash
+    // the other entries — with paths resolved absolute — on the project
+    // window; SWMMVis applies them when that load adopts its layer.
     if (sessionObj.contains(kMeshLayers) && pw->canvas()) {
         // Build a lookup of live mesh layers keyed by canonical source path.
         // QFileInfo::canonicalFilePath is empty for non-existing paths, so
@@ -1392,8 +1459,9 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
             bySource.insert(key, ml);
         }
 
+        QJsonArray stash;
         for (const QJsonValue &v : sessionObj.value(kMeshLayers).toArray()) {
-            const QJsonObject m = v.toObject();
+            QJsonObject m = v.toObject();
             const QString rel = m.value(kMeshSourcePath).toString();
             if (rel.isEmpty())
                 continue;
@@ -1402,51 +1470,14 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
             const QString key =
                 fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
             SWMM2DMeshLayer *ml = bySource.value(key, nullptr);
-            if (!ml)
-                continue; // mesh wasn't loaded this open — skip silently
-
-            if (m.contains(kMeshActive))
-                ml->setActiveMesh(m.value(kMeshActive).toBool());
-            if (m.contains(kMeshShowNodes))
-                ml->setShowMeshNodes(m.value(kMeshShowNodes).toBool());
-            if (m.contains(kMeshShowEdges))
-                ml->setShowEdges(m.value(kMeshShowEdges).toBool());
-
-            const QJsonObject hs = m.value(kMeshHillshade).toObject();
-            if (hs.contains(kMeshHsAzimuth))
-                ml->setHillshadeAzimuth(hs.value(kMeshHsAzimuth).toDouble());
-            if (hs.contains(kMeshHsAltitude))
-                ml->setHillshadeAltitude(hs.value(kMeshHsAltitude).toDouble());
-            if (hs.contains(kMeshHsZExag))
-                ml->setHillshadeZExag(hs.value(kMeshHsZExag).toDouble());
-            if (hs.contains(kMeshHsMinLit))
-                ml->setHillshadeMinLit(hs.value(kMeshHsMinLit).toDouble());
-
-            const QJsonObject c = m.value(kMeshContours).toObject();
-            if (c.contains(kMeshContShow))
-                ml->setShowContours(c.value(kMeshContShow).toBool());
-            if (c.contains(kMeshContIntervals))
-                ml->setContourIntervalCount(c.value(kMeshContIntervals).toInt());
-            if (c.contains(kMeshContColor)) {
-                const QColor col = QColor::fromString(c.value(kMeshContColor).toString());
-                if (col.isValid())
-                    ml->setContourColor(col);
+            if (!ml) {
+                m[kMeshSourcePath] = abs;
+                stash.append(m);
+                continue;
             }
-            if (c.contains(kMeshContWidth))
-                ml->setContourLineWidth(c.value(kMeshContWidth).toDouble());
-            if (c.contains(kMeshContFilled))
-                ml->setFilledContours(c.value(kMeshContFilled).toBool());
-            if (c.contains(kMeshContFilledAlpha))
-                ml->setFilledContoursOpacity(c.value(kMeshContFilledAlpha).toDouble());
-
-            // Applied last: the hand-rolled fields above and the sublayer
-            // payload both carry visibility, and the sublayer state is the
-            // richer of the two. Absent in pre-schema projects → sublayers
-            // keep their compiled defaults.
-            if (m.contains(kMeshSublayers))
-                OpenSWMM::Render::ISublayerHost::loadSublayersFromJson(
-                    *ml, m.value(kMeshSublayers).toObject());
+            applyMeshLayerState(m, ml);
         }
+        pw->setPendingMeshLayersRestore(stash);
     }
 
     // 2D results layers — the .h5 open is asynchronous (it rides the same
@@ -1556,18 +1587,14 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
 // Save — schema v4 builder over a list of windows.
 // ---------------------------------------------------------------------------
 
-bool ProjectSerializer::writeRootJson(const QString &oswpPath,
-                                      const QVector<SWMMVisProjectWindow *> &windows,
-                                      QString *errorOut)
+bool ProjectSerializer::rootJsonOf(const QString &oswpPath,
+                                   const QVector<SWMMVisProjectWindow *> &windows,
+                                   QJsonObject *rootOut, QString *errorOut)
 {
     auto setErr = [&](const QString &m) {
         if (errorOut)
             *errorOut = m;
     };
-    if (oswpPath.isEmpty()) {
-        setErr(QObject::tr("Empty .oswp path"));
-        return false;
-    }
     if (windows.isEmpty()) {
         setErr(QObject::tr("No project windows to serialize"));
         return false;
@@ -1585,6 +1612,157 @@ bool ProjectSerializer::writeRootJson(const QString &oswpPath,
         }
         return true;
     };
+
+    QJsonObject root;
+    root[kSchemaVersion] = ProjectSerializer::kCurrentSchemaVersion;
+
+    // Sessions[] — one entry per instance.
+    QJsonArray sessionsArr;
+    for (SWMMVisProjectWindow *pw : windows) {
+        if (!pw)
+            continue;
+        const QJsonObject sessionObj = serializeSession(pw, oswpPath);
+        if (!ownersAvailable())
+            return false;
+        if (!sessionObj.isEmpty())
+            sessionsArr.append(sessionObj);
+    }
+    root[kSessions] = sessionsArr;
+
+    // Project-level: canvas + basemaps come from the first window's canvas
+    // today.  When Phase 13 lands and a project owns a single shared
+    // canvas, switch to project->canvas() — for now the active window is
+    // the canonical view.
+    auto *canvas = owners.front() ? owners.front()->canvas() : nullptr;
+    if (canvas) {
+        QJsonObject canvasObj;
+        if (auto *srs = canvas->canvasSRS()) {
+            canvasObj["crsWkt"] = srs->toWkt();
+            const QString auth = srs->authName();
+            const int code = srs->code();
+            if (!auth.isEmpty() && code > 0) {
+                canvasObj[kCrsAuthority] = auth;
+                canvasObj[kCrsCode] = code;
+            }
+        }
+        const MapExtent e = canvas->extent();
+        if (e.isValid()) {
+            QJsonArray bbox;
+            bbox.append(e.xMin());
+            bbox.append(e.yMin());
+            bbox.append(e.xMax());
+            bbox.append(e.yMax());
+            canvasObj[kExtent] = bbox;
+        }
+        {
+            QJsonArray groupOrder;
+            for (int id : canvas->layerGroupOrder())
+                groupOrder.append(id);
+            canvasObj[kLayerGroupOrder] = groupOrder;
+
+            QJsonArray layerOrder;
+            for (OpenSWMMVisLayer *l : canvas->layers())
+                if (!l->isTemporary())
+                    layerOrder.append(MapCanvas::layerOrderKey(l));
+            canvasObj[kLayerOrder] = layerOrder;
+        }
+        // 3D globe viewer (R6): the renderer, and the camera once the user has moved it (until
+        // then it follows the extent above).
+        canvasObj[kMapRenderer] =
+            owners.front()->mapRenderer() == SWMMVisProjectWindow::MapRenderer::Scene3D
+                ? QStringLiteral("3d")
+                : QStringLiteral("2d");
+        if (auto *globe = owners.front()->globeView(); globe && globe->isCameraOwned())
+            canvasObj[kCamera] = cameraToJson(globe->camera()->state());
+        // 3D globe viewer (P3): the terrain display. Always written (owner 2026-12-10): the
+        // Ground and the placements are explicit choices, a file without them is an older one.
+        if (const auto *terrain = owners.front()->terrainDisplay()) {
+            const auto &d = terrain->display();
+            QJsonObject terrainObj;
+            terrainObj[QStringLiteral("exaggeration")] = d.exaggeration;
+            terrainObj[QStringLiteral("opacity")] = d.opacity;
+            terrainObj[QStringLiteral("hillshade")] = d.hillshade;
+            terrainObj[QStringLiteral("elevationTint")] = d.elevationTint;
+            // P4.7 (R23): the world basemap; the surface color only once one is chosen.
+            terrainObj[QStringLiteral("worldBasemap")] = d.worldBasemap;
+            if (d.surfaceColor.isValid())
+                terrainObj[QStringLiteral("surfaceColor")] = d.surfaceColor.name(QColor::HexRgb);
+            // R17: where the network goes.
+            using openswmmvis::scene::NetworkPlacement;
+            terrainObj[QStringLiteral("networkPlacement")] =
+                d.networkPlacement == NetworkPlacement::OnSurface   ? QStringLiteral("surface")
+                : d.networkPlacement == NetworkPlacement::AtInverts ? QStringLiteral("inverts")
+                                                                    : QStringLiteral("seeThrough");
+            // The Ground.
+            using openswmmvis::scene::HeightSource;
+            terrainObj[QStringLiteral("heightSource")] =
+                d.heightSource == HeightSource::Terrain   ? QStringLiteral("terrain")
+                : d.heightSource == HeightSource::MeshBed ? QStringLiteral("mesh")
+                : d.heightSource == HeightSource::Online  ? QStringLiteral("online")
+                                                          : QStringLiteral("reference");
+            // Mesh drape: where the 2D mesh goes.
+            using openswmmvis::scene::MeshPlacement;
+            terrainObj[QStringLiteral("meshPlacement")] = d.meshPlacement == MeshPlacement::Draped
+                                                              ? QStringLiteral("draped")
+                                                              : QStringLiteral("bed");
+            // What was on offer when the choices were made: a raster or a mesh that loads after
+            // this block must not be taken for the document's first.
+            terrainObj[QStringLiteral("terrainSeen")] = d.terrainSeen;
+            terrainObj[QStringLiteral("meshSeen")] = d.meshSeen;
+            // A plane nobody chose may become online terrain when the project is opened again.
+            terrainObj[QStringLiteral("groundChosen")] = d.groundChosen;
+            terrainObj[QStringLiteral("onlineBeyond")] = d.onlineBeyond;
+            canvasObj[kTerrainDisplay] = terrainObj;
+        }
+        if (!canvasObj.isEmpty())
+            root[kCanvas] = canvasObj;
+
+        QJsonArray basemapsArr;
+        for (OpenSWMMVisLayer *l : canvas->layers()) {
+            if (l->isTemporary() || !l->isBasemapLayer())
+                continue;
+            const QJsonObject bm = serializeBasemapLayer(l, oswpPath);
+            if (!bm.isEmpty())
+                basemapsArr.append(bm);
+        }
+        if (!basemapsArr.isEmpty())
+            root[kBasemaps] = basemapsArr;
+
+        // GIS data layers (schema v4+) — loaded rasters/shapefiles persisted
+        // by source path so they reopen on project load. Basemaps are handled
+        // above; these are the non-basemap GDAL/OGR data layers.
+        QJsonArray gisArr;
+        for (OpenSWMMVisLayer *l : canvas->layers()) {
+            if (l->isTemporary() || l->isBasemapLayer())
+                continue;
+            const QJsonObject g = serializeGisLayer(l, oswpPath);
+            if (!g.isEmpty())
+                gisArr.append(g);
+        }
+        if (!gisArr.isEmpty())
+            root[kGisLayers] = gisArr;
+    }
+
+    *rootOut = root;
+    return true;
+}
+
+bool ProjectSerializer::writeRootJson(const QString &oswpPath,
+                                      const QVector<SWMMVisProjectWindow *> &windows,
+                                      QString *errorOut)
+{
+    auto setErr = [&](const QString &m) {
+        if (errorOut)
+            *errorOut = m;
+    };
+    if (oswpPath.isEmpty()) {
+        setErr(QObject::tr("Empty .oswp path"));
+        return false;
+    }
+    if (windows.isEmpty()) {
+        setErr(QObject::tr("No project windows to serialize"));
+        return false;
+    }
     for (auto *pw : windows) {
         if (!pw)
             continue;
@@ -1698,130 +1876,8 @@ bool ProjectSerializer::writeRootJson(const QString &oswpPath,
     }
 
     QJsonObject root;
-    root[kSchemaVersion] = ProjectSerializer::kCurrentSchemaVersion;
-
-    // Sessions[] — one entry per instance.
-    QJsonArray sessionsArr;
-    for (SWMMVisProjectWindow *pw : windows) {
-        if (!pw)
-            continue;
-        const QJsonObject sessionObj = serializeSession(pw, oswpPath);
-        if (!ownersAvailable())
-            return false;
-        if (!sessionObj.isEmpty())
-            sessionsArr.append(sessionObj);
-    }
-    root[kSessions] = sessionsArr;
-
-    // Project-level: canvas + basemaps come from the first window's canvas
-    // today.  When Phase 13 lands and a project owns a single shared
-    // canvas, switch to project->canvas() — for now the active window is
-    // the canonical view.
-    auto *canvas = owners.front() ? owners.front()->canvas() : nullptr;
-    if (canvas) {
-        QJsonObject canvasObj;
-        if (auto *srs = canvas->canvasSRS()) {
-            canvasObj["crsWkt"] = srs->toWkt();
-            const QString auth = srs->authName();
-            const int code = srs->code();
-            if (!auth.isEmpty() && code > 0) {
-                canvasObj[kCrsAuthority] = auth;
-                canvasObj[kCrsCode] = code;
-            }
-        }
-        const MapExtent e = canvas->extent();
-        if (e.isValid()) {
-            QJsonArray bbox;
-            bbox.append(e.xMin());
-            bbox.append(e.yMin());
-            bbox.append(e.xMax());
-            bbox.append(e.yMax());
-            canvasObj[kExtent] = bbox;
-        }
-        {
-            QJsonArray groupOrder;
-            for (int id : canvas->layerGroupOrder())
-                groupOrder.append(id);
-            canvasObj[kLayerGroupOrder] = groupOrder;
-
-            QJsonArray layerOrder;
-            for (OpenSWMMVisLayer *l : canvas->layers())
-                if (!l->isTemporary())
-                    layerOrder.append(MapCanvas::layerOrderKey(l));
-            canvasObj[kLayerOrder] = layerOrder;
-        }
-        // 3D globe viewer (R6): the renderer, and the camera once the user has moved it (until
-        // then it follows the extent above).
-        canvasObj[kMapRenderer] =
-            owners.front()->mapRenderer() == SWMMVisProjectWindow::MapRenderer::Scene3D
-                ? QStringLiteral("3d")
-                : QStringLiteral("2d");
-        if (auto *globe = owners.front()->globeView(); globe && globe->isCameraOwned())
-            canvasObj[kCamera] = cameraToJson(globe->camera()->state());
-        // 3D globe viewer (P3): the terrain display. Always written (owner 2026-12-10): the
-        // Ground and the placements are explicit choices, a file without them is an older one.
-        if (const auto *terrain = owners.front()->terrainDisplay()) {
-            const auto &d = terrain->display();
-            QJsonObject terrainObj;
-            terrainObj[QStringLiteral("exaggeration")] = d.exaggeration;
-            terrainObj[QStringLiteral("opacity")] = d.opacity;
-            terrainObj[QStringLiteral("hillshade")] = d.hillshade;
-            terrainObj[QStringLiteral("elevationTint")] = d.elevationTint;
-            // P4.7 (R23): the world basemap; the surface color only once one is chosen.
-            terrainObj[QStringLiteral("worldBasemap")] = d.worldBasemap;
-            if (d.surfaceColor.isValid())
-                terrainObj[QStringLiteral("surfaceColor")] = d.surfaceColor.name(QColor::HexRgb);
-            // R17: where the network goes.
-            using openswmmvis::scene::NetworkPlacement;
-            terrainObj[QStringLiteral("networkPlacement")] =
-                d.networkPlacement == NetworkPlacement::OnSurface   ? QStringLiteral("surface")
-                : d.networkPlacement == NetworkPlacement::AtInverts ? QStringLiteral("inverts")
-                                                                    : QStringLiteral("seeThrough");
-            // The Ground.
-            using openswmmvis::scene::HeightSource;
-            terrainObj[QStringLiteral("heightSource")] =
-                d.heightSource == HeightSource::Terrain   ? QStringLiteral("terrain")
-                : d.heightSource == HeightSource::MeshBed ? QStringLiteral("mesh")
-                                                          : QStringLiteral("reference");
-            // Mesh drape: where the 2D mesh goes.
-            using openswmmvis::scene::MeshPlacement;
-            terrainObj[QStringLiteral("meshPlacement")] = d.meshPlacement == MeshPlacement::Draped
-                                                              ? QStringLiteral("draped")
-                                                              : QStringLiteral("bed");
-            // What was on offer when the choices were made: a raster or a mesh that loads after
-            // this block must not be taken for the document's first.
-            terrainObj[QStringLiteral("terrainSeen")] = d.terrainSeen;
-            terrainObj[QStringLiteral("meshSeen")] = d.meshSeen;
-            canvasObj[kTerrainDisplay] = terrainObj;
-        }
-        if (!canvasObj.isEmpty())
-            root[kCanvas] = canvasObj;
-
-        QJsonArray basemapsArr;
-        for (OpenSWMMVisLayer *l : canvas->layers()) {
-            if (l->isTemporary() || !l->isBasemapLayer())
-                continue;
-            const QJsonObject bm = serializeBasemapLayer(l, oswpPath);
-            if (!bm.isEmpty())
-                basemapsArr.append(bm);
-        }
-        if (!basemapsArr.isEmpty())
-            root[kBasemaps] = basemapsArr;
-
-        // GIS data layers (schema v4+) — loaded rasters/shapefiles persisted
-        // by source path so they reopen on project load. Basemaps are handled
-        // above; these are the non-basemap GDAL/OGR data layers.
-        QJsonArray gisArr;
-        for (OpenSWMMVisLayer *l : canvas->layers()) {
-            if (l->isTemporary() || l->isBasemapLayer())
-                continue;
-            const QJsonObject g = serializeGisLayer(l, oswpPath);
-            if (!g.isEmpty())
-                gisArr.append(g);
-        }
-        if (!gisArr.isEmpty())
-            root[kGisLayers] = gisArr;
-    }
+    if (!rootJsonOf(oswpPath, windows, &root, errorOut))
+        return false;
 
     QSaveFile f(oswpPath);
     f.setDirectWriteFallback(false);
@@ -1984,7 +2040,21 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
         return false;
     }
 
-    const QJsonObject root = doc.object();
+    return applyFromJson(doc.object(), oswpPath, pw, errorOut, warningsOut, sessionIndex);
+}
+
+bool ProjectSerializer::applyFromJson(const QJsonObject &root, const QString &oswpPath,
+                                      SWMMVisProjectWindow *pw, QString *errorOut,
+                                      QStringList *warningsOut, int sessionIndex)
+{
+    auto setErr = [&](const QString &m) {
+        if (errorOut)
+            *errorOut = m;
+    };
+    if (!pw) {
+        setErr(QObject::tr("No project window"));
+        return false;
+    }
     const int ver = root.value(kSchemaVersion).toInt(0);
 
     // v0 = pre-Slice-X format (just a `layers` array of inp paths) —
@@ -2092,19 +2162,30 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
     // --- Canvas block (project-scope, same shape v1→v4) -------------------
     if (canvas) {
         const QJsonObject canvasObj = root.value(kCanvas).toObject();
+        SpatialReferenceSystem *savedSrs = nullptr;
         if (!canvasObj.value("crsWkt").toString().isEmpty()) {
-            if (auto *srs = SpatialReferenceSystem::fromWktOrProj(canvasObj.value("crsWkt").toString(), canvas))
-                canvas->setCanvasSRS(srs, true);
+            savedSrs = SpatialReferenceSystem::fromWktOrProj(canvasObj.value("crsWkt").toString(), canvas);
         } else if (canvasObj.contains(kCrsAuthority) && canvasObj.contains(kCrsCode)) {
             const QString auth = canvasObj.value(kCrsAuthority).toString();
             const int code = canvasObj.value(kCrsCode).toInt();
-            if (!auth.isEmpty() && code > 0) {
-                if (auto *srs = SpatialReferenceSystem::fromAuthCode(auth, code, canvas))
-                    canvas->setCanvasSRS(srs, true);
-            }
+            if (!auth.isEmpty() && code > 0)
+                savedSrs = SpatialReferenceSystem::fromAuthCode(auth, code, canvas);
         }
+        // A project saved while a model in local coordinates was taken for a geographic one (a
+        // deck with no [MAP] section, before 6.0.0-alpha.4) stored the canvas's own default,
+        // Web Mercator, with a view in its numbers. For a model that now reads as local and
+        // that nobody gave a system, keep the canvas on the model's system and leave that view
+        // out. Any other saved system is one somebody chose, and it is restored.
+        const bool savedSrsUnusable = savedSrs && layer && layer->srs() && layer->srs()->isLocal() &&
+                                      !layer->crsAssigned() &&
+                                      canvasObj.value(kCrsAuthority).toString() == QLatin1String("EPSG") &&
+                                      canvasObj.value(kCrsCode).toInt() == 3857;
+        if (savedSrsUnusable)
+            delete savedSrs;
+        else if (savedSrs)
+            canvas->setCanvasSRS(savedSrs, true);
         const QJsonArray bbox = canvasObj.value(kExtent).toArray();
-        if (bbox.size() == 4) {
+        if (bbox.size() == 4 && !savedSrsUnusable) {
             const MapExtent e(bbox[0].toDouble(), bbox[1].toDouble(), bbox[2].toDouble(),
                               bbox[3].toDouble());
             // Restoring the saved view is not a user navigation step.
@@ -2168,11 +2249,25 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
                 d.heightSource = HeightSource::MeshBed;
             else if (source == QLatin1String("reference"))
                 d.heightSource = HeightSource::ReferencePlane;
+            // An older file's ground stays as it is.
+            d.groundChosen = terrainObj.value(QStringLiteral("groundChosen")).toBool(true);
+            // Opening a project downloads terrain only for a user who agreed to that; for others
+            // it is a project without a ground, and the 3D view asks (or does not).
+            const bool agreed = PreferencesManager::instance()->onlineTerrain() ==
+                                PreferencesManager::OnlineTerrain::Always;
+            d.onlineBeyond =
+                agreed && terrainObj.value(QStringLiteral("onlineBeyond")).toBool(false);
+            const bool withheld = source == QLatin1String("online") && !agreed;
+            if (source == QLatin1String("online"))
+                d.heightSource = withheld ? HeightSource::ReferencePlane : HeightSource::Online;
+            if (withheld)
+                d.groundChosen = false;
             // A placement an older file left to Automatic is its Ground's default.
             using openswmmvis::scene::NetworkPlacement;
             d.networkPlacement = openswmmvis::scene::defaultNetworkPlacement(d.heightSource);
             const QString placement =
-                terrainObj.value(QStringLiteral("networkPlacement")).toString();
+                withheld ? QString()
+                         : terrainObj.value(QStringLiteral("networkPlacement")).toString();
             if (placement == QLatin1String("surface"))
                 d.networkPlacement = NetworkPlacement::OnSurface;
             else if (placement == QLatin1String("inverts"))
@@ -2181,11 +2276,16 @@ bool ProjectSerializer::applyFromFile(const QString &oswpPath, SWMMVisProjectWin
                 d.networkPlacement = NetworkPlacement::AtInvertsSeeThrough;
             using openswmmvis::scene::MeshPlacement;
             d.meshPlacement = openswmmvis::scene::defaultMeshPlacement(d.heightSource);
-            const QString mesh = terrainObj.value(QStringLiteral("meshPlacement")).toString();
+            const QString mesh =
+                withheld ? QString() : terrainObj.value(QStringLiteral("meshPlacement")).toString();
             if (mesh == QLatin1String("draped"))
                 d.meshPlacement = MeshPlacement::Draped;
             else if (mesh == QLatin1String("bed"))
                 d.meshPlacement = MeshPlacement::AtBed;
+            terrain->setDisplay(d);
+        } else if (terrain) {
+            auto d = terrain->display(); // An older file without the block: the same.
+            d.groundChosen = true;
             terrain->setDisplay(d);
         }
     }

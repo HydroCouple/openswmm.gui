@@ -36,7 +36,7 @@ struct ExampleInfo {
     QString category;    //!< From example.json "category"; empty = the Welcome
                          //!< panel's default group (it owns that group's label,
                          //!< which needs tr() — this header stays widget-free).
-    QString openPath;    //!< Absolute path of the .oswp (preferred) or .inp inside sourceRoot.
+    QString openPath; //!< Absolute path of the .oswp (preferred), .inp or .gpkg inside sourceRoot.
     QString sourceRoot; //!< Directory to copy (dir example) or the single .inp file (flat example).
     bool isDirectory = false; //!< Directory-per-example vs legacy flat .inp.
 };

@@ -1421,15 +1421,18 @@
       "name": "23_profile_overview.png",
       "lane": "live",
       "action": "analysis.plotProfile",
+      "widget": "dockWidgetProfiles1D",
+      "floatDock": true,
       "hostSelect": "J3",
       "hostSelectMore": [
         "O1"
       ],
       "hostSelectIn": "ObjectBrowserPanel",
+      "hostSelectFirst": true,
       "size": "1400x850",
       "settleMs": 1800,
       "_model": "examples/site_drainage/site_drainage_model.inp",
-      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser; Plot Profile routes their connected path."
+      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser first (hostSelectFirst); Plot Profile routes their connected path and opens it as a tab in the 1D Profiles dock, floated at the figure size."
     },
     {
       "name": "23_profile_path_picker.png",
@@ -1454,31 +1457,60 @@
       "name": "23_profile_toolbar_layers.png",
       "lane": "live",
       "action": "analysis.plotProfile",
+      "widget": "dockWidgetProfiles1D",
+      "floatDock": true,
       "hostSelect": "J3",
       "hostSelectMore": [
         "O1"
       ],
       "hostSelectIn": "ObjectBrowserPanel",
+      "hostSelectFirst": true,
       "size": "1400x850",
       "settleMs": 1800,
       "_model": "examples/site_drainage/site_drainage_model.inp",
-      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser; Plot Profile routes their connected path."
+      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser first (hostSelectFirst); Plot Profile routes their connected path and opens it as a tab in the 1D Profiles dock, floated at the figure size."
     },
     {
       "name": "23_profile_sources_tab.png",
       "lane": "live",
       "action": "analysis.plotProfile",
+      "widget": "dockWidgetProfiles1D",
+      "floatDock": true,
       "hostSelect": "J3",
       "hostSelectMore": [
         "O1"
       ],
       "hostSelectIn": "ObjectBrowserPanel",
+      "hostSelectFirst": true,
       "size": "1300x850",
       "settleMs": 1800,
       "_model": "examples/site_drainage/site_drainage_model.inp",
-      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser; Plot Profile routes their connected path.",
-      "click": "Display Options",
+      "_note": "Use a completed site-drainage run. Select J3 and O1 in the Object Browser first (hostSelectFirst); Plot Profile routes their connected path and opens it as a tab in the 1D Profiles dock, floated at the figure size.",
+      "click": [
+        "Display",
+        "All properties"
+      ],
       "dialogPage": "Sources"
+    },
+    {
+      "name": "23_profile_display_panel.png",
+      "lane": "live",
+      "action": "analysis.plotProfile",
+      "widget": "dockWidgetProfiles1D",
+      "floatDock": true,
+      "hostSelect": "J3",
+      "hostSelectMore": [
+        "O1"
+      ],
+      "hostSelectIn": "ObjectBrowserPanel",
+      "hostSelectFirst": true,
+      "prepareActions": [
+        "showDisplayPanel"
+      ],
+      "size": "1400x850",
+      "settleMs": 1800,
+      "_model": "examples/site_drainage/site_drainage_model.inp",
+      "_note": "Use a completed site-drainage run. As 23_profile_overview.png, then the profile's Display button (its showDisplayPanel action) opens the panel. A row opens only on a pointer click, so none is open."
     },
     {
       "name": "23_profile_attribute_tracks.png",
@@ -1588,31 +1620,44 @@
       "_note": "Create a polygon feature in a working copy; enable Edit Mode; select exactly one feature and show the Features panel Vertices table beside the map."
     },
     {
-      "name": "19_generate_mesh_sources.png",
-      "lane": "live",
+      "name": "19_mesh_panel_area_and_terrain.png",
+      "lane": "offscreen",
       "action": "model.generateMesh",
-      "page": "Sources",
-      "size": "1500x1050",
+      "widget": "meshGenerationDock",
+      "page": "Area and terrain",
+      "hostSize": "1800x1050",
       "maxWidth": 1600,
       "type": "site_drainage_model.2dm",
       "typeInto": "default: <project>.2dm"
     },
     {
-      "name": "19_generate_mesh_quality.png",
-      "lane": "live",
+      "name": "19_mesh_panel_cell_sizes.png",
+      "lane": "offscreen",
       "action": "model.generateMesh",
-      "page": "Quality",
-      "size": "1500x1050",
+      "widget": "meshGenerationDock",
+      "page": "Cell sizes",
+      "hostSize": "1800x1050",
       "maxWidth": 1600,
       "type": "site_drainage_model.2dm",
       "typeInto": "default: <project>.2dm"
     },
     {
-      "name": "19_generate_mesh_hydraulics.png",
-      "lane": "live",
+      "name": "19_roof_deliver_runoff.png",
+      "lane": "human",
+      "_note": "Run test_roofdelivery and copy tests/gui/data/roof_delivery_output/dialog_automatic.png."
+    },
+    {
+      "name": "19_roof_create_from_buildings.png",
+      "lane": "human",
+      "_note": "Run test_roofdelivery and copy tests/gui/data/roof_delivery_output/dialog_buildings.png."
+    },
+    {
+      "name": "19_mesh_panel_terrain_fit.png",
+      "lane": "offscreen",
       "action": "model.generateMesh",
-      "page": "Hydraulics",
-      "size": "1500x1050",
+      "widget": "meshGenerationDock",
+      "page": "Terrain fit",
+      "hostSize": "1800x1050",
       "maxWidth": 1600,
       "type": "site_drainage_model.2dm",
       "typeInto": "default: <project>.2dm"

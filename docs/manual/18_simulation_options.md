@@ -27,7 +27,7 @@ what they apply to, so no page is a single long scrolling column:
 | **Dates & Times** | Simulation Window / Time Steps / Events |
 | **Routing & Hydraulics** | Routing / Dynamic Wave / Finite Volume / Unsteady Friction |
 | **Quality & Transport** | General / Eulerian ARD / Lagrangian (LARD) / Reserved Species |
-| **2D Surface Routing** | Hydrodynamics / Wetting & Drying / Coupling / Processes |
+| **2D Surface Routing** | Hydrodynamics / Adaptive Mesh / Wetting & Drying / Coupling / Processes / Wind / Transport |
 
 Tabs and sidebar rows are **activated contextually**: a tab that does not apply
 to the current selection grays out rather than disappearing, and its tooltip
@@ -299,7 +299,7 @@ The *System / Performance* page has a one-click preset that does exactly that.
 | **Riemann solver** | HLLC or HLL | `FV_RIEMANN` |
 | **Spatial order** | 1st order, or 2nd order (MUSCL-Hancock) | `FV_ORDER` |
 | **Slope limiter** | Minmod / van Leer / Superbee — enabled only at 2nd order | `FV_LIMITER` |
-| **Time integration** | Euler, RK2, or native Backward Euler (experimental, when supported by the loaded engine) | `FV_TIME_INTEGRATION` |
+| **Time integration** | Euler, RK2, or native Backward Euler (experimental, when supported by the loaded engine). Changing **Spatial order** selects Euler for 1st order and RK2 for 2nd, unless you have picked one | `FV_TIME_INTEGRATION` |
 | **Slot celerity** | Preissmann-slot pressure-wave celerity | `FV_SLOT_CELERITY` |
 | **Pressure closure** | SLOT (Preissmann) or TPA — TPA carries a signed pressure head so sub-atmospheric full-pipe flow is representable | `FV_PRESSURE_CLOSURE` |
 | **Implicit pressurized head solve (experimental)** | Solves surcharged-cell heads implicitly; CPU backend only and local time stepping stands down while it engages | `FV_PRESSURIZED_IMPLICIT` |
@@ -576,8 +576,8 @@ project has no value for a key, the page shows the corresponding default from
 *Preferences* › *Simulation Defaults* › the **2D** tabs
 (\ref manual_preferences) — the same value **File → New** would synthesize.
 
-Four tabs: **Hydrodynamics**, **Wetting & Drying**, **Coupling** and
-**Processes**. Output controls are under **Files / Output / Plugins → Output →
+Seven tabs: **Hydrodynamics**, **Adaptive Mesh**, **Wetting & Drying**, **Coupling**,
+**Processes**, **Wind** and **Transport**. Output controls are under **Files / Output / Plugins → Output →
 2D Results**; the 2D compute backend is under **System / Performance →
 Compute backends**.
 
@@ -605,6 +605,7 @@ full shallow-water or diffusive wave) chooses the face law.
 | **Movement threshold** | Cells shallower than this exchange no flow with their neighbors; rain, infiltration and evaporation still act on them, so thin films cost nothing until water must move. A cell starts moving water a little above the threshold and stops a little below it | `H_MOVE` |
 | **Reconstruction order** | Full shallow-water only: 1 = first-order Godunov; 2 = MUSCL (Barth–Jespersen) reconstruction, which runs at one global timestep | `RECONSTRUCTION_ORDER` |
 | **Order-2 time scheme** | Full shallow-water at order 2 only. **Single-stage (MUSCL-Hancock)** is the engine's default: it solves each face once per step instead of twice and runs on every backend; groundwater, live exchange and checkpoints treat it as single-stage, as at order 1. **Two-stage (SSP-RK2)** takes two stages per step and the RK2 coupling paths. The control is disabled for the other equations and at order 1, and hidden when the selected engine predates it. The engine writes the key for every order-2 model | `ORDER2_TIME_SCHEME` |
+| **Flux precision** | Full shallow-water at order 1 on the OpenMP and GPU backends. **Double** is the default. **Single** is meant for graphics cards that are slow in double precision, such as GeForce; it changes results slightly, and water volumes stay in double precision. The CPU solver ignores it, and the report says whether it applied. Hidden when the selected engine does not have the option | `FLUX_PRECISION` |
 | **Max Froude number** | Froude cap on face discharge — the supercritical guard | `FROUDE_MAX` |
 | **Convective momentum flux (ADVECTION)** | Local inertial only: optionally include convective momentum flux at interior faces (Stelling–Duinmeijer staggered upwind). Full shallow-water includes it automatically; diffusive wave omits it. The checkbox is replaced by an explanatory message for those equations. | `ADVECTION` |
 
@@ -641,6 +642,43 @@ Enabling these processes selects conservative shared-face stresses, nonlinear st
 
 Tangential friction on wall edges is an edge attribute rather than a routing
 option; see \ref manual_wall_friction "Friction on selected wall edges".
+
+#### Adaptive Mesh
+
+Adaptive mesh refinement (AMR) runs a coarser mesh where the water allows and
+returns to the authored cells where it does not. The authored mesh is the finest
+level: **Dynamic** joins families of cells of the mesh's refinement tree
+(`[2D_REFINEMENT]`) where the water is absent or calm and the terrain allows, and
+splits them back as a front arrives. Results are written on the authored cells
+either way; the results layer offers **Surface — Refinement level (derived)** to
+show the level each cell ran at (\ref manual_2d_mesh). The tab is hidden when the
+selected engine predates AMR.
+
+| Control | Meaning | Writes |
+|---|---|---|
+| **Mode** | **Off** (default) runs the mesh as authored. **Dynamic** adapts the mesh during the run. Dynamic runs on the built-in CPU marcher; an accelerator backend without adaptive support is skipped with a note | `AMR` |
+| **Refinement tree** | Read-only: the tree the run will see, as base cells, splits and depth. **Dynamic** is offered only when the mesh has a usable tree: generate the mesh with the terrain refinement method **Hierarchical (refinable)**. A model that already says Dynamic keeps it, and **OK** warns | — |
+| **Terrain tolerance** | The bed-height mismatch a coarsened family may hide outright. Always meters, whatever the flow units (default 0.05 m) | `AMR_TERRAIN_TOL` |
+| **Terrain ratio** | The share of a wet family's mean depth the terrain mismatch may also hide (default 0.25) | `AMR_TERRAIN_RATIO` |
+| **Surface tolerance** | The spread of the children's water surfaces a family may hide, and the surface step that splits a coarse cell back. Always meters (default 0.002 m) | `AMR_SURFACE_TOL` |
+| **Adapt every** | 2D steps between adapt checks (default 1) | `AMR_INTERVAL` |
+| **Coarsest level** | The coarsest level a cell may reach: 0 is the base of the tree, the tree's depth keeps the authored mesh (default 0). The range follows the tree | `AMR_MIN_LEVEL` |
+
+The engine stops a Dynamic run it cannot carry. The tab lists such settings and
+where each is set, and **OK** warns before it applies them; nothing is changed for
+you:
+
+- order 2 with the two-stage RK2 time scheme (**Hydrodynamics**; the single-stage
+  scheme runs);
+- Coriolis or turbulent mixing (**Hydrodynamics** › **Optional momentum physics**);
+- heat transport on the mesh (*Quality & Transport* › heat transport, and the
+  **Temperature** box on **Transport**);
+- 2D groundwater (**Processes**);
+- mesh snow or frozen ground on the mesh;
+- a mesh with quadrilateral cells, or a tree that no longer matches the cells
+  (shown under **Refinement tree**).
+
+A run that keeps engine checkpoints runs Dynamic as Off, with a report line.
 
 #### Wetting & Drying
 
@@ -693,29 +731,25 @@ The 2D process switches — what the surface does with water besides move it.
 | Control | Options | Writes |
 | --- | --- | --- |
 | **Rainfall mode** | Natural neighbor (all gages) / Nearest neighbor (closest gage) / System (uniform gage mean) / None (no direct rainfall) | `RAINFALL_MODE` |
+| **By region…** | Opens a table that gives the cells of a region tag their own rain gage and factor; all other cells follow the rainfall mode. The button shows the number of rows. A tag on no cell stops the run at start | `[2D_RAINFALL]` |
 | **Infiltration** | Automatic (on when per-cell rows exist) / On / Off | `INFILTRATION` |
 | **Infiltration step** | *Same as wet-weather step*, or an explicit cadence | `INFIL_STEP` |
 | **Default method** | None / Horton / Modified Horton / Green-Ampt / Modified Green-Ampt / Curve Number / Constant rate | `INFIL_DEFAULT_METHOD` |
 | **Destination** | Lost / Subcatchment aquifer / 2D aquifer | `INFIL_DESTINATION` |
 | **Infiltration memory** | What infiltrated / The held offer: what advances a cell's kernel history between rate refreshes | `INFIL_MEMORY` |
 | **Evaporation** | Forced only / Project climate rate / Off | `EVAPORATION` |
-| **Transport on the mesh** | Four check boxes: Pollutants, MSX species, Water age, Temperature | `TRANSPORT_POLLUTANTS`, `TRANSPORT_MSX`, `TRANSPORT_AGE`, `TRANSPORT_TEMPERATURE` |
 
 Natural neighbor spatially interpolates every located gage onto each cell
 (inverse-distance outside the gage hull). See \ref manual_2d_mesh for assigning
 gages to cells, and **Edit per-cell infiltration…** on this tab for per-cell
 methods and parameters.
 
-The four **Transport on the mesh** boxes are the 2D column of the **Transport by
-domain** matrix on *Models / Processes* — one model, two views, kept in step
-while the dialog is open.
-
 **Groundwater (subsurface)** — the process *enables* for the two-zone
 subsurface column under every mesh cell. The aquifer *parameters* are edited
-in the 2D groundwater editor, opened with **Aquifer Properties** in the **Mesh
+in the **Groundwater** panel, opened with **Groundwater Panel** in the **Mesh
 2D** tab's **Groundwater** process group (pick **Groundwater** in the **Process**
-picker) or **Model → Mesh ▸ Aquifer…**. That editor and this page write the same
-`[2D_AQUIFER_OPTIONS]` values.
+picker) or **Model → Mesh ▸ Groundwater Panel**. **Model Settings** in the same
+group and this page write the same `[2D_AQUIFER_OPTIONS]` values.
 
 | Control | Options | Writes |
 | --- | --- | --- |
@@ -731,6 +765,67 @@ which climate settings reach the mesh.
 With **Subsurface** on, **Destination** above locks to the 2D aquifer:
 infiltrated water enters the column under the cell, which is the mutual
 exclusion the engine validates.
+
+#### Wind {#manual_2d_wind}
+
+Wind blowing over water drags the surface along and piles water up at the downwind
+shore. **Wind pushes the 2D water surface** adds that drag to the 2D momentum. It is
+off by default, and the tab is hidden when the selected engine does not have it.
+
+| Control | Meaning | Writes |
+| --- | --- | --- |
+| **Wind pushes the 2D water surface** | Turns the wind on. The 2D surface then runs on the CPU solver | `WIND_STRESS` |
+| **Wind comes from** | **Time series**: one wind over the whole mesh, from the two series below. **A program, during the run**: names no series; the surface stays calm until a program sets the wind for each cell through the API | — |
+| **Speed at 10 m** | The wind speed series, and the units it is written in: m/s, knots, mph, ft/s or km/h | `WIND_SPEED_SERIES`, `WIND_SPEED_UNITS` |
+| **Direction it blows from** | The direction series, in degrees clockwise from map north: 270 blows from the west and pushes water east. Between two values the wind turns the shorter way, so 350 to 10 passes through north | `WIND_DIRECTION_SERIES` |
+| **Edit series…** | Opens the time series editor on the chosen series, or on a new one when none is chosen. **Cancel** in Simulation Options also undoes what you applied there | `[TIMESERIES]` |
+| **Drag law** | **Wu (1982)**: the coefficient rises with the wind speed. **Constant coefficient**: one value at every speed | `WIND_DRAG` |
+| **Largest coefficient** | Where Wu's law stops rising (default 0.0025) | `WIND_CD_MAX` |
+| **Drag coefficient** | The constant coefficient (default 0.0013) | `WIND_CD` |
+| **Full wind from depth** | The wind fades out in water shallower than this, to none at the dry depth. Always meters, whatever the flow units (default 0.1 m) | `WIND_MIN_DEPTH` |
+| **Density of water**, **Air** | In kg/m³, whatever the flow units (defaults 1025 and 1.225). Use 1000 for fresh water | `WIND_WATER_DENSITY`, `WIND_AIR_DENSITY` |
+
+**Strongest wind** checks the units and the direction before a run. It takes the
+highest value in the speed series and shows it in m/s, with an arrow for the way the
+water is pushed, the drag coefficient and the stress. A speed series in the wrong
+units, or a direction the wrong way round, shows here at once.
+
+**OK** asks for both series when the wind comes from time series. It warns, and
+changes nothing for you, when the momentum equation is diffusive wave or the model
+has no series of a chosen name: the engine stops such a run at the start. A run
+started from the application cannot receive a wind from a program, so it stays calm
+with that choice. The dynamic adaptive mesh takes the wind from series only. A model
+saved with the wind off does not keep the other settings on this tab.
+
+#### Transport {#manual_2d_transport}
+
+What the mesh carries, and how it spreads.
+
+| Control | Options | Writes |
+| --- | --- | --- |
+| **Transport on the mesh** | Four check boxes: Pollutants, MSX species, Water age, Temperature | `TRANSPORT_POLLUTANTS`, `TRANSPORT_MSX`, `TRANSPORT_AGE`, `TRANSPORT_TEMPERATURE` |
+| **Dispersion coefficient (m²/s)** | One value for the whole mesh, the same in every direction; 0 (the default) is off. Always m²/s, whatever the flow units | `DISPERSION` |
+
+The four **Transport on the mesh** boxes are the 2D column of the **Transport by
+domain** matrix on *Models / Processes* — one model, two views, kept in step
+while the dialog is open.
+
+The dispersion coefficient applies to everything the mesh carries. It is separate
+from conduit dispersion, which is set on the *Quality* page. Published estimates
+scale with depth *h* times shear velocity *u\**, where
+*u\** = √*g* · *n* · *U* / *h*^(1/6) in SI units (*n* Manning's roughness, *U*
+velocity):
+
+- across the flow, about 0.15 *h u\** in straight channels and 0.6 *h u\** in
+  natural channels;
+- along the flow, about 6 *h u\** (Elder, 1959).
+
+Pollutants move between cells with first-order upwinding, which already spreads
+them along the flow by roughly *U* × cell size ÷ 2. On most flood meshes that is
+larger than the along-flow estimate, so start from the across-flow value and test
+how sensitive the result is to it and to the cell size. The engine limits the
+exchange where a time step is too long for the coefficient, and the run report
+warns when it did. The Quality reference, chapter 10, gives the equations.
 
 **Retired keys.** `MIN_TIMESTEP`, `REL_TOLERANCE`, `ABS_TOLERANCE`,
 `MAX_CVODE_STEPS`, `MAX_KRYLOV_DIM`, `LINEAR_SOLVER`, `PRECONDITIONER`,
@@ -949,6 +1044,32 @@ exit alone is insufficient: SWMMVis checks the matching completion event, final
 component time, run manifest and declared result files before opening them.
 Coordinated component restart and arbitrary foreign-graph editing remain
 separate capabilities.
+
+### Open in Composer
+
+**Analysis → Open in Composer…** writes a composition from the saved model and
+opens HydroCoupleComposer's window on it, so that you can add components and
+connections there.
+
+1. Set the Composer application and the component library folder once, in
+   **Analysis → Component execution…**.
+2. Choose **Analysis → Open in Composer…**. Enter a name, pick the arrangement,
+   and leave **Start from the current model** ticked to make the model the
+   composition's core component. Unticked, the composition starts empty.
+3. If the project has unsaved changes, SWMMVis asks to save it first: Composer
+   is given the saved model, never the model in memory.
+4. SWMMVis writes `compositions/<name>/composition.json` beside the model and
+   starts Composer on it. A composition of the same name is never overwritten;
+   choose another name.
+
+The composition is built by the same code that builds a component run, and it
+names the model by its full path on this computer. Composer's palette holds
+the component library folder and every model component, adapter and workflow
+installed from the catalogue (**Tools → Plugins…**) whose files still match
+their receipt.
+
+This version does not read a composition back: what you save in Composer is not
+yet listed in the project or run from SWMMVis.
 
 ## Tips and gotchas
 

@@ -20,7 +20,9 @@
 #include <QImage>
 #include <QFuture>
 #include <QList>
+#include <QMargins>
 #include <QPointer>
+#include <QRect>
 #include <QRectF>
 #include <QStringList>
 #include <QTimer>
@@ -258,7 +260,7 @@ public:
      *  96 DPI assumption was off by ~2×.  Falls back to 96 DPI when no
      *  screen is attached (e.g. during construction).
      * @return Positive 1:N denominator from metresPerPixel and screen logical DPI, fallback 96 DPI;
-     *   1 for invalid extent/nonpositive width/ground pixel span. Unknown/local units follow raw
+     *   1 for invalid extent/nonpositive width/ground pixel span. Unknown units follow raw
      *   metresPerPixel convention. Approximate geographic cosine-latitude scale, not
      *   geodesic/ellipsoidal measurement.
      */
@@ -268,7 +270,7 @@ public:
      *         current center point and canvas aspect ratio.  CRS-aware: the
      *         physical meters-per-pixel implied by \p denom is converted
      *         back to map units using the canvas SRS (cosine-latitude for
-     *         geographic, linearUnitsToMetres for projected).
+     *         geographic, linearUnitsToMetres for projected and local).
      *
      *  \note Triggers extentChanged() and scaleChanged() via setExtent().
      * @param[in] denom Expected finite positive 1:N denominator; nonpositive ignored, nonfinite not
@@ -568,6 +570,13 @@ public:
      */
     [[nodiscard]] SelectionBeaconOverlay *selectionBeacon() const { return m_selectionBeacon; }
 
+    /*! \brief The part of the map under the 3D view's controls, in canvas pixels; empty on the 2D
+     *         map or with the controls hidden. An anchored legend stays clear of it. */
+    [[nodiscard]] QRect controlsArea() const { return m_controlsArea; }
+    /*! \brief Set by the 3D view as its controls move, open a card, show or hide.
+     * @param[in] area Canvas pixels; empty for none. The same area again is a no-op. */
+    void setControlsArea(const QRect &area);
+
 public slots:
     /*! \brief Flash + beacon the CURRENT selection.
      *
@@ -686,6 +695,23 @@ public:
      * @return Borrowed canvas-owned live settings; changed signal schedules redraw.
      */
     [[nodiscard]] ScaleBarSettings *scaleBarSettings() const;
+
+    /**
+     * @return Margins of the widget that its scale bar, coordinates and legend cards keep out
+     * of: none, unless something floats over an edge (side by side: the other map and the strip
+     * of values).
+     */
+    [[nodiscard]] QMargins decorationMargins() const { return m_decorationMargins; }
+    /**
+     * @param[in] margins Margins the decorations keep out of.
+     * @note Emits decorationMarginsChanged and schedules update on change only.
+     */
+    void setDecorationMargins(const QMargins &margins);
+    /// @return The part of the widget its decorations go in.
+    [[nodiscard]] QRect decorationRect() const
+    {
+        return rect().marginsRemoved(m_decorationMargins);
+    }
 
     // ----- Coordinate conversion -----------------------------------------
 
@@ -825,6 +851,8 @@ public:
     void applyCRSInternal(SpatialReferenceSystem *srs, bool ownsSRS);
 
 signals:
+    /*! \brief controlsArea() changed. */
+    void controlsAreaChanged();
     /**
      * @brief A box floating on the map was clicked (see selectOverlayStyle()).
      * @param style The box's style object, owned by the box.
@@ -838,12 +866,17 @@ signals:
      */
     void extentChanged(const MapExtent &extent);
     /**
-     * @brief 3D globe viewer (owner 2026-12-09): a zoom command (zoomToExtent, and through it
-     *   zoomToSelection; zoomToFullExtent) framed \p extent; a view shown over the canvas frames
-     *   it too, or the command would move only the hidden map.
+     * @brief 3D globe viewer (owner 2026-12-09): zoomToFullExtent framed \p extent; a view shown
+     *   over the canvas frames it too, or the command would move only the hidden map.
      * @param[in] extent The framed canvas-map bounds, margin included.
      */
     void zoomFramed(const MapExtent &extent);
+    /**
+     * @brief As zoomFramed, for zoomToExtent, and through it zoomToSelection.
+     * @param[in] bounds What was zoomed to, without a margin: a point for a node. The view over
+     *   the canvas leaves its own (owner 2026-12-25: the map's 100 m is far for a 3D node).
+     */
+    void boundsFramed(const MapExtent &bounds);
     /**
      * @param[in] scale Current 1:N denominator, scale() semantics.
      * @note May repeat unchanged value; not meters per pixel or GPU completion.
@@ -892,6 +925,8 @@ signals:
      * @note Emitted on setter transition only.
      */
     void showScaleBarChanged(bool show);
+    /// Emitted when decorationMargins changes.
+    void decorationMarginsChanged();
     /**
      * @param[in] show New stored visibility.
      * @note Emitted on setter transition only.
@@ -1200,11 +1235,12 @@ private:
 
     // Returns ground distance (meters) represented by one horizontal screen pixel
     // at the center of the current view.  CRS-aware: uses the cosine-latitude
-    // formula for geographic CRS and linearUnitsToMetres() for projected CRS.
+    // formula for geographic CRS and linearUnitsToMetres() for projected and local CRS.
     /**
-     * @return Horizontal ground span per logical pixel at center: projected units×linear factor;
-     *   geographic degrees×radius 6378137 m cosine latitude; missing/local/unrecognized CRS raw
-     *   units despite method name. Invalid/nonpositive view returns 1. No ellipsoid,
+     * @return Horizontal ground span per logical pixel at center: projected or local units×linear
+     *   factor (the untitled local CRS is in meters, so its units stay raw); geographic
+     *   degrees×radius 6378137 m cosine latitude; missing/unrecognized CRS raw units despite
+     *   method name. Invalid/nonpositive view returns 1. No ellipsoid,
      *   latitude-domain validation or engine unit conversion.
      */
     [[nodiscard]] double metresPerPixel() const;
@@ -1279,6 +1315,7 @@ private:
     // ----- Decorations ----------------------------------------------------
     bool m_showScaleBar = true;
     bool m_showCoords = false;
+    QMargins m_decorationMargins;
     std::optional<double> m_terrainZ; // set by TerrainToolbar sampling
     QString m_terrainUnit;            // "ft" or "m" from UnitSystem
     QColor m_bgColor = Qt::white;
@@ -1417,6 +1454,8 @@ private:
     // The single QSG frame is composited above the CPU scene. Use the
     // ordered scene when a 1D output must appear above the model instead.
     bool m_resultsRequireOrderedScene = false;
+
+    QRect m_controlsArea; ///< See controlsArea().
 };
 
 #endif // MAPCANVAS_H

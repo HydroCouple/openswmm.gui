@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 include(CMakePackageConfigHelpers)
 
-set(OPENSWMMVIS_SDK_API_VERSION "1.13")
+set(OPENSWMMVIS_SDK_API_VERSION "1.14")
 set(_sdk_engine_tag "")
 set(_sdk_engine_header_root "")
 if(TARGET OpenSWMMEngine::openswmm_engine)
@@ -193,6 +193,22 @@ if(NOT SWMMVIS_SDK_ONLY)
         "${PROJECT_SOURCE_DIR}/include/plugins/extensionstateregistry.h"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionmanager.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionnetwork.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/registrycatalog.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/registrycatalog.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/registrycatalogmodel.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/registrycatalogmodel.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/registryservice.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/registryservice.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/registrysignature.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/registrysignature.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/componentstore.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/componentstore.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/registryinstaller.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/registryinstaller.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/installedcomponents.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/installedcomponents.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/strictzip.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/strictzip.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionattributes.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionevents.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionstateregistry.cpp"
@@ -209,4 +225,10 @@ if(NOT SWMMVIS_SDK_ONLY)
     set_target_properties(openswmmvis_extensions PROPERTIES AUTOMOC ON)
     target_include_directories(openswmmvis_extensions PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/sdk")
     target_link_libraries(openswmmvis_extensions PUBLIC openswmmvis_sdk)
+    # The plugin catalogue's signature is an Ed25519 signature, checked with OpenSSL.
+    find_package(OpenSSL REQUIRED)
+    target_link_libraries(openswmmvis_extensions PRIVATE OpenSSL::Crypto)
+    # A downloaded plugin archive is inflated with zlib (strictzip.cpp).
+    find_package(ZLIB REQUIRED)
+    target_link_libraries(openswmmvis_extensions PRIVATE ZLIB::ZLIB)
 endif()

@@ -164,11 +164,13 @@ void TestUnitSystemFacade::labelsFollowActiveProjectSI()
     QCOMPARE(UnitSystem::instance()->lengthLabel(), QStringLiteral("ft"));
     QCOMPARE(UnitSystem::instance()->velocityLabel(), QStringLiteral("ft/s"));
     QCOMPARE(UnitSystem::instance()->areaLabel(), QStringLiteral("ac"));
+    QCOMPARE(UnitSystem::instance()->surfaceAreaLabel(), QStringLiteral("ft²"));
 
     UnitSystem::setActiveProject(&si);
     QCOMPARE(UnitSystem::instance()->lengthLabel(), QStringLiteral("m"));
     QCOMPARE(UnitSystem::instance()->velocityLabel(), QStringLiteral("m/s"));
     QCOMPARE(UnitSystem::instance()->areaLabel(), QStringLiteral("ha"));
+    QCOMPARE(UnitSystem::instance()->surfaceAreaLabel(), QStringLiteral("m²"));
 
     UnitSystem::setActiveProject(nullptr);
 }

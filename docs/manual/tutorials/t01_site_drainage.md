@@ -411,11 +411,13 @@ opens listing the candidates with **Length**, **Conduits**, **Other** and
 
 The **Profile Plot** window draws ground, inverts, crowns, the animated HGL
 and the maximum-HGL envelope. Its header reads
-`Path: n nodes, m links · Length: …`. **Display Options…** opens
-**Profile Display Options**, whose **Display** tab toggles **Current HGL
-line**, **Current HGL fill**, **Current EGL**, **Max HGL band**,
-**Max HGL line** and **Max EGL line**, plus node/link labeling and legend
-and timestamp styling. Turn on **Show Animation Cursor** in the Comparison
+`Path: n nodes, m links · Length: …`. **Display** on its toolbar opens a
+panel beside the profile with one row per thing drawn: click a row's eye to
+show or hide the **Hydraulic grade line**, **Energy grade line**, **Water in
+pipes** and the rest, or its name to set its color and line. **All
+properties…** at the panel's foot opens **Profile Display Options**, whose
+**Display** tab also toggles **Max HGL band**, **Max HGL line** and **Max EGL
+line**, plus node/link labeling and legend and timestamp styling. Turn on **Show Animation Cursor** in the Comparison
 Plot and press **Play** on the Animation tab to watch the HGL and the plots
 move together.
 
@@ -485,8 +487,9 @@ comparison plot's **Export Data…** (step 10).
 Each variation is a separate run. Save the base run's `.out` under a distinct
 name first (or copy the whole example folder) so you can load both into one
 plot: in the **Comparison Plot** every results layer contributes its own run,
-and **Profile Display Options → Sources** has **Add output file…** to bring a
-second `.out` into the profile.
+and **Profile Display Options → Sources** (**Display**, then **All
+properties…**) has **Add output file…** to bring a second `.out` into the
+profile.
 
 ### Build this model from scratch
 

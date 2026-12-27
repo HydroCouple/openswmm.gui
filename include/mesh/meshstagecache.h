@@ -273,7 +273,8 @@ private:
     // (B) no longer exists.
     static constexpr quint16 kFormatVersion = 3;
     // Bump when mesh::conditionMeshRegion changes its output (stage A only).
-    static constexpr quint16 kConditioningVersion = 4;
+    // Version 5: pinches, where the outline comes back within gap/2 of itself, are filled.
+    static constexpr quint16 kConditioningVersion = 5;
 
     /**
      * @brief Concatenate a stage marker and key into the cache's binary-entry pathname.

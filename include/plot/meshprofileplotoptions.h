@@ -114,6 +114,14 @@ public:
     Q_PROPERTY(QString timeLabelFormat READ timeLabelFormat WRITE setTimeLabelFormat NOTIFY changed)
     Q_PROPERTY(QPointF timeLabelOffset READ timeLabelOffset WRITE setTimeLabelOffset NOTIFY changed)
 
+    // ── Profile drawing styles (2026-12-21) ──
+    Q_PROPERTY(QPen groundEdgePen READ groundEdgePen WRITE setGroundEdgePen NOTIFY changed)
+    Q_PROPERTY(QPen cursorLinePen READ cursorLinePen WRITE setCursorLinePen NOTIFY changed)
+    Q_PROPERTY(QColor cursorHandleColor READ cursorHandleColor WRITE setCursorHandleColor NOTIFY changed)
+    Q_PROPERTY(QBrush readoutFillBrush READ readoutFillBrush WRITE setReadoutFillBrush NOTIFY changed)
+    Q_PROPERTY(QColor readoutTextColor READ readoutTextColor WRITE setReadoutTextColor NOTIFY changed)
+    Q_PROPERTY(QFont readoutFont READ readoutFont WRITE setReadoutFont NOTIFY changed)
+
 public:
     /**
      * @brief Create per-plot display state seeded from application axis-format preferences.
@@ -306,6 +314,20 @@ public:
      */
     QPointF timeLabelOffset() const { return m_timeLabelOffset; }
 
+    // ── Profile drawing styles (2026-12-21) ──
+    /** @return The halo under the ground line; Qt::NoPen draws none. */
+    QPen groundEdgePen() const { return m_groundEdgePen; }
+    /** @return The marker line across the plot. */
+    QPen cursorLinePen() const { return m_cursorLinePen; }
+    /** @return The handle on the ground. */
+    QColor cursorHandleColor() const { return m_cursorHandleColor; }
+    /** @return The readout box. */
+    QBrush readoutFillBrush() const { return m_readoutFillBrush; }
+    /** @return The readout text. */
+    QColor readoutTextColor() const { return m_readoutTextColor; }
+    /** @return The readout font (11 px by default). */
+    QFont readoutFont() const { return m_readoutFont; }
+
 public slots:
     /**
      * @brief Update this plot's rendering preference.
@@ -482,6 +504,19 @@ public slots:
      */
     void setTimeLabelOffset(const QPointF &p);
 
+    /** @brief Set the halo under the ground line; Qt::NoPen draws none; emits changed() when it differs. */
+    void setGroundEdgePen(const QPen &v);
+    /** @brief Set the marker line across the plot; emits changed() when it differs. */
+    void setCursorLinePen(const QPen &v);
+    /** @brief Set the handle on the ground; emits changed() when it differs. */
+    void setCursorHandleColor(const QColor &v);
+    /** @brief Set the readout box; emits changed() when it differs. */
+    void setReadoutFillBrush(const QBrush &v);
+    /** @brief Set the readout text; emits changed() when it differs. */
+    void setReadoutTextColor(const QColor &v);
+    /** @brief Set the readout font (11 px by default); emits changed() when it differs. */
+    void setReadoutFont(const QFont &v);
+
 signals:
     /**
      * @brief Notify connected views that this plot's option cache changed.
@@ -500,7 +535,7 @@ private:
     // line; animated depth in a translucent water blue; max envelope a
     // dashed line over a faint band.
     QBrush m_soilFill{QColor(0xC6, 0xA9, 0x7A, 160)};
-    QPen m_groundLinePen = QPen(QColor(0x6B, 0x52, 0x2E), 1.6, Qt::SolidLine);
+    QPen m_groundLinePen = QPen(QColor(0x4A, 0x3B, 0x2A), 1.8, Qt::SolidLine);
     QBrush m_depthFillBrush{QColor(0x55, 0xA8, 0xE6, 120)};
     QPen m_wseLinePen = QPen(QColor(0x1F, 0x6F, 0xB7), 2.0, Qt::SolidLine);
     QPen m_maxEnvelopePen = QPen(QColor(0x1F, 0x6F, 0xB7), 1.4, Qt::DashLine);
@@ -531,6 +566,14 @@ private:
     QFont m_timeLabelFont;
     QString m_timeLabelFormat = QStringLiteral("dd-MMM-yyyy HH:mm:ss");
     QPointF m_timeLabelOffset{0.0, 0.0};
+
+    // Profile drawing styles (2026-12-21).
+    QPen m_groundEdgePen = QPen(QColor(255, 255, 255, 200), 4.2);
+    QPen m_cursorLinePen = QPen(QColor(0xD9, 0x58, 0x0D), 2.0);
+    QColor m_cursorHandleColor = QColor(0xD9, 0x58, 0x0D);
+    QBrush m_readoutFillBrush = QBrush(QColor(0x1F, 0x23, 0x28, 240));
+    QColor m_readoutTextColor = QColor(Qt::white);
+    QFont m_readoutFont;
 };
 
 #endif // MESH_PROFILE_PLOT_OPTIONS_H

@@ -7,8 +7,9 @@ and how a model asks for a specific engine plugin or process component.
 
 ## Where to find it
 
-- **Tools → Plugins…** — file-format filters, process components, and GUI
-  extension compatibility, enable settings and search directories.
+- **Tools → Plugins…** — on **Installed**, file-format filters, process
+  components, and SWMMVis extension compatibility, enable settings and search
+  directories; on **Browse**, the HydroCouple catalogue.
 - **Model → Simulation Options → Files / Output / Plugins → Plugins** — the
   editable `[PLUGINS]` table for the open model.
 - **Model → Reaction System…** — the only place SWMMVis registers a
@@ -33,20 +34,24 @@ The following mechanisms have different roles:
 
 ### The Tools → Plugins… dialog
 
-Window title **Plugins**. The three roots are **Engine I/O plugins**,
-**Process components**, and **GUI extensions**. Engine filters are grouped
-by format role beneath their root. Process-component rows describe the engine
-catalog. GUI extension rows include their compatibility and load diagnostics.
+Window title **Plugins**, with three tabs: **Installed**, **Browse** and
+**Updates**.
+
+**Installed** lists what this copy of SWMMVis and its engine can load now. The
+three roots are **File formats**, **Engine process components**, and
+**SWMMVis extensions**. File formats are grouped by format role beneath their
+root. Process-component rows describe the engine catalog. Extension rows
+include their compatibility and load diagnostics.
 
 | Column | Contents |
 |---|---|
 | **Name** | filter, component or extension display name |
-| **Version / patterns** | extension version or file-format globs |
-| **Vendor / plugin** | extension vendor or engine filter provider |
-| **License / R/W** | extension license or filter `R`, `W`, `RW` capabilities |
-| **Built against** | extension SDK, Qt and architecture identity |
-| **Status** | availability or extension load/restart state |
-| **Details** | compatibility errors and startup/recovery messages |
+| **Version** | extension version |
+| **From** | where the item came from: **Built into SWMMVis**, **Built into the engine**, **Engine plugin**, **Bundled with SWMMVis**, **Your plugin folder**, or a folder you added. Hover a file format for its engine plugin identifier |
+| **Vendor** | extension vendor |
+| **License** | extension license |
+| **Status** | whether a filter reads, writes or both; component availability; extension load or restart state |
+| **Details** | file-format globs; component description; the SDK, Qt and architecture an extension was built against, or its compatibility error |
 
 The role groups are: *Input (read)*, *Results (read)*, *Results (write)*,
 *Report (write)*, *Hot-Start (read)*, *Hot-Start (write)*, *Project (read)*,
@@ -58,6 +63,143 @@ adds an existing GUI plugin directory. **Open plugin folder** opens the user
 extension directory. GUI extension checkboxes change the next-launch enable
 state; restart to load new extensions or disable already loaded extensions.
 Engine filter and process-component rows remain informational.
+
+**Browse** lists the HydroCouple catalogue of components, plugins and assistant
+skills, from a copy kept on your computer. The first time you open the tab,
+SWMMVis asks whether to download the catalogue and says what is sent: a request
+for the catalogue, a public file, and one for its signature, with no account
+and no identifier, and nothing about you, your computer or your models. Nothing
+is requested until you choose
+**Check now** or **Check daily**. **Not now** leaves the tab empty until you
+press **Check now** on the tab, which downloads the catalogue once.
+
+- **Find** narrows the list by name, identifier or keyword. **Checked how far**
+  narrows it to one tier: **Built in**, **Bundled**, **Verified** or
+  **Community**. **Attaches to** narrows it to what loads the listing: the
+  engine, Composer, SWMMVis, the AI assistant or Python.
+- The pane beside the list shows the selected listing: what it is, how far it
+  was checked, its license, author and source, and the files in its author's
+  release with their sizes and SHA-256 checksums. Links open in your web
+  browser when you click them.
+- A listing that this copy already has shows **Installed** in **Status**. Any
+  other listing with a file to install says whether it has one for this
+  computer: **Fits this computer**, or that it has no file for this operating
+  system or processor. The detail pane repeats it under **This computer**.
+- The line above the list says which catalogue is kept and when it was last
+  checked. A catalogue older than the one already kept is refused, so an old
+  copy cannot be put back in its place.
+- SWMMVis carries the HydroCouple Registry's public key and keeps a catalogue
+  only when its signature holds for that key, and the line then says **Its
+  signature holds**. A catalogue that was changed after it was signed, or
+  that has no signature, is refused with the reason, and the kept one stays.
+  A copy built without the key says that the signature is not checked.
+
+### Installing from the catalogue
+
+Select a listing and press **Install…**. The button is off, with the reason
+beside it, when the listing cannot be installed: the catalogue's signature
+was not checked, **Work offline** is set, the listing has no file for this
+computer, or that version is already installed.
+
+1. A window shows the plugin, its version, author, source and tier, the
+   files that would be downloaded with their sizes, and what the download
+   sends. Nothing is requested until you press **Download and check**.
+2. SWMMVis downloads each file from the author's release page on GitHub and
+   refuses to be sent to any other host. It stops a download that grows past
+   the size the catalogue lists.
+3. It compares the file's SHA-256 with the one in the signed catalogue. A
+   file that differs is deleted, both checksums are shown, and it is not
+   fetched again from anywhere else.
+4. It unpacks the archive into a holding folder. An archive with a path that
+   leaves that folder, a link, or a file that is too large is refused. No
+   script in the package is run.
+5. It checks that the package is the listed one: the same identifier,
+   version and kinds of part. A SWMMVis extension's library must have been
+   built for this copy of SWMMVis.
+6. It shows what the package holds and asks. A plugin's native code runs
+   with the same rights as SWMMVis. A **Community** listing was not checked
+   by the registry, so its box must be ticked before **Install** is enabled.
+7. On **Install** the plugin is moved into place in one step and a receipt
+   is written beside it. **Do not install**, **Cancel** or any refused check
+   leaves nothing behind.
+
+A part that is installed with `pip` is not installed by SWMMVis; the window
+names it and the command stays with you.
+
+Installed plugins are kept per user, in `hydrocouple/components` in your
+account's data folder, one folder per plugin and version. The receipt lists
+the SHA-256 of every file. When SWMMVis starts, it loads an installed
+extension's library only while the file still has the checksum in its
+receipt. A library that was changed, or added to the folder later, is listed
+on the **Installed** tab as **Not loaded** with the reason.
+
+**Remove** deletes an installed plugin's files after asking. If the plugin is
+loaded, it stays in use until SWMMVis is restarted.
+
+### Where an installed plugin is used
+
+What you install is used by the program its kind is for, from that program's
+next start:
+
+| Kind | Used by |
+|---|---|
+| SWMMVis extension | SWMMVis, at its next start |
+| Model component, adapter, workflow | The engine SWMMVis hosts (its component search path) and Composer's palette when you choose **Analysis → Open in Composer…** |
+| Compute backend | The engine SWMMVis hosts, which searches the plugin's folder for the backend a model asks for, after any folder named in `OPENSWMM_GPU_PLUGIN_PATH` and before its own |
+| Assistant skill | The OpenSWMM MCP server and other assistants that read the plugin folder |
+
+The engine and Composer load every library in a folder they are given. So
+SWMMVis hands over a plugin's folder only while it holds exactly the files of
+its receipt, each unchanged. If one file was changed or added, the whole
+version is withheld and the message log says which file.
+
+An engine file-format plugin from the catalogue is not yet connected to a
+model's `[PLUGINS]` table by SWMMVis.
+
+### Updates and revoked versions
+
+Nothing is updated by itself. When the catalogue lists another version of a
+plugin you installed, **Browse** shows **Update listed** in its **Status**
+column, and the **Updates** tab lists it with the installed and the listed
+version. The tab's title counts what it holds, for example **Updates (2)**.
+
+1. On the **Updates** tab, select the row and choose **Review update…** (or
+   select the listing on **Browse** and choose **Update…**).
+2. The same window as for a first install opens, with a **Replaces** line that
+   names the installed version. The update passes the same checks and asks the
+   same questions.
+3. After you agree, the new version takes the place of the old one. If a
+   running program still holds the old files, they are deleted the next time
+   SWMMVis starts.
+
+How far a plugin was checked belongs to one version. A newer version of a
+**Verified** plugin can be listed as **Community** until it has been checked;
+the row says so.
+
+The registry can revoke a version, for example one that turned out to be
+harmful. The catalogue names revoked versions with the day and the reason.
+SWMMVis acts on that list only in a catalogue whose signature it has checked:
+
+- When a check brings such a catalogue, and every time SWMMVis starts, an
+  installed version that the catalogue revokes is switched off. Its folder is
+  moved to `.revoked` inside the plugin folder, where no program looks.
+- At start, each version that was switched off is named in the message log
+  and counted in the status bar. No window opens.
+- The **Updates** tab lists it with the day and the reason. The full text of
+  the selected row is shown under the list. **Delete its files** deletes what
+  was kept.
+- A revoked version is not offered for installation again.
+
+A revocation reaches a computer only when the catalogue is fetched, which
+happens while the Plugins window is open. The line above the **Browse** list
+counts what is new since you last closed the window, what can be updated and
+what was revoked.
+
+With **Check daily**, the catalogue is requested when you open the window, at
+most once a day; it is never requested when SWMMVis starts. **Preferences →
+Network** changes the choice, takes the address of an organization's own copy,
+and has **Work offline**, which stops every catalogue request. The privacy
+statement (`PRIVACY.md`) says what the catalogue host receives.
 
 \fig{a03_plugins_dialog.png, The Tools Plugins dialog with the role groups expanded}
 

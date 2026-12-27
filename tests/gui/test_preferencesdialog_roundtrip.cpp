@@ -49,6 +49,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QComboBox>
+#include <QLineEdit>
 #include <QDoubleSpinBox>
 #include <QGroupBox>
 #include <QHeaderView>
@@ -145,9 +146,11 @@ private slots:
     void plotDefaultsUseFormatDecimalsAndCustomRows();
     void keyboardPageShowsTheCommandColumn();
     void lockPlanWhileEditingPersists();
+    void onlineTerrainPersists();
     void xsectGeometryDefaultPersists();
     void lightingPersists();
     void installedExtensionsWaitForApply();
+    void pluginCatalogueSettingsWaitForApply();
     void pluginsSwitchWritesAfterTheClick();
 };
 
@@ -760,6 +763,27 @@ void TestPreferencesDialogRoundtrip::lockPlanWhileEditingPersists()
     QVERIFY(!prefs->lockPlanWhileEditing());
 }
 
+/** @brief Online terrain (2026-12-19): Ask by default; each choice reaches PreferencesManager on
+ *  Apply and shows again on reopen, so a "Never" is as easy to take back as it was to give. */
+void TestPreferencesDialogRoundtrip::onlineTerrainPersists()
+{
+    using Choice = PreferencesManager::OnlineTerrain;
+    PreferencesManager *prefs = PreferencesManager::instance();
+    QVERIFY(prefs->onlineTerrain() == Choice::Ask);
+    for (const Choice choice : {Choice::Never, Choice::Always, Choice::Ask}) {
+        PreferencesDialog dialog(nullptr);
+        auto *combo = dialog.findChild<QComboBox *>(QStringLiteral("onlineTerrain"));
+        QVERIFY(combo);
+        combo->setCurrentIndex(combo->findData(int(choice)));
+        QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+        QVERIFY(prefs->onlineTerrain() == choice);
+        PreferencesDialog reopened(nullptr);
+        auto *again = reopened.findChild<QComboBox *>(QStringLiteral("onlineTerrain"));
+        QVERIFY(again);
+        QCOMPARE(again->currentData().toInt(), int(choice));
+    }
+}
+
 /*! GUI issue #15: the new-project XSECT_GEOMETRY default, LEGACY, is a Simulation Defaults
  *  choice that persists through Apply and a reopened dialog. */
 void TestPreferencesDialogRoundtrip::xsectGeometryDefaultPersists()
@@ -934,6 +958,53 @@ void TestPreferencesDialogRoundtrip::installedExtensionsWaitForApply()
     QVERIFY(rowOf(installed) && rowOf(pluginsTree));
     QCOMPARE(rowOf(installed)->checkState(0), Qt::Checked);
     QCOMPARE(rowOf(pluginsTree)->checkState(0), Qt::Checked);
+}
+
+/** @brief Preferences → Network writes the plugin catalogue's settings on Apply only. Apply with
+ *  nothing changed answers nothing; a choice made here counts as the answer to the first-use
+ *  question in Tools → Plugins…; Reset returns both controls. No request is made by any of it. */
+void TestPreferencesDialogRoundtrip::pluginCatalogueSettingsWaitForApply()
+{
+    QSettings().remove(QStringLiteral("registry"));
+    const auto restore = qScopeGuard([] { QSettings().remove(QStringLiteral("registry")); });
+    const QString own = QStringLiteral("https://plugins.example-utility.org/hydrocouple/index.json");
+    const QString check = QStringLiteral("registry/check");
+    {
+        PreferencesDialog dialog(nullptr);
+        auto *policy = dialog.findChild<QComboBox *>(QStringLiteral("registryCheckPolicy"));
+        auto *address = dialog.findChild<QLineEdit *>(QStringLiteral("registryIndexUrl"));
+        QVERIFY(policy && address);
+        QCOMPARE(policy->currentText(), QStringLiteral("Ask before checking"));
+        QVERIFY(address->text().isEmpty());
+        QCOMPARE(address->placeholderText(),
+                 QStringLiteral("https://registry.hydrocouple.org/index.json"));
+        QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+        QVERIFY(!QSettings().contains(check));
+        QVERIFY(!QSettings().contains(QStringLiteral("registry/asked")));
+        QVERIFY(!QSettings().contains(QStringLiteral("registry/indexUrl")));
+
+        policy->setCurrentIndex(policy->findText(QStringLiteral("Check at most once a day")));
+        address->setText(own);
+        QVERIFY(!QSettings().contains(check));
+        QVERIFY(QMetaObject::invokeMethod(&dialog, "onApply", Qt::DirectConnection));
+        QCOMPARE(QSettings().value(check).toString(), QStringLiteral("daily"));
+        QCOMPARE(QSettings().value(QStringLiteral("registry/indexUrl")).toString(), own);
+        QCOMPARE(QSettings().value(QStringLiteral("registry/asked")).toBool(), true);
+    }
+    PreferencesDialog reopened(nullptr);
+    auto *policy = reopened.findChild<QComboBox *>(QStringLiteral("registryCheckPolicy"));
+    auto *address = reopened.findChild<QLineEdit *>(QStringLiteral("registryIndexUrl"));
+    QVERIFY(policy && address);
+    QCOMPARE(policy->currentText(), QStringLiteral("Check at most once a day"));
+    QCOMPARE(address->text(), own);
+    QVERIFY(QMetaObject::invokeMethod(&reopened, "onResetToDefaults", Qt::DirectConnection));
+    QCOMPARE(policy->currentText(), QStringLiteral("Ask before checking"));
+    QVERIFY(address->text().isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(&reopened, "onApply", Qt::DirectConnection));
+    QCOMPARE(QSettings().value(check).toString(), QStringLiteral("ask"));
+    QVERIFY(!QSettings().contains(QStringLiteral("registry/indexUrl")));
+    // Nothing above requested the catalogue, so none was kept.
+    QVERIFY(!QSettings().contains(QStringLiteral("registry/lastChecked")));
 }
 
 /** @brief Tools → Plugins…'s switch writes the setting after the click, not inside it. Writing

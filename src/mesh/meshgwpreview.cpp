@@ -188,7 +188,8 @@ GwPreviewResult previewGroundwaterMapping(const MeshResult &mesh, const GwPrevie
             poly.append(mesh.vertices[v].xy);
         }
         cells.append(ok ? ccw(poly) : Ring());
-        boxes.append(ok ? bounds(poly) : QRectF());
+        boxes.append(ok ? bounds(poly)
+                        : QRectF(0.0, 0.0, -1.0, -1.0)); // negative: the grid skips it
     }
     MeshSpatialGrid grid;
     grid.rebuild(boxes);

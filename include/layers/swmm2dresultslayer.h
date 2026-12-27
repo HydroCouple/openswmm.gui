@@ -52,8 +52,10 @@
 #include <QVector>
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <limits>
+#include <optional>
 #include <vector>
 
 class QGraphicsScene;
@@ -65,11 +67,16 @@ namespace openswmmvis::io
 {
 class Mesh2DH5Reader;
 }
+namespace openswmmvis::scene
+{
+struct MeshTopology;
+}
 namespace OpenSWMM::Render
 {
 class ResultScalarSublayer;
 class ResultVectorSublayer;
 class WaterSurfaceSublayer;
+class GroundwaterTableSublayer;
 class IFeatureRenderer;
 class RuleList; // Slice B.5b — see ruleList() override below.
 struct RuleStyleBinding;
@@ -356,6 +363,13 @@ public:
         (void)flux;
         return false;
     }
+
+    /*!
+     * \brief 3D 10M open (2026-12-23): whether the source holds per-edge fluxes, when it can tell
+     *        without reading a frame (a saved run, from its file's layout).
+     * @return Empty by default: only a readEdgeFluxAt() probe can tell.
+     */
+    virtual std::optional<bool> edgeFluxPresent() const { return std::nullopt; }
 
     /*!
      * \brief Fetch time-invariant edge geometry (length + outward unit normal).
@@ -1176,6 +1190,11 @@ public:
      */
     bool readEdgeFluxAt(int timeIdx, std::vector<float> &flux) override;
     /**
+     * @return Whether /Mesh2_edge_flux is laid out as readEdgeFluxAt() reads it, as open() found;
+     *   no HDF5 call.
+     */
+    std::optional<bool> edgeFluxPresent() const override;
+    /**
      * @param[out] length Padded cell-edge lengths in meters.
      * @param[out] nx Corresponding outward unit-normal X components, dimensionless.
      * @param[out] ny Corresponding outward unit-normal Y components, dimensionless.
@@ -1249,6 +1268,8 @@ public:
     void setSimulationStart(QDateTime t) { sim_start_ = t; }
 
 private:
+    /// open(): the result catalog (reader list + derived variables) and its warnings.
+    void readVariables_();
     int open_generation_ = 0;
     int lid_nodes_read_ = -1; ///< open_generation_ the lid node names were read for
     QStringList lid_nodes_;   ///< `coupling_node_lid_state` columns; empty when absent
@@ -1257,6 +1278,12 @@ private:
     std::unique_ptr<openswmmvis::io::Mesh2DH5Reader> reader_;
     QDateTime sim_start_;
     std::vector<float> depth_buf_; ///< per-frame scratch (signed vertex depths)
+
+    // 3D 10M open (2026-12-23): read by open(), before any worker can hold the HDF5 lock.
+    /// The result catalog: the reader's list and the derived variables.
+    QVector<openswmmvis::io::Mesh2DResultVariable> variables_;
+    QStringList variable_warnings_;  ///< The catalog's warnings.
+    bool edge_flux_present_ = false; ///< Mesh2DH5Reader::hasEdgeFlux().
 };
 
 // ---------------------------------------------------------------------------
@@ -2275,6 +2302,66 @@ public:
      */
     void setAsyncSurface(bool on);
     /*!
+     * \brief 3D 10M open (2026-12-22): setSource builds a saved run's scene off the GUI thread.
+     *        Off by default: setSource builds the scene itself. On, a non-live source with a
+     *        sourcePath() is held while a worker reads that file and builds the scene; the layer
+     *        is empty and sourceLoading() true until the scene is adopted on the GUI thread, then
+     *        the time range, the first frame and sourceChanged() follow as from a synchronous
+     *        open. A frame asked for meanwhile is the one shown. The application turns it on for
+     *        a saved run's open.
+     * @param[in] on Whether later saved-run opens build their scene on a worker.
+     */
+    void setAsyncOpen(bool on) noexcept { async_open_ = on; }
+    /*!
+     * \brief 3D 10M open (2026-12-23): the next open to complete is shown at its peak frame,
+     *        with the depth ramp's top at the wet depths' 98th percentile (never above the peak),
+     *        both found by a scan of every frame: by the scene build's worker for a worker open
+     *        (setAsyncOpen), in setSource otherwise. A maximum depth or a frame set before the
+     *        scan is applied wins. Off by default and off again once that open completes, so a
+     *        later live run or reload in the same layer is not tuned; the application turns it
+     *        on for a saved run's open.
+     * @param[in] on Whether the next open tunes itself to its peak.
+     */
+    void setTuneToPeakOnOpen(bool on) noexcept { tune_to_peak_ = on; }
+    /*!
+     * \brief 3D 10M open (D5-O1, 2026-12-23): a worker open (setAsyncOpen) asked for it hands the
+     *        3D view the mesh's topology (scene::MeshTopology, as scene::meshTopology() reads it
+     *        from the adopted layer) from the worker, before the adoption: topologyHandedOver(),
+     *        then handedOverTopology() until the adoption. None for a scene with a non-finite
+     *        vertex (the 3D view shows no mesh for it). Off by default; the application asks
+     *        before setSource when the window shows its 3D view.
+     * @param[in] on Whether later worker opens hand their topology over.
+     */
+    void setTopologyHandOver(bool on) noexcept { topology_hand_over_ = on; }
+    /*!
+     * \brief D5-O1: the topology the worker handed over (topologyHandedOver()), held from then
+     *        to the adoption; null otherwise. GUI thread only.
+     */
+    [[nodiscard]] std::shared_ptr<const openswmmvis::scene::MeshTopology> handedOverTopology() const
+    {
+        return handed_over_topology_;
+    }
+    /*!
+     * \brief D5-O1: the count of the worker opens launched, and of those dropped before their
+     *        adoption (a new source or a close). A handed-over topology is the adopted geometry's
+     *        only while this stays what it was at topologyHandedOver().
+     */
+    [[nodiscard]] quint64 sceneBuildGeneration() const noexcept { return scene_build_generation_; }
+    /*!
+     * \brief D5-O1, for tests: the next worker open's scene build waits at its hand-over point
+     *        (after the scene triangles and the wireframe, whether or not it hands a topology
+     *        over) until \p gate finishes, so what comes before its adoption can be ordered.
+     */
+    void holdSceneBuildAtHandOverForTests(QFuture<void> gate)
+    {
+        scene_build_gate_ = std::move(gate);
+    }
+    /*!
+     * \brief D5-O1, for tests: every surface fit started from now on waits for \p gate to finish
+     *        before it fits, so what comes before a frame is shown can be ordered.
+     */
+    void holdSurfaceFitsForTests(QFuture<void> gate) { surface_fit_gate_ = std::move(gate); }
+    /*!
      * \brief Scalability S5b (2026-12-12): \p reader reads this layer's geometry on a worker
      *        (its scene vertices, beds, display triangles and cells as the accessors give them):
      *        every change of the geometry, and the layer's destruction, wait for it first, as
@@ -2501,10 +2588,12 @@ public:
     /**
      * @param[in] newCanvasSRS Borrowed destination CRS, nullable; valid differing declared
      *   source/destination CRS builds an owned OGR transform.
-     * @note Undeclared source with no transform is a no-op. Destroys prior transform, rebuilds
-     *   scene geometry/index/revision and reapplies/refits displayed field; invalid transform
-     *   creation falls through to identity reprojection. Source SI coordinates first convert to
-     *   model units, then CRS transform, then Y inversion. No independent repaint signal here.
+     * @note Undeclared source with no transform is a no-op, and so is a canvas needing no
+     *   transform when none was in use (the geometry and shown frame stand). Otherwise destroys
+     *   prior transform, rebuilds scene geometry/index/revision and reapplies/refits displayed
+     *   field; invalid transform creation falls through to identity reprojection. Source SI
+     *   coordinates first convert to model units, then CRS transform, then Y inversion. No
+     *   independent repaint signal here.
      */
     void onCanvasCRSChanged(const SpatialReferenceSystem *newCanvasSRS) override;
 
@@ -2513,7 +2602,6 @@ public:
     /*! Per-triangle scene-space vertices + per-tri animated state. */
     struct SceneTri {
         QPointF a, b, c;
-        QPointF centroid;   ///< Scene-space centroid; cached at rebuildSceneGeometry_.
         float depth = 0.0f; ///< Cell-center depth (m) — drives the heatmap fill.
         // Signed smooth VFR depths, shared on connected wet edges. Negative
         // values retain dry-side geometry; NaN means no water/invalid data.
@@ -2523,6 +2611,12 @@ public:
         float vx = 0.0f;   ///< Scene-space velocity x (m/s; sign flipped to match scene Y).
         float vy = 0.0f;   ///< Scene-space velocity y (m/s).
         float vmag = 0.0f; ///< |v| in m/s, computed in model coords.
+        /// Scene-space centroid: the corners' mean, summed as the scene build did (C-6 D2c,
+        /// 2026-12-24: computed where read, so a triangle is 80 bytes, not 96).
+        [[nodiscard]] QPointF centroid() const
+        {
+            return QPointF((a.x() + b.x() + c.x()) / 3.0, (a.y() + b.y() + c.y()) / 3.0);
+        }
     };
 
     QRectF m_sceneBBox;
@@ -2540,15 +2634,23 @@ public:
      *  wireframe overlay no longer strokes shared edges twice. Double-stroking
      *  the translucent edge color composited it to a dark wash ("dark
      *  artifact"). `slope` (|Δz|/length of the edge's bed) lets the renderer
-     *  honor MeshEdgeStyle's slope-driven thin/wide width. Built in
-     *  rebuildSceneGeometry_. */
+     *  honor MeshEdgeStyle's slope-driven thin/wide width. Filed when
+     *  first asked (sceneEdges(), C-6 D1). */
     struct SceneEdge {
         QPointF a, b;
         float slope = 0.0f;
     };
-    QVector<SceneEdge> m_sceneEdges;
+    /// C-6 D1 (2026-12-24): empty until sceneEdges() files it (763 MB at 10M cells).
+    mutable QVector<SceneEdge> m_sceneEdges;
     /// Steepest edge slope of m_sceneEdges: slope emphasis splits edges at a fraction of it.
-    float m_maxEdgeSlope = 0.0f;
+    mutable float m_maxEdgeSlope = 0.0f;
+    /// C-6 D1: m_sceneEdges holds the scene's edges (false: sceneEdges() files them first).
+    mutable bool m_sceneEdgesFiled = true;
+    /*! \brief The wireframe's edges, each once, in the walk's order, filed at the first ask
+     *         (C-6 D1, 2026-12-24): only a wireframe that draws pays for them. GUI thread. */
+    [[nodiscard]] const QVector<SceneEdge> &sceneEdges() const;
+    /// Steepest slope of sceneEdges(), filing them first (C-6 D1).
+    [[nodiscard]] float maxEdgeSlope() const;
 
     /*! QSG-2D-1M — shared scene-space vertex positions (parallel to the
      *  source vertex arrays). Built in rebuildSceneGeometry_; lets the QSG
@@ -2628,6 +2730,19 @@ signals:
      * @details Query sourceRevision/source/currentTimeIndex on the GUI thread. An adopted
      * source can have zero periods and no displayed frame; this does not imply a run finished. */
     void sourceChanged();
+    /**
+     * @brief 3D 10M open (2026-12-23): the open's peak scan (setTuneToPeakOnOpen) was applied,
+     *   once the first frame was asked for and before sourceChanged().
+     * @param frameCount The frames scanned.
+     * @param peakFrame The first frame holding the deepest cell.
+     * @param peakDepth That cell's depth (m); 0 when no frame holds water.
+     */
+    void tunedToPeak(int frameCount, int peakFrame, double peakDepth);
+    /**
+     * @brief D5-O1 (2026-12-23): a worker open asked for it (setTopologyHandOver) handed over its
+     *   topology (handedOverTopology()), before the adoption. GUI thread.
+     */
+    void topologyHandedOver();
     /** @brief setStaleReason() changed the reason. */
     void staleReasonChanged();
     void waterDisplayPolicyChanged();
@@ -2707,6 +2822,46 @@ private:
      */
     void
     rebuildSceneGeometry_(); ///< Recompute scene-space triangle vertices + centroids; refresh cached edge geometry.
+    // 3D 10M open (2026-12-22): the scene build, on the GUI thread or a worker (setAsyncOpen).
+    struct SceneBuild; ///< One build's inputs, the worker's reads and the products (in the .cpp).
+    /// rebuildSceneGeometry_'s clearing: fits waited for, products cleared, revision bumped.
+    void clearSceneGeometry_();
+    /// The scene from \p build's inputs, from their checks to the pick grids. Any thread.
+    static void buildScene_(SceneBuild &build);
+    /// The saved run's vertices, cells and edge geometry, read by \p reader. Any thread.
+    static void readScene_(SceneBuild &build, openswmmvis::io::Mesh2DH5Reader &reader);
+    /// 3D 10M open (2026-12-23): what the open's scan of every frame found (setTuneToPeakOnOpen).
+    struct PeakTune {
+        int frames = 0;         ///< The frames scanned.
+        int peakFrame = 0;      ///< The first frame holding the deepest cell.
+        float peakDepth = 0.0f; ///< That cell's depth (m); 0 when no frame holds water.
+        float rampMax = 0.0f;   ///< The wet depths' 98th percentile, at most peakDepth (m).
+    };
+    /**
+     * @brief The open's scan (from SWMMVis::load2DResultsForAttempt, 2026-12-23). Any thread.
+     * @param[in] frames The frames to scan, 0 to frames - 1.
+     * @param[in] readDepths Reads one frame's cell depths; a frame it fails on is skipped.
+     * @return The deepest cell's frame and depth, and the ramp top: the wet (> 0.1 mm) depths'
+     *   98th percentile over every frame, in 10,000 bins to 100 m, at most the peak.
+     */
+    static PeakTune scanPeak_(int frames,
+                              const std::function<bool(int, std::vector<float> &)> &readDepths);
+    /// \p build's products moved into the layer, the extent set. GUI thread.
+    void installScene_(SceneBuild &build);
+    /// The layer emptied and the held source's scene built on a worker.
+    void startSceneBuild_();
+    /// A worker's scene adopted, unless a newer launch, source or close came first.
+    void adoptSceneBuild_(const std::shared_ptr<SceneBuild> &build, quint64 generation);
+    /// D5-O1: the worker's topology held and topologyHandedOver() emitted, unless a newer
+    /// launch, source or close came first. GUI thread.
+    void takeHandedOverTopology_(quint64 generation,
+                                 std::shared_ptr<const openswmmvis::scene::MeshTopology> topology);
+    /// A scene still building dropped; returns once every worker's file is closed.
+    void dropSceneBuild_();
+    /// setSource's tail after the scene: time range, velocity and depth seeds, first frame.
+    void finishSource_(quint64 generation, bool envelopeRead, bool haveEnvelope);
+    /// The run's velocity envelope seeds the arrow floor and range; false without one.
+    bool seedVelocityFromEnvelope_(size_t cellCount);
     /**
      * @param[in] scenePt Scene-map point located against current display geometry.
      * @param[out] outVx SI interpolated velocity X, zero initialized.
@@ -3122,6 +3277,21 @@ private:
     QThreadPool surface_pool_;
     QFuture<void> surface_future_;
     std::vector<QFuture<void>> geometry_readers_; ///< S5b: holdGeometryFor()'s, waited for.
+    // 3D 10M open (2026-12-22): a saved run's scene built on a worker (setAsyncOpen).
+    bool async_open_ = false;
+    bool scene_build_pending_ = false;   ///< setSource returned; the scene is not adopted yet.
+    bool scene_build_envelope_ = false;  ///< The velocity envelope seeded at setSource.
+    int scene_build_frame_ = -1;         ///< The frame asked for while the scene builds.
+    bool tune_to_peak_ = false;          ///< setTuneToPeakOnOpen(); off once an open completes.
+    std::optional<PeakTune> open_tune_;  ///< The open's scan, applied by finishSource_.
+    bool topology_hand_over_ = false;    ///< setTopologyHandOver().
+    quint64 scene_build_generation_ = 0; ///< Each launch; an older result is dropped.
+    std::vector<QFuture<void>> scene_build_reads_; ///< Open files.
+    bool first_frame_on_worker_ = false; ///< The adoption's first frame is fitted by the worker.
+    /// D5-O1: the worker's hand-over, held until the adoption (handedOverTopology()).
+    std::shared_ptr<const openswmmvis::scene::MeshTopology> handed_over_topology_;
+    QFuture<void> scene_build_gate_; ///< holdSceneBuildAtHandOverForTests(): the next launch's.
+    QFuture<void> surface_fit_gate_; ///< holdSurfaceFitsForTests().
 
     // V1 (Issue 5) — per-vertex velocity field, reconstructed each frame in
     // applyCurrentFlux_ as the depth-weighted average of incident cell vectors.
@@ -3263,12 +3433,15 @@ private:
     OpenSWMM::Render::CellDepthFillSublayer *m_cellDepthFillSublayer = nullptr;
     OpenSWMM::Render::SmoothDepthFillSublayer *m_smoothDepthFillSublayer = nullptr;
     OpenSWMM::Render::WaterSurfaceSublayer *m_waterSurfaceSublayer = nullptr; ///< 3D P5.7
+    /// The aquifer's water table in 3D (3D only; draws nothing without a table).
+    OpenSWMM::Render::GroundwaterTableSublayer *m_groundwaterTableSublayer = nullptr;
     OpenSWMM::Render::IsolineSublayer *m_isolineSublayer = nullptr;
     OpenSWMM::Render::VelocityVectorSublayer *m_velocityVectorSublayer = nullptr;
     bool m_flowOnlyRepaint = false;
     OpenSWMM::Render::FlowStreakSublayer *m_flowStreakSublayer = nullptr;
     friend class OpenSWMM::Render::FlowParticleLayerController;
     friend class TestExtensionResultsReader; ///< R3: compares the displayed frame with the cursor.
+    friend class Test2DResultsVizFixes; ///< 3D 10M open: the worker's neighbors and edge geometry
     OpenSWMM::Render::FlowParticleLayerController *m_particleController = nullptr;
     double m_velocityFloorSI = 0;
     bool m_edgeFluxAvailable = false;
@@ -3517,6 +3690,11 @@ public:
     [[nodiscard]] OpenSWMM::Render::WaterSurfaceSublayer *waterSurfaceSublayer() const
     {
         return m_waterSurfaceSublayer;
+    }
+    /*! \brief The "Groundwater table (3D)" row (never null once constructed). */
+    [[nodiscard]] OpenSWMM::Render::GroundwaterTableSublayer *groundwaterTableSublayer() const
+    {
+        return m_groundwaterTableSublayer;
     }
     // ----- Flow streaks of every vector row -----------------------------------------------
     // The surface velocity row animates on the native engine (flowStreakSublayer(), RT0 edge

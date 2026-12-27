@@ -351,6 +351,51 @@ Mesh2DLiveVariablesPtr captureGroundwaterVariables(SWMM_Engine engine, int expec
         scalar(closure, "Mesh2_face_gw_closure", "resolved unsaturated-zone closure per cell", "",
                Mesh2DResultVariable::Temporal::Static);
         frame->variables.last().descriptor.unitsKnown = false;
+        // The sigma columns, one variable per layer under the saved file's name, label and
+        // units, so a live profile shades the unsaturated zone. Captured only when a cell uses
+        // that closure; a cell of another closure carries 0 and is not applicable, as the saved
+        // file reads.
+        const auto isSigma = [](double code) { return int(code) == SWMM_GW2D_CLOSURE_SIGMA; };
+        int layers = 0;
+        if (std::any_of(closure.begin(), closure.end(), isSigma) &&
+            swmm_gw2d_get_dimensions(engine, nullptr, &layers) == SWMM_OK && layers > 0) {
+            QVector<Mesh2DLiveVariable> sigma(layers);
+            for (int layer = 0; layer < layers; ++layer) {
+                auto &d = sigma[layer].descriptor;
+                d.dataset = QStringLiteral("Mesh2_face_gw_theta_sigma");
+                d.label = QStringLiteral("Groundwater — water content, sigma layer %1%2")
+                              .arg(layer)
+                              .arg(layer == 0 ? QStringLiteral(" (surface)") : QString());
+                d.units = QStringLiteral("1");
+                d.unitsKnown = true;
+                d.domain = Mesh2DResultVariable::Domain::Groundwater;
+                d.zone = Mesh2DResultVariable::Zone::Sigma;
+                d.layer = layer;
+                sigma[layer].values.assign(size_t(cells), 0.f);
+                sigma[layer].status.assign(size_t(cells), Mesh2DValueStatus::NotApplicable);
+            }
+            std::vector<double> column(size_t(layers), 0.0);
+            for (int cell = 0; cell < cells; ++cell) {
+                const size_t c = size_t(cell);
+                if (!isSigma(closure[c]))
+                    continue;
+                int written = 0;
+                const bool read = swmm_gw2d_get_column(engine, cell, column.data(), layers,
+                                                       &written) == SWMM_OK &&
+                                  written == layers;
+                for (int layer = 0; layer < layers; ++layer) {
+                    const float value = read ? static_cast<float>(column[size_t(layer)])
+                                             : std::numeric_limits<float>::quiet_NaN();
+                    const bool valid = std::isfinite(value);
+                    sigma[layer].values[c] =
+                        valid ? value : std::numeric_limits<float>::quiet_NaN();
+                    sigma[layer].status[c] =
+                        valid ? Mesh2DValueStatus::Valid : Mesh2DValueStatus::Missing;
+                }
+            }
+            for (auto &variable : sigma)
+                frame->variables.append(std::move(variable));
+        }
     }
     struct Flux {
         int selector;

@@ -217,6 +217,23 @@ public:
      */
     Query queryWorst(const QPointF *xy, const double *z, double tolerance) const;
     /**
+     * @brief Slope match: the largest angle between a triangle's plane and the terrain's normals
+     * at the DEM samples it covers, as MeshKit's native RasterSurface::slope() measures it.
+     *
+     * A sample's normal comes from central differences of its four neighbours in mesh
+     * coordinates (one-sided at the raster's edge), heights multiplied by @p verticalToXY.
+     * Samples on the triangle's edges count; overrides apply as in queryTriangle(). The scan stops
+     * at the first sample past @p limitDegrees, so a larger answer is only "beyond the limit".
+     * @param[in] xy Three mesh-CRS corners; @param[in] z Their heights in output z units.
+     * @param[in] verticalToXY Positive factor turning height differences into XY units.
+     * @param[in] limitDegrees The slope match angle.
+     * @return Degrees, 0 when no sample lies inside; NaN for a degenerate triangle, an unknown
+     * height, a missing sample or neighbour, a read failure or cancellation. Mutates the tile
+     * cache like the other queries; exclusive instance access.
+     */
+    double slopeAngle(const QPointF *xy, const double *z, double verticalToXY,
+                      double limitDegrees) const;
+    /**
      * @brief Copy the most recent stored open/build/tile-read diagnostic.
      * @return Owned error string, initially empty; successful queries do not clear earlier
      * errors and query cancellation can set Query::valid false without changing this string. Use

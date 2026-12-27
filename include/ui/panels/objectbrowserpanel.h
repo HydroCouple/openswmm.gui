@@ -318,7 +318,8 @@ private:
      * @note Require canvas/source. Transform object bbox into canvas CRS, reject nonfinite bounds.
      *   Points buffered by max(25,0.005*largest full-layer dimension), fallback 100 canvas units;
      *   other geometry padded 25% EACH side with minimum1e-6. Valid target sent to canvas
-     *   setExtent, whose navigation notification/undo rules apply. No feature selection, geometry
+     *   zoomToObject with the bare bbox, which the 3D view frames with a margin of its own;
+     *   navigation notification/undo rules apply. No feature selection, geometry
      *   edit or unit conversion outside canvas reprojection.
      */
     void zoomToObject(const SWMMObjectRef &ref);

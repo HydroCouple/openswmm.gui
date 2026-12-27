@@ -89,6 +89,16 @@ off takes effect the next time SWMMVis starts.
 
 \fig{04_preferences_selection.png, The Selection page with the Selection Pens and Fills property tree expanded}
 
+### 3D View
+
+| Control | What it does |
+|---|---|
+| **Editing → Lock plan view while editing** | Choosing a tool that places or moves objects in the 3D view switches to plan view and locks it. Off by default |
+| **Lighting** | The sun of the 3D view: its direction and height, how strongly slopes are shaded, and the brightness |
+| **Ground → Online terrain when a project has none** | What the 3D view does for a project with no terrain and no 2D mesh: **Ask** (the default), **Always** show online terrain, or **Never**. Open projects follow a change at once |
+
+See \ref manual_3d_view.
+
 ### Canvas & CRS
 
 | Control | What it does |
@@ -351,7 +361,7 @@ extensions (see \ref manual_extensions).
 | Page | What it holds |
 |---|---|
 | **Installed** | One row per GUI extension SWMMVis found, with its name, version, vendor and status: **Loaded**, **Disabled**, **Failed**, **Incompatible**, **Restart to load**, **Loaded — restart to disable** or **Safe mode**. Hover a row for its error or warning and its file. Check or clear a row's box to load or skip that extension; **Apply** or **OK** saves the choice and **Cancel** discards it. The change takes effect after you restart SWMMVis |
-| **Network** | **Work offline — disable extension network requests** |
+| **Network** | **Work offline — no catalogue checks and no extension network requests**. **Plugin catalogue**: **Check** sets when the catalogue in **Tools → Plugins… → Browse** may be requested (**Ask before checking**, **Check at most once a day** or **Never check**), and **Catalogue address** takes the address of an organization's own copy; leave it empty to use the one HydroCouple publishes |
 | *One page per extension* | Preferences that a loaded extension adds for itself |
 
 A box on **Installed** is the same switch as the extension's checkbox in
@@ -386,6 +396,7 @@ Inside that store, keys are grouped by purpose:
 | `SWMMVis::ShowWelcomeOnStartup` | The Welcome-page toggle |
 | `Preferences/AutoCreateOswpOnOpen` | Whether opening a `.inp` with no sidecar creates one. On by default; no control in this dialog |
 | `extensions/…` | GUI extensions: `enabled/<id>` (the **Installed** switches), extra plugin folders added in **Tools → Plugins…**, and **Work offline** |
+| `registry/…` | The plugin catalogue: `check` (`ask`, `daily` or `never`), `indexUrl` when you entered an address, `asked` once you answered the first-use question, and `lastChecked` |
 
 Other application data lives outside the settings store: the seeded example
 projects and the per-user style library are in the per-user application data
@@ -413,7 +424,7 @@ work, not a window-position problem.
 
 | Scope | What **Reset to defaults** does |
 |---|---|
-| General; Selection scalars; Canvas & CRS; Rendering scalars; Simulation; Simulation Defaults (every tab); Object Defaults; Map Display; Measure Tool; Plots; Naming | Fills the widgets with the compiled-in defaults. **Nothing is written until you press Apply or OK** |
+| General; Selection scalars; 3D View; Canvas & CRS; Rendering scalars; Simulation; Simulation Defaults (every tab); Object Defaults; Map Display; Measure Tool; Plots; Naming | Fills the widgets with the compiled-in defaults. **Nothing is written until you press Apply or OK** |
 | Selection Pens & Fills; Link Pens; Node Symbols; 2D Mesh BC Edges | Untouched — these write through on edit and are not part of the reset |
 | Appearance | Untouched |
 | Keyboard | Untouched — use **Reset** / **Reset All** on that page |

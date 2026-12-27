@@ -225,15 +225,26 @@ inline SmoothTopology smoothTopology(const std::vector<VertexDepthReconstruct::C
         return a.lo < b.lo || (a.lo == b.lo && a.hi < b.hi);
     });
     SmoothTopology out;
-    for (size_t i = 0; i < sides.size();) {
-        size_t end = i + 1;
-        while (end < sides.size() && sides[end].lo == sides[i].lo && sides[end].hi == sides[i].hi)
-            ++end;
-        // Do not infer a connection through a non-manifold edge.
-        if (end - i == 2 && sides[i].a / 4 != sides[i + 1].a / 4)
-            out.edges.push_back({sides[i].a, sides[i + 1].a, sides[i].b, sides[i + 1].b});
-        i = end;
-    }
+    // C-6 M1 (2026-12-24): counted first, so the edges take what they hold (a grown vector is up
+    // to twice that).
+    const auto forEachShared = [&sides](const auto &shared) {
+        for (size_t i = 0; i < sides.size();) {
+            size_t end = i + 1;
+            while (end < sides.size() && sides[end].lo == sides[i].lo &&
+                   sides[end].hi == sides[i].hi)
+                ++end;
+            // Do not infer a connection through a non-manifold edge.
+            if (end - i == 2 && sides[i].a / 4 != sides[i + 1].a / 4)
+                shared(i);
+            i = end;
+        }
+    };
+    size_t shared = 0;
+    forEachShared([&shared](size_t) { ++shared; });
+    out.edges.reserve(shared);
+    forEachShared([&](size_t i) {
+        out.edges.push_back({sides[i].a, sides[i + 1].a, sides[i].b, sides[i + 1].b});
+    });
     return out;
 }
 

@@ -22,7 +22,9 @@
 #include <QMdiSubWindow>
 #include <QList>
 #include <QPointF>
+#include <QDialog>
 #include <QPointer>
+#include <QRectF>
 #include <QJsonObject>
 #include <QString>
 #include <QVector>
@@ -64,6 +66,18 @@ namespace openswmmvis
 class OutputStatsRegistry;
 class ExtensionStateRegistry;
 } // Slice QA.2
+namespace openswmmvis::history
+{
+class ScenarioService;
+struct Result;
+}
+namespace openswmmvis::ui
+{
+class FollowNotice;
+class ResultDeltasBar;
+class ScenarioCompareBar;
+class SideBySideView;
+}
 
 namespace openswmmvis::scene
 {
@@ -156,6 +170,12 @@ public:
      *   to it and the active tool follows the view shown.
      */
     void setMapRenderer(MapRenderer renderer);
+    /*!
+     * \brief The project is open, with the ground its file and its 2D mesh give it. From now on,
+     *        while it has none, the 3D view asks for online terrain or shows it, as the user
+     *        prefers (PreferencesManager::onlineTerrain()). Nothing is downloaded before.
+     */
+    void offerOnlineTerrain();
     /** @return The 3D Scene, or null until it was first shown. Borrowed. */
     openswmmvis::scene::GlobeView *globeView() const { return mGlobe; }
     /*! \brief The document's 3D terrain display (P3): the view's terrain popover and the Terrain
@@ -170,6 +190,79 @@ public:
      */
     SWMMModelLayer *modelLayer() const;
     /**
+     * @return Borrowed history service of this project (scenarios, revisions, changes); nonnull
+     *   for the window's lifetime. It tracks the saved file: a .gpkg project has history.
+     */
+    openswmmvis::history::ScenarioService *scenarioService() const { return mScenarioService; }
+    /**
+     * @return Borrowed compare bar floating over the top of the map (History › Compare with…,
+     *   design screen 01); hidden until shown. It owns the map's change overlay.
+     */
+    openswmmvis::ui::ScenarioCompareBar *compareBar() const { return mCompareBar; }
+    /** @brief Show the compare bar and its change overlay over the map. */
+    void showCompareBar();
+    /**
+     * @return Borrowed view of the working copy beside the compared revision (G15), while the
+     *   compare bar shows Side by side; null otherwise.
+     */
+    openswmmvis::ui::SideBySideView *sideBySideView() const;
+    /**
+     * @return Borrowed result deltas bar floating over the top of the map (History › Result
+     *   deltas, G11); hidden until shown. It owns the map's deltas overlay.
+     */
+    openswmmvis::ui::ResultDeltasBar *resultDeltasBar() const { return mDeltasBar; }
+    /**
+     * @return Borrowed Follow Baseline notice over the map (G20, screen 19), made on the first
+     *   call; hidden until shown and after it is closed.
+     */
+    openswmmvis::ui::FollowNotice *followNotice();
+    /** @brief Show the follow notice over the map, under a bar shown there. */
+    void showFollowNotice();
+    /**
+     * @brief Show the result deltas bar and its overlay over the map, on the newest run against
+     *   its baseline; it takes the compare bar's place.
+     */
+    void showResultDeltas();
+    /**
+     * @brief Select link @p link and write @p change beside it ("0 → 1", G23). The label goes when
+     *   something else is selected.
+     * @return False when the model open here has no such link; nothing changes then.
+     */
+    bool showControlAction(const QString &link, const QString &change);
+    /**
+     * @brief Why a tool cannot start a scenario of its own (scenario management G12).
+     * @return Empty when the project has history and a revision.
+     */
+    QString toolScenarioRefusal() const;
+    /**
+     * @brief Start scenario @p name where the working copy is and make it current. Unsaved
+     *   changes are saved first; uncommitted changes then fail the call. The working copy is
+     *   clean, so the model loaded is the new scenario's: nothing is reloaded.
+     * @param[in] done Called once with the switch's result, or the failure, when the call was
+     *   started.
+     * @param[out] error Refusal text.
+     * @return False, with @p error, for a refusal (toolScenarioRefusal(), an empty or taken name, a
+     *   failed save); @p done never runs then.
+     */
+    bool startToolScenario(const QString &name, const QString &description,
+                           std::function<void(const openswmmvis::history::Result &)> done,
+                           QString *error);
+    /**
+     * @brief Save the model and commit it to the current scenario as one revision.
+     * @param[in] done Called once with the new revision, or the failure; nothing to commit fails.
+     * @param[out] error Refusal text.
+     * @return False, with @p error, when the project has no history, the window is closing or
+     *   the save failed; @p done never runs then.
+     */
+    bool commitToolEdit(const QString &message,
+                        std::function<void(const openswmmvis::history::Result &)> done,
+                        QString *error);
+    /**
+     * @brief Zoom the map shown to @p modelRect, a rectangle in the model's coordinates, with a
+     *   margin; a point or line gets a small square around it.
+     */
+    void zoomToModelRect(const QRectF &modelRect);
+    /**
      * @return Borrowed project-owned unit labels/conversion service, nonnull during normal project
      *   lifetime.
      */
@@ -179,6 +272,9 @@ public:
      *   lifetime.
      */
     SelectionManager *selectionManager() const;
+
+    /*! Open the delivery-to-2D-cells dialog for these subcatchments. */
+    void showRoofDelivery(QStringList names);
 
     /** Offset mode (LINK_OFFSETS option). True = ELEVATION, false = DEPTH.
      * @return Cached LINK_OFFSETS interpretation; not a fresh engine read or guarantee a prior
@@ -772,6 +868,26 @@ public:
      */
     void clearPending2DResultsRestore() { mPending2DResultsRestore = {}; }
 
+    /*! 2D mesh-layer restore entries stashed by ProjectSerializer::applySession
+     *  (the mesh auto-load is asynchronous and runs after the sidecar applies).
+     *  Consumed once when that load adopts its layer; entries carry absolute
+     *  source paths plus the persisted display state.
+     * @param[in] entries Copied session entries, no schema/path validation here.
+     * @note Replaces cache only; no IO, layer creation, signals or dirty mark.
+ */
+    void setPendingMeshLayersRestore(const QJsonArray &entries)
+    {
+        mPendingMeshLayersRestore = entries;
+    }
+    /**
+     * @return Copy of unconsumed mesh restoration cache; does not clear or start loading.
+     */
+    [[nodiscard]] QJsonArray pendingMeshLayersRestore() const { return mPendingMeshLayersRestore; }
+    /**
+     * @brief Empty mesh restoration cache without touching loaded layers or notifying observers.
+     */
+    void clearPendingMeshLayersRestore() { mPendingMeshLayersRestore = {}; }
+
     /*! Maps each tool pointer to a stable action-object-name key so the
      *  main window can sync toolbar checked states via activeToolChanged.
      * @return Owning hash of borrowed tool pointers to action object names. Lazy null keys collide
@@ -1081,8 +1197,8 @@ public:
      *   restoration.
      * @note Recompute even unchanged token when project SI mode changes. Factor = raster-to-meters
      *   / model-to-meters; offset remains model ft/m. Changed token/factor updates canvas unit
-     *   label, generic node/LID/link tools and emits activeTerrainChanged even if raster null. No
-     *   engine coordinates changed.
+     *   label, generic node/LID/link tools and emits activeTerrainChanged even if raster null,
+     *   and terrainVerticalUnitChanged when the token changed. No engine coordinates changed.
      */
     void setTerrainVerticalUnit(const QString &unit, bool markDirty = true);
 
@@ -1098,7 +1214,9 @@ public:
      *   canonicalization/load, offsets validation or dirty reset.
      * @note If both pointer and unit/factor are already identical, setters return early and newly
      *   copied offsets are not repropagated to tools; intended initial session restoration. Missing
-     *   raster clears terrain, default unit m unless explicitly supplied.
+     *   raster clears terrain, default unit m unless explicitly supplied. A project's rasters open
+     *   after its session is applied: one whose file is there becomes the terrain, with its saved
+     *   unit, when it joins the map (takeAwaitedTerrain).
      */
     void restoreTerrainState(const QString &absoluteLayerPath, double nodeOffset, double linkOffset,
                              const QString &vertUnit = QString());
@@ -1260,6 +1378,10 @@ signals:
  */
     void activeTerrainChanged(GISRasterLayer *newTerrain);
 
+    /*! \brief The terrain's vertical unit ("m" or "ft") changed: set by hand, detected, or given
+     *  back on opening. The Terrain tab shows it. */
+    void terrainVerticalUnitChanged(const QString &unit);
+
     /*! Fires once during closeEvent, AFTER the user-prompt save / cancel
      *  decision is committed but BEFORE the QMdiSubWindow teardown has
      *  begun.  All owned QObjects (model layer, results layers, canvas,
@@ -1273,6 +1395,11 @@ signals:
      *   must drop references then. Does not certify disk save (Discard/direct destruction allowed).
  */
     void aboutToClose();
+    /**
+     * @brief Emitted when saveAs() (and so save()) starts, before anything is written, so open
+     * editors can put their drafts into the project first.
+     */
+    void aboutToSave();
 
 protected:
     /**
@@ -1315,6 +1442,23 @@ private:
      *   margin and raise it. Missing canvas/panel no-op; no clamping to small viewport.
      */
     void repositionMeasurePanel();
+    /** @brief The compare bar across the top of the map, at its preferred height, raised. */
+    void repositionCompareBar();
+    /** @brief Create the compare bar and bind its overlay, model and selection to this window. */
+    void setupScenarioCompare();
+    /** @brief Show the working copy and the compared revision on two maps, beside each other or
+     * swiped as the compare bar chooses, or stop (G15). */
+    void setSideBySide(bool on);
+    /** @brief Export the compared revision's model and show it on the right map (G15). */
+    void showSideBySideRevision();
+    /** @brief The result deltas bar across the top of the map, at its preferred height, raised. */
+    void repositionDeltasBar();
+    /** @brief The follow notice across the top of the map, under a bar shown there, raised. */
+    void repositionFollowNotice();
+    /** @brief Create the result deltas bar and bind its overlay and model to this window. */
+    void setupResultDeltas();
+    /** @brief Model coordinates to the canvas CRS, through the model layer's transform. */
+    std::function<QPointF(const QPointF &)> modelToCanvas() const;
     /**
      * @brief Replace distance/area names in enum order and select current tool unit under signal
      *   block, without changing tool mode/unit. Missing combo/tool no-op.
@@ -1359,6 +1503,9 @@ private:
      *   handles indices.
  */
     void refreshActive2DCellHighlight();
+    /*! \brief Writes the user's choice about online terrain to mTerrainDisplay, once the project
+     *         is open (offerOnlineTerrain()). */
+    void syncOnlineTerrain();
     /*! \brief Writes the active terrain (path, band 1, unit, name) to mTerrainDisplay (P3). */
     void syncTerrainDisplaySource();
     /*! \brief Writes what the 3D view's Ground can be to mTerrainDisplay: the canvas's rasters
@@ -1372,9 +1519,21 @@ private:
     MapCanvas *mCanvas = nullptr;
     openswmmvis::scene::GlobeView *mGlobe = nullptr; ///< 3D Scene, a child of mCanvas; lazy.
     openswmmvis::scene::TerrainDisplayModel *mTerrainDisplay = nullptr; ///< Owned (P3).
+    bool mOnlineTerrainOffered = false; ///< See offerOnlineTerrain().
     MapRenderer mMapRenderer = MapRenderer::Canvas2D;
     SWMMModelLayer *mModelLayer = nullptr;
     UnitSystem *mUnits = nullptr;
+    openswmmvis::history::ScenarioService *mScenarioService = nullptr; ///< Owned (Qt parent).
+    openswmmvis::ui::ScenarioCompareBar *mCompareBar = nullptr;        ///< A child of mCanvas.
+    openswmmvis::ui::ResultDeltasBar *mDeltasBar = nullptr;            ///< A child of mCanvas.
+    class ControlActionLabel *mControlAction = nullptr;                ///< A child of mCanvas.
+    QPointer<openswmmvis::ui::FollowNotice> mFollowNotice;             ///< A child of mCanvas.
+    QPointer<openswmmvis::ui::SideBySideView> mSideBySide;             ///< On two maps (G15).
+    QString mSideBySideFolder;      ///< The compared revision's exported model, removed after.
+    quint64 mSideBySideLoad = 0;    ///< Counts exports: a late one is not shown.
+    bool mSideBySideFrom3D = false; ///< The 3D view stepped aside for side by side.
+    bool mSyncingChangeSelection = false; ///< The map's and the changes' selections echo.
+    QPointer<QDialog> mRoofDelivery; ///< See showRoofDelivery().
     SelectionManager *mSelectionManager = nullptr;
     bool mCanvasCRSAdopted = false; // true after first successful loadModel
     bool mHasChanges = false;
@@ -1402,6 +1561,7 @@ private:
     QVector<mesh::CorridorSource> mCorridorSources; // adopted GIS corridor recipe
     QString mCorridorRecipeLoadError;               // prevents overwriting an unsupported recipe
     QJsonArray mPending2DResultsRestore;            // .oswp 2D results entries
+    QJsonArray mPendingMeshLayersRestore;           // .oswp 2D mesh-layer entries
 
     OpenSWMMVisMapToolPan *mPanTool = nullptr;
     OpenSWMMVisMapToolZoom *mZoomInTool = nullptr;
@@ -1461,6 +1621,9 @@ private:
     double mTerrainLinkOffset = 0.0;
     QString mTerrainVertUnit = QStringLiteral("m"); // raster vertical unit
     double mTerrainVertFactor = 1.0;                // rasterUnit → modelUnit
+    QString mAwaitedTerrain; ///< The saved terrain's path while its raster still opens.
+    QString mAwaitedTerrainUnit;
+    void takeAwaitedTerrain();
 };
 
 #endif // SWMMVISPROJECTWINDOW_H

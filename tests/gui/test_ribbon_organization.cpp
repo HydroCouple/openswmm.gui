@@ -22,6 +22,8 @@
  * @license   GPL-3.0-or-later
  */
 
+#include "ui/panels/groundwaterfeaturespage.h"
+#include "ui/panels/groundwaterpanel.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
@@ -314,6 +316,9 @@ private slots:
         QVERIFY(terrain->findChild<QSlider *>(QStringLiteral("terrainDisplayOpacitySlider")));
         // Owner 2026-12-12: the ground opacity also sits on View, beside the Ground.
         QVERIFY(view->findChild<QSlider *>(QStringLiteral("viewGroundOpacitySlider")));
+        // 2026-12-20: online terrain beyond the project's own, off until it is checked.
+        auto *beyond = view->findChild<QCheckBox *>(QStringLiteral("viewOnlineBeyondCheck"));
+        QVERIFY(beyond && !beyond->isChecked());
         const QStringList homeNames = namesOf(home);
         for (const char *name :
              {"actionView3DLighting", "actionPanelsMenu", "actionLayerStylingDock",
@@ -1396,6 +1401,34 @@ private slots:
         QVERIFY(!identify->isChecked());
         closeProjects();
         QTRY_VERIFY(!project);
+    }
+
+    /*! The groundwater commands of the ribbon and the Model menu open their part of the dock. */
+    void groundwaterCommandsOpenTheDock()
+    {
+        using openswmmvis::ui::GroundwaterFeaturesPage;
+        using openswmmvis::ui::GroundwaterPanel;
+        auto *dock = m_win->findChild<GroundwaterPanel *>();
+        QVERIFY(dock);
+        const auto trigger = [&](const char *name) {
+            dock->hide();
+            auto *action = m_win->findChild<QAction *>(QLatin1String(name));
+            if (action)
+                action->trigger();
+            return action && !dock->isHidden();
+        };
+        QVERIFY(trigger("actionMesh2DGWEdgeBoundaries"));
+        QCOMPARE(dock->part(), GroundwaterPanel::Part::Features);
+        QCOMPARE(dock->features()->kind(), GroundwaterFeaturesPage::EdgeBoundaries);
+        QVERIFY(trigger("actionMesh2DGWNodeBeds"));
+        QCOMPARE(dock->part(), GroundwaterPanel::Part::Features);
+        QCOMPARE(dock->features()->kind(), GroundwaterFeaturesPage::NodeBeds);
+        QVERIFY(trigger("actionMesh2DGWParams"));
+        QCOMPARE(dock->part(), GroundwaterPanel::Part::Zones);
+        auto *open = m_win->findChild<QAction *>(QStringLiteral("actionMesh2DGWParams"));
+        QVERIFY(open->isChecked()); // the ribbon shows that the dock is open
+        dock->hide();
+        QVERIFY(!open->isChecked());
     }
 
     // Review E-21 (workplans/GUI_COMPREHENSIVE_REVIEW_2026-11-12.md): Help > Help

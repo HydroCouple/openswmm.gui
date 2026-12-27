@@ -18,10 +18,12 @@
  * @license GPL-3.0-or-later
  */
 #include "plugins/extensionmanager.h"
+#include "plugins/componentstore.h"
 #include "sdk-build-manifest.h"
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QLibrary>
@@ -60,9 +62,24 @@ ExtensionManager::~ExtensionManager()
 ExtensionManager *ExtensionManager::instance()
 {
     static auto *settings = new QSettings(QCoreApplication::instance());
-    static auto *manager =
-        new ExtensionManager(buildManifest(), settings, QCoreApplication::instance());
+    static auto *manager = [] {
+        auto *made = new ExtensionManager(buildManifest(), settings, QCoreApplication::instance());
+        made->setComponentStore(ComponentStore::instance());
+        return made;
+    }();
     return manager;
+}
+
+QString ExtensionManager::installProblem(const QString &path) const
+{
+    QPluginLoader probe(path);
+    const auto metadata = probe.metaData();
+    if (metadata.value("IID").toString() != QLatin1String(GUI_EXTENSION_IID))
+        return tr("It is not a SWMMVis extension.");
+    const auto json = metadata.value("MetaData").toObject();
+    return compatibilityError(mManifest,
+                              CompatibilityManifest::fromJson(json.value("builtAgainst").toObject()),
+                              json.value("requiresEngineAbi").toBool());
 }
 
 CompatibilityManifest ExtensionManager::buildManifest()
@@ -148,15 +165,60 @@ void ExtensionManager::rescan()
     mRecords.clear();
     QSet<QString> seenPaths, seenIds;
     const QRegularExpression validId(QStringLiteral("^[A-Za-z][A-Za-z0-9_.-]*$"));
+    // Every library to consider, with why it must not be loaded if that is already known.
+    QList<QPair<QString, QString>> candidates;
     for (const auto &directory : directories()) {
         const QDir dir(directory);
-        for (const auto &file : dir.entryInfoList(QDir::Files, QDir::Name)) {
-            if (!QLibrary::isLibrary(file.fileName()))
+        for (const auto &file : dir.entryInfoList(QDir::Files, QDir::Name))
+            if (QLibrary::isLibrary(file.fileName()))
+                candidates.append({file.canonicalFilePath(), QString()});
+    }
+    // Installed from the plugin catalogue: a library is considered only while it is in its
+    // receipt and its bytes still have the SHA-256 the receipt gives. One that was changed,
+    // replaced or added after installation is shown with the reason and never loaded.
+    if (mStore) {
+        for (const auto &receipt : mStore->active()) {
+            if (!receipt.kinds.contains(QStringLiteral("gui-extension")))
                 continue;
-            const auto path = file.canonicalFilePath();
+            const QDir folder(receipt.folder);
+            QStringList libraries; // What the receipt lists, then what is there now.
+            for (const auto &file : receipt.files)
+                if (QLibrary::isLibrary(file.path))
+                    libraries << file.path;
+            QDirIterator walk(receipt.folder, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+            while (walk.hasNext()) {
+                const auto relative = folder.relativeFilePath(walk.next());
+                if (QLibrary::isLibrary(relative) && !libraries.contains(relative))
+                    libraries << relative;
+            }
+            for (const auto &relative : std::as_const(libraries)) {
+                const auto path = folder.filePath(relative);
+                const QFileInfo info(path);
+                const auto stamp = QStringLiteral("%1|%2|%3").arg(info.size()).arg(
+                    info.lastModified().toMSecsSinceEpoch()).arg(info.isSymLink());
+                auto &vouched = mVouched[path];
+                if (vouched.first != stamp)
+                    vouched = {stamp, ComponentStore::changedSinceInstall(receipt, relative)};
+                // Not the canonical path: a link put in its place must not hide behind its target.
+                candidates.append({path, vouched.second});
+            }
+        }
+    }
+    {
+        for (const auto &[path, refused] : candidates) {
             if (seenPaths.contains(path))
                 continue;
             seenPaths.insert(path);
+            if (!refused.isEmpty()) {
+                // Not even its metadata is read: the file is not the one that was installed.
+                GuiExtensionRecord record;
+                record.path = path;
+                record.info.caption = QFileInfo(path).fileName();
+                record.error = refused;
+                record.state = tr("Not loaded");
+                mRecords.append(record);
+                continue;
+            }
             QPluginLoader probe(path);
             const auto metadata = probe.metaData();
             // Ignore unrelated Qt plugins, including platform and image-format plugins.

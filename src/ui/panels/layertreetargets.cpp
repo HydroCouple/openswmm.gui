@@ -24,7 +24,7 @@ using T = LayerTypeOrdinal;
  * @param[in] id Exact case-sensitive ISublayer ID, no trimming.
  * @return Vertices 0 for mesh.vertices and the mesh.vertex.* rows, Edges 1 for mesh.edges,
  *   the mesh.edge.* rows and mesh.bc, Cells 2 for mesh.fill, the mesh.cell.* rows and
- *   mesh.coupledCells, otherwise -1. Unknown / coupled-node IDs have no specific table; caller
+ *   mesh.coupledCells and mesh.roofCells, otherwise -1. Unknown / coupled-node IDs have no specific table; caller
  *   decides no-table versus all-export meaning. Pure mapping, no layer access.
  */
 int meshTableForSublayer(const QString &id)
@@ -35,7 +35,7 @@ int meshTableForSublayer(const QString &id)
         id == QLatin1String("mesh.bc"))
         return static_cast<int>(MeshTable::Edges);
     if (id == QLatin1String("mesh.fill") || id.startsWith(QLatin1String("mesh.cell.")) ||
-        id == QLatin1String("mesh.coupledCells"))
+        id == QLatin1String("mesh.coupledCells") || id == QLatin1String("mesh.roofCells"))
         return static_cast<int>(MeshTable::Cells);
     return -1; // mesh.coupledNodes
 }

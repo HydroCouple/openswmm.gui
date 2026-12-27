@@ -32,12 +32,18 @@ bool ProfileSectionStore::saveDefinition(const ProfileSection::Definition &defin
     }
     if (!ProfileSection::validateDefinition(definition, error))
         return false;
+    // The saved time is the store's: it changes with the content and only then.
+    auto stamped = definition;
+    stamped.savedAt = {};
+    const auto content = ProfileSection::definitionToJson(stamped, {});
+    stamped.savedAt = QDateTime::currentDateTimeUtc();
     for (auto &existing : definitions_)
         if (existing.id == definition.id) {
-            if (ProfileSection::definitionToJson(existing, {}) ==
-                ProfileSection::definitionToJson(definition, {}))
+            auto unstamped = existing;
+            unstamped.savedAt = {};
+            if (ProfileSection::definitionToJson(unstamped, {}) == content)
                 return true;
-            existing = definition;
+            existing = stamped;
             emit definitionsChanged();
             emit edited();
             return true;
@@ -47,7 +53,7 @@ bool ProfileSectionStore::saveDefinition(const ProfileSection::Definition &defin
             *error = tr("A project can contain at most 1,000 saved sections.");
         return false;
     }
-    definitions_.append(definition);
+    definitions_.append(stamped);
     emit definitionsChanged();
     emit edited();
     return true;

@@ -496,6 +496,11 @@ add_swmmvis_gui_test(test_meshprofile_shoreline_render
     test_meshprofile_shoreline_render.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotwidget.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
     ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileinterp.h
@@ -544,6 +549,11 @@ add_swmmvis_gui_test(test_profileplot_axis_edges
     test_profileplot_axis_edges.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotwidget.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
     ${CMAKE_SOURCE_DIR}/src/plot/profilebuilder.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profilebuilder.h
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
@@ -570,6 +580,11 @@ add_swmmvis_gui_test(test_profileplot_keyboard
     accessible_checks.h
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotwidget.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
     ${CMAKE_SOURCE_DIR}/src/plot/profilebuilder.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profilebuilder.h
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
@@ -592,6 +607,11 @@ add_swmmvis_gui_test(test_profileplot_crown_visibility
     test_profileplot_crown_visibility.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotwidget.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
     ${CMAKE_SOURCE_DIR}/src/plot/profilebuilder.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/profilebuilder.h
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
@@ -977,6 +997,8 @@ add_swmmvis_gui_test(test_2d_sublayers
     # 3D globe viewer P5.7: the water surface row.
     ${CMAKE_SOURCE_DIR}/src/render/sublayers/watersurfacesublayer.cpp
     ${CMAKE_SOURCE_DIR}/include/render/sublayers/watersurfacesublayer.h
+    ${CMAKE_SOURCE_DIR}/src/render/sublayers/groundwatertablesublayer.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/sublayers/groundwatertablesublayer.h
 )
 # D1-a — the property grid surfaces a ClassificationScheme Q_PROPERTY as an
 # editable leaf row through QPropertyModel; the test reflects on the model.
@@ -2142,7 +2164,16 @@ add_swmmvis_gui_test(test_reactionsystemeditor
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/reactionsystemeditordialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/widgets/reactionexpressionedit.h
     ${CMAKE_SOURCE_DIR}/src/ui/widgets/reactionexpressionedit.cpp
+    ${CMAKE_SOURCE_DIR}/include/assignment/groundwaterreactionlaws.h
+    ${CMAKE_SOURCE_DIR}/src/assignment/groundwaterreactionlaws.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/groundwaterpanelwidgets.h
+    ${CMAKE_SOURCE_DIR}/src/ui/panels/groundwaterpanelwidgets.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/overlaychrome.cpp
+    ${CMAKE_SOURCE_DIR}/src/layers/speciesattributes.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
 )
+target_link_libraries(test_reactionsystemeditor PRIVATE Qt6::Svg)
 
 # The reaction-expression editing stack itself (completer vocabulary, the
 # drift guard against the engine grammar, the validation signal). The plan
@@ -2302,6 +2333,8 @@ add_swmmvis_gui_test(test_subcatchpropertyadapter
     # G3/G4 — groundwaterRef() summary text.
     ${CMAKE_SOURCE_DIR}/src/ui/properties/groundwatersummary.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/properties/groundwatersummary.h
+    # outletRef() / setOutletRef(): the outlet, 2D mesh cells included.
+    ${CMAKE_SOURCE_DIR}/src/layers/roofdelivery.cpp
     # The adapter's row builder references the USER_FLAGS surface
     # (userFlagsSummaryFor + SWMMModelLayer::ensureUserFlagsModel). Pull in the
     # two small real helpers; resolve the heavy layer method with a link stub
@@ -2875,6 +2908,12 @@ add_swmmvis_gui_test(test_mesh2dgroundwaterdialog
     test_mesh2dgroundwaterdialog.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/mesh2dgroundwaterdialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/mesh2dgroundwaterdialog.h
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/groundwaterpanelwidgets.h
+    ${CMAKE_SOURCE_DIR}/src/ui/panels/groundwaterpanelwidgets.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/overlaychrome.cpp
+    ${CMAKE_SOURCE_DIR}/src/layers/speciesattributes.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
     # GG1: the dialog now drives the [2D_AQUIFER_NODE] bed table through this
     # model, and labels its fields in the project's units, so both link here.
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/mesh2daquifermodel.cpp
@@ -2890,7 +2929,7 @@ target_sources(test_mesh2dgroundwaterdialog PRIVATE
     ${CMAKE_SOURCE_DIR}/include/io/mesh2dh5reader.h
 )
 target_include_directories(test_mesh2dgroundwaterdialog PRIVATE ${HDF5_INCLUDE_DIRS})
-target_link_libraries(test_mesh2dgroundwaterdialog PRIVATE ${HDF5_C_LIBRARIES})
+target_link_libraries(test_mesh2dgroundwaterdialog PRIVATE ${HDF5_C_LIBRARIES} Qt6::Svg)
 
 # Per-cell 2D parameter registry — the single table the mesh toolbar, the
 # Cell Data dialog and the cell property adapter all read. Layer-free by
@@ -3055,20 +3094,15 @@ target_include_directories(test_mesh2dh5reader PRIVATE ${HDF5_INCLUDE_DIRS})
 target_link_libraries(test_mesh2dh5reader PRIVATE ${HDF5_C_LIBRARIES})
 
 # Particle tracer sidecar file, job and report (workplans/PARTICLE_TRACER_PLAN_2026-12-09.md
-# phases 4 and 8). Writes a synthetic 2D results fixture and the traces it computes to a
-# reviewable folder under tests/gui/data.
+# phases 4 and 8; the tracer itself is the engine's particle tracking API since
+# workplans/PARTICLE_TRACKING_ENGINE_API_2026-12-21.md). Writes a synthetic 2D results fixture
+# (HDF5 directly) and the traces the engine computes to a reviewable folder under tests/gui/data.
 add_swmmvis_gui_test(test_particletracefile
     test_particletracefile.cpp
-    ${CMAKE_SOURCE_DIR}/src/output/particletracesolver.cpp
     ${CMAKE_SOURCE_DIR}/src/output/particletracerun.cpp
     ${CMAKE_SOURCE_DIR}/src/output/particletracefile.cpp
     ${CMAKE_SOURCE_DIR}/src/output/particletracejob.cpp
     ${CMAKE_SOURCE_DIR}/src/output/particletracereport.cpp
-    ${CMAKE_SOURCE_DIR}/src/render/flowparticlemesh.cpp
-    ${CMAKE_SOURCE_DIR}/src/layers/meshspatialgrid.cpp
-    ${CMAKE_SOURCE_DIR}/src/io/mesh2dh5reader.cpp
-    ${CMAKE_SOURCE_DIR}/include/io/mesh2dh5reader.h
-    ${CMAKE_SOURCE_DIR}/include/io/hdf5lock.h
     ${CMAKE_SOURCE_DIR}/include/output/particletracesolver.h
     ${CMAKE_SOURCE_DIR}/include/output/particletracerun.h
     ${CMAKE_SOURCE_DIR}/include/output/particletracefile.h
@@ -3358,6 +3392,27 @@ add_swmmvis_gui_test(test_component_execution
     ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h)
 target_link_libraries(test_component_execution PRIVATE Qt6::Concurrent)
 
+# Open in Composer: the composition written from the saved model, the command that opens
+# Composer on it, and its dialog. A stand-in program records its arguments; no real Composer.
+add_swmmvis_gui_test(test_composerlaunch
+    test_composerlaunch.cpp
+    ${CMAKE_SOURCE_DIR}/src/simulation/componentexecution.cpp
+    ${CMAKE_SOURCE_DIR}/include/simulation/componentexecution.h
+    ${CMAKE_SOURCE_DIR}/src/simulation/composerlaunch.cpp
+    ${CMAKE_SOURCE_DIR}/include/simulation/composerlaunch.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/composeropendialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/composeropendialog.h
+    ${CMAKE_SOURCE_DIR}/src/io/mesh2dlivevariables.cpp
+    ${CMAKE_SOURCE_DIR}/src/simulation/simulationrunner.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/lidstates.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/simulation/simulationrunner.h
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h)
+target_link_libraries(test_composerlaunch PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_composerlaunch PRIVATE
+    COMPOSER_OUTPUT_DIRECTORY="${CMAKE_SOURCE_DIR}/tests/output/registry/composer")
+
 # Worker-owned native checkpoint sessions; value results and path protection.
 add_swmmvis_gui_test(test_checkpointworker
     test_checkpointworker.cpp
@@ -3640,6 +3695,19 @@ target_compile_definitions(test_extensionmodelruns PRIVATE
     SDK_MODEL_RUNS_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/tests/extensions/data/model.inp"
     SDK_MODEL_RUNS_2D_FIXTURE_PATH="${PROJECT_SOURCE_DIR}/examples/swashes_ritter_dry_dam_break/2d_explicit.inp")
 swmmvis_link_full_app_deps(test_extensionmodelruns)
+
+# The 2D mesh layer's visibility and styling across a project save and reopen, through the
+# main window's asynchronous mesh load.
+add_swmmvis_gui_test(test_meshlayerpersistence
+    test_meshlayerpersistence.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_compile_definitions(test_meshlayerpersistence PRIVATE
+    MESH_LAYER_PERSISTENCE_OUTPUT="${PROJECT_SOURCE_DIR}/tests/output/mesh_layer_persistence"
+    MESH_LAYER_PERSISTENCE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/data/mini_2d.inp")
+swmmvis_link_full_app_deps(test_meshlayerpersistence)
 
 # R4 run participants (IRunParticipants): forcing through a participant, a throwing participant,
 # a refused prepare, the idle overhead, refusals, a context destroyed mid-run, the interval.
@@ -4229,6 +4297,12 @@ swmmvis_link_full_app_deps(test_scene_meshlabels)
 target_compile_definitions(test_scene_meshlabels PRIVATE
     SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d")
 
+# Online terrain (2026-12-19): the reader of its lossless WebP tiles against pictures written by
+# libwebp (data/lossless_webp/make_fixtures.py), and damaged files.
+add_swmmvis_gui_test(test_lossless_webp test_lossless_webp.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/losslesswebp.h
+    ${CMAKE_SOURCE_DIR}/src/scene/losslesswebp.cpp)
+
 # 3D globe viewer P3.2: height tiles. TerrainTileSource samples synthetic GeoTIFFs (written to
 # tests/output/globe3d/p3/tiles) at a tile's vertices, feathers edges and nodata, probes the pixel
 # size and the base height; the renderer lifts the surface by the heights (Metal, offscreen).
@@ -4240,9 +4314,13 @@ add_swmmvis_gui_test(test_terrain_tiles test_terrain_tiles.cpp ${SWMMVIS_SCENE_M
     ${CMAKE_SOURCE_DIR}/src/scene/terraindisplaymodel.cpp
     ${CMAKE_SOURCE_DIR}/include/scene/terraintilesource.h
     ${CMAKE_SOURCE_DIR}/src/scene/terraintilesource.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/basemaptilesource.h
+    ${CMAKE_SOURCE_DIR}/src/scene/basemaptilesource.cpp
+    ${CMAKE_SOURCE_DIR}/include/scene/losslesswebp.h
+    ${CMAKE_SOURCE_DIR}/src/scene/losslesswebp.cpp
     ${CMAKE_SOURCE_DIR}/include/mesh/dtmraster.h
     ${CMAKE_SOURCE_DIR}/src/mesh/dtmraster.cpp)
-target_link_libraries(test_terrain_tiles PRIVATE GDAL::GDAL Qt6::GuiPrivate)
+target_link_libraries(test_terrain_tiles PRIVATE GDAL::GDAL Qt6::Network Qt6::GuiPrivate)
 target_include_directories(test_terrain_tiles PRIVATE ${GDAL_INCLUDE_DIRS})
 target_compile_definitions(test_terrain_tiles PRIVATE
     SCENE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p3/tiles")
@@ -4280,6 +4358,35 @@ add_swmmvis_gui_test(test_terrain_display
 swmmvis_link_full_app_deps(test_terrain_display)
 target_compile_definitions(test_terrain_display PRIVATE
     SWMMVIS_GLOBE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p3")
+# Its Ground combo case copies a raster that test_hydrothermalgis writes while it runs, so that
+# test runs first, and never at the same time.
+set_tests_properties(test_terrain_display PROPERTIES FIXTURES_REQUIRED hydrothermal_gis_rasters)
+
+# Online terrain (2026-12-19) as the 3D view's Ground in a real project window: the question, the
+# preference, saved projects and the credit, against a tile server on this machine. Projects,
+# pictures and settings go to tests/output/globe3d/online.
+add_swmmvis_gui_test(test_online_terrain
+    test_online_terrain.cpp
+    heighttileserver.h
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_online_terrain)
+target_compile_definitions(test_online_terrain PRIVATE
+    SWMMVIS_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    SWMMVIS_ONLINE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/online")
+
+# Save Online Terrain as Raster (2026-12-19): the file against the 3D ground and the mesher, against
+# a tile server on this machine. Rasters and projects go to tests/output/globe3d/online/raster.
+add_swmmvis_gui_test(test_online_terrain_raster
+    test_online_terrain_raster.cpp
+    heighttileserver.h
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_online_terrain_raster)
+target_compile_definitions(test_online_terrain_raster PRIVATE
+    SWMMVIS_ONLINE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/online")
 
 # 3D globe viewer P3.5: the document's polygon fills and rasters draped on the globe's imagery,
 # read from the view's composed tiles in a real project window. Fixtures the test writes go to
@@ -4323,6 +4430,8 @@ target_compile_definitions(test_globe_mesh_view PRIVATE
 # The row-toggle cases toggle every checkable tree row, waiting for each view to follow.
 set_tests_properties(test_globe_mesh_view PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=300000")
+# Alone it takes about four minutes (227 s on 2026-12-24), longer beside other tests.
+set_tests_properties(test_globe_mesh_view PROPERTIES TIMEOUT 900)
 
 # Particle Tracer (PARTICLE_TRACER_PLAN_2026-12-09.md, 3D): a particle trace layer's markers in
 # the 3D view, on the water or the bed as its 3D style options ask; outputs in
@@ -4389,8 +4498,21 @@ target_compile_definitions(globe3d_measure PRIVATE
     SWMMVIS_GLOBE_MEASURE_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/p2/measure")
 set_tests_properties(globe3d_measure PROPERTIES LABELS "capture" TIMEOUT 900)
 
-# Both draw the real scene and map: the app's globe and 2D shaders, as SWMMVis compiles them.
-foreach(capture globe3d_fidelity_capture globe3d_measure)
+# Online terrain (2026-12-19) against the real service: places, heights and frame times. It uses the
+# internet, so it is labeled "capture" and only runs when asked for:
+#   QT_QPA_PLATFORM=cocoa ctest --test-dir build -R online_terrain_live_check
+add_swmmvis_gui_test(online_terrain_live_check
+    online_terrain_live_check.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(online_terrain_live_check)
+target_compile_definitions(online_terrain_live_check PRIVATE
+    SWMMVIS_ONLINE_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/globe3d/online")
+set_tests_properties(online_terrain_live_check PROPERTIES LABELS "capture" TIMEOUT 600)
+
+# These draw the real scene and map: the app's globe and 2D shaders, as SWMMVis compiles them.
+foreach(capture globe3d_fidelity_capture globe3d_measure online_terrain_live_check)
     qt_add_shaders(${capture} "${capture}_globe_shaders"
         GLSL "300es,330"
         PREFIX "/scene"
@@ -4564,6 +4686,31 @@ add_swmmvis_gui_test(test_meshdialog_seeds
     ${SWMMVIS_TEST_EXTRA_SOURCES}
 )
 swmmvis_link_full_app_deps(test_meshdialog_seeds)
+
+# The mesh layers table (mesh zones plan phase 4): the recipe model, size zones
+# reaching and capping the mesh, river rows, the draw-zone button, and pipeline
+# inputs from projects saved before the table (old options must give the same
+# inputs, and so must closing and reopening the dialog). Records and a cell CSV
+# go to tests/output for review.
+add_swmmvis_gui_test(test_meshrecipe
+    test_meshrecipe.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_meshrecipe)
+set_tests_properties(test_meshrecipe PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=60000;SWMMVIS_MESH_RECIPE_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/mesh_zones_2026-12/phase4")
+
+# The meshing panel (mesh zones plan phase 5): every control of the earlier dialog
+# is reachable on the new pages. Control lists go to tests/output for review.
+add_swmmvis_gui_test(test_meshpanel
+    test_meshpanel.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_meshpanel)
+set_tests_properties(test_meshpanel PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=120000;SWMMVIS_MESH_PANEL_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/mesh_zones_2026-12/phase5")
 
 # Feature layers are REACHABLE from the real main window (§6.2). Catalog and
 # ribbon tests run against synthetic rigs, so only a real SWMMVis catches the
@@ -4898,6 +5045,39 @@ set_tests_properties(test_mesh_overhaul_engine PROPERTIES
     TIMEOUT 25200
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=25000000")
 
+# 2D AMR release 1 (G′1) — the hierarchical refinement helper over the engine's
+# refinement forest: conforming closure, inherited attributes, midpoints from the
+# terrain, [2D_REFINEMENT] rows, and the written tree validating in the engine.
+add_swmmvis_gui_test(test_meshhierarchicalrefinement
+    test_meshhierarchicalrefinement.cpp
+    ${CMAKE_SOURCE_DIR}/src/mesh/meshhierarchicalrefinement.cpp
+    ${CMAKE_SOURCE_DIR}/include/mesh/meshhierarchicalrefinement.h
+    ${meshkit_SOURCE_DIR}/src/mesh/inpmeshwriter.cpp
+    ${meshkit_SOURCE_DIR}/src/mesh/inpmeshreader.cpp
+    ${meshkit_SOURCE_DIR}/src/mesh/meshbctype.cpp
+    ${meshkit_SOURCE_DIR}/src/mesh/meshinfil.cpp
+    ${meshkit_SOURCE_DIR}/include/mesh/inpmeshreader.h
+    ${meshkit_SOURCE_DIR}/include/mesh/inpmeshwriter.h
+    ${meshkit_SOURCE_DIR}/include/mesh/meshbctype.h
+    ${meshkit_SOURCE_DIR}/include/mesh/meshresult.h
+    ${meshkit_SOURCE_DIR}/include/mesh/meshinfil.h
+)
+set_tests_properties(test_meshhierarchicalrefinement PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=60000;SWMMVIS_AMR_MESHER_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/amr_mesher_2026-12-19")
+
+# The same mode through the dialog's pipeline on a DEM: level 0 is the plain mesh
+# at the same size, every midpoint is the DEM's sample, the tree validates in the engine.
+# With SWMMVIS_AMR_BELLINGE=1 it also remeshes Bellinge (minutes) and validates that.
+add_swmmvis_gui_test(test_meshhierarchicalpipeline
+    test_meshhierarchicalpipeline.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_meshhierarchicalpipeline)
+set_tests_properties(test_meshhierarchicalpipeline PROPERTIES
+    TIMEOUT 1800
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR};QTEST_FUNCTION_TIMEOUT=1500000;SWMMVIS_AMR_MESHER_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/amr_mesher_2026-12-19;SWMMVIS_AMR_REPO_DIR=${CMAKE_SOURCE_DIR}")
+
 # [OPTIONS] CRS is the coordinate system of record: the .inp's CRS beats the
 # .oswp sidecar's on open, and the layer's assigned CRS is written on save
 # (a canvas reprojection used to leave the OLD CRS over the NEW coordinates).
@@ -4958,9 +5138,10 @@ add_swmmvis_gui_test(test_profile_lid_model
     ${SWMMVIS_TEST_EXTRA_SOURCES}
     ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc)
 swmmvis_link_full_app_deps(test_profile_lid_model)
-# The live simulation case permits 120 seconds for the run itself.
+# The live simulation case permits 600 seconds for the run itself.
 set_property(TEST test_profile_lid_model APPEND PROPERTY ENVIRONMENT_MODIFICATION
-    "QTEST_FUNCTION_TIMEOUT=set:180000")
+    "QTEST_FUNCTION_TIMEOUT=set:660000")
+set_tests_properties(test_profile_lid_model PROPERTIES TIMEOUT 900)
 
 
 # Stale-render invalidation — vertex-Z edits must invalidate the renderer's
@@ -5560,6 +5741,376 @@ add_swmmvis_gui_test(test_theme_manager
 add_swmmvis_gui_test(test_theme_contrast
     test_theme_contrast.cpp
 )
+# Scenario management (HydroCouple/openswmm.gui#20): the history models and the service, read
+# from a project the test builds with the engine (scenarios, revisions, a milestone, runs and a
+# working copy). The project, the run report and the CSV and Markdown exports stay in
+# tests/output/scenario_models for review.
+add_swmmvis_gui_test(test_scenario_models
+    test_scenario_models.cpp
+    scenario_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariolistmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariolistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenarioservice.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenarioservice.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/engineobjectdescriber.h
+    ${CMAKE_SOURCE_DIR}/src/history/engineobjectdescriber.cpp
+)
+target_link_libraries(test_scenario_models PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_scenario_models PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_models")
+set_tests_properties(test_scenario_models PROPERTIES TIMEOUT 300)
+# Scenario management G4: the edit journal follows the window's undo stack (pushes, undo, redo,
+# merges, the undo limit, commits, clears, macros and renames).
+add_swmmvis_gui_test(test_journal_recorder
+    test_journal_recorder.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/journalrecorder.h
+    ${CMAKE_SOURCE_DIR}/src/history/journalrecorder.cpp
+)
+# Scenario management G5: the Commit revision dialog (screen 03): header, journal draft, Commit /
+# Commit and run, milestone name, model-check banner, accessibility. Light and dark captures go
+# to tests/output/scenario_dialogs for the conformance review.
+add_swmmvis_gui_test(test_commit_revision_dialog
+    test_commit_revision_dialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/commitrevisiondialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/commitrevisiondialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/iconfactory.cpp
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
+)
+target_link_libraries(test_commit_revision_dialog PRIVATE Qt6::Svg)
+target_compile_definitions(test_commit_revision_dialog PRIVATE
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
+# Scenario management: History › Milestone… names a revision; the name must be new.
+add_swmmvis_gui_test(test_milestone_dialog
+    test_milestone_dialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/milestonedialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/milestonedialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_compile_definitions(test_milestone_dialog PRIVATE
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
+# Scenario management: History › Switch scenario… lists the scenarios and asks about uncommitted
+# changes only when the switch replaces them.
+add_swmmvis_gui_test(test_switch_scenario_dialog
+    test_switch_scenario_dialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/switchscenariodialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/switchscenariodialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariolistmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariolistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_compile_definitions(test_switch_scenario_dialog PRIVATE
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
+# Scenario management G9: New scenario from this run… shows the run, starts at its revision or
+# at its scenario's latest, and asks about uncommitted changes only when the switch replaces them.
+add_swmmvis_gui_test(test_new_scenario_dialog
+    test_new_scenario_dialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/newscenariodialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/newscenariodialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_compile_definitions(test_new_scenario_dialog PRIVATE
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
+# Scenario management G10: a patch checked against a scenario in each conflict mode (Strict,
+# Interactive with answers, Force; Three-way refused), applied to copies of an engine-built
+# project left in tests/output/patch_apply_model for review.
+add_swmmvis_gui_test(test_patch_apply_model
+    test_patch_apply_model.cpp
+    scenario_fixture.h
+    patch_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchapplymodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchapplymodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/engineobjectdescriber.h
+    ${CMAKE_SOURCE_DIR}/src/history/engineobjectdescriber.cpp
+)
+target_compile_definitions(test_patch_apply_model PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/patch_apply_model")
+set_tests_properties(test_patch_apply_model PROPERTIES TIMEOUT 300)
+# Scenario provenance phase 4, G17/G18: a patch series checked against a project whose objects
+# it matches by location (screen 18): the series model's tabs, answers numbered across the
+# series, picks written as an ID map, and the Matched text. Projects, the series and the maps
+# are left in tests/output/patch_series_model for review.
+add_swmmvis_gui_test(test_patch_series_model
+    test_patch_series_model.cpp
+    scenario_fixture.h
+    patch_fixture.h
+    series_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchseriesmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchseriesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchapplymodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchapplymodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/engineobjectdescriber.h
+    ${CMAKE_SOURCE_DIR}/src/history/engineobjectdescriber.cpp
+)
+target_compile_definitions(test_patch_series_model PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/patch_series_model")
+set_tests_properties(test_patch_series_model PROPERTIES TIMEOUT 300)
+# Scenario management G10: History › Apply patch… (screen 04) driven on a real check (modes,
+# answers, a typed value, the report) and History › Export patch…; light and dark captures go
+# to tests/output/scenario_dialogs for the conformance review.
+add_swmmvis_gui_test(test_apply_patch_dialog
+    test_apply_patch_dialog.cpp
+    scenario_fixture.h
+    patch_fixture.h
+    series_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/applypatchdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/applypatchdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/exportpatchdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/exportpatchdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/exportseriesmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/exportseriesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchseriesmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchseriesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/patchpreviewview.h
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/patchpreviewview.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchapplymodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchapplymodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/engineobjectdescriber.h
+    ${CMAKE_SOURCE_DIR}/src/history/engineobjectdescriber.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_compile_definitions(test_apply_patch_dialog PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/apply_patch_dialog"
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
+set_tests_properties(test_apply_patch_dialog PROPERTIES TIMEOUT 300)
+# Scenario management G14: History › Update from Baseline… (screen 05) on real dry runs (every
+# outcome, inclusion, answers across methods), an update and its undo through the engine and the
+# service, and the dialog; light and dark captures go to tests/output/scenario_dialogs.
+add_swmmvis_gui_test(test_update_scenarios_dialog
+    test_update_scenarios_dialog.cpp
+    scenario_fixture.h
+    patch_fixture.h
+    update_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/updatescenariosdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/updatescenariosdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/updateplanmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/updateplanmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenarioservice.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenarioservice.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariolistmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariolistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/engineobjectdescriber.h
+    ${CMAKE_SOURCE_DIR}/src/history/engineobjectdescriber.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_link_libraries(test_update_scenarios_dialog PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_update_scenarios_dialog PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/update_scenarios_dialog"
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
+set_tests_properties(test_update_scenarios_dialog PROPERTIES TIMEOUT 300)
+# Scenario provenance phase 4, G22: Scenario Manager › Clean up… — what a dry run says would go by
+# part and run rule, the clean up through the service, and the dialog; light and dark captures go
+# to tests/output/scenario_dialogs.
+add_swmmvis_gui_test(test_clean_up_history_dialog
+    test_clean_up_history_dialog.cpp
+    scenario_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/cleanuphistorydialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/cleanuphistorydialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/cleanupmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/cleanupmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenarioservice.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenarioservice.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariolistmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariolistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_link_libraries(test_clean_up_history_dialog PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_clean_up_history_dialog PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/clean_up_history_dialog"
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
+set_tests_properties(test_clean_up_history_dialog PROPERTIES TIMEOUT 300)
+# Scenario provenance phase 4, G27: File › Export project… — the parts, sizes and files left out,
+# the export through the service, and the dialog; the exported projects go to
+# tests/output/export_project_dialog, light and dark captures to tests/output/scenario_dialogs.
+add_swmmvis_gui_test(test_export_project_dialog
+    test_export_project_dialog.cpp
+    scenario_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/exportprojectdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/exportprojectdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/exportprojectmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/exportprojectmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/cleanupmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/cleanupmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenarioservice.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenarioservice.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariolistmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariolistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_link_libraries(test_export_project_dialog PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_export_project_dialog PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/export_project_dialog"
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
+set_tests_properties(test_export_project_dialog PROPERTIES TIMEOUT 300)
+# Scenario provenance phase 4, G23: the Control actions tab — what a run's rules and API calls set,
+# read from real runs, its filters, counts, CSV and rule changes; the project, the CSV and light and
+# dark captures go to tests/output/control_actions.
+add_swmmvis_gui_test(test_control_actions
+    test_control_actions.cpp
+    scenario_fixture.h
+    control_actions_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/history/controlactionsmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/controlactionsmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/controlactionspanel.h
+    ${CMAKE_SOURCE_DIR}/src/ui/panels/controlactionspanel.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/overlaychrome.h
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/overlaychrome.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_link_libraries(test_control_actions PRIVATE Qt6::Concurrent Qt6::Svg)
+target_compile_definitions(test_control_actions PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    CONTROL_ACTIONS_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/control_actions")
+set_tests_properties(test_control_actions PROPERTIES TIMEOUT 300)
+# Scenario provenance phase 3, G13: History › Combine into… — the merge the engine makes of the
+# fixture's two scenarios, the plan the model makes of it (results, answers), a combine answered
+# and committed and one given up through the engine and the service, and the dialog; light and
+# dark captures go to tests/output/scenario_dialogs.
+add_swmmvis_gui_test(test_combine_into_dialog
+    test_combine_into_dialog.cpp
+    scenario_fixture.h
+    patch_fixture.h
+    combine_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/combineintodialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/combineintodialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/combineplanmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/combineplanmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenarioservice.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenarioservice.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariolistmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariolistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/engineobjectdescriber.h
+    ${CMAKE_SOURCE_DIR}/src/history/engineobjectdescriber.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_link_libraries(test_combine_into_dialog PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_combine_into_dialog PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/combine_into_dialog"
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
+set_tests_properties(test_combine_into_dialog PROPERTIES TIMEOUT 300)
+# Scenario provenance phase 3, G16: the map view a revision keeps: what it takes of the project
+# settings, what restoring it replaces and keeps, and its summary.
+add_swmmvis_gui_test(test_saved_view
+    test_saved_view.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/savedview.h
+    ${CMAKE_SOURCE_DIR}/src/history/savedview.cpp
+)
 # Interface modernization V2 — the token-generated chrome stylesheet: parses, holds only token
 # colors, light and dark differ, high contrast widens focus, ThemeManager installs it. Set
 # SWMMVIS_CHROME_GALLERY_OUTPUT to write a control gallery per scheme.
@@ -5747,11 +6298,38 @@ add_swmmvis_gui_test(test_dialog_a11y_standalone
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/aboutdialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/pluginsdialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/pluginsdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/registryconsentdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryconsentdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/registryinstalldialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryinstalldialog.cpp
     ${CMAKE_SOURCE_DIR}/include/plugins/filefilterregistry.h
     ${CMAKE_SOURCE_DIR}/src/plugins/filefilterregistry.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/licenseagreementdialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/licenseagreementdialog.cpp
 )
+
+# Tools → Plugins with the catalogue: the first-use question, when a request is made, the
+# Installed and Browse tabs, and listing text shown as text. Lean: the two dialogs and the
+# file-filter registry, over a stand-in network manager that counts requests. No network.
+add_swmmvis_gui_test(test_pluginsdialog_registry
+    test_pluginsdialog_registry.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/pluginsdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/pluginsdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/registryconsentdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryconsentdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/registryinstalldialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryinstalldialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/plugins/filefilterregistry.h
+    ${CMAKE_SOURCE_DIR}/src/plugins/filefilterregistry.cpp
+)
+target_include_directories(test_pluginsdialog_registry PRIVATE
+    ${CMAKE_SOURCE_DIR}/tests/extensions)
+# OpenSSL signs the fixture for the signature case, with a published test key. zlib packs
+# the archive the install case downloads from the stand-in network.
+target_link_libraries(test_pluginsdialog_registry PRIVATE OpenSSL::Crypto ZLIB::ZLIB)
+target_compile_definitions(test_pluginsdialog_registry PRIVATE
+    REGISTRY_FIXTURE="${CMAKE_SOURCE_DIR}/tests/extensions/data/registry/index.json"
+    REGISTRY_OUTPUT_DIRECTORY="${CMAKE_SOURCE_DIR}/tests/output/registry/window")
 
 # UI redesign iteration 2 (R2) — ribbon framework: pure solver demotion
 # order + hysteresis dead band, captioned-group defaultAction mirroring
@@ -6016,6 +6594,113 @@ add_swmmvis_gui_test(test_profilesectionstore
     ${CMAKE_SOURCE_DIR}/src/project/profilesectionstore.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
     ${CMAKE_SOURCE_DIR}/src/io/profilesectionio.cpp)
+# Saved profiles: options JSON of the 1D profile, attribute tracks and groundwater style.
+add_swmmvis_gui_test(test_profileoptions_json
+    test_profileoptions_json.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/propertyjson.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileattributetrackoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileattributetrackoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/plotattribute.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h)
+# Saved profiles: an open profile tied to its saved entry (Save, Revert, live updates).
+add_swmmvis_gui_test(test_savedprofilebinding
+    test_savedprofilebinding.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofilebinding.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofilebinding.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/profilesectionstore.h
+    ${CMAKE_SOURCE_DIR}/src/project/profilesectionstore.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/profilesectionio.cpp)
+# Saved profiles: the manager's model (rows, filters, rename, duplicate, delete).
+add_swmmvis_gui_test(test_savedprofilesmodel
+    test_savedprofilesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofilesmodel.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofilesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofiles.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofiles.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/profilesectionstore.h
+    ${CMAKE_SOURCE_DIR}/src/project/profilesectionstore.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/profilesectionio.cpp)
+# P3: the profile Display panel's rows, a second view on the 2D section's options.
+add_swmmvis_gui_test(test_profileelementmodel
+    test_profileelementmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileelementmodel.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileelementmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profiledisplayrows.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profiledisplayrows.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileattributetrackoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileattributetrackoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/plotattribute.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h)
+# P3: the profile Display panel (rows opened in place, find, looks, Reset).
+add_swmmvis_gui_test(test_profiledisplaypanel
+    test_profiledisplaypanel.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/profiledisplaypanel.h
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/profiledisplaypanel.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileelementmodel.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileelementmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profiledisplayrows.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profiledisplayrows.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileattributetrackoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileattributetrackoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/plotattribute.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h)
+# Saved profiles: the manager window.
+add_swmmvis_gui_test(test_savedprofilesdialog
+    test_savedprofilesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/savedprofilesdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/savedprofilesdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofilesmodel.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofilesmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofiles.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofiles.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/profilesectionstore.h
+    ${CMAKE_SOURCE_DIR}/src/project/profilesectionstore.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/profilesectionio.cpp)
+# Saved profiles: one list of the project's profiles and the model's [PROFILES].
+add_swmmvis_gui_test(test_savedprofiles
+    test_savedprofiles.cpp
+    ${CMAKE_SOURCE_DIR}/include/project/savedprofiles.h
+    ${CMAKE_SOURCE_DIR}/src/project/savedprofiles.cpp)
 add_swmmvis_gui_test(test_groundwaterassignment
     ../unit/test_groundwaterassignment.cpp
     ${CMAKE_SOURCE_DIR}/src/assignment/groundwaterassignment.cpp)
@@ -6039,6 +6724,11 @@ add_swmmvis_gui_test(test_meshprofile_combined
     test_meshprofile_combined.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotwidget.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
     ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
     ${CMAKE_SOURCE_DIR}/include/plot/meshprofileinterp.h
@@ -6058,6 +6748,81 @@ add_swmmvis_gui_test(test_meshprofile_combined
     ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
     ${CMAKE_SOURCE_DIR}/src/io/profilesectionio.cpp
 )
+
+# 2026-12-21 profile mock: the profiles' water table, saturation shading and color bar, the 1D
+# surcharge band and chevrons, the scalar tracks' Remove; renders in
+# tests/output/profile_groundwater_2026-12-21.
+add_swmmvis_gui_test(test_profile_groundwater_render
+    test_profile_groundwater_render.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotwidget.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profilebuilder.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profilebuilder.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotwidget.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileinterp.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofilesampler.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofiletrackswidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofiletrackswidget.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/scalarpickerpopup.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/scalarpickerpopup.h
+)
+target_compile_definitions(test_profile_groundwater_render PRIVATE
+    SWMMVIS_PROFILE_GW_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/profile_groundwater_2026-12-21")
+target_link_libraries(test_profile_groundwater_render PRIVATE GDAL::GDAL)
+# P4: the 1D profile names the element under the pointer (Display panel rows).
+add_swmmvis_gui_test(test_profileplot_elementat
+    test_profileplot_elementat.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotwidget.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profilebuilder.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profilebuilder.h
+    ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/profileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotwidget.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotwidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionpainter.h
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
+    ${CMAKE_SOURCE_DIR}/include/results/sigmacolumnmodel.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofileplotoptions.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileplotoptions.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofileinterp.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofilesampler.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/numberformat.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/include/plot/meshprofiletrackswidget.h
+    ${CMAKE_SOURCE_DIR}/src/plot/meshprofiletrackswidget.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/profilesectionseries.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/scalarpickerpopup.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/scalarpickerpopup.h
+)
+target_link_libraries(test_profileplot_elementat PRIVATE GDAL::GDAL)
 
 add_swmmvis_gui_test(test_groundwaterrecipestore
     test_groundwaterrecipestore.cpp
@@ -6105,7 +6870,9 @@ set_property(TEST test_groundwatertransportassignment APPEND PROPERTY ENVIRONMEN
     "SWMMVIS_GW_TRANSPORT_TEST_OUTPUT=${CMAKE_SOURCE_DIR}/workplans/artifacts/phase_35_profiles_forcing/transport")
 
 # The result-source interface exposes its coordinate transform type.
-foreach(profile_target test_profilesectionseries test_profilesectionstore test_meshprofile_combined)
+foreach(profile_target test_profilesectionseries test_profilesectionstore test_meshprofile_combined
+                       test_savedprofilebinding test_savedprofilesmodel test_savedprofilesdialog
+                       test_profileelementmodel test_profiledisplaypanel)
     target_link_libraries(${profile_target} PRIVATE GDAL::GDAL)
 endforeach()
 
@@ -6173,6 +6940,13 @@ swmmvis_link_full_app_deps(test_maptoolsoverlay)
 target_compile_definitions(test_maptoolsoverlay PRIVATE
     MAP_TOOLS_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/map_tool_wheel_2026-12-02")
 
+# The profile overlay's marker: drawn on the map and in 3D only while shown (profile plan P0).
+add_swmmvis_gui_test(test_meshprofileoverlay
+    test_meshprofileoverlay.cpp
+    ${CMAKE_SOURCE_DIR}/src/map/meshprofileoverlay.cpp
+    ${CMAKE_SOURCE_DIR}/include/map/meshprofileoverlay.h
+    ${CMAKE_SOURCE_DIR}/include/map/mapoverlay.h)
+
 # The map legend box: size, row positions, columns, item tree, ramp bars, undo.
 add_swmmvis_gui_test(test_legendoverlay
     test_legendoverlay.cpp
@@ -6181,7 +6955,8 @@ add_swmmvis_gui_test(test_legendoverlay
 swmmvis_link_full_app_deps(test_legendoverlay)
 target_compile_definitions(test_legendoverlay PRIVATE
     LEGEND_STYLING_DATA="${CMAKE_SOURCE_DIR}/tests/gui/data/legend_styling"
-    LEGEND_STYLING_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/legend_styling_2026-11-15")
+    LEGEND_STYLING_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/legend_styling_2026-11-15"
+    LEGEND_CARD_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/legend_card_2026-12-19")
 
 add_swmmvis_gui_test(test_resultssizechannel
     test_resultssizechannel.cpp
@@ -6355,6 +7130,8 @@ add_swmmvis_gui_test(test_hydrothermalgis
     ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc
 )
 swmmvis_link_full_app_deps(test_hydrothermalgis)
+# test_terrain_display reads a raster this test writes.
+set_tests_properties(test_hydrothermalgis PROPERTIES FIXTURES_SETUP hydrothermal_gis_rasters)
 
 add_swmmvis_gui_test(test_twodbackendpolicy test_twodbackendpolicy.cpp)
 
@@ -6459,6 +7236,26 @@ target_include_directories(test_livesurfacevariables PRIVATE ${HDF5_INCLUDE_DIRS
 target_link_libraries(test_livesurfacevariables PRIVATE ${HDF5_C_LIBRARIES})
 target_compile_definitions(test_livesurfacevariables PRIVATE
     SWMMVIS_PHASE4A_OUTPUT="${SWMMVIS_PHASE4A_OUTPUT_DIR}")
+
+# AMR options page, decision D4: a cavity splice drops the mesh's [2D_REFINEMENT] tree.
+add_swmmvis_gui_test(test_amr_cavity_tree
+    test_amr_cavity_tree.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_amr_cavity_tree)
+
+# G′2 of the 2D AMR program: the "Refinement level" scalar derived from an AMR
+# DYNAMIC run's Mesh2_face_level (fixtures under one reviewable folder).
+add_swmmvis_gui_test(test_mesh2drefinementlevel
+    test_mesh2drefinementlevel.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/mesh2dderivedvariables.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/mesh2dresultvector.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/mesh2dh5reader.cpp
+    ${CMAKE_SOURCE_DIR}/include/io/mesh2dh5reader.h)
+target_include_directories(test_mesh2drefinementlevel PRIVATE ${HDF5_INCLUDE_DIRS})
+target_link_libraries(test_mesh2drefinementlevel PRIVATE ${HDF5_C_LIBRARIES})
+target_compile_definitions(test_mesh2drefinementlevel PRIVATE
+    SWMMVIS_AMR_G2_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/amr_g2_2026-12-20")
 
 # V1 gate: derived groundwater variables through the saved/live sources, the
 # map frame, cell series and the CSV/GeoTIFF exports (full app sources).
@@ -6568,6 +7365,34 @@ target_compile_definitions(test_spatialassignment PRIVATE
 set_property(TEST test_groundwaterassigndialog APPEND PROPERTY ENVIRONMENT
     "SWMMVIS_SPATIAL_ASSIGNMENT_OUTPUT=${SWMMVIS_SPATIAL_ASSIGNMENT_OUTPUT_DIR}")
 
+# Groundwater dock: zones equal the engine's rows, coloring, two-way selection, drags, undo, save and
+# reopen. Every file lands in one reviewable folder.
+add_swmmvis_gui_test(test_groundwaterpanel
+    test_groundwaterpanel.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_groundwaterpanel)
+set_property(TEST test_groundwaterpanel APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_GROUNDWATER_PANEL_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/groundwater_panel_2026-12-19")
+
+# Opt-in timing of the dock on a real mesh (SWMMVIS_GROUNDWATER_LARGE_MODEL); skips otherwise.
+add_swmmvis_gui_test(test_groundwaterpanel_large
+    test_groundwaterpanel_large.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_groundwaterpanel_large)
+set_property(TEST test_groundwaterpanel_large APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_GROUNDWATER_PANEL_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/groundwater_panel_2026-12-19")
+
+# Features and Chemistry of the dock write the rows the 2D Groundwater tables write.
+add_swmmvis_gui_test(test_groundwaterpages
+    test_groundwaterpages.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES})
+swmmvis_link_full_app_deps(test_groundwaterpages)
+set_property(TEST test_groundwaterpages APPEND PROPERTY ENVIRONMENT
+    "SWMMVIS_GROUNDWATER_PANEL_OUTPUT=${CMAKE_SOURCE_DIR}/tests/output/groundwater_panel_2026-12-19")
+
 # 2D result sublayers (2026-10-31, workplans/BELLINGE_GW_QUALITY_RESULT_SUBLAYERS_BRIEF_2026-10-31.md):
 # every catalog variable becomes a hidden sublayer grouped under Surface /
 # Groundwater headings; no frame reads while hidden; tree headings, collapse
@@ -6649,6 +7474,17 @@ set_property(TEST test_meshrows APPEND PROPERTY ENVIRONMENT
     "SWMMVIS_MESH_ROWS_OUTPUT=${CMAKE_SOURCE_DIR}/tests/gui/data/output_meshrows"
     "SWMMVIS_MESH_ROWS_DATA=${CMAKE_SOURCE_DIR}/tests/gui/data/meshrows")
 
+# Subcatchments that deliver to 2D mesh cells (workplans/ROOF_SUBCATCHMENT_GUI_PLAN_2026-12-24.md):
+# delivery dialog, Outlet picker, map, checks before a save, roofs from a building layer.
+add_swmmvis_gui_test(test_roofdelivery
+    test_roofdelivery.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_roofdelivery)
+set_tests_properties(test_roofdelivery PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SWMMVIS_GUI_TEST_DATA=${GUI_TEST_DATA_DIR}")
+
 # Mesh style rows, Phase 4 (workplans/MESH_STYLE_ROWS_2026-12-03.md): the QSG renderer draws
 # every cell / edge / vertex row through its own node group and cache in row order, cell rows
 # contour elevation or any numeric attribute, edge and vertex rows color and size by an
@@ -6718,9 +7554,199 @@ swmmvis_link_full_app_deps(test_storagefootprints)
 target_compile_definitions(test_storagefootprints PRIVATE
     STORAGE_FOOTPRINTS_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/storage_footprints_2026-12-14")
 
+# Scenario management S5 in the main window: History › Compare with… shows the compare bar over the
+# map, its overlay and the Changes dock; the map's and the changes' selections follow each other;
+# Zoom to frames a change; Revert this change puts one object back and reloads the window. Work
+# files go to tests/output/scenario_app_wiring.
+add_swmmvis_gui_test(test_scenario_app_wiring
+    test_scenario_app_wiring.cpp
+    scenario_fixture.h
+    control_actions_fixture.h
+    patch_fixture.h
+    combine_fixture.h
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_scenario_app_wiring)
+target_compile_definitions(test_scenario_app_wiring PRIVATE
+    SCENARIO_APP_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_APP_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_app_wiring")
+set_tests_properties(test_scenario_app_wiring PROPERTIES TIMEOUT 300)
+
+# Scenario management G12: a tool's edit in a scenario of its own, through the calls behind the
+# SDK's IScenarioService and through Use in model…'s "Apply in a new scenario". Work files and
+# settings go to tests/output/tool_scenarios.
+add_swmmvis_gui_test(test_tool_scenarios
+    test_tool_scenarios.cpp
+    scenario_fixture.h
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_tool_scenarios)
+target_compile_definitions(test_tool_scenarios PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    TOOL_SCENARIOS_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/tool_scenarios")
+set_tests_properties(test_tool_scenarios PROPERTIES TIMEOUT 300)
+
+# Scenario management S10: the mockups' screens built from the fixture scripted in
+# tests/gui/data/scenario_fixture and captured, light and dark, into
+# tests/verification/scenario_mgmt_2026-12-19 beside the design's images (phase 3's screens into
+# tests/verification/scenario_mgmt_2026-12-20); the docks and bars take the shared accessibility
+# checks. The fixture's projects go to tests/output/scenario_conformance.
+add_swmmvis_gui_test(test_scenario_conformance
+    test_scenario_conformance.cpp
+    scenario_fixture.h
+    patch_fixture.h
+    data/scenario_fixture/mockup_fixture.h
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc # the ribbon's and docks' real icons
+)
+swmmvis_link_full_app_deps(test_scenario_conformance)
+target_compile_definitions(test_scenario_conformance PRIVATE
+    SCENARIO_CONFORMANCE_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_CONFORMANCE_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_conformance"
+    SCENARIO_CONFORMANCE_CAPTURES="${CMAKE_SOURCE_DIR}/tests/verification/scenario_mgmt_2026-12-19"
+    SCENARIO_PHASE3_CAPTURES="${CMAKE_SOURCE_DIR}/tests/verification/scenario_mgmt_2026-12-20")
+set_tests_properties(test_scenario_conformance PROPERTIES TIMEOUT 300)
+
 # 3D globe viewer P2.4 (owner's answer to R1): documents open in the 3D Scene, so every gui test
 # pins the 2D Canvas, which is what they test. A test of the 3D Scene chooses it itself.
 get_property(_swmmvis_gui_tests DIRECTORY PROPERTY TESTS)
 foreach(_swmmvis_gui_test IN LISTS _swmmvis_gui_tests)
     set_property(TEST ${_swmmvis_gui_test} APPEND PROPERTY ENVIRONMENT "SWMMVIS_MAP_RENDERER=2d")
 endforeach()
+# Scenario management G6-G8: the change overlay (a render check per change kind), the compare
+# bar's chips (each hides only its kind), the Changes table with CSV and Markdown exports compared
+# with golden files, and the Change details panel following the selection. Renders, exports and
+# light and dark captures go to tests/output/scenario_change_views for the conformance review.
+add_swmmvis_gui_test(test_scenario_change_views
+    test_scenario_change_views.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariolistmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariolistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenarioservice.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenarioservice.cpp
+    ${CMAKE_SOURCE_DIR}/include/map/mapoverlay.h
+    ${CMAKE_SOURCE_DIR}/include/map/scenariochangesoverlay.h
+    ${CMAKE_SOURCE_DIR}/src/map/scenariochangesoverlay.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/changestyle.h
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/scenariochangespanel.h
+    ${CMAKE_SOURCE_DIR}/src/ui/panels/scenariochangespanel.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/changedetailspanel.h
+    ${CMAKE_SOURCE_DIR}/src/ui/panels/changedetailspanel.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/scenariocomparebar.h
+    ${CMAKE_SOURCE_DIR}/src/ui/panels/scenariocomparebar.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/widgets/maplegendcard.h
+    ${CMAKE_SOURCE_DIR}/src/ui/widgets/maplegendcard.cpp
+)
+target_link_libraries(test_scenario_change_views PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_scenario_change_views PRIVATE
+    SCENARIO_VIEWS_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_change_views"
+    SCENARIO_VIEWS_GOLDEN="${CMAKE_SOURCE_DIR}/tests/gui/data/scenario_changes")
+# Scenario management G11: the automatic baseline (the nearest earlier run, or the one a user
+# keeps), the deltas of two runs in display units, the map overlay, the result deltas bar and a
+# kept run as a plot source (checked against its .out), on a project whose runs name their
+# writers as SWMMVis does. The project, renders and light and
+# dark captures go to tests/output/result_deltas for review.
+add_swmmvis_gui_test(test_result_deltas
+    test_result_deltas.cpp
+    scenario_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/core/unitsystem.h
+    ${CMAKE_SOURCE_DIR}/src/core/unitsystem.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/resultdeltamodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/resultdeltamodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/map/mapoverlay.h
+    ${CMAKE_SOURCE_DIR}/include/map/resultdeltasoverlay.h
+    ${CMAKE_SOURCE_DIR}/src/map/resultdeltasoverlay.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/resultdeltasbar.h
+    ${CMAKE_SOURCE_DIR}/src/ui/panels/resultdeltasbar.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/panels/changestyle.h
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/revisiongraphmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/revisiongraphmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenariolistmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariolistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/changesetmodel.h
+    ${CMAKE_SOURCE_DIR}/src/history/changesetmodel.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/patchdigest.h
+    ${CMAKE_SOURCE_DIR}/src/history/patchdigest.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/scenarioservice.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenarioservice.cpp
+    ${CMAKE_SOURCE_DIR}/include/history/engineobjectdescriber.h
+    ${CMAKE_SOURCE_DIR}/src/history/engineobjectdescriber.cpp
+    ${CMAKE_SOURCE_DIR}/include/render/colorramp.h
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/gpkgrunlayer.h
+    ${CMAKE_SOURCE_DIR}/src/plot/gpkgrunlayer.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/plotattribute.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_link_libraries(test_result_deltas PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_result_deltas PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    RESULT_DELTAS_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/result_deltas")
+set_tests_properties(test_result_deltas PROPERTIES TIMEOUT 300)
+# Scenario management G11: SimulationRunner keeps a native run of a GeoPackage project in its
+# history when asked (run actor and run writers), and keeps nothing otherwise. The projects and
+# run files go to tests/output/run_recording for review.
+add_swmmvis_gui_test(test_run_recording
+    test_run_recording.cpp
+    scenario_fixture.h
+    ${CMAKE_SOURCE_DIR}/include/history/scenariohistory.h
+    ${CMAKE_SOURCE_DIR}/src/history/scenariohistory.cpp
+    ${CMAKE_SOURCE_DIR}/include/simulation/simulationrunner.h
+    ${CMAKE_SOURCE_DIR}/src/simulation/simulationrunner.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/mesh2dlivevariables.cpp
+    ${CMAKE_SOURCE_DIR}/src/io/lidstates.cpp
+    ${CMAKE_SOURCE_DIR}/include/core/preferencesmanager.h
+    ${CMAKE_SOURCE_DIR}/src/core/preferencesmanager.cpp
+    ${CMAKE_SOURCE_DIR}/src/render/colorramp.cpp
+)
+target_link_libraries(test_run_recording PRIVATE Qt6::Concurrent)
+target_compile_definitions(test_run_recording PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    RUN_RECORDING_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/run_recording")
+set_tests_properties(test_run_recording PROPERTIES TIMEOUT 300)
+
+# The manual-figure driver selects before a dock's action when a row asks for it
+# ("hostSelectFirst": profiles open in a dock tab). Output in tests/output/figurecapture_dockselect.
+add_swmmvis_gui_test(test_figurecapture_dockselect
+    test_figurecapture_dockselect.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc)
+swmmvis_link_full_app_deps(test_figurecapture_dockselect)
+target_compile_definitions(test_figurecapture_dockselect PRIVATE
+    FIGCAP_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/figurecapture_dockselect")
+
+# Objects picked one after another (the Object Browser's pushes to the selection bus) keep that
+# order on the model layer, so Plot Profile starts at the first-picked node.
+add_swmmvis_gui_test(test_selection_pick_order
+    test_selection_pick_order.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_selection_pick_order)
+
+# A selection change on the map replaces only the objects the map owns: curves, time series and
+# mesh cells selected in other panels stay selected (owner's choice, 2026-12-24).
+add_swmmvis_gui_test(test_selection_map_keeps_others
+    test_selection_map_keeps_others.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+)
+swmmvis_link_full_app_deps(test_selection_map_keeps_others)

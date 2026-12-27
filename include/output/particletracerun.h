@@ -2,13 +2,12 @@
 
 /**
  * @file      particletracerun.h
- * @brief     A particle tracer run: release schedule, particle population,
- *            fate (stranding, decay, exits, expiry), tallies, concentration
- *            binning and arrival statistics over a sequence of saved frames.
+ * @brief     What a particle tracer run is made of: release geometry and
+ *            schedule, arrival targets, settings, particle states, balance
+ *            terms and the run summary, with their JSON forms.
  *
- * The run is headless. Frames arrive through a provider callback and output
- * frames leave through a sink, so the same class serves the sidecar writer,
- * the GUI job and the unit tests (which feed analytic frames).
+ * The run itself is the engine's particle tracking post-processor
+ * (openswmm_particle_tracking.h); particletracejob.cpp drives it.
  *
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -18,10 +17,12 @@
 #pragma once
 #include "output/particletracesolver.h"
 #include <QJsonObject>
+#include <QPointF>
+#include <QString>
 #include <QVector>
-#include <atomic>
-#include <functional>
+#include <array>
 #include <map>
+#include <vector>
 
 namespace openswmmvis::particles
 {
@@ -29,8 +30,8 @@ namespace openswmmvis::particles
 enum class ReleaseMode : quint8 { Pulse, Constant };
 
 /** @brief One release geometry element. Lines are discretized into segments by the caller; a
- * point is itself. Cell and Polygon are user geometry that expandReleaseSources() turns into
- * Triangle sources over the mesh before the run; the solver never sees them. */
+ * point is itself. Cell and Polygon are user geometry that the engine expands into triangle
+ * sources over the mesh before the run. */
 struct ReleaseSource {
     enum class Kind : quint8 { Point, Segment, Triangle, Cell, Polygon };
     Kind kind = Kind::Point;
@@ -38,19 +39,8 @@ struct ReleaseSource {
     int cell = -1;                   ///< Cell: file cell index
     QVector<QPointF> ring;           ///< Polygon: exterior ring, closed implicitly
     int sourceId = 0;                ///< user-visible geometry id, stored on each particle
-    double weight = 0;               ///< share of budget and mass; 0 = measure() (1, length, area)
-    double measure() const;          ///< 1, length or area; 0 for Cell and Polygon
-    double effectiveWeight() const { return weight > 0 ? weight : measure(); }
-    QPointF sample(double u, double v) const;
+    double weight = 0;               ///< share of budget and mass; 0 = measure (1, length, area)
 };
-
-/*! Replace every Cell source by Triangle sources over the cell's display triangles and every
- *  Polygon source by Triangle sources over the display triangles whose centroid lies inside the
- *  ring; the other kinds pass through. The children keep the parent's id and split a positive
- *  parent weight by area (a zero weight stays zero, so the children weigh their areas). False
- *  with \p error when a cell is out of range or a polygon covers no triangle centroid. */
-bool expandReleaseSources(const std::vector<ReleaseSource> &sources, const TracerMesh &mesh,
-                          std::vector<ReleaseSource> &expanded, QString *error = nullptr);
 
 struct ReleaseSchedule {
     ReleaseMode mode = ReleaseMode::Pulse;
@@ -94,17 +84,6 @@ enum class ParticleState : quint8 {
     Unplaced,       ///< release point outside the mesh; never released
 };
 
-struct TracerParticle {
-    quint32 id = 0;
-    quint16 source = 0;
-    ParticleState state = ParticleState::Pending;
-    QPointF position;
-    int triangle = -1;
-    double releaseTime = 0, age = 0, mass = 0;
-    float speed = 0, depth = 0; ///< at the last output time
-    quint64 draws = 0;          ///< random stream counter
-};
-
 enum BalanceTerm {
     Released,
     ActiveMass,
@@ -118,21 +97,11 @@ enum BalanceTerm {
 extern const char *const kBalanceTermNames[BalanceTermCount];
 using TracerBalance = std::array<double, BalanceTermCount>;
 
-struct TracerOutputFrame {
-    double time = 0;                                        ///< s since the results start
-    int resultFrame = -1;                                   ///< index into the frame times
-    const std::vector<TracerParticle> *particles = nullptr; ///< every particle; filter by state
-    std::vector<float> concentration; ///< [cellCount], mass per m3 of water; 0 in dry cells
-    TracerBalance balance{};
-};
-
 struct TracerRunResult {
-    TracerBalance balance{};
+    TracerBalance balance{};                             ///< at the last output frame
     std::map<std::pair<int, int>, double> boundaryExits; ///< (triangle, edge) -> mass
     std::map<int, double> couplingExits;                 ///< cell -> mass
-    std::vector<std::vector<float>> firstArrival;        ///< [target][particle], NaN = never
-    std::vector<std::vector<float>> arrivalMass;    ///< [target][particle] mass then, NaN = never
-    std::map<int, std::pair<int, double>> released; ///< source id -> particles and mass placed
+    std::map<int, std::pair<int, double>> released;      ///< source id -> particles and mass placed
     int unplaced = 0, heldWarnings = 0, outputFrames = 0;
     bool cancelled = false;
     QString error;
@@ -150,37 +119,5 @@ QJsonObject toJson(const ReleaseSource &source);
 ReleaseSource sourceFromJson(const QJsonObject &json);
 QJsonObject toJson(const ArrivalTarget &target);
 ArrivalTarget targetFromJson(const QJsonObject &json);
-
-class TracerRun
-{
-public:
-    using FrameProvider = std::function<bool(int index, TracerFrame &frame)>;
-    using OutputSink = std::function<void(const TracerOutputFrame &)>;
-    using Progress = std::function<void(double fraction)>;
-
-    /** @param frameTimes Seconds since the results start, strictly increasing, at least two. */
-    TracerRun(const TracerMesh &mesh, std::vector<double> frameTimes, TracerSettings settings,
-              ReleaseSchedule schedule, std::vector<ReleaseSource> sources,
-              std::vector<ArrivalTarget> targets = {});
-
-    /** @brief Step from the first frame to the last. Emits an output frame at the first frame
-     * and after every outputStride-th frame. Returns early with cancelled set when @p cancel
-     * becomes true. Transport runs in parallel over particles; every random draw is keyed by
-     * particle, so the result does not depend on the thread count. */
-    TracerRunResult run(const FrameProvider &frames, const OutputSink &sink,
-                        const std::atomic_bool &cancel, const Progress &progress = {});
-
-    const std::vector<TracerParticle> &particles() const { return particles_; }
-    const std::vector<ArrivalTarget> &targets() const { return targets_; }
-
-private:
-    const TracerMesh &mesh_;
-    std::vector<double> times_;
-    TracerSettings settings_;
-    ReleaseSchedule schedule_;
-    std::vector<ReleaseSource> sources_;
-    std::vector<ArrivalTarget> targets_;
-    std::vector<TracerParticle> particles_;
-};
 
 } // namespace openswmmvis::particles

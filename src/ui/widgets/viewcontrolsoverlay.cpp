@@ -464,6 +464,7 @@ ViewControlsOverlay::ViewControlsOverlay(QWidget *map, scene::SceneCameraModel *
             m_popover->openAbove(rowRect());
         else
             m_popover->dismiss();
+        emit coveredRectChanged();
     });
 
     // R38: the application's sun, so always enabled; checked while its popover is open.
@@ -484,6 +485,7 @@ ViewControlsOverlay::ViewControlsOverlay(QWidget *map, scene::SceneCameraModel *
             m_sunPopover->openAbove(rowRect());
         else
             m_sunPopover->dismiss();
+        emit coveredRectChanged();
     });
 
     m_collapse = new GlyphButton(kGlyphChevronRight, 12.0, this);
@@ -517,6 +519,7 @@ ViewControlsOverlay::ViewControlsOverlay(QWidget *map, scene::SceneCameraModel *
     ViewControlsState *state = ViewControlsState::instance();
     connect(state, &ViewControlsState::visibleChanged, this, [this](bool visible) {
         setVisible(visible);
+        emit coveredRectChanged();
         if (visible)
             raise();
     });
@@ -613,6 +616,18 @@ QRect ViewControlsOverlay::compassRect() const
     const QRect row = rowRect();
     return {width() - kInset - kCompassSize, row.top() - kColumnGap - kCompassSize, kCompassSize,
             kCompassSize};
+}
+
+QRect ViewControlsOverlay::coveredRect() const
+{
+    QRect covered;
+    if (!isHidden())
+        covered = rowRect() | compassRect();
+    if (m_popover && !m_popover->isHidden())
+        covered |= m_popover->cardRect().translated(m_popover->pos());
+    if (m_sunPopover && !m_sunPopover->isHidden())
+        covered |= m_sunPopover->cardRect().translated(m_sunPopover->pos());
+    return covered;
 }
 
 QList<QAbstractButton *> ViewControlsOverlay::rowItems() const
@@ -724,6 +739,7 @@ void ViewControlsOverlay::relayout()
     mask |= row.adjusted(-reach, -reach / 2, reach, reach);
     setMask(mask);
     update();
+    emit coveredRectChanged();
 }
 
 void ViewControlsOverlay::paintEvent(QPaintEvent *)

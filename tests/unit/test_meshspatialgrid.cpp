@@ -513,3 +513,24 @@ TEST(MeshSpatialGrid, PointQueryOverAQuadMeshVisitsFewCandidates)
         }
     EXPECT_LE(worst, 64) << "a point query scans " << worst << " candidate triangles";
 }
+
+// 17. CI 2026-12-25 (Select by Location crashed on Linux): model nodes padded by 1e-9 ask for
+//     about 3e9 x 8e8 cells, more than an int holds. x86 turns that into a negative count
+//     (Apple Silicon saturates), so the cap was skipped and the offsets overflowed. The second
+//     case is one row of points, which the cap alone left far above 1024 x 1024 cells.
+TEST(MeshSpatialGrid, TinyBboxesFarApartStayWithinTheCellCap)
+{
+    constexpr double e = 1e-9;
+    for (const double y : {800.0, 0.0}) {
+        QVector<QRectF> boxes;
+        for (const QPointF &p : {QPointF(0, 0), QPointF(1000, 0), QPointF(2000, y), QPointF(3000, 0)})
+            boxes.append(QRectF(p, p).adjusted(-e, -e, e, e));
+        MeshSpatialGrid g;
+        g.rebuild(boxes);
+        ASSERT_FALSE(g.isEmpty());
+        EXPECT_LE(qint64(g.cols) * g.rows, qint64(2) * 1024 * 1024);
+        const QVector<int> hits = g.query(QRectF(1999.0, y - 1.0, 2.0, 2.0));
+        EXPECT_TRUE(hits.contains(2)) << "y " << y;
+        EXPECT_FALSE(hits.contains(0)) << "y " << y;
+    }
+}

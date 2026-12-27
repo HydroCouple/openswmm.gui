@@ -31,6 +31,7 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QVBoxLayout>
+#include <QtMath>
 
 using openswmmvis::ui::CursorWindowSlider;
 
@@ -109,6 +110,7 @@ private slots:
      * @brief A-01: the thumb is outlined while the slider has focus.
      */
     void focusIsDrawn();
+    void marksAreDrawnAndMoveNothing();
 };
 
 void TestCursorWindowSlider::defaults()
@@ -298,6 +300,29 @@ void TestCursorWindowSlider::focusIsDrawn()
     QVERIFY(slider->grab().toImage() != unfocused);
     other->setFocus();
     QCOMPARE(slider->grab().toImage(), unfocused);
+}
+
+void TestCursorWindowSlider::marksAreDrawnAndMoveNothing()
+{
+    CursorWindowSlider s;
+    s.resize(314, 24); // 300 px of track from x = 7
+    QSignalSpy moved(&s, &CursorWindowSlider::cursorChanged);
+    const QImage plain = s.grab().toImage();
+    s.setMarks({0.25, 0.25, 0.5});
+    const QImage marked = s.grab().toImage();
+    const qreal ratio = marked.devicePixelRatio();
+    const auto differs = [&](int x) {
+        for (int dx = 0; dx <= qCeil(ratio); ++dx) // above the track, clear of the thumb
+            if (plain.pixel(int(x * ratio) + dx, int(7 * ratio)) !=
+                marked.pixel(int(x * ratio) + dx, int(7 * ratio)))
+                return true;
+        return false;
+    };
+    QVERIFY(differs(82) && differs(157));
+    QVERIFY(!differs(120) && !differs(250));
+    QCOMPARE(moved.count(), 0);
+    s.setMarks({});
+    QCOMPARE(s.grab().toImage(), plain);
 }
 
 QTEST_MAIN(TestCursorWindowSlider)

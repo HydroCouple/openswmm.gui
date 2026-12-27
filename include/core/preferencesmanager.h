@@ -136,6 +136,23 @@ public:
     /** @brief The sun's four settings back to their defaults (R38: the sun popover's Reset). */
     void resetLighting();
 
+    /** @brief What a project with no terrain and no 2D mesh gets for its 3D ground: online terrain
+     *   is a download, so the user decides. */
+    enum class OnlineTerrain {
+        Ask,    ///< The flat plane, and the 3D view asks.
+        Always, ///< Online terrain.
+        Never,  ///< The flat plane.
+    };
+    /** @brief The saved choice; Ask until one is made. */
+    [[nodiscard]] OnlineTerrain onlineTerrain() const;
+    /** @brief Persist onlineTerrain; a change emits preferenceChanged("View3D", "OnlineTerrain")
+     *   and forgets declineOnlineTerrain(). */
+    void setOnlineTerrain(OnlineTerrain use);
+    /** @brief The question was answered "not now": it is not asked again until the application
+     *   starts anew or the choice changes. Emits preferenceChanged("View3D", "OnlineTerrain"). */
+    void declineOnlineTerrain();
+    [[nodiscard]] bool onlineTerrainDeclined() const { return m_onlineTerrainDeclined; }
+
     /*! Selection highlight pen for features of a given vector class.
      *  \p className is one of "link", "node", "subcatchment", "gage"
      *  (case-insensitive); unknown classes return a default yellow pen.
@@ -1212,8 +1229,9 @@ public:
             return r;
         }
         /// Every triangle's smallest angle reaches this (degrees, 20–33;
-        /// MESH_TRIANGLE_ENGINE_PLAN_2026-09-30.md D10).
-        double meshMinAngleDeg = 33.0;
+        /// MESH_TRIANGLE_ENGINE_PLAN_2026-09-30.md D10). 28: above 30 with lattice
+        /// seeding, refinement cascades (MESH_MIN_ANGLE_CASCADE_FINDINGS_2026-12-21.md).
+        double meshMinAngleDeg = 28.0;
         /// Facing terrain break lines with lower ground between them (streets,
         /// ditches) become aligned quad strips (D12.3).
         bool meshQuadsBetweenBreaklines = true;
@@ -1385,6 +1403,7 @@ private:
     explicit PreferencesManager(QObject *parent = nullptr);
 
     QSettings m_settings;
+    bool m_onlineTerrainDeclined = false; ///< This session only.
 };
 
 #endif // PREFERENCESMANAGER_H

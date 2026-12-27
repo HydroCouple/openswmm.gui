@@ -319,7 +319,8 @@ CorridorReadResult readCorridorSources(const QVector<CorridorSource> &sources,
                             "each bank must be open; a closed line cannot define a bank pair."));
                 SweptPatch patch;
                 patch.width = width;
-                patch.along = source.along;
+                patch.along = source.shape > 0 ? 0.0 : source.along;
+                patch.aspect = source.shape;
                 patch.across = source.across;
                 patch.tag =
                     source.tag.isEmpty()
@@ -359,7 +360,8 @@ CorridorReadResult readCorridorSources(const QVector<CorridorSource> &sources,
             banks.bankA = pending[0].centreline;
             banks.bankB = pending[1].centreline;
             banks.across = source.across;
-            banks.along = source.along;
+            banks.along = source.shape > 0 ? 0.0 : source.along;
+            banks.aspect = source.shape;
             banks.tag = source.tag.isEmpty() ? QStringLiteral("%1:%2+%3")
                                                    .arg(source.layerName)
                                                    .arg(source.featureIds[0])
@@ -370,7 +372,9 @@ CorridorReadResult readCorridorSources(const QVector<CorridorSource> &sources,
                 return fail(
                     context + banks.tag + QStringLiteral(": ") +
                     (error.isEmpty() ? QStringLiteral("bank pair produced no cells.") : error));
+            mesh.fitTerrain = source.fitTerrain;
             result.patches.append(std::move(mesh));
+            result.patchManningsN.append(source.manningsN);
         } else {
             for (const auto &patch : pending) {
                 if (cancelled())
@@ -378,7 +382,9 @@ CorridorReadResult readCorridorSources(const QVector<CorridorSource> &sources,
                 auto mesh = makeSweptPatch(patch, &error);
                 if (!error.isEmpty())
                     return fail(context + patch.tag + QStringLiteral(": ") + error);
+                mesh.fitTerrain = source.fitTerrain;
                 result.patches.append(std::move(mesh));
+                result.patchManningsN.append(source.manningsN);
             }
         }
         for (const auto &stamp : stamps) {

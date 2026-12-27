@@ -303,6 +303,11 @@ QVector<QPair<QString, QString>> GISRasterLayer::extendedMetadata() const
     md.append(
         {tr("No-data value"), hasNoDataValue() ? QString::number(noDataValue()) : tr("(none)")});
     md.append({tr("Vertical unit"), detectVerticalUnit()});
+    // What the file says about itself; a saved online terrain its source, date and limits.
+    for (const auto &[label, tag] : {std::pair{tr("Description"), "TIFFTAG_IMAGEDESCRIPTION"},
+                                     std::pair{tr("Credit"), "TIFFTAG_COPYRIGHT"}})
+        if (const char *text = m_dataset ? m_dataset->GetMetadataItem(tag) : nullptr; text && *text)
+            md.append({label, QString::fromUtf8(text)});
     return md;
 }
 
@@ -310,6 +315,16 @@ QString GISRasterLayer::detectVerticalUnit() const
 {
     if (!m_dataset)
         return QStringLiteral("m");
+
+    // The unit the band declares, when it does: a map in feet may hold heights in meters.
+    if (m_dataset->GetRasterCount() > 0) {
+        const QString unit =
+            QString::fromUtf8(m_dataset->GetRasterBand(1)->GetUnitType()).trimmed().toLower();
+        if (QStringList{"m", "metre", "meter", "metres", "meters"}.contains(unit))
+            return QStringLiteral("m");
+        if (QStringList{"ft", "foot", "feet", "us survey foot", "ftus", "us-ft"}.contains(unit))
+            return QStringLiteral("ft");
+    }
 
     const char *wkt = m_dataset->GetProjectionRef();
     if (!wkt || !*wkt)

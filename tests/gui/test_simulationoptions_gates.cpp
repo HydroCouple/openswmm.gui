@@ -29,21 +29,25 @@
 #include "ui/dialogs/simoptions/filespage.h"
 #include "ui/dialogs/hotstartsavesmodel.h"
 #include "ui/widgets/relativepathpicker.h"
+#include <openswmm/engine/openswmm_2d.h>
 #include <openswmm/engine/openswmm_hotstart.h>
 #include <openswmm/engine/openswmm_restart.h>
 #include <QSpinBox>
 #include "ui/dialogs/simoptions/modelspage.h"
 #include "ui/dialogs/simoptions/qualitypage.h"
 #include "ui/dialogs/simoptions/ardtransportmodels.h"
+#include "ui/dialogs/simoptions/rainfall2dtags.h"
 #include "ui/dialogs/processcomponentsmodel.h"
 #include <openswmm/engine/openswmm_process_components.h>
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_transport.h>
 #include <QAbstractItemModelTester>
 #include <QDir>
+#include <QStandardItemModel>
 #include <QGroupBox>
 #include <QLabel>
 #include "ui/dialogs/climatologydialog.h"
+#include "ui/dialogs/timeserieseditordialog.h"
 #include "ui/dialogs/mesh2dgroundwaterdialog.h"
 #include "ui/configurationsession.h"
 #include <openswmm/engine/openswmm_climate.h>
@@ -67,12 +71,15 @@
 #include <openswmm/engine/openswmm_gw2d.h>
 #include <openswmm/engine/openswmm_gw_transport.h>
 #include <openswmm/engine/openswmm_model.h>
+#include <openswmm/engine/openswmm_tables.h>
 #include <QCheckBox>
 #include <QCoreApplication>
 #include <QListWidget>
 #include <QObject>
 #include <QScrollArea>
 #include "ui/dialogs/simoptions/enginecapabilities.h"
+#include "ui/dialogs/simoptions/twodpage.h"
+#include "amr_tree_deck.h"
 #include <QScrollBar>
 #include <QSet>
 #include <QStackedWidget>
@@ -216,6 +223,7 @@ private slots:
     /** @brief The note under Time integration says RK2 turns local time stepping off, and shows
      *  only while RK2 is chosen with local time stepping checked. */
     void fvTimeIntNoteSaysRk2TurnsOffLts();
+    void fvTimeIntFollowsTheOrder();
     void aquiferProcessInputsPreserveAutomaticAndConvertUnits();
     void automaticEtFollowsAquiferMode();
     void reportStartFollowsEditedSimulationWindow();
@@ -254,6 +262,19 @@ private slots:
      *  when the attached engine knows the key, reads LEGACY, and applies EXACT to the opened
      *  model and LEGACY back again (GUI issue #15). */
     void xsectGeometryAppliesUnderEveryRoutingWhenTheEngineKnowsIt();
+    /** @brief AMR: Dynamic is offered only on a mesh whose [2D_REFINEMENT] tree the engine
+     *  accepts; the tab names the fix on a mesh without one and caps the coarsest level at the
+     *  tree's depth on a mesh with one. */
+    void amrDynamicNeedsAValidTree();
+    /** @brief AMR: a model that already says DYNAMIC on a mesh without a tree keeps it, and
+     *  Apply warns without blocking. */
+    void amrDynamicWithoutATreeWarns();
+    /** @brief AMR: a setting the engine refuses under DYNAMIC (here RK2 at order 2) is listed
+     *  on the tab with the tab that sets it, Apply warns, and the list follows the settings. */
+    void amrConflictsAreListedAndWarned();
+    /** @brief AMR: the heat-transport conflict follows the Quality page's Heat transport draft,
+     *  before Apply. */
+    void amrHeatConflictFollowsTheDraft();
     /** @brief Review G-02: the ARD transport table models offer the model's nodes, conduits
      *  and reaction species, refuse each bad row by name, and write the rows they validate. */
     void ardTransportRowsAreCheckedBeforeApply();
@@ -262,6 +283,11 @@ private slots:
      *  Files page edits its component table in the same pass, undoes and redoes as one step,
      *  and saves the file a reopened model reads back. */
     void ardTransportPageAppliesUndoesAndSaves();
+    /*! [2D_RAINFALL] rows (engine #411): checked, applied as one undo step and saved. */
+    void rainfallByRegionAppliesUndoesAndSaves();
+    /** @brief A series created and filled from the Wind tab's Edit series button is one undo step
+     *  with the options on Apply, and Cancel takes it back out of the model. */
+    void windSeriesEditJoinsTheOptionsSession();
 };
 
 namespace
@@ -966,6 +992,87 @@ void TestSimulationOptionsGates::fvTimeIntNoteSaysRk2TurnsOffLts()
     QVERIFY(note->isHidden());
 }
 
+void TestSimulationOptionsGates::fvTimeIntFollowsTheOrder()
+{
+    auto layer = openLayer(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY2(layer, "mini_2d.inp failed to load");
+    SWMM_Engine e = layer->engine();
+    QCOMPARE(swmm_options_set(e, "FLOW_ROUTING", "FV"), 0);
+    auto live = [e](const char *key) {
+        char buf[64] = {};
+        return swmm_options_get(e, key, buf, sizeof buf) == 0 ? QString::fromLatin1(buf)
+                                                              : QStringLiteral("(error)");
+    };
+    struct Page {
+        std::unique_ptr<SimulationOptionsDialog> dlg;
+        QComboBox *order = nullptr, *timeInt = nullptr;
+        void pick(QComboBox *box, const char *v) { box->setCurrentIndex(box->findData(QString::fromLatin1(v))); }
+        QString shown() const { return timeInt->currentData().toString(); }
+        bool apply() { return QMetaObject::invokeMethod(dlg.get(), "onApply", Qt::DirectConnection); }
+    };
+    auto open = [&] {
+        Page p;
+        p.dlg = std::make_unique<SimulationOptionsDialog>(e, layer.get(), QStringLiteral("6.0.0"),
+                                                          nullptr, nullptr);
+        for (QWidget *w : p.dlg->findChildren<QWidget *>()) {
+            const QString key = w->property("optionKey").toString();
+            if (key == QLatin1String("FV_ORDER"))
+                p.order = qobject_cast<QComboBox *>(w);
+            else if (key == QLatin1String("FV_TIME_INTEGRATION"))
+                p.timeInt = qobject_cast<QComboBox *>(w);
+        }
+        return p;
+    };
+
+    // The order alone: the box and the model both get RK2, with the note, and back again.
+    {
+        Page p = open();
+        QVERIFY(p.order && p.timeInt);
+        QCOMPARE(p.shown(), QStringLiteral("EULER"));
+        p.pick(p.order, "2");
+        QCOMPARE(p.shown(), QStringLiteral("RK2"));
+        auto *note = p.dlg->findChild<QLabel *>(QStringLiteral("fvTimeIntNote"));
+        QVERIFY(note && !note->isHidden());
+        p.pick(p.order, "1");
+        QCOMPARE(p.shown(), QStringLiteral("EULER"));
+        p.pick(p.order, "2");
+        QVERIFY(p.apply());
+        QCOMPARE(live("FV_ORDER"), QStringLiteral("2"));
+        QCOMPARE(live("FV_TIME_INTEGRATION"), QStringLiteral("RK2"));
+
+        // Applied without another edit, nothing moves; then order 1 returns to Euler.
+        QVERIFY(p.apply());
+        QCOMPARE(live("FV_TIME_INTEGRATION"), QStringLiteral("RK2"));
+        p.pick(p.order, "1");
+        QVERIFY(p.apply());
+        QCOMPARE(live("FV_TIME_INTEGRATION"), QStringLiteral("EULER"));
+    }
+
+    // A chosen Euler stays through a change of order, in either sequence, and reaches the model.
+    {
+        Page p = open();
+        p.pick(p.order, "2");
+        p.pick(p.timeInt, "EULER");
+        p.pick(p.order, "1");
+        p.pick(p.order, "2");
+        QCOMPARE(p.shown(), QStringLiteral("EULER"));
+        QVERIFY(p.apply());
+        QCOMPARE(live("FV_ORDER"), QStringLiteral("2"));
+        QCOMPARE(live("FV_TIME_INTEGRATION"), QStringLiteral("EULER"));
+    }
+
+    // A model with Euler at order 2 opens with it, keeps it, and gets it back after a round trip.
+    {
+        Page p = open();
+        QCOMPARE(p.shown(), QStringLiteral("EULER"));
+        p.pick(p.order, "1");
+        p.pick(p.order, "2");
+        QCOMPARE(p.shown(), QStringLiteral("EULER"));
+        QVERIFY(p.apply());
+        QCOMPARE(live("FV_TIME_INTEGRATION"), QStringLiteral("EULER"));
+    }
+}
+
 void TestSimulationOptionsGates::structure()
 {
     auto layer = openLayer(fixture(QStringLiteral("mini_2d.inp")));
@@ -1010,8 +1117,9 @@ void TestSimulationOptionsGates::structure()
         // (U1/U5) now exists. The 2D backend, once a Performance tab of its
         // own here, is shown on System / Performance (computeBackendsLiveOnPerformance).
         {"twoDTabs",
-         {QStringLiteral("Hydrodynamics"), QStringLiteral("Wetting & Drying"),
-          QStringLiteral("Coupling"), QStringLiteral("Processes")}},
+         {QStringLiteral("Hydrodynamics"), QStringLiteral("Adaptive Mesh"),
+          QStringLiteral("Wetting & Drying"), QStringLiteral("Coupling"),
+          QStringLiteral("Processes"), QStringLiteral("Wind"), QStringLiteral("Transport")}},
     };
     for (const auto &set : kTabSets) {
         auto *tabs = dlg.findChild<QTabWidget *>(QLatin1String(set.tabs));
@@ -1311,6 +1419,74 @@ void TestSimulationOptionsGates::applyIsOneUndoEntryForNestedAndPageEdits()
     stack.redo();
     QCOMPARE(option(e, "FLOW_ROUTING"), QString::fromLatin1(routing1));
     QCOMPARE(latitude(e), lat0 + 2);
+}
+
+void TestSimulationOptionsGates::windSeriesEditJoinsTheOptionsSession()
+{
+    auto layer = openLayer(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY(layer);
+    SWMM_Engine e = layer->engine();
+    char value[64] = {};
+    if (swmm_options_get_ext(e, "WIND_STRESS", value, sizeof value) != 0 || value[0] == '\0')
+        QSKIP("The attached engine predates WIND_STRESS.");
+    const int tables0 = swmm_table_count(e);
+    QUndoStack stack;
+    // Create a series called WIND in the editor the button opens, then close it.
+    const auto createNext = [] {
+        auto *timer = new QTimer;
+        timer->setInterval(10);
+        QObject::connect(timer, &QTimer::timeout, [timer] {
+            auto *editor = qobject_cast<openswmmvis::ui::TimeseriesEditorDialog *>(
+                QApplication::activeModalWidget());
+            if (!editor)
+                return;
+            timer->stop();
+            timer->deleteLater();
+            for (auto *name : editor->findChildren<QLineEdit *>())
+                if (name->isVisible() && name->text().isEmpty())
+                    name->setText(QStringLiteral("WIND"));
+            for (auto *button : editor->findChildren<QPushButton *>())
+                if (button->isVisible() && button->isEnabled() &&
+                    button->text().remove(QLatin1Char('&')) == QLatin1String("Create"))
+                    button->click();
+            editor->close();
+        });
+        timer->start();
+    };
+    {
+        SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+        dlg.setUndoStack(&stack);
+        dlg.findChild<QCheckBox *>(QStringLiteral("windStressBox"))->setChecked(true);
+        createNext();
+        dlg.findChild<QPushButton *>(QStringLiteral("windSpeedComboEdit"))->click();
+        QCOMPARE(dlg.findChild<QComboBox *>(QStringLiteral("windSpeedCombo"))->currentText(),
+                 QStringLiteral("WIND"));
+        QCOMPARE(swmm_table_count(e), tables0 + 1);
+        dlg.reject();
+        QCOMPARE(swmm_table_count(e), tables0);
+        QCOMPARE(stack.count(), 0);
+    }
+    {
+        SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+        dlg.setUndoStack(&stack);
+        dlg.findChild<QCheckBox *>(QStringLiteral("windStressBox"))->setChecked(true);
+        createNext();
+        dlg.findChild<QPushButton *>(QStringLiteral("windSpeedComboEdit"))->click();
+        auto *direction = dlg.findChild<QComboBox *>(QStringLiteral("windDirectionCombo"));
+        direction->setCurrentIndex(direction->findData(QStringLiteral("WIND")));
+        dlg.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Apply)->click();
+        QCOMPARE(stack.count(), 1);
+        swmm_options_get_ext(e, "WIND_SPEED_SERIES", value, sizeof value);
+        QCOMPARE(QString::fromUtf8(value), QStringLiteral("WIND"));
+        stack.undo();
+        QCOMPARE(swmm_table_count(e), tables0);
+        swmm_options_get_ext(e, "WIND_STRESS", value, sizeof value);
+        QCOMPARE(QString::fromUtf8(value), QStringLiteral("NO"));
+        stack.redo();
+        QCOMPARE(swmm_table_count(e), tables0 + 1);
+        swmm_options_get_ext(e, "WIND_STRESS", value, sizeof value);
+        QCOMPARE(QString::fromUtf8(value), QStringLiteral("YES"));
+    }
 }
 
 /*! Closing the model while a nested editor is open must invalidate both
@@ -2404,6 +2580,130 @@ void TestSimulationOptionsGates::ardTransportRowsAreCheckedBeforeApply()
     QCOMPARE(value, 0.123456789012345); // every digit kept
 }
 
+void TestSimulationOptionsGates::rainfallByRegionAppliesUndoesAndSaves()
+{
+    using openswmmvis::ui::Rainfall2DTagDialog;
+    using openswmmvis::ui::Rainfall2DTagModel;
+    using Row = Rainfall2DTagModel::Row;
+    // The deck, the saved model and the screenshots stay here for review.
+    const QDir out(fixture(QStringLiteral("rainfall_by_region_artifacts")));
+    QVERIFY(QDir().mkpath(out.path()));
+    QFile base(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY(base.open(QIODevice::ReadOnly));
+    QString text = QString::fromUtf8(base.readAll());
+    text.replace(QStringLiteral("0     1   2   0.03\n"), QStringLiteral("0     1   2   0.03  0  URBAN\n"));
+    text.replace(QStringLiteral("0     2   3   0.045\n"), QStringLiteral("0     2   3   0.045  0  PARK\n"));
+    text += QStringLiteral("\n[RAINGAGES]\nG1 INTENSITY 1:00 1.0 TIMESERIES TS\n"
+                           "G2 INTENSITY 1:00 1.0 TIMESERIES TS\n[TIMESERIES]\nTS 0:00 10\n");
+    const QString model = out.filePath(QStringLiteral("rainfall_by_region.inp"));
+    QFile deck(model);
+    QVERIFY(deck.open(QIODevice::WriteOnly));
+    deck.write(text.toUtf8());
+    deck.close();
+
+    auto layer = openLayer(model);
+    QVERIFY2(layer, "rainfall_by_region.inp failed to load");
+    SWMM_Engine e = layer->engine();
+    QUndoStack stack;
+    SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+    dlg.setUndoStack(&stack);
+    auto *rows = dlg.findChild<Rainfall2DTagModel *>(QStringLiteral("rainfall2DTags"));
+    auto *button = dlg.findChild<QPushButton *>(QStringLiteral("rainfall2DTagsBtn"));
+    auto *page = dlg.findChild<openswmmvis::ui::TwoDPage *>();
+    QVERIFY(rows && button && page);
+    QCOMPARE(rows->meshTags(), (QStringList{QStringLiteral("PARK"), QStringLiteral("URBAN")}));
+
+    // Apply without an edit writes nothing.
+    QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+    QVERIFY(!dlg.lastWriteKeys().contains(QStringLiteral("2D_RAINFALL")));
+    const int steps = stack.count();
+
+    { // The editor: Add fills in the next tag; Cancel puts the rows back.
+        Rainfall2DTagDialog editor(rows);
+        auto *add = editor.findChild<QPushButton *>(QStringLiteral("rainfall2DTagsAdd"));
+        QVERIFY(add);
+        QTest::mouseClick(add, Qt::LeftButton);
+        QTest::mouseClick(add, Qt::LeftButton);
+        QCOMPARE(rows->rows(), (QList<Row>{{QStringLiteral("PARK"), QStringLiteral("G1"), 1.0},
+                                           {QStringLiteral("URBAN"), QStringLiteral("G1"), 1.0}}));
+        editor.reject();
+        QCOMPARE(rows->rowCount(), 0);
+    }
+    Rainfall2DTagDialog editor(rows);
+    rows->addRow();
+    rows->addRow();
+    const auto set = [&](int row, int column, const char *value) {
+        return rows->setData(rows->index(row, column), QString::fromLatin1(value), Qt::EditRole);
+    };
+    QVERIFY(set(1, Rainfall2DTagModel::GageColumn, "G2"));
+    QVERIFY(set(1, Rainfall2DTagModel::FactorColumn, "0.8"));
+    editor.show();
+    QVERIFY(editor.grab().save(out.filePath(QStringLiteral("editor.png"))));
+    editor.accept();
+
+    // A bad row stops Apply; a tag on no cell only warns.
+    QString warn;
+    QVERIFY(set(0, Rainfall2DTagModel::FactorColumn, "-1"));
+    QVERIFY(!page->validate(&warn));
+    QVERIFY2(warn.contains(QStringLiteral("row 1")), qPrintable(warn));
+    QVERIFY(set(0, Rainfall2DTagModel::FactorColumn, "1"));
+    QVERIFY(set(0, Rainfall2DTagModel::TagColumn, "PARX"));
+    warn.clear();
+    QVERIFY(page->validate(&warn));
+    QVERIFY2(warn.contains(QStringLiteral("PARX")), qPrintable(warn));
+    QVERIFY(set(0, Rainfall2DTagModel::TagColumn, "PARK"));
+    warn.clear();
+    QVERIFY(page->validate(&warn));
+    QVERIFY2(warn.isEmpty(), qPrintable(warn));
+
+    const auto engineRows = [&] {
+        QStringList list;
+        int n = 0;
+        swmm_2d_rainfall_tags_count(e, &n);
+        for (int r = 0; r < n; ++r) {
+            char tag[64]{};
+            int gage = -1;
+            double factor = 0.0;
+            swmm_2d_rainfall_tags_get_tag(e, r, tag, sizeof tag);
+            swmm_2d_rainfall_tags_get(e, r, &gage, &factor);
+            list << QStringLiteral("%1 %2 %3").arg(QString::fromUtf8(tag)).arg(gage).arg(factor);
+        }
+        return list;
+    };
+    const QStringList applied{QStringLiteral("PARK 0 1"), QStringLiteral("URBAN 1 0.8")};
+    QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+    QCOMPARE(engineRows(), applied);
+    QVERIFY(dlg.lastWriteKeys().contains(QStringLiteral("2D_RAINFALL")));
+    QVERIFY2(button->text().contains(QStringLiteral("(2)")), qPrintable(button->text()));
+    QCOMPARE(stack.count(), steps + 1);
+    stack.undo();
+    QCOMPARE(engineRows(), QStringList());
+    stack.redo();
+    QCOMPARE(engineRows(), applied);
+
+    dlg.resize(1280, 800);
+    if (auto *categories = dlg.findChild<QListWidget *>(QStringLiteral("categories")))
+        for (int r = 0; r < categories->count(); ++r)
+            if (categories->item(r)->text().startsWith(QStringLiteral("2D")))
+                categories->setCurrentRow(r);
+    for (QTabWidget *tabs : page->findChildren<QTabWidget *>())
+        for (int t = 0; t < tabs->count(); ++t)
+            if (tabs->widget(t)->isAncestorOf(button))
+                tabs->setCurrentIndex(t);
+    dlg.show();
+    QTest::qWait(50);
+    QVERIFY(button->isVisible());
+    QVERIFY(dlg.grab().save(out.filePath(QStringLiteral("processes_tab.png"))));
+
+    const QString saved = out.filePath(QStringLiteral("saved.inp"));
+    QCOMPARE(swmm_model_write(e, saved.toUtf8().constData()), SWMM_OK);
+    auto reopened = openLayer(saved);
+    QVERIFY2(reopened, "saved.inp failed to load");
+    Rainfall2DTagModel again;
+    again.load(reopened->engine());
+    QCOMPARE(again.rows(), rows->rows());
+}
+
 void TestSimulationOptionsGates::ardTransportPageAppliesUndoesAndSaves()
 {
     using openswmmvis::ui::ArdConduitDispersionModel;
@@ -2529,4 +2829,172 @@ void TestSimulationOptionsGates::ardTransportPageAppliesUndoesAndSaves()
     QVERIFY(components->removeRows(row, 1));
     QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
     QVERIFY(swmm_process_component_find(e, kArdComponent) < 0);
+}
+
+namespace
+{
+/** @brief The dialog's editor tagged with @p key, or null.
+ * @param[in] dlg Live dialog whose children are searched.
+ * @param[in] key Option key matched against each widget's comma-separated optionKey tag. */
+QWidget *amrOptionEditor(QWidget &dlg, const char *key)
+{
+    for (QWidget *w : dlg.findChildren<QWidget *>())
+        if (w->property("optionKey")
+                .toString()
+                .split(QLatin1Char(','))
+                .contains(QLatin1String(key)))
+            return w;
+    return nullptr;
+}
+
+/** @brief Whether @p combo's item with data @p value is enabled (false when absent). */
+bool amrItemEnabled(QComboBox *combo, const char *value)
+{
+    const int row = combo->findData(QLatin1String(value));
+    auto *model = qobject_cast<QStandardItemModel *>(combo->model());
+    return row >= 0 && model && model->item(row)->isEnabled();
+}
+
+/** @brief True when the attached engine knows [2D_OPTIONS] AMR. */
+bool engineKnowsAmr(SWMM_Engine e)
+{
+    char buf[32] = {};
+    return swmm_options_get_ext(e, "AMR", buf, sizeof buf) == 0 && buf[0] != '\0';
+}
+
+/** @brief The generated decks live here, for review. */
+QString amrDeck(const QString &name)
+{
+    const QString dir = fixture(QStringLiteral("amr_options_out"));
+    QDir().mkpath(dir);
+    return QDir(dir).filePath(name);
+}
+} // namespace
+
+void TestSimulationOptionsGates::amrDynamicNeedsAValidTree()
+{
+    {
+        auto layer = openLayer(fixture(QStringLiteral("mini_2d.inp")));
+        QVERIFY(layer);
+        if (!engineKnowsAmr(layer->engine()))
+            QSKIP("The attached engine predates [2D_OPTIONS] AMR.");
+        SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                    nullptr);
+        auto *mode = qobject_cast<QComboBox *>(amrOptionEditor(dlg, "AMR"));
+        auto *status = dlg.findChild<QLabel *>(QStringLiteral("amrTreeStatusLabel"));
+        QVERIFY(mode && status);
+        QCOMPARE(mode->currentData().toString(), QStringLiteral("OFF"));
+        QVERIFY(amrItemEnabled(mode, "OFF"));
+        QVERIFY2(!amrItemEnabled(mode, "DYNAMIC"), "Dynamic offered on a mesh without a tree");
+        QVERIFY2(status->text().contains(QStringLiteral("Hierarchical")),
+                 qPrintable(status->text()));
+        for (const char *key : {"AMR_TERRAIN_TOL", "AMR_TERRAIN_RATIO", "AMR_SURFACE_TOL",
+                                "AMR_INTERVAL", "AMR_MIN_LEVEL"})
+            QVERIFY2(amrOptionEditor(dlg, key), key);
+    }
+    const QString deck = amrDeck(QStringLiteral("amr_tree.inp"));
+    QVERIFY(writeAmrTreeDeck(deck));
+    auto layer = openLayer(deck);
+    QVERIFY2(layer, "the generated tree deck does not open");
+    int valid = 0;
+    char why[256] = {};
+    QCOMPARE(swmm_2d_refinement_check(layer->engine(), &valid, why, sizeof why), 0);
+    QVERIFY2(valid == 1, why);
+    SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                nullptr);
+    auto *mode = qobject_cast<QComboBox *>(amrOptionEditor(dlg, "AMR"));
+    auto *minLevel = qobject_cast<QSpinBox *>(amrOptionEditor(dlg, "AMR_MIN_LEVEL"));
+    auto *status = dlg.findChild<QLabel *>(QStringLiteral("amrTreeStatusLabel"));
+    QVERIFY(mode && minLevel && status);
+    QVERIFY2(amrItemEnabled(mode, "DYNAMIC"), qPrintable(status->text()));
+    QCOMPARE(minLevel->maximum(), 1); // one red split: the tree is one level deep
+    QVERIFY2(status->text().contains(QStringLiteral("2 base")), qPrintable(status->text()));
+}
+
+void TestSimulationOptionsGates::amrDynamicWithoutATreeWarns()
+{
+    QFile source(fixture(QStringLiteral("mini_2d.inp")));
+    QVERIFY(source.open(QIODevice::ReadOnly));
+    QByteArray text = source.readAll();
+    text.replace("[2D_OPTIONS]\n", "[2D_OPTIONS]\nAMR DYNAMIC\n");
+    const QString deck = amrDeck(QStringLiteral("amr_dynamic_no_tree.inp"));
+    {
+        QFile out(deck);
+        QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(out.write(text), text.size());
+    }
+    auto layer = openLayer(deck);
+    QVERIFY(layer);
+    if (!engineKnowsAmr(layer->engine()))
+        QSKIP("The attached engine predates [2D_OPTIONS] AMR.");
+    SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                nullptr);
+    auto *mode = qobject_cast<QComboBox *>(amrOptionEditor(dlg, "AMR"));
+    auto *page = dlg.findChild<openswmmvis::ui::TwoDPage *>();
+    QVERIFY(mode && page);
+    QCOMPARE(mode->currentData().toString(), QStringLiteral("DYNAMIC"));
+    QString warn;
+    QVERIFY2(page->validate(&warn), qPrintable(warn)); // a warning, not a refusal
+    QVERIFY2(warn.contains(QStringLiteral("refinement tree")), qPrintable(warn));
+    // Apply is not invoked: the warning opens a modal "Apply anyway?" box.
+}
+
+void TestSimulationOptionsGates::amrConflictsAreListedAndWarned()
+{
+    const QString deck = amrDeck(QStringLiteral("amr_tree_rk2.inp"));
+    QVERIFY(writeAmrTreeDeck(deck, "AMR DYNAMIC\nMOMENTUM_EQUATION FULL_SWE\n"
+                                   "RECONSTRUCTION_ORDER 2\nORDER2_TIME_SCHEME RK2\n"));
+    auto layer = openLayer(deck);
+    QVERIFY(layer);
+    if (!engineKnowsAmr(layer->engine()))
+        QSKIP("The attached engine predates [2D_OPTIONS] AMR.");
+    SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                nullptr);
+    auto *mode = qobject_cast<QComboBox *>(amrOptionEditor(dlg, "AMR"));
+    auto *scheme = qobject_cast<QComboBox *>(amrOptionEditor(dlg, "ORDER2_TIME_SCHEME"));
+    auto *conflicts = dlg.findChild<QLabel *>(QStringLiteral("amrConflictsLabel"));
+    auto *page = dlg.findChild<openswmmvis::ui::TwoDPage *>();
+    QVERIFY(mode && scheme && conflicts && page);
+    QCOMPARE(mode->currentData().toString(), QStringLiteral("DYNAMIC"));
+    QVERIFY2(conflicts->text().contains(QStringLiteral("RK2")) &&
+                 conflicts->text().contains(QStringLiteral("Hydrodynamics")),
+             qPrintable(conflicts->text()));
+    QString warn;
+    QVERIFY2(page->validate(&warn), qPrintable(warn));
+    QVERIFY2(warn.contains(QStringLiteral("RK2")), qPrintable(warn));
+
+    scheme->setCurrentIndex(scheme->findData(QStringLiteral("HANCOCK")));
+    QVERIFY2(!conflicts->text().contains(QStringLiteral("RK2")), qPrintable(conflicts->text()));
+    warn.clear();
+    QVERIFY(page->validate(&warn));
+    QVERIFY2(!warn.contains(QStringLiteral("RK2")), qPrintable(warn));
+
+    scheme->setCurrentIndex(scheme->findData(QStringLiteral("RK2")));
+    mode->setCurrentIndex(mode->findData(QStringLiteral("OFF")));
+    QVERIFY2(!conflicts->text().contains(QStringLiteral("RK2")), qPrintable(conflicts->text()));
+}
+
+void TestSimulationOptionsGates::amrHeatConflictFollowsTheDraft()
+{
+    const QString deck = amrDeck(QStringLiteral("amr_tree_heat.inp"));
+    QVERIFY(writeAmrTreeDeck(deck, "AMR DYNAMIC\n"));
+    auto layer = openLayer(deck);
+    QVERIFY(layer);
+    if (!engineKnowsAmr(layer->engine()))
+        QSKIP("The attached engine predates [2D_OPTIONS] AMR.");
+    SimulationOptionsDialog dlg(layer->engine(), layer.get(), QStringLiteral("6.0.0"), nullptr,
+                                nullptr);
+    auto *heat = qobject_cast<QCheckBox *>(amrOptionEditor(dlg, "HEAT_TRANSPORT"));
+    auto *temperature = qobject_cast<QCheckBox *>(amrOptionEditor(dlg, "TRANSPORT_TEMPERATURE"));
+    auto *conflicts = dlg.findChild<QLabel *>(QStringLiteral("amrConflictsLabel"));
+    QVERIFY(heat && temperature && conflicts);
+    QVERIFY(!heat->isChecked());
+    temperature->setChecked(true);
+    const QString heatLine = QStringLiteral("heat transport on the mesh");
+    QVERIFY2(!conflicts->text().contains(heatLine), qPrintable(conflicts->text()));
+
+    heat->setChecked(true); // a draft on the Quality page; nothing is applied
+    QVERIFY2(conflicts->text().contains(heatLine), qPrintable(conflicts->text()));
+    heat->setChecked(false);
+    QVERIFY2(!conflicts->text().contains(heatLine), qPrintable(conflicts->text()));
 }

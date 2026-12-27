@@ -24,6 +24,8 @@
  *            GLOBE_SCALE_OUT the folder): both drawn at the S0 terrain views (overview, street,
  *            orbit), the medians of twenty frames each, the pictures and their difference, in
  *            locate-<folder>-<width>x<height>.json.
+ *            theMortonOrderIsTheStableOne (Morton sort, 2026-12-19): the Morton order sorted across
+ *            the pool is the stable sort's, ties by id, with one thread and with all.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  * @license   GPL-3.0-or-later
@@ -75,6 +77,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -300,9 +303,13 @@ private slots:
     // Rim walls (G-D2b R, 2026-12-16): the bed's edge and its skirt share their corners
     void theWallsShareTheBedsCorners();
     void aLeafsGridLiesUnderItsBed();
+    void aFarGridTakesItsNeighborsFromTheirBins();
+    void theAreaOrderClipsOnlyTheSidesThatCut();
     // Scalability S5c (2026-12-12): the far grids built across the pool
     void theTablesDoNotDependOnTheThreads_data();
     void theTablesDoNotDependOnTheThreads();
+    void theMortonOrderIsTheStableOne_data();
+    void theMortonOrderIsTheStableOne();
     void aLeafLeavingTheMeshIsNeverFar();
     void aLeafsDepthToleranceCoversItsNeighbors();
     void bandsCoverTheGroundUnderEachLeaf();
@@ -1224,6 +1231,108 @@ void TestSceneMeshLocator::aLeafsGridLiesUnderItsBed()
                         "whole box tests nothing the own cells do not");
 }
 
+void TestSceneMeshLocator::aFarGridTakesItsNeighborsFromTheirBins()
+{
+    // Step B (2026-12-20): a leaf's far grid is bounded by clipping to its box the edges of its
+    // own triangles and of its neighbors' triangles that meet the box. Every neighbor's triangle
+    // was box-tested, and each edge clipped once from each triangle having it: on the 10M mesh
+    // 127 M tests and 73.5 M clips, half of them repeats. A neighbor's triangles now come from
+    // its bins over the box, and each edge is clipped once a leaf: the clips equal the distinct
+    // edges of the triangles meeting each grid leaf's box (counted here from the tables), and
+    // the tests are under half of the neighbors' triangles.
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    const MeshTopology topology = bumpyQuads(QPointF(500000.0, -6100000.0), 320, 2.0, 3.0, 37.0,
+                                             [](int, int) { return true; });
+    const std::shared_ptr<const MeshLocatorSnapshot> locator =
+        buildMeshLocator(topology, frame, nullptr);
+    QVERIFY(locator);
+    // The vertices as the build has them: scene minus the origin, as floats.
+    const auto at = [&](int v, int axis) {
+        const QPointF &p = topology.scene[v];
+        return double(float(axis == 0 ? p.x() - locator->originX : p.y() - locator->originY));
+    };
+    quint64 distinct = 0;
+    quint64 neighbors = 0; // the grid leaves' neighbors' triangles
+    int grids = 0;
+    for (std::size_t l = 0; l < locator->leaves.size(); ++l) {
+        const MeshLocatorLeaf &leaf = locator->leaves[l];
+        if (leaf.gridTolerance < 0.0)
+            continue; // no grid: on the mesh's rim, or a node off the mesh
+        ++grids;
+        const double x0 = leaf.centerX - leaf.halfX;
+        const double y0 = leaf.centerY - leaf.halfY;
+        std::set<std::pair<int, int>> edges;
+        for (quint32 k = 0; k < leaf.meetingCount; ++k) {
+            const quint32 m = locator->meetingLeaves[leaf.firstMeeting + k];
+            const MeshLocatorLeaf &other = locator->leaves[m];
+            if (m != quint32(l))
+                neighbors += other.triangleCount;
+            for (quint32 r = other.firstTriangle; r < other.firstTriangle + other.triangleCount;
+                 ++r) {
+                const std::array<int, 3> &t = topology.triangles[locator->topologyTriangle(r)];
+                if (m != quint32(l)) {
+                    const double minX = std::min({at(t[0], 0), at(t[1], 0), at(t[2], 0)});
+                    const double maxX = std::max({at(t[0], 0), at(t[1], 0), at(t[2], 0)});
+                    const double minY = std::min({at(t[0], 1), at(t[1], 1), at(t[2], 1)});
+                    const double maxY = std::max({at(t[0], 1), at(t[1], 1), at(t[2], 1)});
+                    if (maxX < x0 || minX > x0 + 2.0 * leaf.halfX || maxY < y0 ||
+                        minY > y0 + 2.0 * leaf.halfY)
+                        continue;
+                }
+                for (int e = 0; e < 3; ++e) {
+                    const int a = t[std::size_t(e)];
+                    const int b = t[std::size_t((e + 1) % 3)];
+                    edges.insert({std::min(a, b), std::max(a, b)});
+                }
+            }
+        }
+        distinct += edges.size();
+    }
+    QVERIFY2(grids >= 50, qPrintable(QStringLiteral("%1 far grids: too few").arg(grids)));
+    QVERIFY2(locator->farGridClips == distinct,
+             qPrintable(QStringLiteral("the far grids clipped %1 edges; the triangles meeting "
+                                       "their boxes have %2 distinct ones")
+                            .arg(locator->farGridClips)
+                            .arg(distinct)));
+    QVERIFY2(locator->farGridTested * 2 < neighbors,
+             qPrintable(QStringLiteral("the far grids box-tested %1 of their neighbors' %2 "
+                                       "triangles")
+                            .arg(locator->farGridTested)
+                            .arg(neighbors)));
+}
+
+void TestSceneMeshLocator::theAreaOrderClipsOnlyTheSidesThatCut()
+{
+    // Step A (2026-12-21): each bin's candidates are ordered by the area of their triangle
+    // inside the bin (G-D2), the triangle clipped by the bin's four sides in turn. Every side
+    // was clipped, though a side every point is inside of leaves the polygon as it is: on the
+    // 10M mesh 65.6 M areas took 2.9 CPU s. Such a side is now skipped, and the areas are the
+    // same to the bit. One area for each candidate of a bin holding two or more (counted here
+    // from the tables), and fewer than two sides clipped an area (about four before).
+    SpatialReferenceSystem srs(QStringLiteral("EPSG"), 32632);
+    GeoFrame frame(&srs);
+    const MeshTopology topology = bumpyQuads(QPointF(500000.0, -6100000.0), 320, 2.0, 3.0, 37.0,
+                                             [](int, int) { return true; });
+    const std::shared_ptr<const MeshLocatorSnapshot> locator =
+        buildMeshLocator(topology, frame, nullptr);
+    QVERIFY(locator);
+    quint64 areas = 0;
+    for (std::size_t b = 0; b + 1 < locator->bins.size(); b += 2)
+        if (locator->bins[b + 1] >= 2)
+            areas += locator->bins[b + 1];
+    QVERIFY2(areas >= 100000, qPrintable(QStringLiteral("%1 areas: too few").arg(areas)));
+    QVERIFY2(locator->orderAreas == areas,
+             qPrintable(QStringLiteral("the area order took %1 areas; the bins holding two or "
+                                       "more candidates have %2 candidates")
+                            .arg(locator->orderAreas)
+                            .arg(areas)));
+    QVERIFY2(locator->orderClipSides > 0 && locator->orderClipSides < 2 * locator->orderAreas,
+             qPrintable(QStringLiteral("the area order clipped %1 sides for %2 areas")
+                            .arg(locator->orderClipSides)
+                            .arg(locator->orderAreas)));
+}
+
 void TestSceneMeshLocator::theTablesDoNotDependOnTheThreads_data()
 {
     QTest::addColumn<int>("epsg");
@@ -1365,6 +1474,57 @@ void TestSceneMeshLocator::theTablesDoNotDependOnTheThreads()
             doubles && words,
             qPrintable(
                 QStringLiteral("leaf %1 differs between one thread and %2").arg(l).arg(threads)));
+    }
+}
+
+void TestSceneMeshLocator::theMortonOrderIsTheStableOne_data()
+{
+    QTest::addColumn<int>("count");      // triangles
+    QTest::addColumn<quint32>("values"); // keys drawn from [0, values); 0: any 32-bit key
+    QTest::addColumn<int>("leftOut");    // every n-th triangle invalid (not in the order); 0: none
+    QTest::newRow("many ties") << 3000001 << quint32(1000) << 7;
+    QTest::newRow("distinct keys") << 3000001 << quint32(0) << 0;
+    QTest::newRow("small") << 1001 << quint32(16) << 3;
+    QTest::newRow("one") << 1 << quint32(0) << 0;
+}
+
+void TestSceneMeshLocator::theMortonOrderIsTheStableOne()
+{
+    // Morton sort (2026-12-19): the triangles along the Morton curve come in exactly the order
+    // of a stable sort of their ids by key (ties by id), with one pool thread and with all of
+    // them, so the leaves and tables stay those of the serial build.
+    QFETCH(int, count);
+    QFETCH(quint32, values);
+    QFETCH(int, leftOut);
+    std::mt19937 random(20261219u);
+    std::vector<quint32> keys(std::size_t(count), 0);
+    std::vector<quint32> ids;
+    for (int t = 0; t < count; ++t) {
+        keys[std::size_t(t)] = values ? quint32(random() % values) : quint32(random());
+        if (leftOut == 0 || t % leftOut != 0)
+            ids.push_back(quint32(t));
+    }
+    std::vector<quint32> expected = ids;
+    std::stable_sort(expected.begin(), expected.end(),
+                     [&](quint32 a, quint32 b) { return keys[a] < keys[b]; });
+    QThreadPool *pool = QThreadPool::globalInstance();
+    const int threads = pool->maxThreadCount();
+    const auto restore = qScopeGuard([&] { pool->setMaxThreadCount(threads); });
+    for (const int n : {1, threads}) {
+        pool->setMaxThreadCount(n);
+        std::vector<quint32> order = ids;
+        sortByMortonKey(order, keys);
+        QCOMPARE(order.size(), expected.size());
+        const auto [got, want] = std::mismatch(order.begin(), order.end(), expected.begin());
+        if (got != order.end())
+            QFAIL(qPrintable(QStringLiteral("%1 threads: place %2 holds triangle %3 (key %4), the "
+                                            "stable order triangle %5 (key %6)")
+                                 .arg(n)
+                                 .arg(got - order.begin())
+                                 .arg(*got)
+                                 .arg(keys[*got])
+                                 .arg(*want)
+                                 .arg(keys[*want])));
     }
 }
 

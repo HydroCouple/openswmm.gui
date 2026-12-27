@@ -11,6 +11,7 @@
 #include "io/mesh2dderivedvariables.h"
 #include "render/sublayers/resultscalarsublayer.h"
 #include "render/sublayers/resultvectorsublayer.h"
+#include "render/sublayers/groundwatertablesublayer.h"
 #include <QJsonArray>
 #include <QScopedValueRollback>
 #include <QUuid>
@@ -27,11 +28,18 @@ using OpenSWMM::Render::ResultScalarSublayer;
 using OpenSWMM::Render::ResultVectorSublayer;
 using openswmmvis::io::Mesh2DResultVector;
 
+void HDF5Mesh2DSource::readVariables_()
+{
+    variables_ = reader_->faceVariables(&variable_warnings_);
+    variables_ += openswmmvis::io::derivedResultVariables(variables_, &variable_warnings_);
+}
+
 QVector<Mesh2DResultVariable> HDF5Mesh2DSource::faceVariables(QStringList *warnings) const
 {
-    auto variables = reader_->faceVariables(warnings);
-    variables += openswmmvis::io::derivedResultVariables(variables, warnings);
-    return variables;
+    // 3D 10M open (2026-12-23): read by open(), so it never waits for a worker's HDF5 read.
+    if (warnings)
+        *warnings = variable_warnings_;
+    return variables_;
 }
 bool HDF5Mesh2DSource::readFaceVariableAt(const Mesh2DResultVariable &v, int t,
                                           std::vector<float> &values,
@@ -577,6 +585,15 @@ bool SWMM2DResultsLayer::sublayerListed(const OpenSWMM::Render::ISublayer *subla
     // Neither renderer draws the terrain under results; the mesh layer's Terrain Fill does.
     if (sublayer && sublayer == m_meshFillSublayer)
         return false;
+    // The 3D groundwater table is listed for results that carry a water table.
+    if (sublayer && sublayer == m_groundwaterTableSublayer) {
+        if (!source_)
+            return false;
+        const auto variables = source_->faceVariables();
+        return std::any_of(variables.cbegin(), variables.cend(), [](const auto &v) {
+            return v.dataset == QLatin1String("Mesh2_face_gw_table_elev") && v.species.isEmpty();
+        });
+    }
     if (!sublayer || !isEngineId(sublayer->id()))
         return true;
     // Without a velocity row (edge fluxes reported without cell velocities)

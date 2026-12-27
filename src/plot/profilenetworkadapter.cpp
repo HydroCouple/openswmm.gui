@@ -114,6 +114,7 @@ ProfileBuilder::PathStatic buildPathStatic(const ProfileRouter::Path &routerPath
         ls.crestHeight = l.crestHeight;
         ls.openTop = l.openTop;
         ls.isStreet = l.isStreet;
+        ls.circular = l.circular;
         ls.kind = l.kind;
         ls.reversed = l.reversed;
         out.links.push_back(ls);

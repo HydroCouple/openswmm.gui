@@ -251,6 +251,26 @@ QVector<FeatureRoleSpec> buildRegistry()
         v.append(s);
     }
 
+    // Size zones (MESH_SIZE_ZONES_RIVER_QUADS_AND_DIALOG_REDESIGN_PLAN_2026-12-20, section A):
+    // no cell touching a polygon is larger than its size. Unlike a region, the outline is not a
+    // cell edge and the cells are not tagged.
+    {
+        FeatureRoleSpec s;
+        s.role = FeatureLayerRole::SizeZone;
+        s.token = QStringLiteral("size_zone");
+        s.label = tr_("Mesh size zones");
+        s.summary = tr_("Areas where no cell is larger than the zone's size.");
+        s.geometries = kPolygonKinds;
+        s.defaultGeometry = GeometryType::Polygon;
+        s.fields = {
+            realField("max_size",
+                      "Largest cell size inside the zone, in map units. 0 = the size "
+                      "set on the layer in the mesh dialog.",
+                      /*required=*/true, 0.0, FieldUnit::Length),
+        };
+        v.append(s);
+    }
+
     // §4.5 Parameter zones.
     {
         FeatureRoleSpec s;

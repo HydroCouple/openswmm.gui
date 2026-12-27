@@ -1,0 +1,485 @@
+{
+  "categories": {
+    "domains": {
+      "distribution": {
+        "description": "Pressurized water supply networks.",
+        "label": "Distribution"
+      },
+      "forcing": {
+        "description": "Rainfall, climate and boundary inputs.",
+        "label": "Forcing"
+      },
+      "green-infrastructure": {
+        "description": "Low impact development and source controls.",
+        "label": "Green infrastructure"
+      },
+      "groundwater": {
+        "description": "Subsurface flow and exchange with the surface.",
+        "label": "Groundwater"
+      },
+      "heat": {
+        "description": "Water temperature and heat exchange.",
+        "label": "Heat"
+      },
+      "hydrology": {
+        "description": "Rainfall, runoff and catchment processes.",
+        "label": "Hydrology"
+      },
+      "network-hydraulics": {
+        "description": "Flow in pipes, channels and structures.",
+        "label": "Network hydraulics"
+      },
+      "receiving-waters": {
+        "description": "Rivers, lakes, estuaries and coasts.",
+        "label": "Receiving waters"
+      },
+      "sediment": {
+        "description": "Erosion, transport and deposition.",
+        "label": "Sediment"
+      },
+      "surface-flow-2d": {
+        "description": "Overland flow on a mesh.",
+        "label": "2D surface flow"
+      },
+      "treatment": {
+        "description": "Treatment plants and processes.",
+        "label": "Treatment"
+      },
+      "water-quality": {
+        "description": "Transport and reaction of constituents.",
+        "label": "Water quality"
+      }
+    },
+    "functions": {
+      "analysis": {
+        "description": "Engineering analysis and reporting workflows.",
+        "label": "Analysis"
+      },
+      "calibration": {
+        "description": "Calibration and optimization.",
+        "label": "Calibration"
+      },
+      "compute": {
+        "description": "Runs existing numerics on other hardware.",
+        "label": "Compute"
+      },
+      "control": {
+        "description": "Real-time control, operations and learning environments.",
+        "label": "Control"
+      },
+      "coupling": {
+        "description": "Moves or transforms data between components.",
+        "label": "Coupling"
+      },
+      "data": {
+        "description": "File formats, time series, GIS and sensors.",
+        "label": "Data"
+      },
+      "interface": {
+        "description": "Panels, views and reports.",
+        "label": "Interface"
+      },
+      "model-building": {
+        "description": "Meshing, import and set-up.",
+        "label": "Model building"
+      },
+      "simulation": {
+        "description": "Computes a physical process.",
+        "label": "Simulation"
+      },
+      "uncertainty": {
+        "description": "Uncertainty and sensitivity analysis.",
+        "label": "Uncertainty"
+      },
+      "verification": {
+        "description": "Benchmark cases, checkers, provenance and audit.",
+        "label": "Verification"
+      }
+    },
+    "kinds": {
+      "adapter": {
+        "description": "A HydroCouple adapted-output factory that transforms data between components.",
+        "label": "Adapter"
+      },
+      "agent-skill": {
+        "description": "Instructions an AI assistant follows, in the open Agent Skills format.",
+        "label": "Assistant skill"
+      },
+      "compute-backend": {
+        "description": "Runs the 2D solver on other hardware through the GPU plugin interface.",
+        "label": "Compute backend"
+      },
+      "content-pack": {
+        "description": "Data files with no code: reaction decks, templates, benchmark cases.",
+        "label": "Content pack"
+      },
+      "engine-io": {
+        "description": "Reads or writes a file format through the engine plugin SDK.",
+        "label": "Engine file format"
+      },
+      "environment": {
+        "description": "A Gymnasium environment for control and optimization.",
+        "label": "Learning environment"
+      },
+      "gui-extension": {
+        "description": "A panel or tool loaded by SWMMVis.",
+        "label": "SWMMVis extension"
+      },
+      "model-component": {
+        "description": "A HydroCouple model component, loaded by the engine host or Composer.",
+        "label": "Model component"
+      },
+      "python-extension": {
+        "description": "A Python package that extends SWMMVis.",
+        "label": "SWMMVis Python extension"
+      },
+      "workflow": {
+        "description": "A HydroCouple workflow component that drives a composition.",
+        "label": "Workflow"
+      }
+    },
+    "tiers": {
+      "built-in": {
+        "description": "Part of the engine or SWMMVis. Nothing to install.",
+        "label": "Built in"
+      },
+      "bundled": {
+        "description": "First-party, shipped with the installers.",
+        "label": "Bundled"
+      },
+      "community": {
+        "description": "Third-party, listed. The listing was reviewed; the code was not.",
+        "label": "Community"
+      },
+      "verified": {
+        "description": "Third-party, checked against a named release.",
+        "label": "Verified"
+      }
+    }
+  },
+  "components": [
+    {
+      "domains": [],
+      "function": "data",
+      "id": "org.hydrocouple.openswmm.builtin.input",
+      "keywords": [
+        "inp",
+        "model-input"
+      ],
+      "maintainers": [
+        "@HydroCouple"
+      ],
+      "manifest": {
+        "caption": "Default SWMM Input Plugin",
+        "citation": "https://github.com/HydroCouple/openswmm.engine/blob/develop/CITATION.cff",
+        "description": "Reads and writes SWMM .inp model files.",
+        "id": "org.hydrocouple.openswmm.builtin.input",
+        "license": "Apache-2.0",
+        "parts": [
+          {
+            "kind": "engine-io"
+          }
+        ],
+        "schema": "hydrocouple.component/1",
+        "url": "https://hydrocouple.org",
+        "vendor": "HydroCouple",
+        "version": "1.0.0"
+      },
+      "repository": "https://github.com/HydroCouple/openswmm.engine",
+      "tier": "built-in"
+    },
+    {
+      "domains": [],
+      "function": "data",
+      "id": "org.hydrocouple.openswmm.builtin.output",
+      "keywords": [
+        "out",
+        "results"
+      ],
+      "maintainers": [
+        "@HydroCouple"
+      ],
+      "manifest": {
+        "caption": "Default SWMM Output Plugin",
+        "citation": "https://github.com/HydroCouple/openswmm.engine/blob/develop/CITATION.cff",
+        "description": "Writes the SWMM 5.x binary time-series results file (.out).",
+        "id": "org.hydrocouple.openswmm.builtin.output",
+        "license": "Apache-2.0",
+        "parts": [
+          {
+            "kind": "engine-io"
+          }
+        ],
+        "schema": "hydrocouple.component/1",
+        "url": "https://hydrocouple.org",
+        "vendor": "HydroCouple",
+        "version": "1.0.0"
+      },
+      "repository": "https://github.com/HydroCouple/openswmm.engine",
+      "tier": "built-in"
+    },
+    {
+      "domains": [],
+      "function": "data",
+      "id": "org.hydrocouple.openswmm.builtin.report",
+      "keywords": [
+        "rpt",
+        "report"
+      ],
+      "maintainers": [
+        "@HydroCouple"
+      ],
+      "manifest": {
+        "caption": "Default SWMM Report Plugin",
+        "citation": "https://github.com/HydroCouple/openswmm.engine/blob/develop/CITATION.cff",
+        "description": "Writes the SWMM summary report file (.rpt).",
+        "id": "org.hydrocouple.openswmm.builtin.report",
+        "license": "Apache-2.0",
+        "parts": [
+          {
+            "kind": "engine-io"
+          }
+        ],
+        "schema": "hydrocouple.component/1",
+        "url": "https://hydrocouple.org",
+        "vendor": "HydroCouple",
+        "version": "1.0.0"
+      },
+      "repository": "https://github.com/HydroCouple/openswmm.engine",
+      "tier": "built-in"
+    },
+    {
+      "domains": [],
+      "function": "data",
+      "id": "org.hydrocouple.openswmm.builtin.state_io",
+      "keywords": [
+        "hot-start",
+        "state"
+      ],
+      "maintainers": [
+        "@HydroCouple"
+      ],
+      "manifest": {
+        "caption": "Default Hot-Start / State IO Plugin",
+        "citation": "https://github.com/HydroCouple/openswmm.engine/blob/develop/CITATION.cff",
+        "description": "Reads and writes OpenSWMM hot-start files (*.hs) and reads legacy SWMM5 hot-start files (*.hsf).",
+        "id": "org.hydrocouple.openswmm.builtin.state_io",
+        "license": "Apache-2.0",
+        "parts": [
+          {
+            "kind": "engine-io"
+          }
+        ],
+        "schema": "hydrocouple.component/1",
+        "url": "https://hydrocouple.org",
+        "vendor": "HydroCouple",
+        "version": "1.0.0"
+      },
+      "repository": "https://github.com/HydroCouple/openswmm.engine",
+      "tier": "built-in"
+    },
+    {
+      "domains": [],
+      "function": "data",
+      "id": "org.hydrocouple.openswmm.plugins.geopackage",
+      "keywords": [
+        "geopackage",
+        "gis",
+        "sqlite"
+      ],
+      "maintainers": [
+        "@HydroCouple"
+      ],
+      "manifest": {
+        "caption": "GeoPackage I/O Plugin",
+        "citation": "https://github.com/HydroCouple/openswmm.engine/blob/develop/CITATION.cff",
+        "description": "Reads and writes SWMM model definitions, simulation results, and observed data using the OGC GeoPackage format (SQLite with spatial extensions). Supports multi-run storage, network topology queries, and calibration workflows in a single .gpkg file.",
+        "id": "org.hydrocouple.openswmm.plugins.geopackage",
+        "license": "Apache-2.0",
+        "parts": [
+          {
+            "kind": "engine-io"
+          }
+        ],
+        "schema": "hydrocouple.component/1",
+        "vendor": "HydroCouple",
+        "version": "1.0.0"
+      },
+      "repository": "https://github.com/HydroCouple/openswmm.engine",
+      "tier": "built-in"
+    },
+    {
+      "domains": [],
+      "function": "data",
+      "id": "org.hydrocouple.openswmm.plugins.hdf5",
+      "keywords": [
+        "hdf5",
+        "arrays"
+      ],
+      "maintainers": [
+        "@HydroCouple"
+      ],
+      "manifest": {
+        "caption": "HDF5 Model I/O Plugin",
+        "citation": "https://github.com/HydroCouple/openswmm.engine/blob/develop/CITATION.cff",
+        "description": "Writes SWMM model definitions to a columnar HDF5 container: one group per object class, one array per attribute, in AUTHORED units. Intended for array-shaped consumers — h5py, xarray, MATLAB, notebooks — that want the model without parsing text or issuing SQL. See src/engine/io/hdf5/STRATEGY.md.",
+        "id": "org.hydrocouple.openswmm.plugins.hdf5",
+        "license": "Apache-2.0",
+        "parts": [
+          {
+            "kind": "engine-io"
+          }
+        ],
+        "schema": "hydrocouple.component/1",
+        "vendor": "HydroCouple",
+        "version": "1.0.0"
+      },
+      "repository": "https://github.com/HydroCouple/openswmm.engine",
+      "tier": "built-in"
+    },
+    {
+      "domains": [
+        "surface-flow-2d"
+      ],
+      "function": "analysis",
+      "id": "org.example.swmmvis.contours",
+      "keywords": [
+        "contours",
+        "depth"
+      ],
+      "maintainers": [
+        "@example-author"
+      ],
+      "manifest": {
+        "caption": "Depth Contours (test listing)",
+        "description": "Draws depth contours over a 2D result. A test listing, not a real plugin.",
+        "id": "org.example.swmmvis.contours",
+        "license": "MIT",
+        "parts": [
+          {
+            "artifacts": [
+              {
+                "arch": "arm64",
+                "platform": "macos",
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "size": 1843200,
+                "url": "https://github.com/example/swmmvis-contours/releases/download/v2.1.0/contours-macos-arm64.zip"
+              },
+              {
+                "arch": "x86_64",
+                "platform": "windows",
+                "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "size": 2097152,
+                "url": "https://github.com/example/swmmvis-contours/releases/download/v2.1.0/contours-windows-x64.zip"
+              },
+              {
+                "arch": "x86_64",
+                "platform": "linux",
+                "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "size": 1992294,
+                "url": "https://github.com/example/swmmvis-contours/releases/download/v2.1.0/contours-linux-x64.tar.gz"
+              }
+            ],
+            "kind": "gui-extension"
+          }
+        ],
+        "schema": "hydrocouple.component/1",
+        "url": "https://example.org/contours",
+        "vendor": "Example Author",
+        "version": "2.1.0"
+      },
+      "repository": "https://github.com/example/swmmvis-contours",
+      "tier": "verified"
+    },
+    {
+      "domains": [
+        "hydrology"
+      ],
+      "function": "calibration",
+      "id": "org.example.skills.calibration",
+      "keywords": [
+        "calibration",
+        "skill"
+      ],
+      "maintainers": [
+        "@someone"
+      ],
+      "manifest": {
+        "caption": "Calibration helper <img src=x onerror=alert(1)>",
+        "citation": "javascript:alert(1)",
+        "description": "Guides a calibration run. <script>alert(1)</script> <a href=\"javascript:alert(1)\">click</a> A test listing.",
+        "id": "org.example.skills.calibration",
+        "license": "Apache-2.0",
+        "parts": [
+          {
+            "artifacts": [
+              {
+                "platform": "any",
+                "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                "size": 20480,
+                "url": "https://github.com/example/calibration-skill/releases/download/v0.3.0/skill.zip"
+              }
+            ],
+            "kind": "agent-skill"
+          }
+        ],
+        "schema": "hydrocouple.component/1",
+        "url": "http://insecure.example.org/skill",
+        "vendor": "Someone <b>bold</b>",
+        "version": "0.3.0"
+      },
+      "repository": "https://github.com/example/calibration-skill",
+      "tier": "community"
+    },
+    {
+      "domains": [
+        "receiving-waters",
+        "water-quality"
+      ],
+      "function": "coupling",
+      "id": "org.example.coupling.river",
+      "keywords": [
+        "river",
+        "coupling"
+      ],
+      "maintainers": [
+        "@river-team"
+      ],
+      "manifest": {
+        "caption": "River Coupling (test listing)",
+        "description": "Couples a river model to the engine. A test listing, not a real component.",
+        "id": "org.example.coupling.river",
+        "license": "LGPL-3.0-or-later",
+        "parts": [
+          {
+            "artifacts": [
+              {
+                "arch": "arm64",
+                "platform": "macos",
+                "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "size": 5242880,
+                "url": "https://github.com/example/river-coupling/releases/download/v1.4.2/river-macos-arm64.zip"
+              }
+            ],
+            "kind": "model-component"
+          },
+          {
+            "install": {
+              "method": "pip",
+              "requirement": "river-coupling==1.4.2"
+            },
+            "kind": "python-extension"
+          }
+        ],
+        "schema": "hydrocouple.component/1",
+        "vendor": "River Team",
+        "version": "1.4.2"
+      },
+      "repository": "https://github.com/example/river-coupling",
+      "tier": "community"
+    }
+  ],
+  "generated": "2026-12-26",
+  "schema": "hydrocouple.registry-index/1",
+  "sequence": 1798245340
+}

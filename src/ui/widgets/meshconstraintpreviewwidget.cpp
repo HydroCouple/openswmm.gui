@@ -33,7 +33,7 @@ protected:
 MeshConstraintPreviewWidget::MeshConstraintPreviewWidget(QWidget *parent) : QWidget(parent)
 {
     auto *outer = new QVBoxLayout(this);
-    m_summary = new QLabel(tr("Choose Preview constraints… after setting a preserve or bounded policy on Quality → Boundaries to compare prepared source geometry."), this);
+    m_summary = new QLabel(tr("Choose Preview constraints… after setting a preserve or bounded policy under Area and terrain → Advanced → Boundaries to compare prepared source geometry."), this);
     m_summary->setWordWrap(true);
     m_summary->setTextFormat(Qt::PlainText);
     m_summary->setObjectName("constraintPreviewSummary");

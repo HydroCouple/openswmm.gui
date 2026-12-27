@@ -58,6 +58,7 @@ The 2D block is `2D_INFILTRATION_OPTIONS`, `2D_INFILTRATION_DEFAULTS`,
 `2D_INFILTRATION`, `2D_OPTIONS`, then **either** `2D_MESH_FILE` (external mesh)
 **or** the inline mesh — `2D_VERTICES`, `2D_TRIANGLES`,
 `2D_INITIAL_VELOCITY`, `2D_VERTEX_NODE_MAP`, `2D_TRIANGLE_NODE_MAP`,
+`2D_SUBCATCHMENT_CELL_MAP`,
 `2D_BOUNDARY_CONDITIONS`, `2D_EDGE_CONVEYANCE`, `2D_INITIAL_QUALITY`,
 `2D_BOUNDARY_QUALITY`.
 
@@ -287,7 +288,7 @@ and any prior reference are stripped and replaced with
 FILE  <path relative to this .inp>
 ```
 
-Choose inline or external in the **Generate 2D Mesh** dialog's footer —
+Choose inline or external in the **Generate 2D Mesh** panel's footer —
 **External .2dm** or **Inline in .inp** — with the file filter
 `SWMMVis 2D Mesh (*.2dm)`.
 
@@ -348,8 +349,8 @@ the `.inp`'s directory. All are bracketed-section text.
 - `[REACTION_QUALITY]` — `GLOBAL <species> <value>` or
   `NODE|LINK <element> <species> <value>`.
 
-Expressions may use the hydraulic variables `D`, `Q`, `U`, `RE`, `US`, `FF`,
-`AV`, `HRT`, `DT` and `TEMP`, the functions `EXP`, `LOG`, `LOG10`, `SQRT`,
+Expressions may use the hydraulic variables `AV`, `HRT`, `DT` and `TEMP`
+(\ref manual_water_quality lists where each one applies), the functions `EXP`, `LOG`, `LOG10`, `SQRT`,
 `ABS`, `SGN`, `STEP`, `SIN`, `COS`, `TAN`, `MIN`, `MAX`, `POW`, and the
 operators `+ - * / ^`. Parse order is forced, so section order in the file does
 not matter.

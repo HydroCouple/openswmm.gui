@@ -71,10 +71,11 @@ public:
     static constexpr int kBundledMaxZoom = 3;          ///< Deepest bundled level.
     /*! \brief The User-Agent of every request the globe's imagery makes (I1: the drapes' too). */
     static constexpr char kUserAgent[] = "OpenSWMMVis/1.0 (github.com/calebbuahin/openswmm.gui)";
-    static constexpr qint64 kCacheBytes = 192ll << 20; ///< Composed images held in memory.
-    static constexpr int kMaxInFlight = 16;            ///< Tiles requested at once.
-    static constexpr int kRetryAfterMs = 5000;         ///< First retry after a failure.
-    static constexpr int kRetryCapMs = 60000;          ///< Longest wait between retries.
+    static constexpr qint64 kCacheBytes = 192ll << 20;      ///< Composed images held in memory.
+    static constexpr qint64 kHeightCacheBytes = 64ll << 20; ///< The same for Layer::heights.
+    static constexpr int kMaxInFlight = 16;                 ///< Tiles requested at once.
+    static constexpr int kRetryAfterMs = 5000;              ///< First retry after a failure.
+    static constexpr int kRetryCapMs = 60000;               ///< Longest wait between retries.
 
     /*!
      * \struct Layer
@@ -126,6 +127,13 @@ public:
          *        bed the Ground, else on the tiles).
          */
         bool overMesh = false;
+        /*!
+         * \brief Online terrain: the service's tiles hold heights, not a picture. Set, the layer
+         *        is the source's only one and nothing is painted: compose() calls this on a worker
+         *        with the tile's bytes (empty where the service has none) and keeps what it
+         *        returns in TileImage::heights.
+         */
+        std::function<std::vector<float>(const QByteArray &)> heights;
 
         bool operator==(const Layer &o) const
         {
@@ -133,7 +141,7 @@ public:
                    headers == o.headers && opacity == o.opacity && maxZoom == o.maxZoom &&
                    zoomIds == o.zoomIds && bool(render) == bool(o.render) &&
                    renderRevision == o.renderRevision && mask == o.mask && onTiles == o.onTiles &&
-                   onBed == o.onBed && overMesh == o.overMesh;
+                   onBed == o.onBed && overMesh == o.overMesh && bool(heights) == bool(o.heights);
         }
     };
 

@@ -215,7 +215,10 @@ QJsonObject describe(QRhi &rhi)
         {"NonDynamicUniformBuffers", QRhi::NonDynamicUniformBuffers},
         {"Timestamps", QRhi::Timestamps},
         {"WideLines", QRhi::WideLines},
+// Qt 6.11.1 has it and Qt 6.9.3, which the packages are built with, does not.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
         {"DepthClamp", QRhi::DepthClamp},
+#endif
     };
     QJsonObject supported;
     for (const auto &entry : features)

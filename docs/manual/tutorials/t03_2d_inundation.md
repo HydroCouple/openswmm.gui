@@ -224,7 +224,7 @@ mesh for a different model. Leave this tutorial's inline mesh unchanged.
 
 The **2D Surface Routing** page maps one-to-one onto `[2D_OPTIONS]`. Its five
 tabs are **Hydrodynamics**, **Wetting & Drying**, **Coupling**, **Processes**
-and **Performance**. Output controls are under **Files / Output / Plugins →
+and **Transport**. Output controls are under **Files / Output / Plugins →
 Output → 2D Results**. The controls below write `[2D_OPTIONS]`:
 
 | Group | Control | `[2D_OPTIONS]` key |
@@ -361,12 +361,13 @@ The **2D Mesh Profile** window draws the terrain plus the active 2D results
 layer's animated water depth and its maximum-depth envelope. The legend rows
 are **Ground**, **Depth (current)**, **Water surface** and **Max depth**; the
 axes are **Distance** and **Elevation**. Its toolbar carries **Select**,
-**Zoom In**, **Zoom Out**, **Fit**, **Pan**, **Cell boundaries** (dots where
-the line crosses mesh-cell edges), **Move marker on map** (drag the position
-arrow along the profile on the canvas) and **Display Options…**, which opens
-**Profile Display Options** with toggles for the depth fill, the water-surface
-line, the maximum envelope fill and line, cell boundaries, pens and brushes,
-legend and timestamp.
+**Zoom In**, **Zoom Out**, **Fit**, **Pan**, **Marker on map and 3D** (the
+position marker on the map and in the 3D view), **Drag** (drag that marker
+along the profile on the canvas), **Save**, **Saved profiles**, **Display** and
+**Export**. **Display** opens a panel beside the profile with a row for the
+depth fill, the water-surface line, the maximum envelope fill and line, cell
+boundaries (dots where the line crosses mesh-cell edges), legend and
+timestamp; click a row to set its color and line.
 
 Press **Play** on the Animation tab and watch the water surface rise and fall
 along the section.
@@ -450,8 +451,8 @@ three values and re-run:
 
 ### Cell size
 
-Regenerate the mesh with a tighter **Max triangle area:** or a smaller
-**Minimum cell size:** on the **Quality** tab of **Generate 2D Mesh**. Finer
+Regenerate the mesh with a smaller **Maximum target cell size** or
+**Minimum target cell size** on the **Cell sizes** page of **Generate 2D Mesh**. Finer
 cells change the terrain approximation and computation cost; peak depth may
 increase or decrease. Compare the same cell
 location's depth series across the two runs in one Comparison Plot.

@@ -27,6 +27,10 @@ add_executable(profile_attribute_tracks_verify
     ${CMAKE_SOURCE_DIR}/src/plot/profilebuilder.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotoptions.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/profileplotwidget.cpp
+    # ProfilePlotWidget draws the groundwater section.
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionpainter.cpp
+    ${CMAKE_SOURCE_DIR}/src/plot/groundwatersectionstyle.cpp
+    ${CMAKE_SOURCE_DIR}/include/plot/groundwatersectionstyle.h
     ${CMAKE_SOURCE_DIR}/src/plot/numberformat.cpp
     ${CMAKE_SOURCE_DIR}/src/plot/swmmoutrunlayer_codes.cpp
     ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp

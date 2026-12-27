@@ -405,6 +405,35 @@ void PreferencesManager::resetLighting()
     setSunBrightness(kDefaultSunBrightness);
 }
 
+PreferencesManager::OnlineTerrain PreferencesManager::onlineTerrain() const
+{
+    const QString use =
+        m_settings.value(QStringLiteral("%1/View3D/OnlineTerrain").arg(kGroupRoot)).toString();
+    return use == QLatin1String("Always")  ? OnlineTerrain::Always
+           : use == QLatin1String("Never") ? OnlineTerrain::Never
+                                           : OnlineTerrain::Ask;
+}
+
+void PreferencesManager::setOnlineTerrain(OnlineTerrain use)
+{
+    if (use == onlineTerrain())
+        return;
+    m_settings.setValue(QStringLiteral("%1/View3D/OnlineTerrain").arg(kGroupRoot),
+                        use == OnlineTerrain::Always  ? QStringLiteral("Always")
+                        : use == OnlineTerrain::Never ? QStringLiteral("Never")
+                                                      : QStringLiteral("Ask"));
+    m_onlineTerrainDeclined = false;
+    emit preferenceChanged(QStringLiteral("View3D"), QStringLiteral("OnlineTerrain"));
+}
+
+void PreferencesManager::declineOnlineTerrain()
+{
+    if (m_onlineTerrainDeclined)
+        return;
+    m_onlineTerrainDeclined = true;
+    emit preferenceChanged(QStringLiteral("View3D"), QStringLiteral("OnlineTerrain"));
+}
+
 bool PreferencesManager::autoBuildRasterOverviews() const
 {
     return m_settings

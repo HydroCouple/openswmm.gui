@@ -19,6 +19,7 @@
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
 #include "map/imapsurface.h"
+#include "render/legendlayout.h"
 #include "render/legendoverlaystyle.h"
 #include "render/ifeaturerenderer.h"
 #include "render/isublayer.h"
@@ -281,7 +282,7 @@ void emitEntries(const QList<LegendTreeItem> &items, int depth, int &block, QLis
                 rampsDone.insert(rampId);
                 // The ramp's rows: the bar shows when none is turned off in the legend and the
                 // layer's style shows any; the first row carries the spec, and its legend name
-                // (if renamed) titles the bar.
+                // (if renamed) titles the bar, else the name the layer gives it.
                 if (hiddenWith[i] || !child.node.visible)
                     continue;
                 std::shared_ptr<const OpenSWMM::Render::LegendRampSpec> spec;
@@ -298,7 +299,10 @@ void emitEntries(const QList<LegendTreeItem> &items, int depth, int &block, QLis
                 LegendEntry bar;
                 bar.kind = LegendEntry::Kind::RampBar;
                 bar.ramp = spec;
-                bar.label = first->node.userLabel.isEmpty() ? spec->title : first->node.userLabel;
+                bar.label = first->node.userLabel;
+                if (bar.label.isEmpty())
+                    bar.label = style ? OpenSWMM::Render::LegendLayout::rampTitle(*spec, *style)
+                                      : spec->title;
                 bar.layer = layer;
                 bar.layerKey = layerKey;
                 bar.sublayerId = first->row.sublayerId;

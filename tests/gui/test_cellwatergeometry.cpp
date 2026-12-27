@@ -183,6 +183,13 @@ private slots:
     void flowReconstructionPreservesPoolsAndDryCells();
     /**
      *
+     * @brief Require a level pool in a bowl to stay level within 1 mm at every fully wet
+     * corner while thin draining films on the slopes above it share its fitted component.
+     *
+     */
+    void levelPoolBelowDrainingFilmsStaysLevel();
+    /**
+     *
      * @brief Require 100 seeded random mixed-strip fits to stay below the maximum reconstructed
      * source corner depth within 1e-9.
      *
@@ -592,6 +599,72 @@ void TestCellWaterGeometry::flowReconstructionPreservesPoolsAndDryCells()
     for (size_t c = 0; c < strip.cells.size(); ++c)
         for (int k = 0; k < 3; ++k)
             QVERIFY(std::abs(strip.z[strip.cells[c].v[k]] + lake[c][k] - eta) < 1e-6);
+}
+
+void TestCellWaterGeometry::levelPoolBelowDrainingFilmsStaysLevel()
+{
+    using namespace CellWaterGeometry;
+    // 50 m bowl on a 5 m grid with alternating diagonals: bed 0 at the middle,
+    // 0.4 m at 25 m. Cell volumes cannot see an alternating corner mode on it.
+    const int n = 10;
+    const double eta = 0.1;
+    std::vector<double> x, y, z;
+    for (int j = 0; j <= n; ++j)
+        for (int i = 0; i <= n; ++i) {
+            x.push_back(5.0 * i);
+            y.push_back(5.0 * j);
+            z.push_back(0.4 * (std::pow(x.back() - 25, 2) + std::pow(y.back() - 25, 2)) / 625);
+        }
+    std::vector<Cell> cells;
+    auto add = [&](int a, int b, int c) {
+        Cell cell;
+        cell.v = {a, b, c, -1};
+        cell.sub[0] = {a, b, c};
+        cell.area[0] = 12.5;
+        cells.push_back(cell);
+    };
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            const int a = j * (n + 1) + i, b = a + 1, d = a + n + 1, c = d + 1;
+            if ((i + j) % 2 == 0) {
+                add(a, b, c);
+                add(a, c, d);
+            } else {
+                add(a, b, d);
+                add(b, c, d);
+            }
+        }
+    // A level pool, and a 2 mm film draining over every cell the pool leaves dry.
+    std::vector<float> depths(cells.size()), flux(4 * cells.size(), 0);
+    std::vector<Surface> surfaces(cells.size());
+    for (size_t c = 0; c < cells.size(); ++c) {
+        const auto &v = cells[c].v;
+        const double pool = VertexDepthReconstruct::triMeanDepthFromEta(eta, z[size_t(v[0])],
+                                                                        z[size_t(v[1])],
+                                                                        z[size_t(v[2])]);
+        depths[c] = float(pool > 0 ? pool : 0.002);
+        surfaces[c] = reconstruct(cells[c], depths[c], z);
+        for (int e = 0; e < 3; ++e) // uniform discharge in +x; integrated outward flux
+            flux[4 * c + size_t(e)] =
+                0.01f * float(y[size_t(v[(e + 2) % 3])] - y[size_t(v[(e + 1) % 3])]);
+    }
+    const auto shown =
+        flowingCornerDepths(cells, surfaces, x, y, z, smoothTopology(cells), depths, flux);
+    QCOMPARE(shown.size(), cells.size());
+    int checked = 0;
+    for (size_t c = 0; c < cells.size(); ++c) {
+        const auto &v = cells[c].v;
+        if (std::max({z[size_t(v[0])], z[size_t(v[1])], z[size_t(v[2])]}) > eta - 0.02)
+            continue; // fully wet pool cells only
+        for (int k = 0; k < 3; ++k, ++checked)
+            QVERIFY2(std::abs(z[size_t(v[k])] + shown[c][size_t(k)] - eta) < 1e-3,
+                     qPrintable(QStringLiteral("cell %1 corner %2 shows stage %3, pool is at %4")
+                                    .arg(c)
+                                    .arg(k)
+                                    .arg(z[size_t(v[k])] + shown[c][size_t(k)], 0, 'f', 4)
+                                    .arg(eta)));
+    }
+    QVERIFY(checked > 30);
 }
 
 void TestCellWaterGeometry::flowingSurfaceDepthsStayBounded()

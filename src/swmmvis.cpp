@@ -2,6 +2,7 @@
 #include "ui/panels/toolboxpanel.h"
 #include "ui/delegates/datetimedelegate.h"
 #include "core/displaynumber.h"
+#include "ui/dialogs/rooffootprintsdialog.h"
 #include "ui/dialogs/traceanalysisdialog.h"
 #include "output/tracecontroller.h"
 #include "output/particletracecontroller.h"
@@ -68,7 +69,6 @@
 #include <QFileDialog>
 #include "ui/util/fileopendialog.h"
 #include <QDir>
-#include <QInputDialog>
 #include <QJsonDocument>
 #include <algorithm>  // std::sort — Message Log copy actions
 #include <QClipboard> // 2026-06-04 — Message Log copy actions
@@ -95,6 +95,7 @@
 #include <cmath>
 
 #include <cpl_conv.h> // CPLGetLastErrorMsg — GDAL open-failure detail
+#include <cpl_vsi.h>  // VSIUnlink — a profile's Mapterhorn heights live in GDAL's memory
 
 #include "swmmvis.h"
 #include "ui/util/usernotice.h"
@@ -104,6 +105,9 @@
 #include "core/enginestring.h"
 #include "project/modelannotations.h"
 #include "project/profilesectionstore.h"
+#include "project/savedprofilebinding.h"
+#include "project/savedprofiles.h"
+#include "project/savedprofilesmodel.h"
 #include "project/groundwaterrecipestore.h"
 #include "ui/dialogs/groundwaterassigndialog.h"
 #include "ui/dialogs/surfaceownershipdialog.h"
@@ -114,9 +118,11 @@
 #include "timeseries/timeseriesstore.h"
 #include "ui/dialogs/timeseriesassignmentdialog.h"
 #include "map/featurecommands.h"
+#include "map/tools/maptooldrawbox.h"
 #include "map/tools/maptoolfeaturedraw.h"
 #include "map/tools/maptoolfeatureedit.h"
 #include "ui/dialogs/newfeaturelayerdialog.h"
+#include "ui/dialogs/onlineterrainrasterdialog.h"
 #include "ui/panels/featurelayerpanel.h"
 #include "ui/panels/layertreetargets.h"
 #include "ui/dialogs/exportlayerdialog.h"
@@ -167,6 +173,7 @@
 #include "render/renderers/graduatedrenderer.h"
 #include "render/renderers/singlesymbolrenderer.h"
 #include "render/timeoverlaystyle.h"
+#include "history/scenarioservice.h"
 #include "swmmvisprojectwindow.h"
 #include "core/crsreproject.h"
 #include "ui/dialogs/crsselectiondialog.h"
@@ -218,6 +225,7 @@
 #include <vector>
 #include "ui/dialogs/profileplotdialog.h"
 #include "ui/dialogs/meshprofileplotdialog.h"
+#include "ui/dialogs/savedprofilesdialog.h"
 #include "ui/dialogs/rasterprofileplotdialog.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/rainfallvisualizationdialog.h"
@@ -238,6 +246,8 @@
 #include "ui/editors/dataobjectdraftsession.h"
 #include "ui/panels/objectbrowserpanel.h"
 #include "ui/panels/propertiespanel.h"
+#include "ui/panels/groundwaterfeaturespage.h"
+#include "ui/panels/groundwaterpanel.h"
 #include "ui/panels/sectionviewpanel.h"
 #include "ui/panels/attributetablepanel.h"
 
@@ -500,6 +510,7 @@ SWMMVis::SWMMVis(QWidget *parent) : QMainWindow(parent), ui(new Ui::SWMMVis)
     initializeWelcomeScreen();
     initializeDockWidgets();
     openswmmvis::ui::ensureToolboxPanel(this);
+    initializeHistory();
     initializeMenus();
     // After the docks (the actions capture mFeatureLayerPanel) and before
     // registerActions(), which sweeps the catalog by objectName.
@@ -1246,7 +1257,8 @@ void SWMMVis::initializeTerrainToolBar()
     actTerrainProfile->setCheckable(true);
     actTerrainProfile->setToolTip(
         tr("Draw a polyline over the active terrain raster to plot its ground "
-           "elevation profile. Click to add vertices, double-click or Enter to "
+           "elevation profile; without one, on a map on the Earth, Mapterhorn's online "
+           "terrain can be plotted. Click to add vertices, double-click or Enter to "
            "finish, right-click to undo, Esc to cancel."));
     connect(actTerrainProfile, &QAction::toggled, this, [this, actTerrainProfile](bool checked) {
         auto *pw = activeProjectWindow();
@@ -1262,6 +1274,10 @@ void SWMMVis::initializeTerrainToolBar()
     // Iteration 4 — lives in the toolbar's captioned "Profile" group ahead
     // of the trailing spacer (a raw addAction would float it far right).
     mTerrainToolbar->addProfileAction(actTerrainProfile);
+    connect(mTerrainToolbar->saveOnlineAction(), &QAction::triggered, this,
+            &SWMMVis::onSaveOnlineTerrain);
+    connect(mTerrainToolbar, &TerrainToolbar::onlineTerrainRequested, this,
+            &SWMMVis::onUseOnlineTerrainAsDem);
 }
 
 void SWMMVis::openTerrainProfilePlotFor(const QVector<QPointF> &scenePolyline)
@@ -1273,6 +1289,32 @@ void SWMMVis::openTerrainProfilePlotFor(const QVector<QPointF> &scenePolyline)
         return;
 
     GISRasterLayer *raster = mTerrainToolbar ? mTerrainToolbar->activeTerrain() : nullptr;
+    // No terrain raster on a map on the Earth (owner 2026-12-21): Mapterhorn's heights, asked for
+    // as the online terrain preference says; with Never, the message below.
+    const openswmmvis::scene::TerrainDisplayModel *ground = pw->terrainDisplay();
+    const PreferencesManager::OnlineTerrain use = PreferencesManager::instance()->onlineTerrain();
+    const bool agreed = use == PreferencesManager::OnlineTerrain::Always ||
+                        ground->heightSource() == openswmmvis::scene::HeightSource::Online;
+    if (!raster && ground->onlineAvailable() && agreed)
+        return openOnlineTerrainProfilePlotFor(pw, scenePolyline);
+    if (!raster && ground->onlineAvailable() && use == PreferencesManager::OnlineTerrain::Ask) {
+        auto *ask = new QMessageBox(
+            QMessageBox::Question, tr("Terrain Profile"),
+            tr("There is no terrain raster. Plot the ground from Mapterhorn, a free worldwide "
+               "elevation service? The area around the line is requested from "
+               "tiles.mapterhorn.com."),
+            QMessageBox::Yes | QMessageBox::No, this);
+        ask->setObjectName(QStringLiteral("onlineTerrainProfileQuestion"));
+        ask->setAttribute(Qt::WA_DeleteOnClose);
+        const QPointer<SWMMVisProjectWindow> project(pw);
+        connect(ask, &QMessageBox::buttonClicked, this,
+                [this, ask, project, scenePolyline](QAbstractButton *button) {
+                    if (project && ask->standardButton(button) == QMessageBox::Yes)
+                        openOnlineTerrainProfilePlotFor(project, scenePolyline);
+                });
+        ask->open();
+        return;
+    }
     if (!raster) {
         QMessageBox::information(
             this, tr("No terrain raster"),
@@ -1303,8 +1345,61 @@ void SWMMVis::openTerrainProfilePlotFor(const QVector<QPointF> &scenePolyline)
                                   pw);
 }
 
+void SWMMVis::openOnlineTerrainProfilePlotFor(SWMMVisProjectWindow *pw,
+                                              const QVector<QPointF> &scenePolyline)
+{
+    // Around the line, at the export's default detail, held in GDAL's memory while the plot is
+    // open: nothing beside the project, nothing on the map.
+    using namespace openswmmvis::scene;
+    double xMin = scenePolyline.first().x(), xMax = xMin;
+    double yMin = -scenePolyline.first().y(), yMax = yMin;
+    for (const QPointF &point : scenePolyline) {
+        xMin = std::min(xMin, point.x());
+        xMax = std::max(xMax, point.x());
+        yMin = std::min(yMin, -point.y());
+        yMax = std::max(yMax, -point.y());
+    }
+    const QString wkt = pw->canvas()->canvasSRS()->toWkt();
+    const SpatialReferenceSystem srs(wkt, nullptr);
+    const GeoFrame frame(&srs);
+    const auto warn = [this](const QString &text) {
+        auto *box = new QMessageBox(QMessageBox::Warning, tr("Terrain Profile"), text,
+                                    QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+    };
+    // A margin beyond the ends, for the heights between pixels there.
+    const MapExtent around = grownByMeters(MapExtent(xMin, yMin, xMax, yMax), 100.0, frame);
+    const OnlineRasterPlan plan = planOnlineRaster(around, frame, 12);
+    if (!plan.problem.isEmpty())
+        return warn(plan.problem);
+    const QString path = QStringLiteral("/vsimem/mapterhorn_profile_%1.tif")
+                             .arg(QUuid::createUuid().toString(QUuid::Id128));
+    auto *download = new OnlineTerrainRaster(pw); // goes with the project, without finished()
+    statusBar()->showMessage(tr("Downloading the profile's terrain from Mapterhorn…"));
+    connect(download, &OnlineTerrainRaster::finished, this,
+            [this, pw, download, path, scenePolyline, warn](bool saved,
+                                                            const QString &message) {
+                download->deleteLater();
+                statusBar()->clearMessage();
+                if (!saved)
+                    return warn(message);
+                // Mapterhorn's heights are in meters.
+                const double toModel =
+                    UnitSystem::instance()->isSI() ? 1.0 : 1.0 / swmmunits::kFtToM;
+                auto *view = new RasterProfilePlotDialog(path, toModel, scenePolyline, pw,
+                                                         mTerrainProfilesDock);
+                view->setWindowTitle(tr("Terrain — Mapterhorn"));
+                connect(view, &QObject::destroyed, this,
+                        [path] { VSIUnlink(path.toUtf8().constData()); });
+                mTerrainProfilesDock->addView(
+                    view, tr("%1 — %2").arg(pw->windowTitle(), view->windowTitle()), pw);
+            });
+    download->start(plan, wkt, 0.0, path);
+}
+
 /**
- * @brief Open the 2D aquifer/state editor on a requested page, targeted at \p edges.
+ * @brief Open the groundwater settings, tables or state window on a requested page.
  * @param[in] page Mesh2DGroundwaterDialog::Page value.
  * @param[in] edges Zero-based (cell, local edge) pairs of the active mesh; the Edge boundaries
  *   page opens on them (eligibility counts, Set for Eligible Edges…). Empty opens as before.
@@ -1355,6 +1450,16 @@ void SWMMVis::openFrozenGroundDialog()
                 &SWMMModelLayer::markEdited);
     }
     dlg.exec();
+}
+
+void SWMMVis::showGroundwaterPanel(int part)
+{
+    mGroundwaterPanel->show(); // binds the dock to the project before the part is filled
+    mGroundwaterPanel->raise();
+    constexpr int kPanelWidth = 404; // as drawn: three values side by side
+    if (!mGroundwaterPanel->isFloating() && mGroundwaterPanel->width() < kPanelWidth)
+        resizeDocks({mGroundwaterPanel}, {kPanelWidth}, Qt::Horizontal);
+    mGroundwaterPanel->showPart(static_cast<openswmmvis::ui::GroundwaterPanel::Part>(part));
 }
 
 void SWMMVis::openGroundwaterDialog(int page, const QList<QPair<int, int>> &edges)
@@ -1416,6 +1521,23 @@ void SWMMVis::openGroundwaterDialog(int page, const QList<QPair<int, int>> &edge
                             mesh->refreshGroundwaterMarkers();
                 });
     }
+    if (pw)
+        connect(&dlg, &openswmmvis::ui::Mesh2DGroundwaterDialog::showOnMapRequested, pw,
+                [pw](const QList<int> &cells, const QStringList &nodes,
+                     const QStringList &conduits) {
+                    QSet<SWMMObjectRef> refs;
+                    for (auto *layer : pw->canvas()->layers())
+                        if (auto *mesh = qobject_cast<SWMM2DMeshLayer *>(layer);
+                            mesh && mesh->isActiveMesh())
+                            for (int cell : cells)
+                                refs.insert(mesh::MeshObjectRef::cell(mesh->sourcePath(), cell));
+                    for (const QString &node : nodes)
+                        refs.insert({SWMMObjectRef::Node, node});
+                    for (const QString &conduit : conduits)
+                        refs.insert({SWMMObjectRef::Link, conduit});
+                    pw->selectionManager()->select(refs);
+                    pw->canvas()->zoomToSelection();
+                });
     // Every view of the aquifer (the edge table's summary columns, map markers)
     // follows a successful Apply, as the node Properties route already does.
     if (pw && pw->modelLayer())
@@ -1731,6 +1853,36 @@ void SWMMVis::initializeMeshEditingToolBar()
             pw->unitSystem() ? pw->unitSystem()->depthLabel() : QStringLiteral("m"), this);
     });
 
+    auto *roofDelivery = new QAction(tr("Deliver Roof Runoff to Cells…"), this);
+    roofDelivery->setObjectName(QStringLiteral("actionRoofDelivery"));
+    roofDelivery->setToolTip(tr("Send the runoff of the selected subcatchments straight onto the "
+                                "2D mesh cells around each building."));
+    connect(roofDelivery, &QAction::triggered, this, [this] {
+        auto *pw = activeProjectWindow();
+        if (!pw || !pw->selectionManager())
+            return;
+        QStringList names;
+        for (const SWMMObjectRef &ref : pw->selectionManager()->selection())
+            if (ref.objectType == SWMMObjectRef::Subcatchment)
+                names << ref.name;
+        names.sort();
+        if (names.isEmpty())
+            QMessageBox::information(this, tr("Deliver Roof Runoff to Cells"),
+                                     tr("Select the roof subcatchments first."));
+        else
+            pw->showRoofDelivery(names);
+    });
+
+    auto *roofsFromBuildings = new QAction(tr("Create Roof Subcatchments from Buildings…"), this);
+    roofsFromBuildings->setObjectName(QStringLiteral("actionRoofsFromBuildings"));
+    roofsFromBuildings->setToolTip(tr("Make one subcatchment per building polygon, delivering its "
+                                      "runoff to the 2D mesh cells around the building."));
+    connect(roofsFromBuildings, &QAction::triggered, this, [this] {
+        auto *pw = activeProjectWindow();
+        if (pw && pw->modelLayer())
+            openswmmvis::ui::RoofFootprintsDialog(pw->modelLayer(), pw->canvas(), this).exec();
+    });
+
     auto *assignGroundwater = new QAction(tr("Assign Groundwater…"), this);
     assignGroundwater->setObjectName(QStringLiteral("actionAssignGroundwater"));
     assignGroundwater->setToolTip(tr(
@@ -1741,8 +1893,14 @@ void SWMMVis::initializeMeshEditingToolBar()
                               mMeshEditingToolbar ? mMeshEditingToolbar->activeMesh() : nullptr,
                               target, {});
     };
-    connect(assignGroundwater, &QAction::triggered, this,
-            [openSpatialAssignment] { openSpatialAssignment({}); });
+    connect(assignGroundwater, &QAction::triggered, this, [this, openSpatialAssignment] {
+        // While the dock is open: for the cells selected on the map, or those of its zone.
+        if (mGroundwaterPanel->toggleViewAction()->isChecked() && mGroundwaterPanel->mesh())
+            showSpatialAssignment(activeProjectWindow(), mGroundwaterPanel->mesh(),
+                                  QStringLiteral("KS"), mGroundwaterPanel->workingCells());
+        else
+            openSpatialAssignment({});
+    });
     if (ui->menuModel)
         ui->menuModel->addAction(assignGroundwater);
     auto *assignSurfaceQuality = new QAction(tr("Assign Surface Quality…"), this);
@@ -1792,23 +1950,35 @@ void SWMMVis::initializeMeshEditingToolBar()
     // G1 (2026-09-07): the two-zone kernel is in the engine, so this editor
     // is live — [2D_AQUIFER_OPTIONS], the per-scope [2D_AQUIFER] rows, the
     // [2D_AQUIFER_NODE] beds, and a read-only state/diagnostics page.
-    const auto openGwDialog = [this](openswmmvis::ui::Mesh2DGroundwaterDialog::Page page) {
-        openGroundwaterDialog(int(page));
-    };
+    using GroundwaterPart = openswmmvis::ui::GroundwaterPanel::Part;
+    using GroundwaterFeatures = openswmmvis::ui::GroundwaterFeaturesPage;
 
-    auto *actGWParams = new QAction(tr("Aquifer…"), this);
+    auto *actGWParams = new QAction(tr("Groundwater Panel"), this);
     actGWParams->setObjectName(QStringLiteral("actionMesh2DGWParams"));
-    actGWParams->setToolTip(tr("Two-zone groundwater: aquifer rows, options and node beds."));
-    connect(actGWParams, &QAction::triggered, this, [openGwDialog]() {
-        openGwDialog(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::AquiferProperties);
+    actGWParams->setCheckable(true); // checked while the dock is open
+    actGWParams->setToolTip(tr("Aquifer zones on the map: soil, thickness and water table."));
+    connect(actGWParams, &QAction::triggered, this, [this, actGWParams] {
+        if (!mGroundwaterPanel->visibleRegion().isEmpty() &&
+            mGroundwaterPanel->part() == GroundwaterPart::Zones)
+            mGroundwaterPanel->close();
+        else
+            showGroundwaterPanel(int(GroundwaterPart::Zones));
+        actGWParams->setChecked(mGroundwaterPanel->toggleViewAction()->isChecked());
+    });
+
+    auto *actGWSettings = new QAction(tr("Groundwater Model Settings…"), this);
+    actGWSettings->setObjectName(QStringLiteral("actionMesh2DGWSettings"));
+    actGWSettings->setToolTip(tr("Groundwater settings that are the same for every cell."));
+    connect(actGWSettings, &QAction::triggered, this, [this] {
+        openGroundwaterDialog(int(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::Options));
     });
 
     auto *actGWInit = new QAction(tr("State && Diagnostics…"), this);
     actGWInit->setObjectName(QStringLiteral("actionMesh2DGWInitCond"));
     actGWInit->setToolTip(tr("Live two-zone groundwater state: water table, water balance, "
                              "resolved closures and the LTS tier histogram."));
-    connect(actGWInit, &QAction::triggered, this, [openGwDialog]() {
-        openGwDialog(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::State);
+    connect(actGWInit, &QAction::triggered, this, [this] {
+        openGroundwaterDialog(int(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::State));
     });
 
     // ── Surface Quality (2D) ─────────────────────────────────────────────
@@ -1832,15 +2002,16 @@ void SWMMVis::initializeMeshEditingToolBar()
                               "on mesh edges."));
     connect(actGWEdges, &QAction::triggered, this, [this]() {
         // Opened on the edges selected on the map, when there are any.
-        openGroundwaterDialog(
-            int(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::EdgeBoundaries),
+        showGroundwaterPanel(int(GroundwaterPart::Features));
+        mGroundwaterPanel->features()->focusEdges(
             mMeshEditingToolbar ? mMeshEditingToolbar->selectedEdges() : QList<QPair<int, int>>{});
     });
     auto *actGWNodeBeds = new QAction(tr("Aquifer Node Beds…"), this);
     actGWNodeBeds->setObjectName(QStringLiteral("actionMesh2DGWNodeBeds"));
     actGWNodeBeds->setToolTip(tr("Node-to-aquifer exchange beds."));
-    connect(actGWNodeBeds, &QAction::triggered, this, [openGwDialog]() {
-        openGwDialog(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::NodeBeds);
+    connect(actGWNodeBeds, &QAction::triggered, this, [this] {
+        showGroundwaterPanel(int(GroundwaterPart::Features));
+        mGroundwaterPanel->features()->setKind(GroundwaterFeatures::NodeBeds);
     });
 
     // Heat properties sampled from rasters onto 2D cells, nodes or conduits —
@@ -1863,9 +2034,10 @@ void SWMMVis::initializeMeshEditingToolBar()
     mMeshEditingToolbar->addProcessActions(
         Process::Infiltration, {actAssignInfil, mMeshEditingToolbar->reviewOwnershipAction()});
     mMeshEditingToolbar->setCommandNeeds(actAssignInfil, MeshEditingToolbar::Needs::Cells);
-    mMeshEditingToolbar->addProcessActions(
-        Process::Groundwater,
-        {assignGroundwater, actGWParams, actGWInit, actGWEdges, actGWNodeBeds});
+    // The panel's own button first and large; edge boundaries and node beds are parts of it.
+    mMeshEditingToolbar->addProcessActions(Process::Groundwater, {actGWParams});
+    mMeshEditingToolbar->addProcessActions(Process::Groundwater,
+                                           {assignGroundwater, actGWSettings, actGWInit});
     mMeshEditingToolbar->addProcessActions(Process::SurfaceQuality,
                                            {actSurfaceQuality, assignSurfaceQuality});
     mMeshEditingToolbar->addProcessActions(Process::Snow, {assignSnow});
@@ -2162,6 +2334,10 @@ void SWMMVis::initializeAnimationToolBar()
         tr("Animation time\nType a date and time and press Enter to jump to it."));
     mDateTimeEditAnimationTime->setStatusTip(tr("Animation Time"));
     mPlaybackStrip->addWidget(mDateTimeEditAnimationTime);
+    // Named while the Control actions tab marks its run's actions on the slider (screen 21).
+    mLabelAnimationMarks = mPlaybackStrip->addCaption(tr("Ticks: control actions"));
+    mLabelAnimationMarks->setObjectName(QStringLiteral("animationMarks"));
+    updateControlActionTicks();
     // Typing a time jumps there (held, like a scrub), clamped to the loaded run.
     connect(mDateTimeEditAnimationTime, &QDateTimeEdit::editingFinished, this, [this]() {
         const QDateTime start = mAnimationController->driverStartTime();
@@ -2632,66 +2808,21 @@ void SWMMVis::initializeMapTools()
 
     auto *savedSections = new QAction(tr("Saved 2D Sections…"), this);
     savedSections->setObjectName(QStringLiteral("actionSaved2DSections"));
-    savedSections->setStatusTip(tr("Reopen a saved surface and groundwater profile section"));
+    savedSections->setStatusTip(tr("Open, rename or delete the project's saved 2D sections"));
     if (ui->menuAnalysis)
         ui->menuAnalysis->addAction(savedSections);
     connect(savedSections, &QAction::triggered, this, [this] {
-        QPointer<SWMMVisProjectWindow> pw = activeProjectWindow();
-        if (!pw)
-            return;
-        const auto definitions = ProfileSectionStore::forOwner(pw)->definitions();
-        if (definitions.isEmpty()) {
-            QMessageBox::information(
-                pw, tr("Saved sections"),
-                tr("Trace a 2D profile and choose Save Section to add it here."));
-            return;
-        }
-        QStringList labels;
-        for (int i = 0; i < definitions.size(); ++i)
-            labels.append(tr("%1. %2").arg(i + 1).arg(definitions[i].title));
-        bool accepted = false;
-        const QString choice = QInputDialog::getItem(pw, tr("Saved sections"), tr("Section"),
-                                                     labels, 0, false, &accepted);
-        if (pw && accepted && labels.contains(choice))
-            openSavedMeshProfile(pw, definitions[labels.indexOf(choice)].id);
+        showSavedProfiles(activeProjectWindow(), ProfileSection::ProfileKind::Section);
     });
 
-    // Review G-01 — the model's saved 1D profiles ([PROFILES]), listed by name.
+    // Review G-01 — the saved profiles: the project's (both kinds) and the model's [PROFILES].
     auto *savedProfiles = new QAction(tr("Saved Profiles…"), this);
     savedProfiles->setObjectName(QStringLiteral("actionSavedProfiles"));
-    savedProfiles->setStatusTip(tr("Plot a profile saved in the model"));
+    savedProfiles->setStatusTip(tr("Open, rename, duplicate or delete the saved profiles"));
     if (ui->menuAnalysis)
         ui->menuAnalysis->insertAction(savedSections, savedProfiles);
-    connect(savedProfiles, &QAction::triggered, this, [this] {
-        QPointer<SWMMVisProjectWindow> pw = activeProjectWindow();
-        if (!pw || !pw->modelLayer())
-            return;
-        const auto profiles = openswmmvis::project::readProfiles(pw->modelLayer()->engine());
-        if (profiles.isEmpty()) {
-            QMessageBox::information(
-                pw, tr("Saved profiles"),
-                tr("Plot a profile and choose Save Profile to add it to the model."));
-            return;
-        }
-        QStringList names;
-        for (const auto &profile : profiles)
-            names.append(profile.name);
-        bool accepted = false;
-        const QString choice = QInputDialog::getItem(pw, tr("Saved profiles"), tr("Profile"),
-                                                     names, 0, false, &accepted);
-        if (!pw || !accepted || !names.contains(choice) || !pw->modelLayer())
-            return;
-        ProfileRouter::Path path;
-        QString error;
-        if (!openswmmvis::project::profilePath(pw->modelLayer()->engine(),
-                                               profiles[names.indexOf(choice)].links, &path.nodes,
-                                               &path.linkIds, &error)) {
-            QMessageBox::warning(pw, tr("Saved profiles"),
-                                 tr("The profile %1 cannot be plotted: %2").arg(choice, error));
-            return;
-        }
-        openProfilePlotFor(path);
-    });
+    connect(savedProfiles, &QAction::triggered, this,
+            [this] { showSavedProfiles(activeProjectWindow()); });
 
     // Rainfall Visualization — compare every rain gage's series (inline
     // [TIMESERIES] and rain files) on one chart. Programmatic like
@@ -2823,6 +2954,21 @@ void SWMMVis::initializeStatusBar()
             });
     ui->statusBar->addPermanentWidget(mComboBoxFlowUnits);
     addSep();
+
+    // Scenario of a GeoPackage project (scenario management, design screen 01). Shown only
+    // while the active project has history (updateHistoryStatus).
+    mScenarioStatusCaption = new QLabel(tr("Scenario"), ui->statusBar);
+    ui->statusBar->addPermanentWidget(mScenarioStatusCaption);
+    mScenarioStatusLabel = new QLabel(ui->statusBar);
+    mScenarioStatusLabel->setObjectName(QStringLiteral("statusBarScenario"));
+    mScenarioStatusLabel->setAccessibleName(tr("Scenario"));
+    mScenarioStatusLabel->setTextFormat(Qt::PlainText);
+    ui->statusBar->addPermanentWidget(mScenarioStatusLabel);
+    mScenarioStatusSeparator = addSep();
+    for (QWidget *w : {static_cast<QWidget *>(mScenarioStatusCaption),
+                       static_cast<QWidget *>(mScenarioStatusLabel),
+                       static_cast<QWidget *>(mScenarioStatusSeparator)})
+        w->setVisible(false);
 
     // Progress: a stage label ("Parsing 2D mesh…") followed by the bar.
     // Both are driven exclusively through applyProgressBarState(), which
@@ -4293,19 +4439,24 @@ void SWMMVis::openMeshVertexSeriesFor(SWMM2DMeshLayer *mesh, const QVector<int> 
     mTimeSeriesDock->reveal(dlg);
 }
 
-void SWMMVis::openProfilePlotFor(const ProfileRouter::Path &path)
+ProfilePlotDialog *SWMMVis::openProfilePlotFor(const ProfileRouter::Path &path)
 {
-    auto *pw = activeProjectWindow();
+    return openProfilePlotIn(activeProjectWindow(), path);
+}
+
+ProfilePlotDialog *SWMMVis::openProfilePlotIn(SWMMVisProjectWindow *pw,
+                                              const ProfileRouter::Path &path)
+{
     if (!pw)
-        return;
+        return nullptr;
     SWMMModelLayer *model = pw->modelLayer();
     if (!model) {
         QMessageBox::information(this, tr("No model loaded"),
                                  tr("Open a SWMM model before plotting a profile."));
-        return;
+        return nullptr;
     }
     if (path.nodes.size() < 2)
-        return;
+        return nullptr;
 
     auto *view = new ProfilePlotDialog(model, mAnimationController, path, pw, mProfiles1DDock);
     connect(view, &ProfilePlotDialog::plotAttributeRequested, this,
@@ -4320,23 +4471,35 @@ void SWMMVis::openProfilePlotFor(const ProfileRouter::Path &path)
     const QString start = QString::fromUtf8(swmm_node_id(model->engine(), path.nodes.first()));
     const QString end = QString::fromUtf8(swmm_node_id(model->engine(), path.nodes.last()));
     view->setWindowTitle(tr("%1 → %2").arg(start, end));
+    connect(view, &ProfilePlotDialog::savedProfilesRequested, pw,
+            [this, pw] { showSavedProfiles(pw); });
     mProfiles1DDock->addView(view, tr("%1 — %2").arg(pw->windowTitle(), view->windowTitle()), pw);
+    // The project file lists the saved profiles open, to reopen them.
+    connect(view->savedBinding(), &openswmmvis::project::SavedProfileBinding::bindingChanged, pw,
+            [this, pw] { updateOpenProfiles(pw); });
+    connect(view, &openswmmvis::ui::PlotPanelView::closed, pw, [this, pw] {
+        QTimer::singleShot(0, pw, [this, pw] { updateOpenProfiles(pw); });
+    });
+    updateOpenProfiles(pw);
+    return view;
 }
 
-void SWMMVis::openMeshProfileDialog(const QVector<QPointF> &scenePolyline,
-                                    SWMM2DResultsLayer *results, const QString &title,
-                                    SWMMVisProjectWindow *owner,
-                                    const ProfileSection::Definition *definition)
+MeshProfilePlotDialog *SWMMVis::openMeshProfileDialog(const QVector<QPointF> &scenePolyline,
+                                                      SWMM2DResultsLayer *results,
+                                                      const QString &title,
+                                                      SWMMVisProjectWindow *owner,
+                                                      const ProfileSection::Definition *definition,
+                                                      bool quiet)
 {
     auto *pw = owner ? owner : activeProjectWindow();
     if (!pw || scenePolyline.size() < 2)
-        return;
+        return nullptr;
     if (definition) {
         for (auto *view : mProfiles2DDock->findChildren<MeshProfilePlotDialog *>()) {
             if (mProfiles2DDock->contextFor(view) == pw &&
-                view->definition().id == definition->id) {
+                view->savedBinding()->savedId() == definition->id) {
                 mProfiles2DDock->reveal(view);
-                return;
+                return view;
             }
         }
     }
@@ -4367,44 +4530,46 @@ void SWMMVis::openMeshProfileDialog(const QVector<QPointF> &scenePolyline,
     if (definition && !savedMesh)
         mesh = nullptr;
     if (!mesh && !results) {
-        QMessageBox::information(pw, tr("No section geometry"),
-                                 tr("Load the section's 2D results or mesh before opening it."));
-        return;
+        if (!quiet)
+            QMessageBox::information(
+                pw, tr("No section geometry"),
+                tr("Load the section's 2D results or mesh before opening it."));
+        return nullptr;
     }
     auto *dlg = new MeshProfilePlotDialog(mesh, results, mAnimationController, scenePolyline, pw,
                                           mProfiles2DDock);
     dlg->setResultSources(sources);
-    auto *store = ProfileSectionStore::forOwner(pw);
-    dlg->setSavedDefinitions(store->definitions());
-    connect(store, &ProfileSectionStore::definitionsChanged, dlg,
-            [dlg, store] { dlg->setSavedDefinitions(store->definitions()); });
-    connect(dlg, &MeshProfilePlotDialog::saveDefinitionRequested, store,
-            [dlg, store](const ProfileSection::Definition &section) {
-                QString error;
-                if (!store->saveDefinition(section, &error))
-                    QMessageBox::warning(dlg, tr("Save section"), error);
-            });
-    connect(dlg, &MeshProfilePlotDialog::openSavedDefinitionRequested, pw,
-            [this, pw](const QString &id) { openSavedMeshProfile(pw, id); });
+    connect(dlg, &MeshProfilePlotDialog::savedProfilesRequested, pw,
+            [this, pw] { showSavedProfiles(pw); });
     if (definition) {
         QString error;
-        if (!dlg->setDefinition(*definition, &error)) {
+        if (!dlg->openSaved(definition->id, &error)) {
             delete dlg;
-            QMessageBox::warning(pw, tr("Open section"), error);
-            return;
+            if (!quiet)
+                QMessageBox::warning(pw, tr("Open section"), error);
+            return nullptr;
         }
     }
     if (!title.isEmpty())
         dlg->setWindowTitle(title);
     const QString tabTitle = definition ? definition->title : dlg->windowTitle();
     mProfiles2DDock->addView(dlg, tr("%1 — %2").arg(pw->windowTitle(), tabTitle), pw);
+    // The project file lists the saved profiles open, to reopen them.
+    connect(dlg->savedBinding(), &openswmmvis::project::SavedProfileBinding::bindingChanged, pw,
+            [this, pw] { updateOpenProfiles(pw); });
+    connect(dlg, &openswmmvis::ui::PlotPanelView::closed, pw, [this, pw] {
+        QTimer::singleShot(0, pw, [this, pw] { updateOpenProfiles(pw); });
+    });
+    updateOpenProfiles(pw);
+    return dlg;
 }
 
-void SWMMVis::openSavedMeshProfile(SWMMVisProjectWindow *pw, const QString &id)
+bool SWMMVis::openSavedMeshProfile(SWMMVisProjectWindow *pw, const QString &id, bool quiet)
 {
     if (!pw)
-        return;
-    const auto definitions = ProfileSectionStore::forOwner(pw)->definitions();
+        return false;
+    const auto definitions =
+        ProfileSectionStore::forOwner(pw)->definitions(ProfileSection::ProfileKind::Section);
     for (const auto &definition : definitions) {
         if (definition.id != id)
             continue;
@@ -4428,16 +4593,190 @@ void SWMMVis::openSavedMeshProfile(SWMMVisProjectWindow *pw, const QString &id)
         }
         const bool bedOnly = definition.primarySourceId.startsWith(QStringLiteral("mesh:"));
         if (!bedOnly && !primary) {
-            QMessageBox::information(
-                pw, tr("Section source unavailable"),
-                tr("Load the saved section’s result file before opening this section:\n%1")
-                    .arg(primaryPath));
-            return;
+            if (!quiet)
+                QMessageBox::information(
+                    pw, tr("Section source unavailable"),
+                    tr("Load the saved section’s result file before opening this section:\n%1")
+                        .arg(primaryPath));
+            return false;
         }
         // Never substitute another run's water levels when a saved source is unavailable.
-        openMeshProfileDialog(definition.scenePolyline, primary, definition.title, pw, &definition);
-        return;
+        return openMeshProfileDialog(definition.scenePolyline, primary, definition.title, pw,
+                                     &definition, quiet) != nullptr;
     }
+    return false;
+}
+
+void SWMMVis::showSavedProfiles(SWMMVisProjectWindow *pw,
+                                std::optional<ProfileSection::ProfileKind> kind)
+{
+    if (!pw || pw->isClosing())
+        return;
+    using openswmmvis::project::ModelProfile;
+    using openswmmvis::ui::SavedProfilesDialog;
+    auto *dialog = pw->findChild<SavedProfilesDialog *>(QString(), Qt::FindDirectChildrenOnly);
+    if (!dialog) {
+        // The model's [PROFILES], read and written live (the model may be reloaded meanwhile).
+        const QPointer<SWMMVisProjectWindow> owner(pw);
+        openswmmvis::project::ModelProfilesAccess model;
+        model.read = [owner] {
+            const SWMM_Engine engine =
+                owner && owner->modelLayer() ? owner->modelLayer()->engine() : nullptr;
+            return engine ? openswmmvis::project::readProfiles(engine) : QList<ModelProfile>{};
+        };
+        model.write = [owner](const QList<ModelProfile> &profiles, QString *error) {
+            const SWMM_Engine engine =
+                owner && owner->modelLayer() ? owner->modelLayer()->engine() : nullptr;
+            if (!engine) {
+                if (error)
+                    *error = tr("The model is closed.");
+                return false;
+            }
+            QString tag;
+            openswmmvis::project::readProfiles(engine, &tag);
+            if (!openswmmvis::project::writeProfiles(engine, profiles, tag, error))
+                return false;
+            owner->modelLayer()->markEdited();
+            return true;
+        };
+        const QString chosenProject = pw->property("extensionRestorePath").toString();
+        const QString projectFile = chosenProject.isEmpty()
+                                        ? ProjectSerializer::sidecarPathFor(pw->modelFilePath())
+                                        : chosenProject;
+        dialog = new SavedProfilesDialog(ProfileSectionStore::forOwner(pw), model, projectFile, pw);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        const QVariant reopen = pw->property("reopenProfiles");
+        dialog->setReopen(!reopen.isValid() || reopen.toBool());
+        connect(dialog, &SavedProfilesDialog::openRequested, pw,
+                [this, pw](const openswmmvis::project::SavedProfileEntry &entry) {
+                    openSavedProfile(pw, entry);
+                });
+        connect(dialog, &SavedProfilesDialog::reopenChanged, pw, [pw](bool on) {
+            pw->setProperty("reopenProfiles", on);
+            pw->setHasChanges(true);
+        });
+    }
+    dialog->showKind(kind);
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
+}
+
+bool SWMMVis::openSavedProfile(SWMMVisProjectWindow *pw,
+                               const openswmmvis::project::SavedProfileEntry &entry, bool quiet)
+{
+    if (!pw || pw->isClosing())
+        return false;
+    if (entry.kind == ProfileSection::ProfileKind::Section)
+        return openSavedMeshProfile(pw, entry.definitionId, quiet);
+    const auto refuse = [&](const QString &why) {
+        const QString text = tr("The profile %1 cannot be plotted: %2").arg(entry.name, why);
+        if (quiet) // a reopen at project open reports in the log, not in a message box
+            onLogMessage(text, OpenSWMMVisLogMessage::LogMessageType::Warning);
+        else
+            QMessageBox::warning(pw, tr("Saved profiles"), text);
+        return false;
+    };
+    const SWMM_Engine engine = pw->modelLayer() ? pw->modelLayer()->engine() : nullptr;
+    if (!engine)
+        return refuse(tr("the model is closed."));
+    if (!entry.definitionId.isEmpty()) {
+        for (auto *view : mProfiles1DDock->findChildren<ProfilePlotDialog *>()) {
+            if (mProfiles1DDock->contextFor(view) == pw &&
+                view->savedBinding()->savedId() == entry.definitionId) {
+                mProfiles1DDock->reveal(view);
+                return true;
+            }
+        }
+    }
+    ProfileRouter::Path path;
+    QString error;
+    if (!openswmmvis::project::profilePath(engine, entry.links, &path.nodes, &path.linkIds,
+                                           &error))
+        return refuse(error);
+    auto *view = openProfilePlotIn(pw, path);
+    if (!view)
+        return false;
+    if (entry.definitionId.isEmpty()) {
+        view->setWindowTitle(entry.name); // only in the model: opens unsaved, under its name
+        return true;
+    }
+    if (!view->openSaved(entry.definitionId, &error)) {
+        mProfiles1DDock->closeView(view);
+        return refuse(error);
+    }
+    return true;
+}
+
+void SWMMVis::updateOpenProfiles(SWMMVisProjectWindow *pw)
+{
+    if (!pw || pw->isClosing())
+        return;
+    QStringList open;
+    for (auto *dock : {mProfiles1DDock, mProfiles2DDock}) {
+        QTabWidget *tabs = dock ? dock->tabs() : nullptr;
+        for (int i = 0; tabs && i < tabs->count(); ++i) {
+            auto *view = qobject_cast<openswmmvis::ui::PlotPanelView *>(tabs->widget(i));
+            if (!view || dock->contextFor(view) != pw)
+                continue;
+            const openswmmvis::project::SavedProfileBinding *binding = nullptr;
+            if (auto *network = qobject_cast<ProfilePlotDialog *>(view))
+                binding = network->savedBinding();
+            else if (auto *section = qobject_cast<MeshProfilePlotDialog *>(view))
+                binding = section->savedBinding();
+            if (binding && binding->isSaved() && !open.contains(binding->savedId()))
+                open.append(binding->savedId());
+        }
+    }
+    // A section still waiting for its source stays listed.
+    const QStringList waiting = pw->property("openProfilesPending").toStringList();
+    for (const QString &id : waiting)
+        if (!open.contains(id))
+            open.append(id);
+    pw->setProperty("openProfiles", open);
+}
+
+void SWMMVis::reopenProfiles(SWMMVisProjectWindow *pw)
+{
+    if (!pw || pw->isClosing())
+        return;
+    const QVariant reopen = pw->property("reopenProfiles");
+    const QStringList ids = pw->property("openProfiles").toStringList();
+    auto *store = ProfileSectionStore::forOwner(pw, false);
+    if ((reopen.isValid() && !reopen.toBool()) || ids.isEmpty() || !store)
+        return;
+    const auto entries = openswmmvis::project::savedProfileEntries(store->definitions(), {});
+    QStringList waiting;
+    for (const QString &id : ids) {
+        const auto it = std::find_if(entries.cbegin(), entries.cend(),
+                                     [&id](const auto &entry) { return entry.definitionId == id; });
+        if (it == entries.cend())
+            continue; // deleted since the project was saved
+        if (!openSavedProfile(pw, *it, /*quiet=*/true) &&
+            it->kind == ProfileSection::ProfileKind::Section)
+            waiting.append(id);
+    }
+    pw->setProperty("openProfilesPending", waiting);
+    updateOpenProfiles(pw);
+    if (waiting.isEmpty() || !pw->canvas())
+        return;
+    // A section waits for its result file or mesh, which may load after the project file is read.
+    auto *waiter = new QObject(pw);
+    connect(pw->canvas(), &MapCanvas::layerAdded, waiter,
+            [this, pw, waiter](OpenSWMMVisLayer *layer) {
+                if (!qobject_cast<SWMM2DResultsLayer *>(layer) &&
+                    !qobject_cast<SWMM2DMeshLayer *>(layer))
+                    return;
+                const QStringList before = pw->property("openProfilesPending").toStringList();
+                QStringList left = before;
+                for (const QString &id : before)
+                    if (openSavedMeshProfile(pw, id, /*quiet=*/true))
+                        left.removeAll(id);
+                pw->setProperty("openProfilesPending", left);
+                updateOpenProfiles(pw);
+                if (left.isEmpty())
+                    waiter->deleteLater();
+            });
 }
 
 void SWMMVis::openMeshProfilePlotFor(const QVector<QPointF> &scenePolyline)
@@ -4807,6 +5146,150 @@ void SWMMVis::onNewFeatureLayer()
         statusBar()->showMessage(tr("Added feature layer \"%1\".").arg(layer->name()), 6000);
 }
 
+FeatureLayer *SWMMVis::beginMeshSizeZoneDrawing(SWMMVisProjectWindow *pw, double sizeM)
+{
+    using namespace openswmmvis::feature;
+    if (!pw || !pw->canvas() || !pw->modelLayer())
+        return nullptr;
+    const QString gpkg = featureGpkgPathFor(pw);
+    if (gpkg.isEmpty()) {
+        QMessageBox::information(this, tr("Draw Size Zone"),
+                                 tr("Save the project before drawing a size zone.\n\n"
+                                    "Drawn features are stored in a GeoPackage beside the model "
+                                    "file, which does not exist yet."));
+        return nullptr;
+    }
+    FeatureLayer *layer = nullptr;
+    for (auto *L : pw->canvas()->layers())
+        if (auto *fl = qobject_cast<FeatureLayer *>(L);
+            fl && fl->role() == FeatureLayerRole::SizeZone && fl->isEditable() &&
+            fl->schema().field(QStringLiteral("max_size"))) {
+            layer = fl;
+            break;
+        }
+    QString err;
+    if (!layer) {
+        const SpatialReferenceSystem *srs = pw->canvas()->canvasSRS();
+        if (!FeatureStore::ensureGeoPackage(gpkg, &err) ||
+            !(layer = FeatureLayer::create(gpkg, tr("Mesh size zones"), GeometryType::Polygon,
+                                           ZPolicy{},
+                                           featureLayerRoleTemplate(FeatureLayerRole::SizeZone),
+                                           srs ? srs->toWkt() : QString(),
+                                           FeatureLayerRole::SizeZone, &err, nullptr))) {
+            QMessageBox::warning(this, tr("Draw Size Zone"),
+                                 tr("Could not create the size zone layer:\n%1").arg(err));
+            return nullptr;
+        }
+        pw->canvas()->addLayer(layer);
+        if (mFeatureLayerPanel)
+            mFeatureLayerPanel->refreshLayerList();
+    }
+    // New polygons take the size asked for. Feature sizes are in map (mesh) units, as region
+    // sizes are.
+    FieldDef sizeField = *layer->schema().field(QStringLiteral("max_size"));
+    const auto *modelSRS = pw->modelLayer()->srs();
+    const auto unit = modelSRS ? modelSRS->planarLinearUnit()
+                               : SpatialReferenceSystem::LinearUnitInfo{};
+    sizeField.defaultValue = sizeM / (unit.usable ? unit.metresPerUnit : 1.0);
+    if (!layer->setFieldMetadata(sizeField.name, sizeField, &err)) {
+        QMessageBox::warning(this, tr("Draw Size Zone"),
+                             tr("Could not set the zone size:\n%1").arg(err));
+        return nullptr;
+    }
+    // The mesh recipe uses the layer as a size zone, each polygon with its own size.
+    QJsonObject options = pw->meshGenerationOptions();
+    QJsonArray recipe;
+    for (const auto &value : options.value(QStringLiteral("layers")).toArray())
+        if (value.toObject().value(QStringLiteral("source")).toString() != layer->layerId())
+            recipe.append(value);
+    recipe.append(QJsonObject{{QStringLiteral("source"), layer->layerId()},
+                              {QStringLiteral("use"), QStringLiteral("size_zone")}});
+    options[QStringLiteral("layers")] = recipe;
+    pw->setMeshGenerationOptions(options);
+    pw->setHasChanges(true);
+
+    if (mFeatureLayerPanel)
+        mFeatureLayerPanel->selectLayer(layer);
+    if (mFeatureDock) {
+        mFeatureDock->show();
+        mFeatureDock->raise();
+    }
+    layer->setEditing(true);
+    syncFeatureEditState();
+    if (auto *draw = findChild<QAction *>(QStringLiteral("actionFeatureDrawPolygon")))
+        draw->trigger();
+    if (statusBar())
+        statusBar()->showMessage(
+            tr("Draw the size zone: double-click or Enter closes it, Esc cancels."), 10000);
+    return layer;
+}
+
+void SWMMVis::openMeshPanel(SWMMVisProjectWindow *pw)
+{
+    if (mMeshPanel && mMeshPanel->projectWindow() == pw) {
+        mMeshDock->show();
+        mMeshDock->raise();
+        return;
+    }
+    closeMeshPanel();
+    if (!mMeshDock) {
+        mMeshDock = new QDockWidget(tr("Generate 2D Mesh"), this);
+        mMeshDock->setObjectName(QStringLiteral("meshGenerationDock"));
+        mMeshDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+        // The panel's own Close button closes it (and saves); no title-bar close that would
+        // only hide it.
+        mMeshDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+        addDockWidget(Qt::RightDockWidgetArea, mMeshDock);
+    }
+    auto *panel = new MeshGenerationDialog(pw, mMeshDock);
+    panel->setWindowFlags(Qt::Widget);
+    mMeshPanel = panel;
+    mMeshDock->setWidget(panel);
+    panel->show();
+    connect(panel, &MeshGenerationDialog::meshApplied, this, [this, pw] {
+        onLogMessage(tr("2D mesh generated and applied."));
+        // Creating a mesh is what activates the 2D module. The SimulationOptionsDialog
+        // persists the same flag under this key; writing it here means the next open of that
+        // dialog sees the module already checked.
+        if (auto *ml = pw->modelLayer()) {
+            QSettings s;
+            s.setValue(
+                QStringLiteral("SWMMVis/Project/%1/Module2DEnabled").arg(ml->modelFilePath()), true);
+        }
+    });
+    connect(panel, &MeshGenerationDialog::drawZoneRequested, this, [this, pw, panel](double sizeM) {
+        if (FeatureLayer *layer = beginMeshSizeZoneDrawing(pw, sizeM))
+            panel->useAsSizeZone(layer->layerId());
+    });
+    // Close (or Esc while floating) ends the panel; reject() has saved the settings.
+    connect(panel, &QDialog::finished, this, [this, panel] {
+        if (mMeshPanel == panel)
+            closeMeshPanel();
+    });
+    // Its project closing ends it too.
+    connect(pw, &SWMMVisProjectWindow::aboutToClose, panel, [this, panel] {
+        if (mMeshPanel == panel)
+            closeMeshPanel();
+    });
+    mMeshDock->resize(std::max(mMeshDock->width(), 560), mMeshDock->height());
+    mMeshDock->show();
+    mMeshDock->raise();
+}
+
+void SWMMVis::closeMeshPanel()
+{
+    MeshGenerationDialog *panel = mMeshPanel.data();
+    mMeshPanel = nullptr;
+    if (panel) {
+        // reject() saves the settings and cancels a run; finished() then finds no panel.
+        if (panel->result() == 0 && !panel->isHidden())
+            panel->reject();
+        panel->deleteLater();
+    }
+    if (mMeshDock)
+        mMeshDock->hide();
+}
+
 void SWMMVis::initializeFeatureLayerActions()
 {
     // One tool instance per project window, created on first use and
@@ -5012,6 +5495,52 @@ void SWMMVis::initializePropertiesPanelDockWidget()
     mSectionViewPanel = new openswmmvis::ui::SectionViewPanel(this);
     addDockWidget(Qt::RightDockWidgetArea, mSectionViewPanel);
     tabifyDockWidget(mPropertiesPanel, mSectionViewPanel);
+
+    // Groundwater — closed until asked for: while open it colors the mesh cells by zone.
+    mGroundwaterPanel = new openswmmvis::ui::GroundwaterPanel(this);
+    addDockWidget(Qt::RightDockWidgetArea, mGroundwaterPanel);
+    tabifyDockWidget(mPropertiesPanel, mGroundwaterPanel);
+    mGroundwaterPanel->hide();
+    using GroundwaterPage = openswmmvis::ui::Mesh2DGroundwaterDialog::Page;
+    connect(mGroundwaterPanel, &openswmmvis::ui::GroundwaterPanel::tablesRequested, this,
+            [this] {
+                // The table of what the dock shows; edge boundaries can be set many at a time.
+                using Features = openswmmvis::ui::GroundwaterFeaturesPage;
+                const auto *features = mGroundwaterPanel->features();
+                const bool shown =
+                    mGroundwaterPanel->part() == openswmmvis::ui::GroundwaterPanel::Part::Features;
+                if (shown && features->kind() == Features::EdgeBoundaries)
+                    openGroundwaterDialog(int(GroundwaterPage::EdgeBoundaries),
+                                          features->selectedEdges());
+                else
+                    openGroundwaterDialog(int(shown && features->kind() == Features::NodeBeds
+                                                  ? GroundwaterPage::NodeBeds
+                                                  : GroundwaterPage::AquiferProperties));
+            });
+    // While the dock is open a click on the map picks cells, unless another tool was chosen.
+    connect(mGroundwaterPanel, &openswmmvis::ui::GroundwaterPanel::cellToolRequested, this,
+            [this, taken = false](bool on) mutable {
+                auto *pw = activeProjectWindow();
+                QAction *pick = mMeshEditingToolbar ? mMeshEditingToolbar->pickCellsAction() : nullptr;
+                if (!pw || !pick)
+                    return;
+                const auto *tool = pw->canvas()->activeTool();
+                const QString name = tool ? tool->toolName() : QString();
+                if (on && (!tool || name == "Select" || name == "Pan")) {
+                    pick->setChecked(true);
+                    taken = true;
+                } else if (!on && std::exchange(taken, false) && pick->isChecked()) {
+                    pick->setChecked(false);
+                }
+            });
+    connect(mGroundwaterPanel, &openswmmvis::ui::GroundwaterPanel::reactionSystemRequested, this,
+            [this] {
+                onEditReactionSystem();
+                mGroundwaterPanel->refresh(); // new species and changed laws
+            });
+    if (auto *open = findChild<QAction *>(QStringLiteral("actionMesh2DGWParams")))
+        connect(mGroundwaterPanel->toggleViewAction(), &QAction::toggled, open,
+                &QAction::setChecked);
     mPropertiesPanel->raise();
 
     // Features — the editable feature-layer dock. Tabbed behind the property
@@ -5030,9 +5559,10 @@ void SWMMVis::initializePropertiesPanelDockWidget()
     connect(mAttributeTablePanel, &AttributeTablePanel::groundwaterCellsRequested, this, openGroundwaterCells);
     const auto openGroundwaterEdges = [this](SWMM2DMeshLayer *mesh,
                                              const QList<QPair<int, int>> &edges) {
-        if (mesh && mesh->isActiveMesh() && !edges.isEmpty())
-            openGroundwaterDialog(int(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::EdgeBoundaries),
-                                  edges);
+        if (!mesh || !mesh->isActiveMesh() || edges.isEmpty())
+            return;
+        showGroundwaterPanel(int(openswmmvis::ui::GroundwaterPanel::Part::Features));
+        mGroundwaterPanel->features()->focusEdges(edges);
     };
     connect(mPropertiesPanel, &PropertiesPanel::groundwaterEdgesRequested, this, openGroundwaterEdges);
     connect(mAttributeTablePanel, &AttributeTablePanel::groundwaterEdgesRequested, this,
@@ -5480,12 +6010,13 @@ void SWMMVis::initializeMenus()
                     &MeshEditingToolbar::refreshProcessStatus);
         }
         const std::initializer_list<const char *> sections[] = {
-            {"actionMeshAutoCouple", "actionMeshRemap", "actionBurnChannels"},
+            {"actionMeshAutoCouple", "actionMeshRemap", "actionRoofDelivery",
+             "actionRoofsFromBuildings", "actionBurnChannels"},
             {"actionPick2DCells", "actionMeshSelectEdge", "actionMeshSelectVertex",
              "actionMeshClearSelection", "actionMeshEditInTable"},
             {"actionMeshAssignInfilToSelection", "actionMeshReviewOwnership"},
-            {"actionAssignGroundwater", "actionMesh2DGWParams", "actionMesh2DGWInitCond",
-             "actionMesh2DGWEdgeBoundaries", "actionMesh2DGWNodeBeds"},
+            {"actionMesh2DGWParams", "actionAssignGroundwater", "actionMesh2DGWSettings",
+             "actionMesh2DGWInitCond", "actionMesh2DGWEdgeBoundaries", "actionMesh2DGWNodeBeds"},
             {"actionMesh2DSurfaceQuality", "actionAssignSurfaceQuality", "actionMeshSnow",
              "actionMeshHeatFromRaster"},
             {"actionMeshAssignFromRaster", "actionMeshAssignFromVector", "actionMeshProfile"},
@@ -5505,6 +6036,7 @@ void SWMMVis::initializeMenus()
                 terrain->setText(tr("&Terrain Profile"));
             ui->menuModel->addAction(terrain);
         }
+        ui->menuModel->addAction(mTerrainToolbar->saveOnlineAction());
     }
 
     // ── Slice BM.0 / DA.3 — Data menu + editor-launch wiring ────────────────
@@ -5713,6 +6245,7 @@ void SWMMVis::initializeMenus()
              "actionToggleDockObjectBrowser", "actionFocusDockObjectBrowser"},
             {mPropertiesPanel, "actionToggleDockProperties", "actionFocusDockProperties"},
             {mSectionViewPanel, "actionToggleDockSectionView", "actionFocusDockSectionView"},
+            {mGroundwaterPanel, "actionToggleDockGroundwater", "actionFocusDockGroundwater"},
             {findChild<QDockWidget *>(QStringLiteral("dockWidgetAttributeTable")),
              "actionToggleDockAttributeTable", "actionFocusDockAttributeTable"},
             {mFeatureDock, "actionToggleDockFeatures", "actionFocusDockFeatures"},
@@ -5723,6 +6256,11 @@ void SWMMVis::initializeMenus()
              "actionFocusDockTerrainProfiles"},
             {mLegendDock, "actionToggleDockLegend", "actionFocusDockLegend"},
             {mParticleTraceDock, "actionToggleDockParticleTracer", "actionFocusDockParticleTracer"},
+            {mScenariosDock, "actionToggleDockScenarios", "actionFocusDockScenarios"},
+            {mChangesDock, "actionToggleDockChanges", "actionFocusDockChanges"},
+            {mControlActionsDock, "actionToggleDockControlActions",
+             "actionFocusDockControlActions"},
+            {mChangeDetailsDock, "actionToggleDockChangeDetails", "actionFocusDockChangeDetails"},
             {ui->dockWidgetSimulationStatus, "actionToggleDockSimulationStatus",
              "actionFocusDockSimulationStatus"},
             {ui->dockWidgetLogs, "actionToggleDockMessageLogs", "actionFocusDockMessageLogs"},
@@ -5980,21 +6518,7 @@ void SWMMVis::initializeMenus()
                              OpenSWMMVisLogMessage::LogMessageType::Warning);
                 return;
             }
-            MeshGenerationDialog dlg(pw, this);
-            if (dlg.exec() == QDialog::Accepted) {
-                onLogMessage(tr("2D mesh generated and written."));
-
-                // Creating a mesh is what activates the 2D module. The
-                // SimulationOptionsDialog persists the same flag under this
-                // key; writing it here means the next open of that dialog
-                // will see the module already checked.
-                if (auto *ml = pw->modelLayer()) {
-                    QSettings s;
-                    const QString key = QStringLiteral("SWMMVis/Project/%1/Module2DEnabled")
-                                            .arg(ml->modelFilePath());
-                    s.setValue(key, true);
-                }
-            }
+            openMeshPanel(pw);
         });
 
     if (ui->actionBurnChannels)
@@ -6107,7 +6631,9 @@ void SWMMVis::initializeSettings()
     // Version 2 (UI redesign P6): the stacked toolBarMain/toolBarEdit rows
     // gave way to the compact-toolbar layout — v1 blobs no longer apply and
     // fail gracefully into the default layout.
-    restoreState(mSettings.value("SWMMVis::WindowState", saveState(2)).toByteArray(), 2);
+    restoreState(
+        mSettings.value("SWMMVis::WindowState", saveState(kWindowStateVersion)).toByteArray(),
+        kWindowStateVersion);
     if (mCompactToolbar)
         mCompactToolbar->restoreLayout();
     setWindowState(static_cast<Qt::WindowState>(
@@ -6131,7 +6657,7 @@ void SWMMVis::saveSettings()
         if (dock)
             dock->saveLayouts();
     mSettings.beginGroup("SWMMVis::MainWindow");
-    mSettings.setValue("SWMMVis::WindowState", saveState(2));
+    mSettings.setValue("SWMMVis::WindowState", saveState(kWindowStateVersion));
     mSettings.setValue("SWMMVis::WindowStateEnum", static_cast<int>(windowState()));
     mSettings.setValue("SWMMVis::Geometry", geometry());
     mSettings.setValue("SWMMVis::RecentFiles", mRecentFiles);
@@ -6397,6 +6923,7 @@ void SWMMVis::openUntitledProject(const SWMMModelLayer::NewProjectSpec &spec)
     // spinner — none apply to a pathless in-memory project.
     onLogMessage(tr("New project created (untitled, in memory). "
                     "Save As to give it a path."));
+    window->offerOnlineTerrain();
     window->completeExtensionOpen();
 }
 
@@ -6976,6 +7503,8 @@ void SWMMVis::openSingleINP(const QString &filePath, const QString &projectPath,
     // (QFileInfo("") == QFileInfo("") is true).
     if (filePath.isEmpty())
         return;
+    // A reload of the working copy comes back with the view it had (reloadProjectWindow).
+    const QJsonObject heldView = mHeldViews.take(filePath);
 
     // Prevent duplicate windows — if this .inp is already open, just focus it.
     const QFileInfo inpFi(filePath);
@@ -7030,6 +7559,8 @@ void SWMMVis::openSingleINP(const QString &filePath, const QString &projectPath,
     auto *window = createProjectWindow(filePath, instanceId, restorationPath);
     window->setProperty("extensionRestorePath", restorationPath);
     window->setProperty("extensionRestoreSessionIndex", restorationIndex);
+    if (!heldView.isEmpty())
+        window->setProperty("heldView", heldView);
     window->beginExtensionOpen();
 
     // Non-blocking load: the engine open (full .inp parse — the dominant
@@ -7143,13 +7674,20 @@ void SWMMVis::finalizeSingleINPOpen(SWMMVisProjectWindow *window, const QString 
         const QString oswp =
             chosenProject.isEmpty() ? ProjectSerializer::sidecarPathFor(filePath) : chosenProject;
         const int sessionIndex = window->property("extensionRestoreSessionIndex").toInt();
-        if (!oswp.isEmpty() && QFile::exists(oswp)) {
+        // A reload that keeps the current view applies it over the settings in memory; the
+        // file is not written.
+        const QJsonObject heldView = window->property("heldView").toJsonObject();
+        window->setProperty("heldView", QVariant());
+        if (!oswp.isEmpty() && (QFile::exists(oswp) || !heldView.isEmpty())) {
             QElapsedTimer sidecarTimer;
             sidecarTimer.start();
             QString sidecarErr;
             QStringList sidecarWarnings;
-            const bool sidecarOk = ProjectSerializer::applyFromFile(oswp, window, &sidecarErr,
-                                                                    &sidecarWarnings, sessionIndex);
+            const bool sidecarOk =
+                heldView.isEmpty() ? ProjectSerializer::applyFromFile(
+                                         oswp, window, &sidecarErr, &sidecarWarnings, sessionIndex)
+                                   : applySettingsWithView(window, oswp, heldView, &sidecarErr,
+                                                           &sidecarWarnings, sessionIndex);
             if (!owner || owner->isClosing()) {
                 if (progress)
                     progress->finishAll();
@@ -7170,6 +7708,8 @@ void SWMMVis::finalizeSingleINPOpen(SWMMVisProjectWindow *window, const QString 
                                  .arg(QFileInfo(oswp).fileName())
                                  .arg(sidecarTimer.elapsed()),
                              OpenSWMMVisLogMessage::LogMessageType::Information);
+                // The saved profiles open when the project was saved, once the open finishes.
+                QTimer::singleShot(0, window, [this, window] { reopenProfiles(window); });
             }
         }
         // Slice RB.4 — when no sibling .oswp exists, optionally create
@@ -7365,6 +7905,11 @@ void SWMMVis::attachMesh2DLayersAsync(SWMMVisProjectWindow *window, const QStrin
     connect(
         watcher, &QFutureWatcherBase::finished, this,
         [this, watcher, win, filePath, meshTimer, progressGuard]() {
+            // With the mesh here, or none, the project has the ground it will have.
+            const auto opened = qScopeGuard([win] {
+                if (win)
+                    win->offerOnlineTerrain();
+            });
             // The worker's parse + Phase-A build are both done by the time this
             // fires, whatever the outcome.
             if (progressGuard) {
@@ -7423,7 +7968,32 @@ void SWMMVis::attachMesh2DLayersAsync(SWMMVisProjectWindow *window, const QStrin
                 meshLayer->setSRS(
                     new SpatialReferenceSystem(*window->modelLayer()->srs(), meshLayer),
                     /*ownsSRS=*/true);
+            // Apply the display state the project saved for this mesh (stashed by
+            // ProjectSerializer::applySession). Before attachMeshLayer(), whose
+            // connections would report the restore as a project change.
+            const QJsonArray pendingMeshes = window->pendingMeshLayersRestore();
+            for (const QJsonValue &v : pendingMeshes) {
+                const QJsonObject entry = v.toObject();
+                if (SimulationRunner::sameFilePath(
+                        entry.value(QStringLiteral("sourcePath")).toString(),
+                        meshLayer->sourcePath()))
+                    ProjectSerializer::applyMeshLayerState(entry, meshLayer);
+            }
+            window->clearPendingMeshLayersRestore();
             window->canvas()->addLayer(meshLayer, /*pushUndo=*/false);
+            // A model with no node coordinates (a deck that holds only a 2D mesh)
+            // gave the open nothing to frame, so the map is still on its default
+            // view, or on a view a project saved from it. Frame the mesh, unless
+            // the view already shows it at a usable size.
+            if (!window->modelLayer()->extent().isValid()) {
+                const MapExtent view = window->canvas()->extent();
+                const MapExtent mesh = window->canvas()->layerExtentInCanvasCRS(meshLayer);
+                const bool shown = view.isValid() && mesh.isValid() && view.intersects(mesh) &&
+                                   (mesh.width() * 100.0 >= view.width() ||
+                                    mesh.height() * 100.0 >= view.height());
+                if (!shown)
+                    window->zoomToFullExtent();
+            }
             // Mesh edits must dirty the project, or Run's auto-save is skipped and
             // the engine re-reads the stale .inp.
             //
@@ -7790,8 +8360,7 @@ void SWMMVis::load2DResultsForAttempt(SWMMVisProjectWindow *window, const QStrin
                 }
             }
 
-            // Cache the bare source pointer for the post-set
-            // peak-frame scan (setSource swallows ownership).
+            // Cache the bare source pointer (setSource swallows ownership).
             IMesh2DSource *srcRaw = h5Src.get();
             auto *resLayer = new SWMM2DResultsLayer(QStringLiteral("2D Results"), nullptr);
             const QPointer<SWMM2DResultsLayer> result(resLayer);
@@ -7814,6 +8383,7 @@ void SWMMVis::load2DResultsForAttempt(SWMMVisProjectWindow *window, const QStrin
             const auto alive = [&] { return valid() && result; };
             resLayer->setAsyncSurface(true); // fit frames off the GUI thread
             if (!alive()) return;
+            resLayer->setAsyncOpen(true); // 3D 10M open: build the scene off the GUI thread
             // Tag with the backing .h5 so a later live run REUSES this
             // layer instead of stacking a duplicate (one results layer
             // per file — see the twoDInitialized handler).
@@ -7824,6 +8394,29 @@ void SWMMVis::load2DResultsForAttempt(SWMMVisProjectWindow *window, const QStrin
             // its own /crs factor and ignores this.
             resLayer->setFallbackCoordinateScale(undeclared2DCoordinateScale(window));
             if (!alive()) return;
+            // 3D 10M open (2026-12-23): the layer's scene build finds the peak frame and the
+            // ramp's top (scanned here, on the GUI thread, before) and applies them at the
+            // adoption, where this line is logged.
+            resLayer->setTuneToPeakOnOpen(true);
+            const QString h5Name = QFileInfo(h5Path).fileName();
+            connect(
+                resLayer, &SWMM2DResultsLayer::tunedToPeak, this,
+                [this, resLayer, h5Name](int frames, int peakFrame, double peakDepth) {
+                    onLogMessage(tr("Loaded 2D results: %1 (%2 frames, "
+                                    "peak depth %3 mm at frame %4, "
+                                    "peak velocity %5 mm/s)")
+                                     .arg(h5Name)
+                                     .arg(frames)
+                                     .arg(peakDepth * 1000.0, 0, 'f', 2)
+                                     .arg(peakFrame)
+                                     .arg(resLayer->maxVelocity() * 1000.0, 0, 'f', 3));
+                },
+                Qt::SingleShotConnection);
+            // 3D 10M open (D5-O1, 2026-12-23): a window showing its 3D view takes the mesh's
+            // topology from the scene build, before the adoption (asked before setSource: the
+            // worker may hand it over before addLayer on a small mesh).
+            resLayer->setTopologyHandOver(window->mapRenderer() ==
+                                          SWMMVisProjectWindow::MapRenderer::Scene3D);
             resLayer->setSource(std::move(h5Src));
             if (!alive() || result->source() != srcRaw) return;
             // Outputs inherit the model's CRS so the
@@ -7835,65 +8428,6 @@ void SWMMVis::load2DResultsForAttempt(SWMMVisProjectWindow *window, const QStrin
             if (!alive() || result->source() != srcRaw) return;
             window->canvas()->addLayer(resLayer, /*pushUndo=*/false);
             if (!alive() || result->source() != srcRaw) return;
-
-            // Scan all frames to find (a) the peak-inundation
-            // frame to seek to and (b) the actual depth range so
-            // we can auto-tune the ramp + dry-cell threshold.
-            // setSource() defaults to the LAST frame, which for
-            // many runs is fully drained.
-            const int nFrames = srcRaw->timeCount();
-            int peakFrame = 0;
-            float peakDepth = 0.0f;
-            // Histogram of WET cell depths over every frame, so the color
-            // ramp can be anchored to a high percentile rather than the
-            // absolute peak. Anchoring to the peak lets a few very deep
-            // cells (a coupling spill, a pit, a pond) stretch the ramp so
-            // far that the bulk of the inundation lands in the bottom few
-            // percent of the palette and reads as dry ground. Fixed bins
-            // keep this a single pass over the frames.
-            constexpr int kBins = 10000;
-            constexpr double kBinCap = 100.0; // depth units; deeper saturates
-            std::vector<quint64> hist(kBins, 0);
-            quint64 wetSamples = 0;
-            std::vector<float> probe;
-            for (int t = 0; t < nFrames; ++t) {
-                if (!srcRaw->readDepthsAt(t, probe))
-                    continue;
-                if (probe.empty())
-                    continue;
-                const float m = *std::max_element(probe.begin(), probe.end());
-                if (m > peakDepth) {
-                    peakDepth = m;
-                    peakFrame = t;
-                }
-                for (float d : probe) {
-                    if (!std::isfinite(d) || !(d > 1e-4f))
-                        continue;
-                    int b = int(double(d) / kBinCap * kBins);
-                    b = std::clamp(b, 0, kBins - 1);
-                    ++hist[size_t(b)];
-                    ++wetSamples;
-                }
-            }
-            // 98th percentile of the wet distribution — trims the extreme
-            // tail only, so genuinely deep water still reads deep. Never
-            // exceeds the true peak, and falls back to it when the sample
-            // is too small to be meaningful.
-            float rampMax = peakDepth;
-            if (wetSamples > 0) {
-                const quint64 target = quint64(double(wetSamples) * 0.98);
-                quint64 cum = 0;
-                for (int b = 0; b < kBins; ++b) {
-                    cum += hist[size_t(b)];
-                    if (cum >= target) {
-                        rampMax = float(double(b + 1) * (kBinCap / kBins));
-                        break;
-                    }
-                }
-                rampMax = std::min(rampMax, peakDepth);
-                if (!(rampMax > 0.0f))
-                    rampMax = peakDepth;
-            }
 
             // Honor the model's DRY_DEPTH so the GUI render
             // threshold (cells AND velocity/flow vectors) matches
@@ -7915,23 +8449,11 @@ void SWMMVis::load2DResultsForAttempt(SWMMVisProjectWindow *window, const QStrin
                 if (!alive() || result->source() != srcRaw) return;
             }
 
-            // Tune the inundation color ramp's upper bound to the
-            // actual data peak; default (0.5 m) is way too loose
-            // for typical overland-flow demos.
-            if (peakDepth > 0.0f) {
-                // Ramp top = the percentile clip (so typical water uses
-                // most of the palette); seek still goes to the true peak
-                // frame, which is the interesting one to land on.
-                resLayer->setMaxDepth(rampMax);
-                if (!alive() || result->source() != srcRaw) return;
-                resLayer->setCurrentTimeIndex(peakFrame);
-                if (!alive() || result->source() != srcRaw) return;
-            }
-
             // Apply the project sidecar's persisted settings and
             // sublayer styles (stashed by ProjectSerializer::
-            // applySession) AFTER the auto-tune so the saved values
-            // win and the layer reopens looking as it was left.
+            // applySession) before the layer's auto-tune at the
+            // adoption, which keeps a maximum depth set here, so the
+            // saved values win and the layer reopens looking as it was left.
             const QString h5Canon = QFileInfo(h5Path).absoluteFilePath();
             for (const QJsonValue &pv : pending) {
                 const QJsonObject r = pv.toObject();
@@ -7991,16 +8513,6 @@ void SWMMVis::load2DResultsForAttempt(SWMMVisProjectWindow *window, const QStrin
                 mAnimationController->setFallback2DLayer(resLayer);
                 if (!alive() || result->source() != srcRaw) return;
             }
-
-            onLogMessage(tr("Loaded 2D results: %1 (%2 frames, "
-                            "peak depth %3 mm at frame %4, "
-                            "peak velocity %5 mm/s)")
-                             .arg(QFileInfo(h5Path).fileName())
-                             .arg(nFrames)
-                             .arg(double(peakDepth) * 1000.0, 0, 'f', 2)
-                             .arg(peakFrame)
-                             .arg(resLayer->maxVelocity() * 1000.0, 0, 'f', 3));
-            if (!alive() || result->source() != srcRaw) return;
             adopted = true;
         } else {
             onLogMessage(tr("Found 2D output file but failed to open: %1").arg(h5Path),
@@ -8150,6 +8662,11 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
 
     auto *pw = qobject_cast<SWMMVisProjectWindow *>(window);
 
+    // The meshing panel belongs to one project: another project becoming active closes it
+    // (settings saved). A null window is only focus leaving the MDI area (into the panel).
+    if (mMeshPanel && pw && mMeshPanel->projectWindow() != pw)
+        closeMeshPanel();
+
     // Main-window title follows the active MDI tab so macOS / Linux
     // window managers and the Window menu's app-name slot reflect
     // what the user's looking at. Welcome and "no project" both show
@@ -8217,6 +8734,8 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         }
         if (mSectionViewPanel)
             mSectionViewPanel->setResultsLayer(nullptr);
+        if (mGroundwaterPanel)
+            mGroundwaterPanel->setProject(nullptr, nullptr, nullptr, nullptr);
         if (mAttributeTablePanel)
             mAttributeTablePanel->setProject(nullptr, nullptr, nullptr);
         if (mFeatureLayerPanel)
@@ -8237,6 +8756,7 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         applyProjectOpenToActions(false);
         rebindUndoRedoActions(nullptr);
         updateContextualTabs();
+        bindHistory(nullptr);
         mActiveProjectWindow = nullptr;
         return;
     }
@@ -8252,6 +8772,7 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         if (dock)
             dock->setActiveContext(pw);
     rebindUndoRedoActions(pw);
+    bindHistory(pw);
     updateContextualTabs();
 
     // Animation toolbar + analysis tools follow the active project tab. Each
@@ -8348,6 +8869,18 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
                                                   pw->terrainNodeOffset(), pw->terrainLinkOffset(),
                                                   pw->terrainVerticalUnit());
                 }
+            });
+    // The unit given back on opening, after the tab took the raster with the unit it detects.
+    QObject::disconnect(pw, &SWMMVisProjectWindow::terrainVerticalUnitChanged, this, nullptr);
+    connect(pw, &SWMMVisProjectWindow::terrainVerticalUnitChanged, this,
+            [this, pw](const QString &unit) {
+                if (pw != mActiveProjectWindow || !mTerrainToolbar ||
+                    mTerrainToolbar->verticalUnit() == unit)
+                    return;
+                const QSignalBlocker block(mTerrainToolbar);
+                mTerrainToolbar->restoreState(pw->activeTerrainLayerPath(),
+                                              pw->terrainNodeOffset(), pw->terrainLinkOffset(),
+                                              unit);
             });
 
     // Loading / closing a 1D results layer changes the available choices and
@@ -8696,6 +9229,9 @@ void SWMMVis::onActiveSubWindowChanged(QMdiSubWindow *window)
         mSectionViewPanel->setProject(pw->modelLayer());
         mSectionViewPanel->setResultsLayer(pw->activeResultsLayer());
     }
+    if (mGroundwaterPanel)
+        mGroundwaterPanel->setProject(pw->modelLayer(), pw->canvas(), pw->selectionManager(),
+                                      pw->unitSystem());
     if (mParticleTraceDock)
         mParticleTraceDock->setProject(pw);
 
@@ -9807,7 +10343,6 @@ void SWMMVis::onEditHeatConfig(int tab)
         openswmmvis::ui::Mesh2DGroundwaterDialog groundwater(
             engine, this, openswmmvis::ui::Mesh2DGroundwaterDialog::Page::Options,
             pw->unitSystem());
-        groundwater.setThermalOptionsOnly(true);
         bool applied = false;
         connect(&groundwater, &openswmmvis::ui::Mesh2DGroundwaterDialog::changesMayHaveBeenApplied,
                 pw, [pw, modelGuard] {
@@ -11842,6 +12377,19 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                 tr("Run participants were not called for %1: %2.").arg(instanceName, reason),
                 OpenSWMMVisLogMessage::Warning);
     }
+    // A native run of the project's own GeoPackage, once it has history, is kept in that
+    // history (scenario management, G11): another input or an out-of-process run is not.
+    if (auto *history = pw->scenarioService();
+        history && history->isAvailable() && !history->state().status.baseRevisionId.isEmpty() &&
+        !componentRun && liveInput && outOfProcessRunReason(pw).isEmpty() &&
+        QFileInfo(runInpPath).absoluteFilePath() ==
+            QFileInfo(history->projectPath()).absoluteFilePath()) {
+        const openswmmvis::history::Actor who = history->actor();
+        runner->setRunRecording(history->projectPath(), who.author, who.agentSession, who.app);
+        // The History docks and the result deltas list the run once it is kept.
+        connect(runner, &SimulationRunner::finished, history,
+                &openswmmvis::history::ScenarioService::refresh);
+    }
     mActiveRunners.insert(jobId, runner);
     transferredToRunner = true;
     // Live rendering off: the run pulls no per-tick results, leaving the time to the engine.
@@ -12449,7 +12997,7 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                 const auto it = self->mActive2DResultsLayers.constFind(jobId);
                 if (it == self->mActive2DResultsLayers.constEnd() || !it.value())
                     return;
-                auto *layer = it.value().data();
+                const QPointer<SWMM2DResultsLayer> layer = it.value();
                 auto *source = dynamic_cast<EngineMesh2DSource *>(layer->source());
                 if (!source)
                     return;
@@ -12458,8 +13006,15 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                         tr("Live mesh process frame rejected: its mesh or metadata changed."));
                     return;
                 }
-                if (layer->isVisible())
+                // This payload is captured last, so its tick's depths are usually shown
+                // already: show that frame again, or the rows and the profiles that read these
+                // variables stay without them until the next tick.
+                if (layer->isVisible()) {
                     layer->refreshTimeRange();
+                    if (!layer || !attemptCurrent())
+                        return;
+                    layer->refreshCurrentFrame();
+                }
             });
 
     // Per-tick cumulative maxima — the live ENVELOPES the mid-run export's
@@ -12613,14 +13168,16 @@ void SWMMVis::adoptFinished2DResults(int finishedJobId, bool success, int errCod
                     }
                 }
 
-                layer->setSource(std::move(h5Src));
+                // Tune colors to the data without changing the model's dry
+                // threshold or the user's separate thin-film display policy.
+                // Before setSource: a maximum depth already set spares it a
+                // second scan of every frame for the per-cell peaks.
+                if (peakDepth > 0.0f)
+                    layer->setMaxDepth(peakDepth);
                 if (!layer || !attemptCurrent())
                     return;
 
-                // Tune colors to the data without changing the model's dry
-                // threshold or the user's separate thin-film display policy.
-                if (peakDepth > 0.0f)
-                    layer->setMaxDepth(peakDepth);
+                layer->setSource(std::move(h5Src));
                 if (!layer || !attemptCurrent())
                     return;
                 // Finishing the run must not discard a user's paused/scrubbed
@@ -13276,48 +13833,186 @@ void SWMMVis::onAddRasterLayer()
         return;
 
     addDatasetBatch(this, target, paths, [this, target](const QString &path, DatasetDone done) {
-        beginFileOpen(path);
-        QElapsedTimer t;
-        t.start();
-        // Cheap ctor (empty path ⇒ no open); the GDAL open + ComputeStatistics run
-        // on a worker and the layer joins the canvas on completion.
-        auto *layer = new GISRasterLayer(QString());
-        QPointer<MapCanvas> canvas(target);
-        // Phase 1 — surface background overview (.ovr pyramid) building. The raster
-        // renders on the slow full-res path until the pyramids land, then repaints.
-        connect(layer, &GISRasterLayer::overviewBuildStarted, this, [this](const QString &name) {
-            onLogMessage(tr("Building raster pyramids for %1 …").arg(name),
-                         OpenSWMMVisLogMessage::LogMessageType::Information);
-            statusBar()->showMessage(tr("Building raster pyramids for %1 …").arg(name));
-            onSetProgressBarBusy(true);
-        });
-        connect(layer, &GISRasterLayer::overviewBuildFinished, this, [this, path](bool ok) {
-            onSetProgressBarBusy(false);
-            statusBar()->clearMessage();
-            const QString name = QFileInfo(path).fileName();
-            onLogMessage(ok ? tr("Raster pyramids ready: %1").arg(name)
-                            : tr("Raster pyramid build failed: %1").arg(name),
-                         ok ? OpenSWMMVisLogMessage::LogMessageType::Information
-                            : OpenSWMMVisLogMessage::LogMessageType::Warning);
-        });
-        connect(
-            layer, &GISRasterLayer::openFinished, this,
-            [this, layer, path, t, canvas, done](bool ok) {
-                if (ok && canvas) {
-                    canvas->addLayer(layer, true);
-                    canvas->zoomToFullExtent();
-                    endFileOpen(path, true, tr("%1 band(s)").arg(layer->bandCount()), t.elapsed());
-                } else {
-                    endFileOpen(path, false, QString(), t.elapsed(),
-                                ok ? tr("map view closed")
-                                   : QString::fromUtf8(CPLGetLastErrorMsg()));
-                    delete layer; // never added to the canvas
-                }
-                done();
-            },
-            static_cast<Qt::ConnectionType>(Qt::SingleShotConnection));
-        layer->openAsync(path);
+        openRasterLayer(target, path, true, done);
     });
+}
+
+void SWMMVis::openRasterLayer(const QPointer<MapCanvas> &canvas, const QString &path,
+                              bool zoomToAll, const std::function<void()> &done,
+                              const QString &name)
+{
+    beginFileOpen(path);
+    QElapsedTimer t;
+    t.start();
+    // Cheap ctor (empty path ⇒ no open); the GDAL open + ComputeStatistics run
+    // on a worker and the layer joins the canvas on completion.
+    auto *layer = new GISRasterLayer(QString());
+    // Phase 1 — surface background overview (.ovr pyramid) building. The raster
+    // renders on the slow full-res path until the pyramids land, then repaints.
+    connect(layer, &GISRasterLayer::overviewBuildStarted, this, [this](const QString &name) {
+        onLogMessage(tr("Building raster pyramids for %1 …").arg(name),
+                     OpenSWMMVisLogMessage::LogMessageType::Information);
+        statusBar()->showMessage(tr("Building raster pyramids for %1 …").arg(name));
+        onSetProgressBarBusy(true);
+    });
+    connect(layer, &GISRasterLayer::overviewBuildFinished, this, [this, path](bool ok) {
+        onSetProgressBarBusy(false);
+        statusBar()->clearMessage();
+        const QString name = QFileInfo(path).fileName();
+        onLogMessage(ok ? tr("Raster pyramids ready: %1").arg(name)
+                        : tr("Raster pyramid build failed: %1").arg(name),
+                     ok ? OpenSWMMVisLogMessage::LogMessageType::Information
+                        : OpenSWMMVisLogMessage::LogMessageType::Warning);
+    });
+    connect(
+        layer, &GISRasterLayer::openFinished, this,
+        [this, layer, path, t, canvas, zoomToAll, done, name](bool ok) {
+            if (ok && canvas) {
+                if (!name.isEmpty())
+                    layer->setName(name);
+                canvas->addLayer(layer, true);
+                if (zoomToAll)
+                    canvas->zoomToFullExtent();
+                endFileOpen(path, true, tr("%1 band(s)").arg(layer->bandCount()), t.elapsed());
+            } else {
+                endFileOpen(path, false, QString(), t.elapsed(),
+                            ok ? tr("map view closed") : QString::fromUtf8(CPLGetLastErrorMsg()));
+                delete layer; // never added to the canvas
+            }
+            done();
+        },
+        static_cast<Qt::ConnectionType>(Qt::SingleShotConnection));
+    layer->openAsync(path);
+}
+
+void SWMMVis::onSaveOnlineTerrain()
+{
+    using openswmmvis::ui::OnlineTerrainRasterDialog;
+    SWMMVisProjectWindow *window = activeProjectWindow();
+    if (!window || !window->terrainDisplay()->onlineAvailable())
+        return;
+    MapCanvas *canvas = window->canvas();
+    // Chosen again while a box is drawn: the dialog that waits for it comes back.
+    if (auto *drawing = qobject_cast<OpenSWMMVisMapToolDrawBox *>(canvas->activeTool()))
+        return drawing->cancel();
+    OnlineTerrainRasterDialog::Context context;
+    if (window->modelLayer())
+        context.model = canvas->layerExtentInCanvasCRS(window->modelLayer());
+    context.view = canvas->extent();
+    context.terrain = window->terrainDisplay()->source();
+    context.wkt = canvas->canvasSRS()->toWkt();
+    const QString model = window->modelFilePath();
+    context.folder = model.isEmpty() ? QDir::homePath() : QFileInfo(model).absolutePath();
+    auto *dialog = new OnlineTerrainRasterDialog(context, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &OnlineTerrainRasterDialog::saved, this,
+            [this, canvas = QPointer<MapCanvas>(canvas)](const QString &path) {
+                openRasterLayer(canvas, path, false, [] {});
+            });
+    auto *box = new OpenSWMMVisMapToolDrawBox(canvas, dialog);
+    connect(dialog, &OnlineTerrainRasterDialog::drawRequested, this, [this, dialog, box] {
+        dialog->hide();
+        statusBar()->showMessage(tr("Drag a box on the map. Esc goes back."));
+        box->start();
+    });
+    connect(box, &OpenSWMMVisMapToolDrawBox::finished, dialog, [this, dialog](const MapExtent &b) {
+        statusBar()->clearMessage();
+        dialog->setDrawnArea(b);
+        dialog->open();
+    });
+    // While a box is drawn the project can be closed.
+    connect(canvas, &QObject::destroyed, dialog, &QObject::deleteLater);
+    dialog->open();
+}
+
+void SWMMVis::onUseOnlineTerrainAsDem()
+{
+    using namespace openswmmvis::scene;
+    using openswmmvis::ui::OnlineTerrainRasterDialog;
+    SWMMVisProjectWindow *window = activeProjectWindow();
+    if (!window || !window->terrainDisplay()->onlineAvailable() ||
+        window->findChild<OnlineTerrainRaster *>(QStringLiteral("onlineDemDownload")))
+        return;
+    MapCanvas *canvas = window->canvas();
+    const QString model = window->modelFilePath();
+    const MapExtent network = window->modelLayer()
+                                  ? canvas->layerExtentInCanvasCRS(window->modelLayer())
+                                  : MapExtent();
+    // Without a folder of its own or a network to cover, the user says where and what.
+    if (model.isEmpty() || network.isNull())
+        return onSaveOnlineTerrain();
+    const QString wkt = canvas->canvasSRS()->toWkt();
+    const SpatialReferenceSystem srs(wkt, nullptr);
+    const GeoFrame frame(&srs);
+    const double margin = UnitSystem::instance()->isSI()
+                              ? OnlineTerrainRasterDialog::kMarginMeters
+                              : OnlineTerrainRasterDialog::kMarginFeet * swmmunits::kFtToM;
+    // The export's default detail, the one there is worldwide.
+    const OnlineRasterPlan plan =
+        planOnlineRaster(grownByMeters(network, margin, frame), frame, 12);
+    const auto warn = [this](const QString &text) {
+        auto *box = new QMessageBox(QMessageBox::Warning, tr("Online Terrain"), text,
+                                    QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+    };
+    if (!plan.problem.isEmpty())
+        return warn(plan.problem);
+    // A name of its own: an earlier download is the terrain until this one is.
+    const QFileInfo info(model);
+    const QString stem = info.completeBaseName() + QStringLiteral("_mapterhorn");
+    QString path = info.absoluteDir().filePath(stem + QStringLiteral(".tif"));
+    for (int i = 2; QFileInfo::exists(path); ++i)
+        path = info.absoluteDir().filePath(QStringLiteral("%1_%2.tif").arg(stem).arg(i));
+
+    auto *raster = new OnlineTerrainRaster(window);
+    raster->setObjectName(QStringLiteral("onlineDemDownload"));
+    auto *progress = new QProgressDialog(tr("Downloading the model's area from Mapterhorn…"),
+                                         tr("Cancel"), 0, 100, this);
+    progress->setObjectName(QStringLiteral("onlineDemProgress"));
+    progress->setWindowTitle(tr("Online Terrain"));
+    progress->setAttribute(Qt::WA_DeleteOnClose);
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setMinimumDuration(0);
+    progress->setAutoClose(false);
+    progress->setAutoReset(false);
+    connect(raster, &OnlineTerrainRaster::progressed, progress, &QProgressDialog::setValue);
+    connect(progress, &QProgressDialog::canceled, raster, &QObject::deleteLater);
+    connect(raster, &QObject::destroyed, progress, &QWidget::close);
+    connect(raster, &OnlineTerrainRaster::finished, this,
+            [this, raster, path, stem, warn, canvas = QPointer<MapCanvas>(canvas),
+             window = QPointer<SWMMVisProjectWindow>(window)](bool saved, const QString &message) {
+                raster->deleteLater();
+                if (!saved)
+                    return warn(message);
+                const auto done = [canvas, window, path, stem] {
+                    if (!canvas || !window)
+                        return;
+                    const QRegularExpression earlier(QStringLiteral("^%1(_\\d+)?\\.tif$")
+                                                         .arg(QRegularExpression::escape(stem)));
+                    GISRasterLayer *added = nullptr;
+                    QList<GISRasterLayer *> replaced;
+                    for (OpenSWMMVisLayer *layer : canvas->layers()) {
+                        auto *r = qobject_cast<GISRasterLayer *>(layer);
+                        const QFileInfo file(r ? r->filePath() : QString());
+                        if (r && r->filePath() == path)
+                            added = r;
+                        else if (r && file.absolutePath() == QFileInfo(path).absolutePath() &&
+                                 earlier.match(file.fileName()).hasMatch())
+                            replaced.append(r);
+                    }
+                    if (!added)
+                        return; // logged
+                    // The unit first, as SWMMVisProjectWindow::chooseTerrainByPath() does.
+                    window->setTerrainVerticalUnit(added->detectVerticalUnit());
+                    window->setActiveTerrain(added);
+                    // Out of the map as Remove Layer takes it, undoably; the file stays.
+                    for (GISRasterLayer *old : replaced)
+                        canvas->takeLayer(canvas->layers().indexOf(old));
+                };
+                openRasterLayer(canvas, path, false, done, tr("Mapterhorn"));
+            });
+    raster->start(plan, wkt, 0.0, path);
 }
 
 void SWMMVis::repairDataSource(UnavailableLayer *layer)

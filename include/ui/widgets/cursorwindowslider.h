@@ -27,6 +27,7 @@
 #ifndef OPENSWMMVIS_UI_WIDGETS_CURSORWINDOWSLIDER_H
 #define OPENSWMMVIS_UI_WIDGETS_CURSORWINDOWSLIDER_H
 
+#include <QVector>
 #include <QWidget>
 
 #include <functional>
@@ -65,6 +66,13 @@ public:
     void setValueFormatter(std::function<QString(qreal)> formatter);
     /** @return The cursor as text, for screen readers. */
     QString valueText() const;
+
+    /**
+     * @brief Mark times on the track, for example when controls acted.
+     * @param[in] marks Fractions of the timeline in ascending order; empty removes them.
+     */
+    void setMarks(const QVector<qreal> &marks);
+    const QVector<qreal> &marks() const noexcept { return m_marks; }
 
     /**
      * @brief Preferred size is 300 by 20 logical pixels.
@@ -186,6 +194,7 @@ private:
     qreal m_cursor = 0.0;
     qreal m_windowNorm = 0.0;
     bool m_dragging = false;
+    QVector<qreal> m_marks;
     std::function<QString(qreal)> m_formatter;
 };
 

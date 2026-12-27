@@ -1,6 +1,7 @@
 /**
  * @file      sceneoverlaywidget.cpp
- * @brief     The 3D Scene's paint layer over the globe: the active tool and the model marker.
+ * @brief     The 3D Scene's paint layer over the globe: the active tool, the model marker and the
+ *            profiles' paths and markers.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -12,6 +13,7 @@
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
 #include "map/mapoverlay.h"
+#include "map/meshprofileoverlay.h"
 #include "map/profilepathoverlay.h"
 #include "map/tools/maptool.h"
 #include "scene/globeview.h"
@@ -44,8 +46,13 @@ void SceneOverlayWidget::setMarker(std::optional<QPointF> pixel)
 
 void SceneOverlayWidget::repaintForCamera()
 {
+    // What is painted at scene points moves with the camera: the labels, the profiles' paths and
+    // markers, the panels' overlays and the tool in hand.
+    const MapCanvas *canvas = m_view->canvas();
     if (OpenSWMMVisMapTool *tool = m_view->activeTool();
-        m_labelsOn || (tool && tool->canvas() == static_cast<IMapSurface *>(m_view)))
+        m_labelsOn || canvas->meshProfileOverlay() || canvas->profilePathOverlay() ||
+        !canvas->overlays().empty() ||
+        (tool && tool->canvas() == static_cast<IMapSurface *>(m_view)))
         update();
 }
 
@@ -120,8 +127,24 @@ void SceneOverlayWidget::paintEvent(QPaintEvent *)
             return QPointF(px, py);
         });
     }
+    // The profiles' paths and markers: on the ground as drawn, the marker a pin standing on it with
+    // a drop line to the water table (the 2D profile's line, the 1D profile's marker).
+    const auto ground = [this](const QPointF &scene) {
+        const std::optional<QPointF> pixel = m_view->groundPixel(scene);
+        return pixel ? *pixel : QPointF(qQNaN(), qQNaN());
+    };
+    const auto atElevation = [this](const QPointF &scene, double meters) {
+        const std::optional<QPointF> pixel = m_view->elevationPixel(scene, meters);
+        return pixel ? *pixel : QPointF(qQNaN(), qQNaN());
+    };
+    if (const MeshProfileOverlay *section = m_view->canvas()->meshProfileOverlay())
+        section->paint3D(p, ground, atElevation);
     // The panels' overlays (the Particle Tracking release geometry), as the 2D map paints them.
     for (const MapOverlay *overlay : m_view->canvas()->overlays()) {
+        if (const auto *marker = dynamic_cast<const MeshProfileOverlay *>(overlay)) {
+            marker->paint3D(p, ground, atElevation);
+            continue;
+        }
         overlay->paintOverlay(p, [this](const QPointF &scene) {
             int px = 0;
             int py = 0;

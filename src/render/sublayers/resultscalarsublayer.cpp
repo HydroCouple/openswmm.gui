@@ -261,6 +261,18 @@ ResultScalarSublayer::unitsLabel(const openswmmvis::io::Mesh2DResultVariable &de
     return descriptor.unitsKnown && !descriptor.units.isEmpty() ? descriptor.units
                                                                 : tr("units unknown");
 }
+/** @brief The name above the legend's color bar: a surface concentration is named by its
+ *  pollutant alone, as its units say the rest; other variables keep their full label. */
+static QString barTitle(const openswmmvis::io::Mesh2DResultVariable &v)
+{
+    if (v.dataset != QLatin1String("Mesh2_face_species_conc") || v.species.isEmpty())
+        return v.label;
+    if (v.species == QLatin1String("__WATER_AGE__"))
+        return ResultScalarSublayer::tr("Water age");
+    if (v.species == QLatin1String("__TEMPERATURE__"))
+        return ResultScalarSublayer::tr("Temperature");
+    return v.species;
+}
 QString ResultScalarSublayer::displayName() const
 {
     if (m_descriptor.key() != variableKey() || m_descriptor.label.isEmpty())
@@ -520,6 +532,8 @@ ResultScalarSublayer::legendSymbolItems(const Mesh2DScalarFrame &frame, bool lab
             if (effective.second > effective.first) {
                 LegendRampSpec spec = scheme.rampSpec(effective.first, effective.second);
                 spec.unitsSuffix = QStringLiteral(" [%1]").arg(units);
+                spec.title = barTitle(frame.descriptor);
+                spec.units = units;
                 tagLegendRamp(block, 0, int(block.size()), spec);
             }
         }

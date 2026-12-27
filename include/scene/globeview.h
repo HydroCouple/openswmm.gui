@@ -62,6 +62,7 @@ class SWMM2DMeshLayer;
 class SWMM2DResultsLayer;
 class QQuickWidget;
 class QTimer;
+template <typename T> class QPromise;
 class UnitSystem;
 
 namespace OpenSWMM::Render
@@ -71,6 +72,7 @@ struct FlowParticleFrame;
 
 namespace openswmmvis::ui
 {
+class OnlineTerrainPrompt;
 class PlanLockChip;
 class ViewControlsOverlay;
 class ViewReadout;
@@ -188,6 +190,10 @@ public:
     /*! \brief S5b: the last adopted geometry's topology was read off the GUI thread (a results
      *  layer's, under its hold: SWMM2DResultsLayer::holdGeometryFor). For tests. */
     [[nodiscard]] bool meshTopologyReadOffGuiThread() const { return m_meshTopologyOffGui; }
+    /*! \brief D5-O1 (2026-12-23): the last adopted geometry was built from the topology its
+     *  results layer's worker handed over before the layer's adoption, not from a read of the
+     *  layer. For tests. */
+    [[nodiscard]] bool meshGeometryFromHandOver() const { return m_meshFromHandOver; }
     /*! \brief S2 (Slice C): a bands build is running off the GUI thread. For tests. */
     [[nodiscard]] bool meshBandsPending() const { return m_meshBandsPending; }
     /*! \brief S2 (Slice C): the last adopted bands were built off the GUI thread. For tests. */
@@ -295,6 +301,13 @@ public:
     [[nodiscard]] ui::ViewControlsOverlay *viewControls() const { return m_viewControls; }
     /*! \brief The chip at the top center while plan view is locked (spec section 4). */
     [[nodiscard]] ui::PlanLockChip *planLockChip() const { return m_lockChip; }
+    /*! \brief The question whether to show online terrain, at the top center. */
+    [[nodiscard]] ui::OnlineTerrainPrompt *onlineTerrainPrompt() const { return m_onlinePrompt; }
+    /*! \brief The ground drawn is or includes online terrain: its sources are credited. */
+    [[nodiscard]] bool showsOnlineTerrain() const;
+    /*! \brief Online terrain is the Ground, or fills it, but cannot be had: what it would show is
+     *         the flat plane. */
+    [[nodiscard]] bool onlineTerrainUnavailable() const;
     /*! \brief The scale bar, camera chip and attribution at the bottom left (spec section 5). */
     [[nodiscard]] ui::ViewReadout *readout() const { return m_readout; }
 
@@ -378,6 +391,17 @@ public:
      */
     [[nodiscard]] std::optional<QPointF> visiblePixel(double mapX, double mapY) const;
     /*!
+     * \brief Where a scene point (x = mapX, y = -mapY) shows on the mesh as drawn, in logical
+     *        pixels: the ground under it while the mesh lies on the ground, else its bed through
+     *        the relief (as placedMeshLabels). Nothing behind the eye; not culled to the view.
+     */
+    [[nodiscard]] std::optional<QPointF> groundPixel(const QPointF &scene) const;
+    /*!
+     * \brief Where a scene point at \p meters of elevation shows through the relief, in logical
+     *        pixels (the groundwater table under a profile marker). Nothing behind the eye.
+     */
+    [[nodiscard]] std::optional<QPointF> elevationPixel(const QPointF &scene, double meters) const;
+    /*!
      * \brief Phase D, D4: meshLabels() placed as the view shows them now (placeMeshLabels), each
      *        point on the mesh as drawn (the ground under it while the mesh lies on the ground,
      *        else its bed): in the view, before the horizon, not behind the terrain.
@@ -400,6 +424,7 @@ public:
     [[nodiscard]] MapExtent extent() const override;
     void setExtent(const MapExtent &extent, bool pushUndo = true) override;
     bool zoomToExtent(const MapExtent &canvasExtent) override;
+    void zoomToObject(const MapExtent &bounds, const MapExtent &framed) override;
     bool zoomToSelection(const OpenSWMMVisLayer *onlyLayer = nullptr) override;
     void zoomOut(double factor = 2.0) override;
     void zoomAroundCursor(double factor, const QPoint &viewportPos) override;
@@ -458,6 +483,10 @@ private:
      *        bed and the network's inverts; 0 with neither. A kind change rebuilds the network.
      */
     void syncReference();
+    /*! \brief Datum (owner 2026-12-09), syncReference's rule off a terrain: the lowest of a
+     *  shown mesh's lowest bed \p meshLowest (+infinity: none) and the network's inverts; 0 with
+     *  neither. */
+    [[nodiscard]] double planeDatum(double meshLowest) const;
     /*!
      * \brief Owner 2026-12-10 (imagery on the Ground): tells the item whether the imagery drapes
      *        onto the mesh at its bed (the Ground is the mesh bed) and the bed's highest point.
@@ -500,6 +529,10 @@ private:
     /*! \brief S2 (B3): the worker's locator came back: adopted when the geometry and relief
      *  are still the ones it was built for, else built again for the current ones. */
     void onMeshLocatorReady();
+    /*! \brief C-6 M2 (2026-12-25): a frame was rendered: a locator whose tables the GPU holds
+     *  whole is kept as a slim copy (every whole copy dropped); a slim one the GPU lost the
+     *  tables of (a device reset) is built again. */
+    void onFrameRendered();
     /*! \brief S5e (2026-12-13): the water built beside the geometry shown came back: adopted
      *  while that geometry and the water row are shown, then published by the view's pass. */
     void onWaterReady();
@@ -511,6 +544,13 @@ private:
     /*! \brief Scalability S5b: the worker's bare geometry came back: kept for rebuildMesh, which
      *  adopts it while it still is what is shown, else asks for the current one. */
     void onMeshGeometryReady();
+    /*! \brief D5-O1 (2026-12-23): the shown results layer's worker handed over its topology
+     *  before its adoption: the bare geometry, its locator and its water start from it (no read
+     *  of the layer), in a slot of their own the passes for the still-empty layer leave alone. */
+    void onMeshTopologyHandedOver();
+    /*! \brief D5-O1: the geometry started from a handed-over topology came back: kept for
+     *  rebuildMesh, which adopts it once the layer has adopted the same build. */
+    void onMeshEarlyGeometryReady();
     /*! \brief S2 (B3): a burst of terrain tiles under the mesh settled (the drape timer): with a
      *  Locator geometry the leaves' bands are rebuilt and the markers re-placed, nothing else;
      *  with the prism geometry the mesh is re-placed as before. */
@@ -532,6 +572,13 @@ private:
      *        the levels only, a style edit the look.
      */
     void publishWater(SWMM2DResultsLayer *results);
+    /*! \brief Whether \p results' "Groundwater table (3D)" row draws: shown, not transparent,
+     *         and the results carry a water table. */
+    [[nodiscard]] bool groundwaterTableShown(const SWMM2DResultsLayer *results) const;
+    /*! \brief Whether the water's triangles are needed: the water's row or the table's draws. */
+    [[nodiscard]] bool waterGeometryWanted(const SWMM2DResultsLayer *results) const;
+    /*! \brief The table's levels at the step shown and its look, or none when \p on is false. */
+    void publishGroundwaterTable(SWMM2DResultsLayer *results, bool on);
     /*!
      * \brief S5e (2026-12-14): holds \p results' frames to the whole mesh while the view shows
      *        them (SWMM2DResultsLayer::setRegionalSurfaceAllowed); the layer held before (null:
@@ -609,12 +656,24 @@ private:
     void updateCursor();
     void updateMarker();
     void restack();
+    /*! \brief Tells the canvas which part of the map the view controls cover (the legend stays
+     *         clear of it); none while the 2D map shows. */
+    void updateControlsArea();
     void onCameraChanged();
     void followCanvas();
     bool navigate(QEvent *event);
     [[nodiscard]] OpenSWMMVisMapTool *attachedTool() const;
     [[nodiscard]] MapExtent modelExtent() const;
-    [[nodiscard]] double rangeToFit(const MapExtent &extent) const;
+    /*! \brief The distance that fits \p extent, seen from \p heading (degrees from the canvas's
+     *         north) at \p tilt (from straight down). */
+    [[nodiscard]] double rangeToFit(const MapExtent &extent, double heading = 0.0,
+                                    double tilt = 0.0) const;
+    /*!
+     * \brief Where to look (\p target, on the ground) and from how far (\p range), as the camera is
+     *        turned now, for \p bounds and a margin to fill the view.
+     * \return False when the bounds cannot be placed.
+     */
+    [[nodiscard]] bool viewOf(const MapExtent &bounds, Vec3d &target, double &range) const;
 
     MapCanvas *m_canvas = nullptr;
     MapSurfaceNotifier *m_notifier = nullptr;
@@ -760,6 +819,27 @@ private:
     /*! \brief S5b: starts the worker build of \p job's bare geometry. */
     void startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *mesh,
                            const MeshGeometryJob &job);
+    /*! \brief S5b / D5-O1: the worker build of \p job's bare geometry from \p topology, or (when
+     *  null) from \p results' topology read there under \p read, on \p relief (a worker's copy);
+     *  its locator and its water are started beside it when wanted. */
+    QFuture<MeshGeometryResult> runMeshGeometry(const SWMM2DResultsLayer *results,
+                                                std::shared_ptr<QPromise<void>> read,
+                                                std::shared_ptr<const MeshTopology> topology,
+                                                const MeshGeometryJob &job, HeightField relief);
+    /*! \brief D5-O1: the geometry started from a handed-over topology is not wanted: pending,
+     *  it is kept for the close (keepMeshEarlyJob); landed, it goes. */
+    void dropMeshEarly();
+    /*! \brief D5-O1: keeps \p job, a dropped geometry started from a handed-over topology, until
+     *  it is done: the destructor waits for it, then for its locator and its water. */
+    void keepMeshEarlyJob(const QFuture<MeshGeometryResult> &job);
+    QList<QFuture<MeshGeometryResult>> m_meshEarlyJobs; ///< keepMeshEarlyJob's, not yet done.
+    /// D5-O1: the geometry started from a handed-over topology: its job (the layer's reserved
+    /// revision), the layer's launch (sceneBuildGeneration()), and its result once landed.
+    MeshGeometryJob m_meshEarlyJob;
+    quint64 m_meshEarlyGeneration = 0;
+    QFutureWatcher<MeshGeometryResult> *m_meshEarlyWatcher = nullptr;
+    bool m_meshEarlyPending = false;
+    std::optional<MeshGeometryResult> m_meshEarlyDone;
     /*! \brief S5 (2026-12-12): a locator job's work, on a worker: the locator of \p topology in
      *  a frame of its own (PROJ is per thread), with its bands under a terrain. */
     static MeshLocatorResult buildMeshLocatorJob(const MeshTopology &topology,
@@ -794,6 +874,8 @@ private:
     bool m_meshLocatorJobWithGeometry = false; ///< S5: the pending job is a geometry's.
     bool m_meshGeometryOffGui = false; ///< S5b: meshGeometryBuiltOffGuiThread().
     bool m_meshTopologyOffGui = false; ///< S5b: meshTopologyReadOffGuiThread().
+    /// D5-O1: meshGeometryFromHandOver().
+    bool m_meshFromHandOver = false;
     /// S2 (Slice C): under a terrain the bands are built off the GUI thread, one build at a
     /// time; a request during a build is kept for one more after it.
     struct MeshBandsResult {
@@ -816,6 +898,16 @@ private:
     // P5.7d: the water over the 2D results, published by publishWater().
     std::shared_ptr<const WaterSnapshot> m_waterSnapshot;
     std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;
+    // The groundwater table on the water's triangles: its levels and the step they were tried
+    // for (a step without a table is not read again), and whether the results carry one.
+    std::shared_ptr<const WaterLevelsSnapshot> m_groundwaterTable;
+    const void *m_gwTableTriedOf = nullptr;
+    int m_gwTableTriedTime = -2;
+    quint64 m_gwTableTriedFrame = 0;
+    quint64 m_gwTableTriedGeom = 0;
+    mutable const void *m_gwHasOf = nullptr;
+    mutable int m_gwHasGeneration = -1;
+    mutable bool m_gwHas = false;
     quint64 m_waterMeshRevision = 0; ///< The mesh snapshot's revision m_waterSnapshot follows.
     bool m_waterFromJob = false;     ///< S5e: waterFromJob().
     bool m_waterPending = false;     ///< S5e: waterPending().
@@ -832,6 +924,7 @@ private:
     bool m_resultColorsDirty = true;
     ui::ViewReadout *m_readout = nullptr;
     ui::PlanLockChip *m_lockChip = nullptr;
+    ui::OnlineTerrainPrompt *m_onlinePrompt = nullptr;
     ui::ViewControlsOverlay *m_viewControls = nullptr;
     QPointer<UnitSystem> m_units;
     QPointer<TerrainDisplayModel> m_terrainDisplay;

@@ -78,6 +78,7 @@ struct FigureSpec {
     QString sortColumn;         //!< sort a table by this header, ascending
     QString hostSelect;         //!< item to select in the MAIN WINDOW before \a action fires
     QString hostSelectIn;       //!< scope \a hostSelect to this panel (objectName or class)
+    bool hostSelectFirst = false; //!< widget row: select before its \a action, not after \a page
     QStringList
         clicks;       //!< buttons to press in the target; the LAST one's dialog becomes the target
     QString column;   //!< scroll the target's table to this column header

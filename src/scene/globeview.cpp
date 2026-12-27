@@ -23,6 +23,7 @@
 #include "render/flowparticles.h"
 #include "render/sublayers/resultvectorsublayer.h"
 #include "render/sublayers/watersurfacesublayer.h"
+#include "render/sublayers/groundwatertablesublayer.h"
 #include "map/mapcanvas.h"
 #include "map/mapsurfacenotifier.h"
 #include "map/tools/maptool.h"
@@ -48,6 +49,7 @@
 #include "core/preferencesmanager.h"
 #include "core/swmmunits.h"
 #include "core/unitsystem.h"
+#include "ui/widgets/onlineterrainprompt.h"
 #include "ui/widgets/planlockchip.h"
 #include "ui/widgets/viewcontrolsoverlay.h"
 #include "ui/widgets/viewreadout.h"
@@ -87,7 +89,10 @@ constexpr int kViewSignalMs = 50;         ///< extentChanged and scaleChanged, a
 constexpr int kOffScreen = -100000;       ///< toPixelCoords for a point behind the eye.
 constexpr double kPadFraction = 0.1;      ///< zoomToExtent's margin, as MapCanvas.
 constexpr double kClickSlop = 4.0; ///< Owner 2026-12-09: a right press moved less is a click, px.
-constexpr double kPointPadMeters = 100.0; ///< zoomToExtent's margin around a point, as MapCanvas.
+constexpr double kPointPadMeters = 100.0; ///< flyToModel's margin around a point, as MapCanvas.
+/// zoomToExtent shows at least this far around the center (owner 2026-12-25): a manhole, about
+/// 1 m by 3 m, stays in its street. The map's 100 m left the eye 275 m off.
+constexpr double kLeastHalfMeters = 10.0;
 constexpr double kGridPixels = 100.0;     ///< The flat frame's grid and the scale bar's step.
 
 bool finiteExtent(const MapExtent &e)
@@ -189,6 +194,35 @@ struct PassPhases {
     }
 };
 
+/*!
+ * \brief D5-O1 (2026-12-23): a handed-over topology's bed range, standing in for the layer's
+ *        bed (LayerMeshBed, the same range once the layer has adopted it) where only the range
+ *        counts: the ground's kind (HeightField::kind) and the datum.
+ */
+class BedRange final : public MeshBedProvider
+{
+public:
+    explicit BedRange(const std::vector<double> &bed)
+    {
+        for (const double z : bed)
+            if (std::isfinite(z)) {
+                m_min = std::min(m_min, z);
+                m_max = std::max(m_max, z);
+            }
+    }
+    [[nodiscard]] std::optional<double> bedAt(double, double) const override
+    {
+        return std::nullopt;
+    }
+    [[nodiscard]] double minBed() const override { return m_min; }
+    [[nodiscard]] double maxBed() const override { return m_max; }
+    [[nodiscard]] double cellMeters() const override { return 10.0; }
+
+private:
+    double m_min = std::numeric_limits<double>::infinity();
+    double m_max = -std::numeric_limits<double>::infinity();
+};
+
 } // namespace
 
 GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
@@ -232,6 +266,7 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_item->setCamera(m_camera);
     m_item->setImageSource(m_imagery);
     m_item->setHeightSource(m_terrain);
+    connect(m_item, &GlobeSceneItem::frameRendered, this, &GlobeView::onFrameRendered); // C-6 M2
     // P3.4: picks meet the terrain, and the network sits on it (rebuilt as its tiles arrive).
     m_heightField.setProvider(m_terrain);
     m_heightField.setMeshBed(&m_meshBed); // Datum: the 2D mesh's bed is the ground without a DEM
@@ -248,9 +283,13 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_lockChip = new ui::PlanLockChip(this, m_camera);
     connect(m_lockChip, &ui::PlanLockChip::lockRequested, this,
             [this] { m_navigation->changeMode(SceneCameraModel::Mode::Plan, true); });
+    m_onlinePrompt = new ui::OnlineTerrainPrompt(this);
+    connect(m_terrain, &TerrainTileSource::probed, m_readout, qOverload<>(&QWidget::update));
     m_viewControls = new ui::ViewControlsOverlay(this, m_camera, m_navigation);
     connect(m_viewControls, &ui::ViewControlsOverlay::escaped, this,
             [this] { setFocus(Qt::ShortcutFocusReason); });
+    connect(m_viewControls, &ui::ViewControlsOverlay::coveredRectChanged, this,
+            &GlobeView::updateControlsArea);
 
     m_viewTimer = new QTimer(this);
     m_viewTimer->setSingleShot(true);
@@ -288,6 +327,15 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
         if (m_shown)
             setExtent(framed);
     });
+    connect(canvas, &MapCanvas::boundsFramed, this, [this](const MapExtent &bounds) {
+        Vec3d target;
+        double range = 0.0;
+        if (!m_shown || !viewOf(bounds, target, range))
+            return;
+        m_cameraOwned = true;
+        m_navigation->stopAnimation();
+        m_camera->lookAt(target, range, m_camera->heading(), m_camera->tilt());
+    });
     m_meshTimer = new QTimer(this);
     m_meshTimer->setSingleShot(true);
     m_meshTimer->setInterval(0);
@@ -310,6 +358,9 @@ GlobeView::GlobeView(MapCanvas *canvas) : QWidget(canvas), m_canvas(canvas)
     m_meshGeometryWatcher = new QFutureWatcher<MeshGeometryResult>(this); // S5b
     connect(m_meshGeometryWatcher, &QFutureWatcherBase::finished, this,
             &GlobeView::onMeshGeometryReady);
+    m_meshEarlyWatcher = new QFutureWatcher<MeshGeometryResult>(this); // D5-O1
+    connect(m_meshEarlyWatcher, &QFutureWatcherBase::finished, this,
+            &GlobeView::onMeshEarlyGeometryReady);
     m_meshBandsWatcher = new QFutureWatcher<MeshBandsResult>(this);
     connect(m_meshBandsWatcher, &QFutureWatcherBase::finished, this, &GlobeView::onMeshBandsReady);
     m_waterWatcher = new QFutureWatcher<std::shared_ptr<const WaterSnapshot>>(this); // S5e
@@ -392,6 +443,16 @@ GlobeView::~GlobeView()
         m_meshGeometryWatcher->waitForFinished();
         keepMeshLocatorJob(m_meshGeometryWatcher->result().locator);
         keepWaterJob(m_meshGeometryWatcher->result().water); // S5e
+    }
+    // D5-O1: and the geometries started from a handed-over topology (pending, or dropped), then
+    // their locators and waters below.
+    disconnect(m_meshEarlyWatcher, nullptr, this, nullptr);
+    if (m_meshEarlyPending)
+        keepMeshEarlyJob(m_meshEarlyWatcher->future());
+    for (QFuture<MeshGeometryResult> &job : m_meshEarlyJobs) {
+        job.waitForFinished();
+        keepMeshLocatorJob(job.result().locator);
+        keepWaterJob(job.result().water);
     }
     disconnect(m_meshBandsWatcher, nullptr, this, nullptr);
     if (m_meshBandsPending)
@@ -569,6 +630,8 @@ void GlobeView::watchLayer(OpenSWMMVisLayer *layer)
                 &GlobeView::invalidateMeshColors, Qt::UniqueConnection);
         connect(results2D, &SWMM2DResultsLayer::highlightedCellsChanged, this,
                 &GlobeView::invalidateMeshSelection, Qt::UniqueConnection);
+        connect(results2D, &SWMM2DResultsLayer::topologyHandedOver, this,
+                &GlobeView::onMeshTopologyHandedOver, Qt::UniqueConnection); // D5-O1
         invalidateMesh();
     }
     if (auto *trace = qobject_cast<particles::ParticleTraceLayer *>(layer)) {
@@ -833,6 +896,7 @@ void GlobeView::rebuildMesh()
         }
         m_meshSource = nullptr;
         m_meshGeometryDone.reset(); // S5b: a geometry landed for it goes with it
+        dropMeshEarly();            // D5-O1: likewise
         m_waterPending = false;     // S5e: and a water landing for it
         m_meshBed.clear(); // Datum: no mesh, no bed under the network
         syncReference();
@@ -891,10 +955,35 @@ void GlobeView::rebuildMesh()
         // S5b (2026-12-12): a bare geometry (the 10M path: 1-2 s of the GUI thread there) is
         // built on a worker and adopted when it lands; triangles are built here, as before.
         const MeshGeometryJob job{source, geomRevision, key};
+        // D5-O1 (2026-12-23): a geometry started from the topology the layer's worker handed over
+        // is this pass's once the layer has adopted that build (the same launch, its reserved
+        // revision) for this placement; while the build runs it waits (the passes for the empty
+        // layer, with their own placement, leave it); else it goes, and the geometry is built
+        // from a read as before.
+        bool early = false;
+        if (m_meshEarlyPending || m_meshEarlyDone) {
+            const bool launch = results && m_meshEarlyJob.source == source &&
+                                results->sceneBuildGeneration() == m_meshEarlyGeneration;
+            if (launch && geomRevision == m_meshEarlyJob.geomRevision && m_meshEarlyJob.key == key)
+                early = true;
+            else if (!launch || geomRevision >= m_meshEarlyJob.geomRevision)
+                dropMeshEarly();
+        }
+        bool fromHandOver = false;
         bool landed = true;
         if (reused) {
             fresh = std::move(m_meshParked);
         } else if (meshBuiltWithoutTriangles(*m_frame, &m_heightField, geometry)) {
+            // D5-O1 (A/B 2026-12-23): shown with the layer's first frame, not before it: a pass
+            // before it builds the cells' fields and water from no values, on this thread.
+            const bool firstFrameComing =
+                results && results->currentTimeIndex() < 0 && results->requestedTimeIndex() >= 0;
+            if (early && m_meshEarlyDone && !firstFrameComing) {
+                m_meshGeometryDone = std::move(m_meshEarlyDone);
+                m_meshEarlyDone.reset();
+                m_meshGeometryDoneJob = job;
+                fromHandOver = true;
+            }
             if (m_meshGeometryDone && m_meshGeometryDoneJob == job) {
                 fresh = std::move(m_meshGeometryDone->snapshot);
                 topology = std::move(m_meshGeometryDone->topology);
@@ -902,6 +991,7 @@ void GlobeView::rebuildMesh()
                 water = m_meshGeometryDone->water;
                 m_meshTopologyOffGui = m_meshGeometryDone->topologyOffGui;
                 m_meshGeometryOffGui = m_meshGeometryDone->snapshotOffGui;
+                m_meshFromHandOver = fromHandOver;
                 if (renderPerf())
                     qCInfo(lcViewPerf).noquote()
                         << QStringLiteral("globe mesh geometry: %1 cells shown %2 ms after its "
@@ -912,7 +1002,7 @@ void GlobeView::rebuildMesh()
                 // One job at a time (the destructor waits for it): another geometry's is asked
                 // for when the running one lands (onMeshGeometryReady).
                 landed = false;
-                if (!m_meshGeometryPending)
+                if (!m_meshGeometryPending && !early) // D5-O1: the early one lands for it
                     startMeshGeometry(results, mesh, job);
             }
         } else {
@@ -922,6 +1012,7 @@ void GlobeView::rebuildMesh()
                 results ? meshTopology(*results) : meshTopology(*mesh, key.metersPerUnit));
             fresh = buildMeshSnapshot(*topology, *m_frame, &m_heightField, geometry);
             m_meshTopologyOffGui = m_meshGeometryOffGui = false;
+            m_meshFromHandOver = false;
         }
         m_meshGeometryDone.reset(); // adopted, or another geometry's
         m_meshParked.reset();
@@ -965,7 +1056,8 @@ void GlobeView::rebuildMesh()
             // were built for (the job's). Done, it comes with the geometry (rebuildMeshLocator
             // hands it on); else it is the locator job pending (onMeshLocatorReady adopts it).
             if (located.isValid() && located.isFinished()) {
-                const MeshLocatorResult built = located.result();
+                // C-6 M2: taken, so no copy of the job's future keeps the whole locator.
+                const MeshLocatorResult built = located.takeResult();
                 m_meshLocator = built.locator;
                 m_meshBands = built.bands;
                 m_meshBandsOffGui = built.bands && built.offGui;
@@ -1000,7 +1092,8 @@ void GlobeView::rebuildMesh()
             // geometry's still pending is not wanted (onMeshGeometryReady keeps it for the close).
             m_waterPending = false;
             if (water.isValid() && water.isFinished()) {
-                if (std::shared_ptr<const WaterSnapshot> built = water.result()) {
+                // C-6 M2: taken, so no copy of the job's future keeps the whole water.
+                if (std::shared_ptr<const WaterSnapshot> built = water.takeResult()) {
                     m_waterSnapshot = std::move(built);
                     m_waterFromJob = true;
                     m_waterMeshRevision = m_meshSnapshot->revision;
@@ -1204,12 +1297,68 @@ void GlobeView::rebuildMeshLocator(SWMM2DResultsLayer *results, SWMM2DMeshLayer 
     rebuildMeshBands();
 }
 
+void GlobeView::onFrameRendered()
+{
+    // C-6 M2 (2026-12-25): once the GPU holds a locator's tables whole, the view keeps a slim copy
+    // of it (the leaves and counts the frames read): the tables were held twice (0.95 GB at 10M
+    // quads, in the same memory as the GPU's copy on Apple silicon). The item takes the slim copy
+    // unless it holds none (a hidden layer's locator, kept here). A slim copy the pass holds
+    // without its tables (a device reset) is built again.
+    const GlobeSceneItem::Uploads uploads = m_item->uploads();
+    // The water likewise (its vertices, 0.93 GB at 10M quads). A slim copy the pass holds without
+    // them is built again by the water's job alone (S5e's, without a geometry): the cells'
+    // topology read here, as rebuildMeshLocator reads it, the rest on a worker; onWaterReady
+    // adopts it, the slim copy staying meanwhile, and the close waits for it (keepWaterJob).
+    if (m_waterSnapshot && !m_waterSnapshot->slim &&
+        uploads.waterWhole == m_waterSnapshot->revision) {
+        const bool shown = m_item->water() == m_waterSnapshot;
+        m_waterSnapshot = slimWaterSnapshot(*m_waterSnapshot);
+        if (shown)
+            m_item->setWater(m_waterSnapshot);
+    } else if (m_waterSnapshot && m_waterSnapshot->slim && uploads.waterWantsFull &&
+               uploads.waterHeld == m_waterSnapshot->revision && !m_waterPending) {
+        SWMM2DResultsLayer *results = mesh2DLayer();
+        if (results && m_meshSource == results && m_meshSnapshot) {
+            auto topology = std::make_shared<const MeshTopology>(meshTopology(*results));
+            auto srs = std::make_shared<SpatialReferenceSystem>(*m_canvas->canvasSRS());
+            const HeightField relief = m_heightField.forWorker();
+            const quint64 geomRevision = results->geomRevision();
+            ++m_waterJobBuilds;
+            m_waterPending = true;
+            const QFuture<std::shared_ptr<const WaterSnapshot>> job =
+                QtConcurrent::run([topology = std::move(topology), srs, relief, geomRevision]() {
+                    const GeoFrame frame(srs.get());
+                    return buildWaterSnapshot(*topology, geomRevision, frame, &relief, srs.get());
+                });
+            keepWaterJob(job);
+            m_waterWatcher->setFuture(job);
+        }
+    }
+    if (!m_meshLocator)
+        return;
+    if (!m_meshLocator->slim && uploads.locatorWhole == m_meshLocator->revision) {
+        const bool shown = m_item->meshLocator() == m_meshLocator;
+        m_meshLocator = slimMeshLocator(*m_meshLocator);
+        if (shown)
+            m_item->setMeshLocator(m_meshLocator);
+    } else if (m_meshLocator->slim && uploads.locatorWantsFull &&
+               uploads.locatorHeld == m_meshLocator->revision) {
+        SWMM2DResultsLayer *results = mesh2DLayer();
+        SWMM2DMeshLayer *mesh = results ? nullptr : meshLayer2D();
+        QObject *source = results ? static_cast<QObject *>(results) : mesh;
+        m_meshLocator.reset();
+        if (m_meshSnapshot && source && source == m_meshSource)
+            rebuildMeshLocator(results, mesh, mesh ? meshMetersPerUnit(*mesh) : 1.0);
+    }
+}
+
 void GlobeView::onMeshLocatorReady()
 {
     if (!m_meshLocatorPending)
         return;
     m_meshLocatorPending = false;
-    const MeshLocatorResult result = m_meshLocatorWatcher->result();
+    // C-6 M2: taken, so no copy of the job's future keeps the whole locator.
+    const MeshLocatorResult result = m_meshLocatorWatcher->future().takeResult();
     SWMM2DResultsLayer *results = mesh2DLayer();
     SWMM2DMeshLayer *mesh = results ? nullptr : meshLayer2D();
     QObject *source = results ? static_cast<QObject *>(results) : mesh;
@@ -1263,8 +1412,16 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
     } else {
         topology = std::make_shared<const MeshTopology>(meshTopology(*mesh, job.key.metersPerUnit));
     }
+    m_meshGeometryWatcher->setFuture(runMeshGeometry(results, std::move(read), std::move(topology),
+                                                     job, m_heightField.forWorker()));
+}
+
+QFuture<GlobeView::MeshGeometryResult>
+GlobeView::runMeshGeometry(const SWMM2DResultsLayer *results, std::shared_ptr<QPromise<void>> read,
+                           std::shared_ptr<const MeshTopology> topology, const MeshGeometryJob &job,
+                           HeightField relief)
+{
     auto srs = std::make_shared<SpatialReferenceSystem>(*m_canvas->canvasSRS());
-    const HeightField relief = m_heightField.forWorker();
     // S5 (2026-12-12): a bare geometry always has a locator (on the ground or at its bed, on a
     // globe), from the same topology and relief: unless the one shown serves it (the same cells,
     // relief and frame: a placement change), it is built in this job, beside the geometry, and
@@ -1283,17 +1440,15 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
     }
     // S5e (2026-12-13): the results' water too, its row shown: it needs only the topology and
     // the relief (built in the view's pass, it was most of that pass at 10M cells).
-    const OpenSWMM::Render::WaterSurfaceSublayer *waterRow =
-        results ? results->waterSurfaceSublayer() : nullptr;
-    const bool withWater = waterRow && waterRow->isVisible() && waterRow->opacity() > 0.0;
+    const bool withWater = waterGeometryWanted(results);
     if (withWater)
         ++m_waterJobBuilds;
     const quint64 geomRevision = job.geomRevision;
     QThread *gui = QThread::currentThread();
     const SWMM2DResultsLayer *layer = results;
-    m_meshGeometryWatcher->setFuture(
-        QtConcurrent::run([layer, read, given = std::move(topology), srs, relief, gui, withLocator,
-                           withWater, geomRevision]() {
+    return QtConcurrent::run(
+        [layer, read = std::move(read), given = std::move(topology), srs, relief, gui, withLocator,
+         withWater, geomRevision]() {
             MeshGeometryResult result;
             result.topology = given;
             if (read) {
@@ -1321,7 +1476,85 @@ void GlobeView::startMeshGeometry(SWMM2DResultsLayer *results, SWMM2DMeshLayer *
                 buildMeshSnapshot(*result.topology, frame, &relief, MeshGroundGeometry::Locator);
             result.snapshotOffGui = QThread::currentThread() != gui;
             return result;
-        }));
+        });
+}
+
+void GlobeView::onMeshTopologyHandedOver()
+{
+    // D5-O1 (2026-12-23): the shown results layer's worker handed over its topology before its
+    // adoption (a saved run's open, asked for when the window shows this view). Where the
+    // geometry is bare (the 10M path) it starts from it now, beside the rest of the layer's build;
+    // rebuildMesh adopts it once the layer has adopted the same build (its reserved revision).
+    auto *results = qobject_cast<SWMM2DResultsLayer *>(sender());
+    if (!m_shown || !m_frame || !results || results != mesh2DLayer())
+        return;
+    std::shared_ptr<const MeshTopology> topology = results->handedOverTopology();
+    if (!topology)
+        return;
+    // The placement the adoption's pass will take (the layer is still empty here): its bed
+    // becomes the mesh bed, the Ground's when the Ground takes one, and off a terrain the datum
+    // (syncReference's rule).
+    const BedRange bed(topology->bed);
+    HeightField adopted = m_heightField;
+    if (adopted.meshBed())
+        adopted.setMeshBed(&bed);
+    if (!adopted.hasTerrain())
+        adopted.setRelief(adopted.exaggeration(), planeDatum(bed.minBed()));
+    const MeshGroundGeometry geometry =
+        m_prismGround ? MeshGroundGeometry::Prism : MeshGroundGeometry::Locator;
+    if (!meshBuiltWithoutTriangles(*m_frame, &adopted, geometry))
+        return;
+    MeshPlacementKey key = meshPlacementKey(1.0); // rebuildMesh's for a results layer
+    key.kind = int(adopted.kind());
+    key.baseHeight = adopted.baseHeight();
+    key.terrainRevision = 0; // a bare geometry's
+    dropMeshEarly();         // an earlier launch's
+    ++m_meshGeometryBuilds;  // no topology read
+    m_meshRequestClock.start();
+    m_meshEarlyJob = {results, topology->geomRevision, key};
+    m_meshEarlyGeneration = results->sceneBuildGeneration();
+    m_meshEarlyPending = true;
+    m_meshEarlyWatcher->setFuture(runMeshGeometry(results, nullptr, std::move(topology),
+                                                  m_meshEarlyJob, adopted.forWorker()));
+}
+
+void GlobeView::onMeshEarlyGeometryReady()
+{
+    if (!m_meshEarlyPending)
+        return;
+    m_meshEarlyPending = false;
+    m_meshEarlyDone = m_meshEarlyWatcher->result();
+    m_meshEarlyDone->topologyOffGui = true;       // built on the layer's worker
+    keepMeshLocatorJob(m_meshEarlyDone->locator); // started in its job
+    keepWaterJob(m_meshEarlyDone->water);
+    // Its pass comes with the layer's adoption (sourceChanged) when that is still to come.
+    SWMM2DResultsLayer *results = mesh2DLayer();
+    if (results && m_meshEarlyJob.source == results &&
+        results->sceneBuildGeneration() == m_meshEarlyGeneration &&
+        results->geomRevision() == m_meshEarlyJob.geomRevision)
+        m_meshTimer->start();
+}
+
+void GlobeView::dropMeshEarly()
+{
+    m_meshEarlyDone.reset();
+    if (!m_meshEarlyPending)
+        return;
+    m_meshEarlyPending = false;
+    keepMeshEarlyJob(m_meshEarlyWatcher->future());
+}
+
+void GlobeView::keepMeshEarlyJob(const QFuture<MeshGeometryResult> &job)
+{
+    m_meshEarlyJobs.removeIf([this](const QFuture<MeshGeometryResult> &f) {
+        if (!f.isFinished())
+            return false;
+        keepMeshLocatorJob(f.result().locator); // still waited for at close
+        keepWaterJob(f.result().water);
+        return true;
+    });
+    if (job.isValid())
+        m_meshEarlyJobs.append(job);
 }
 
 GlobeView::MeshLocatorResult GlobeView::buildMeshLocatorJob(const MeshTopology &topology,
@@ -1358,11 +1591,11 @@ void GlobeView::onWaterReady()
     if (!m_waterPending)
         return;
     m_waterPending = false;
-    std::shared_ptr<const WaterSnapshot> built = m_waterWatcher->result();
+    // C-6 M2: taken, so no copy of the job's future keeps the whole water.
+    std::shared_ptr<const WaterSnapshot> built = m_waterWatcher->future().takeResult();
     SWMM2DResultsLayer *results = mesh2DLayer();
-    const OpenSWMM::Render::WaterSurfaceSublayer *row =
-        results && m_meshSource == results ? results->waterSurfaceSublayer() : nullptr;
-    if (built && row && row->isVisible() && row->opacity() > 0.0 && m_meshSnapshot) {
+    if (built && results && m_meshSource == results && waterGeometryWanted(results) &&
+        m_meshSnapshot) {
         m_waterSnapshot = std::move(built);
         m_waterFromJob = true;
         m_waterMeshRevision = m_meshSnapshot->revision;
@@ -1597,12 +1830,64 @@ void GlobeView::holdWholeSurface(SWMM2DResultsLayer *results)
         results->setRegionalSurfaceAllowed(false);
 }
 
+bool GlobeView::groundwaterTableShown(const SWMM2DResultsLayer *results) const
+{
+    const OpenSWMM::Render::GroundwaterTableSublayer *row =
+        results ? results->groundwaterTableSublayer() : nullptr;
+    if (!row || !row->isVisible() || row->opacity() <= 0.0 || !results->source())
+        return false;
+    // Whether the results carry a table, asked again only for another source or history.
+    const IMesh2DSource *source = results->source();
+    if (source != m_gwHasOf || source->historyGeneration() != m_gwHasGeneration) {
+        m_gwHasOf = source;
+        m_gwHasGeneration = source->historyGeneration();
+        m_gwHas = resultsHaveGroundwaterTable(*results);
+    }
+    return m_gwHas;
+}
+
+bool GlobeView::waterGeometryWanted(const SWMM2DResultsLayer *results) const
+{
+    const OpenSWMM::Render::WaterSurfaceSublayer *water =
+        results ? results->waterSurfaceSublayer() : nullptr;
+    return (water && water->isVisible() && water->opacity() > 0.0) ||
+           groundwaterTableShown(results);
+}
+
+void GlobeView::publishGroundwaterTable(SWMM2DResultsLayer *results, bool on)
+{
+    if (!on || !results || !m_waterSnapshot) {
+        if (m_groundwaterTable) {
+            m_groundwaterTable.reset();
+            m_item->setGroundwaterTable(nullptr);
+        }
+        m_gwTableTriedOf = nullptr;
+        m_item->setGroundwaterTableLook(GroundwaterTableLook{});
+        return;
+    }
+    // A step's table, read once (the results cache its frame).
+    if (m_gwTableTriedOf != results || m_gwTableTriedTime != results->currentTimeIndex() ||
+        m_gwTableTriedFrame != results->frameRevision() ||
+        m_gwTableTriedGeom != results->geomRevision()) {
+        m_gwTableTriedOf = results;
+        m_gwTableTriedTime = results->currentTimeIndex();
+        m_gwTableTriedFrame = results->frameRevision();
+        m_gwTableTriedGeom = results->geomRevision();
+        m_groundwaterTable = buildGroundwaterTableLevels(*results);
+        m_item->setGroundwaterTable(m_groundwaterTable);
+    }
+    m_item->setGroundwaterTableLook(buildGroundwaterTableLook(*results));
+}
+
 void GlobeView::publishWater(SWMM2DResultsLayer *results)
 {
+    const bool ours = results && m_meshSnapshot && m_meshSource == results;
     const OpenSWMM::Render::WaterSurfaceSublayer *row =
-        results && m_meshSnapshot && m_meshSource == results ? results->waterSurfaceSublayer()
-                                                             : nullptr;
-    if (row && row->isVisible() && row->opacity() > 0.0 && !m_waterPending &&
+        ours ? results->waterSurfaceSublayer() : nullptr;
+    const bool waterOn = row && row->isVisible() && row->opacity() > 0.0;
+    // The groundwater table rides the water's triangles: they are built for either row.
+    const bool tableOn = ours && groundwaterTableShown(results);
+    if ((waterOn || tableOn) && !m_waterPending &&
         (!m_waterSnapshot || m_waterMeshRevision != m_meshSnapshot->revision)) {
         m_waterSnapshot = buildWaterSnapshot(*results, *m_frame, &m_heightField);
         ++m_waterGuiBuilds;
@@ -1611,13 +1896,25 @@ void GlobeView::publishWater(SWMM2DResultsLayer *results)
         keepWaterLevelsFor(*m_waterSnapshot);
         m_item->setWater(m_waterSnapshot);
     }
-    if (!row || !row->isVisible() || row->opacity() <= 0.0 || !m_waterSnapshot) {
+    if (!(waterOn || tableOn) || !m_waterSnapshot) {
         if (m_waterSnapshot || m_waterLevels) {
             m_waterSnapshot.reset();
             m_waterLevels.reset();
             m_item->setWater(nullptr);
             m_item->setWaterLevels(nullptr);
         }
+        publishGroundwaterTable(results, false);
+        m_waterAnimate = false;
+        updateWaterClock();
+        setWaterOverTerrain(false);
+        return;
+    }
+    publishGroundwaterTable(results, tableOn);
+    if (!waterOn) {
+        // The table alone: the water draws nothing, its levels are not built.
+        WaterLook hidden = buildWaterLook(*results);
+        hidden.opacity = 0.0;
+        m_item->setWaterLook(hidden);
         m_waterAnimate = false;
         updateWaterClock();
         setWaterOverTerrain(false);
@@ -1802,7 +2099,7 @@ void GlobeView::syncImagery()
     // day; the globe keeps the basemap, and the imagery once seen offset "through the cells" was
     // the tile selection's doing (GlobeRenderer::render reaches up to the bed's top since).
     m_imageryGround = m_heightField.kind();
-    m_imageryTerrain = m_terrainDisplay ? m_terrainDisplay->source().path : QString();
+    m_imageryTerrain = m_terrain->source().path; // what is sampled: an online ground is no DEM
     const auto surfacesOf = [&](const SceneSurface &surface, BasemapTileSource::Layer *out) {
         using Kind = SceneSurface::Kind;
         using Ground = HeightField::SurfaceKind;
@@ -1947,6 +2244,10 @@ void GlobeView::syncTerrain()
         // Terrain "(none)" does.
         if (m_terrainDisplay && m_terrainDisplay->heightSource() != HeightSource::Terrain)
             source = TerrainSource{};
+        if (m_terrainDisplay && m_terrainDisplay->heightSource() == HeightSource::Online)
+            source = onlineTerrainSource();
+        else if (!source.path.isEmpty() && m_terrainDisplay->onlineBeyond())
+            source.beyond = onlineTerrainSource().path;
         extent = geodeticBounds(modelExtent(), *m_frame);
     }
     // The network's elevations come from the terrain: rebuild only when its inputs changed, not
@@ -1954,8 +2255,20 @@ void GlobeView::syncTerrain()
     // revision under the results-color tests.
     const bool extentChanged = m_terrain->setModelExtent(extent);
     const bool sourceChanged = m_terrain->setSource(source);
+    if (sourceChanged)
+        m_readout->update(); // online terrain's credit
     if (extentChanged || sourceChanged)
         invalidateNetwork();
+}
+
+bool GlobeView::showsOnlineTerrain() const
+{
+    return m_terrain->showsOnline();
+}
+
+bool GlobeView::onlineTerrainUnavailable() const
+{
+    return m_terrain->onlineUnavailable();
 }
 
 void GlobeView::syncRelief()
@@ -1996,8 +2309,7 @@ void GlobeView::syncMeshBedGround()
     if (m_imageryOnTheBed != imageryOnTheBed())
         invalidateMeshColors(); // I3: the flat fill comes or goes with the Ground and the world
     // I3b: the layers' surfaces follow the Ground (a terrain becomes the Ground once probed).
-    if (m_imageryGround != m_heightField.kind() ||
-        m_imageryTerrain != (m_terrainDisplay ? m_terrainDisplay->source().path : QString()))
+    if (m_imageryGround != m_heightField.kind() || m_imageryTerrain != m_terrain->source().path)
         scheduleImagerySync();
 }
 
@@ -2023,12 +2335,10 @@ void GlobeView::syncReference()
     if (kind == HeightField::SurfaceKind::Terrain) {
         base = m_terrain->baseHeight(); // the probe's minimum over the model's extent
     } else {
-        std::optional<double> datum = m_networkLowest;
         // A shown mesh counts with the Surface set to the reference plane too: it still draws at
         // its bed, which must not sink under the plane.
-        if (!m_meshBed.isEmpty())
-            datum = std::min(datum.value_or(m_meshBed.minBed()), m_meshBed.minBed());
-        base = datum.value_or(0.0);
+        base = planeDatum(m_meshBed.isEmpty() ? std::numeric_limits<double>::infinity()
+                                              : m_meshBed.minBed());
     }
     if (kind != m_surfaceKind) {
         m_surfaceKind = kind;
@@ -2042,6 +2352,14 @@ void GlobeView::syncReference()
         m_heightField.setRelief(m_heightField.exaggeration(), base);
     }
     syncMeshBedGround(); // the bed's top moves with the bed, the kind with the Ground
+}
+
+double GlobeView::planeDatum(double meshLowest) const
+{
+    std::optional<double> datum = m_networkLowest;
+    if (std::isfinite(meshLowest))
+        datum = std::min(datum.value_or(meshLowest), meshLowest);
+    return datum.value_or(0.0);
 }
 
 void GlobeView::syncLighting()
@@ -2107,9 +2425,16 @@ void GlobeView::setShownOverCanvas(bool shown)
         if (hadFocus)
             m_canvas->setFocus(Qt::OtherFocusReason);
     }
+    updateControlsArea();
     updateCursor();
     m_overlay->update();
     emit viewChanged();
+}
+
+void GlobeView::updateControlsArea()
+{
+    // This view covers the canvas, so its pixels are the canvas's.
+    m_canvas->setControlsArea(m_shown ? m_viewControls->coveredRect() : QRect());
 }
 
 void GlobeView::restack()
@@ -2166,7 +2491,7 @@ void GlobeView::updateCursor()
 
 // ── Camera ──────────────────────────────────────────────────────────────────
 
-double GlobeView::rangeToFit(const MapExtent &e) const
+double GlobeView::rangeToFit(const MapExtent &e, double heading, double tilt) const
 {
     // The extent's width and height on the ground, along its center lines, as chord sums so a
     // whole-world extent is measured around the globe.
@@ -2191,10 +2516,23 @@ double GlobeView::rangeToFit(const MapExtent &e) const
     const double width = along(e.xMin(), e.centerY(), e.xMax(), e.centerY());
     const double height = along(e.centerX(), e.yMin(), e.centerX(), e.yMax());
     const double aspect = this->height() > 0 ? double(this->width()) / this->height() : 1.0;
-    const double half = std::max(0.5 * height, 0.5 * width / std::max(aspect, 1e-6));
-    if (!(half > 0.0))
-        return 0.0;
-    return half / std::tan(0.5 * SceneCameraModel::kFieldOfView * kDegree);
+    const double tanY = std::tan(0.5 * SceneCameraModel::kFieldOfView * kDegree);
+    const double tanX = tanY * std::max(aspect, 1e-6);
+    // Every corner of the extent, turned by the heading and laid back by the tilt, inside the
+    // view: in perspective the near ones are closer to the eye than the center, and look larger.
+    const double h = heading * kDegree;
+    const double t = tilt * kDegree;
+    const double nearer = m_camera->mode() == SceneCameraModel::Mode::Ortho ? 0.0 : std::sin(t);
+    double range = 0.0;
+    for (const double east : {-0.5 * width, 0.5 * width})
+        for (const double north : {-0.5 * height, 0.5 * height}) {
+            const double across = east * std::cos(h) - north * std::sin(h);
+            const double along = north * std::cos(h) + east * std::sin(h);
+            range = std::max(
+                range, std::max(std::abs(across) / tanX, std::abs(along) * std::cos(t) / tanY) -
+                           along * nearer);
+        }
+    return range;
 }
 
 bool GlobeView::frameExtent(const MapExtent &extent)
@@ -2293,6 +2631,7 @@ void GlobeView::setTerrainDisplay(TerrainDisplayModel *model)
         disconnect(m_terrainDisplay, nullptr, this, nullptr);
     m_terrainDisplay = model;
     m_viewControls->setTerrainModel(model);
+    m_onlinePrompt->setModel(model);
     if (model) {
         connect(model, &TerrainDisplayModel::sourceChanged, this, &GlobeView::syncTerrain);
         connect(model, &TerrainDisplayModel::displayChanged, this, &GlobeView::syncRelief);
@@ -2392,7 +2731,7 @@ void GlobeView::flyToModel()
     if (!(range > 0.0))
         range = kPointPadMeters / std::tan(0.5 * SceneCameraModel::kFieldOfView * kDegree);
     m_cameraOwned = true;
-    m_navigation->flyTo(target, range);
+    m_navigation->flyTo(m_camera->aimFor(target), range);
 }
 
 // ── IMapSurface ─────────────────────────────────────────────────────────────
@@ -2589,6 +2928,35 @@ std::optional<QPointF> GlobeView::visiblePixel(double mapX, double mapY) const
     return pixel;
 }
 
+std::optional<QPointF> GlobeView::groundPixel(const QPointF &scene) const
+{
+    if (!m_frame)
+        return std::nullopt;
+    double lon = 0.0;
+    double lat = 0.0;
+    double height = 0.0;
+    if (m_frame->isGlobe() && m_frame->canvasToGeodetic(scene.x(), -scene.y(), lon, lat)) {
+        const std::optional<double> bed =
+            m_heightField.meshOnGround() ? std::nullopt : m_meshBed.bedAt(lon, lat);
+        height = bed ? m_heightField.relief(*bed) : m_heightField.heightAt(lon, lat);
+    }
+    Vec3d world;
+    if (!m_frame->canvasToWorld(scene.x(), -scene.y(), height, world))
+        return std::nullopt;
+    return m_camera->view().pixelAt(world);
+}
+
+std::optional<QPointF> GlobeView::elevationPixel(const QPointF &scene, double meters) const
+{
+    if (!m_frame || !std::isfinite(meters))
+        return std::nullopt;
+    const double height = m_frame->isGlobe() ? m_heightField.relief(meters) : 0.0;
+    Vec3d world;
+    if (!m_frame->canvasToWorld(scene.x(), -scene.y(), height, world))
+        return std::nullopt;
+    return m_camera->view().pixelAt(world);
+}
+
 std::vector<PlacedMeshLabel> GlobeView::placedMeshLabels() const
 {
     if (!m_meshLabels || !m_frame)
@@ -2710,30 +3078,45 @@ void GlobeView::setExtent(const MapExtent &extent, bool /*pushUndo*/)
         return;
     m_cameraOwned = true;
     m_navigation->stopAnimation();
-    m_camera->lookAt(target, range, m_camera->heading(), m_camera->tilt());
+    m_camera->lookAt(m_camera->aimFor(target), range, m_camera->heading(), m_camera->tilt());
+}
+
+bool GlobeView::viewOf(const MapExtent &bounds, Vec3d &target, double &range) const
+{
+    if (!m_frame || !finiteExtent(bounds))
+        return false;
+    const double x = bounds.centerX();
+    const double y = bounds.centerY();
+    // The ground there, not the base height: a tilted view aimed under a hill looks past it.
+    double lon = 0.0;
+    double lat = 0.0;
+    const double ground = m_frame->isGlobe() && m_frame->canvasToGeodetic(x, y, lon, lat)
+                              ? m_heightField.heightAt(lon, lat)
+                              : m_heightField.baseHeight();
+    if (!m_frame->canvasToWorld(x, y, ground, target))
+        return false;
+    const double turned = m_camera->heading() - m_frame->gridNorthHeading(target);
+    range = std::max(rangeToFit(bounds.scaled(1.0 + 2.0 * kPadFraction), turned, m_camera->tilt()),
+                     kLeastHalfMeters / (m_frame->isGlobe() ? 1.0 : m_frame->metersPerUnit()) /
+                         std::tan(0.5 * SceneCameraModel::kFieldOfView * kDegree));
+    target = m_camera->aimFor(target);
+    return true;
 }
 
 bool GlobeView::zoomToExtent(const MapExtent &bounds)
 {
-    if (!m_frame || !finiteExtent(bounds))
-        return false;
-    // The margin MapCanvas::zoomToExtent leaves: 10 %, or 100 m around a point.
-    const double unitsPerMeter = 1.0 / std::max(m_frame->metersPerUnit(), 1e-12);
-    const double padX =
-        bounds.width() > 0.0 ? bounds.width() * kPadFraction : kPointPadMeters * unitsPerMeter;
-    const double padY =
-        bounds.height() > 0.0 ? bounds.height() * kPadFraction : kPointPadMeters * unitsPerMeter;
-    const MapExtent framed(bounds.xMin() - padX, bounds.yMin() - padY, bounds.xMax() + padX,
-                           bounds.yMax() + padY);
     Vec3d target;
-    const double range = rangeToFit(framed);
-    if (!m_frame->canvasToWorld(framed.centerX(), framed.centerY(), m_heightField.baseHeight(),
-                                target) ||
-        !(range > 0.0))
+    double range = 0.0;
+    if (!viewOf(bounds, target, range))
         return false;
     m_cameraOwned = true;
     m_navigation->flyTo(target, range);
     return true;
+}
+
+void GlobeView::zoomToObject(const MapExtent &bounds, const MapExtent & /*framed*/)
+{
+    zoomToExtent(bounds);
 }
 
 bool GlobeView::zoomToSelection(const OpenSWMMVisLayer *onlyLayer)
@@ -2841,6 +3224,7 @@ MeshProfileOverlay *GlobeView::meshProfileOverlay() const
 void GlobeView::setMeshProfileOverlay(MeshProfileOverlay *overlay)
 {
     m_canvas->setMeshProfileOverlay(overlay);
+    m_overlay->update();
 }
 
 void GlobeView::selectOverlayStyle(QObject *style, const QString &title)

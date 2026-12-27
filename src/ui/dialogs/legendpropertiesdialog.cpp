@@ -35,6 +35,7 @@
 #include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -117,6 +118,30 @@ LegendPropertiesDialog::LegendPropertiesDialog(LegendOverlayStyle *style, QWidge
     presets->setText(tr("Presets"));
     presets->setPopupMode(QToolButton::InstantPopup);
     auto *menu = new QMenu(presets);
+    // The built-in looks; the one the legend has now is checked.
+    menu->addAction(tr("Built-in looks"))->setEnabled(false);
+    const std::pair<Style::BuiltinLook, QAction *> looks[] = {
+        {Style::BuiltinLook::Card, menu->addAction(tr("Card (horizontal bars)"))},
+        {Style::BuiltinLook::Classic, menu->addAction(tr("Classic (vertical bars)"))}};
+    for (const auto &[look, action] : looks) {
+        action->setCheckable(true);
+        action->setObjectName(look == Style::BuiltinLook::Card ? QStringLiteral("lookCard")
+                                                               : QStringLiteral("lookClassic"));
+        connect(action, &QAction::triggered, this, [this, look] {
+            if (m_style)
+                m_style->applyPreset(Style::builtinPreset(look));
+        });
+        connect(menu, &QMenu::aboutToShow, action, [this, look, action] {
+            QJsonObject now = m_style ? m_style->presetJson() : QJsonObject();
+            const QJsonObject preset = Style::builtinPreset(look);
+            const QStringList keys = now.keys();
+            for (const QString &key : keys)
+                if (!preset.contains(key)) // where the legend is
+                    now.remove(key);
+            action->setChecked(now == preset);
+        });
+    }
+    menu->addSeparator();
     const QString filter = tr("Legend style (*.oswlegend)");
     connect(menu->addAction(tr("Save style…")), &QAction::triggered, this, [this, filter] {
         const QString path =
@@ -335,7 +360,8 @@ void LegendPropertiesDialog::fontRow(QGridLayout *grid, int row, const QString &
     grid->addWidget(bold, row, 3);
     grid->addWidget(italic, row, 4);
     grid->addWidget(color(colorProperty), row, 5);
-    grid->addWidget(combo(alignmentProperty, alignmentChoices()), row, 6);
+    if (alignmentProperty)
+        grid->addWidget(combo(alignmentProperty, alignmentChoices()), row, 6);
 }
 
 void LegendPropertiesDialog::scheduleRefresh()
@@ -658,9 +684,11 @@ QWidget *LegendPropertiesDialog::buildNodeColorBarPage()
     };
     choice(followOrChoose("nodeRampOrientation", tr("Horizontal"), tr("Vertical")),
            tr("Direction:"), &LegendRampOverrides::orientation);
+    choice(followOrChoose("nodeRampValueLabels", tr("Evenly spaced"), tr("At the two ends")),
+           tr("Value labels:"), &LegendRampOverrides::valueLabels);
     number("nodeRampLength", tr("Length:"), 600, &LegendRampOverrides::length, tr(" px"));
     number("nodeRampThickness", tr("Thickness:"), 80, &LegendRampOverrides::thickness, tr(" px"));
-    number("nodeRampTicks", tr("Values shown:"), 15, &LegendRampOverrides::tickCount, QString());
+    number("nodeRampTicks", tr("Evenly spaced values:"), 15, &LegendRampOverrides::tickCount, QString());
     choice(followOrChoose("nodeRampHighAtTop", tr("High value at the top"),
                           tr("Low value at the top")),
            tr("Vertical bars:"), &LegendRampOverrides::highAtTop);
@@ -1031,6 +1059,8 @@ QWidget *LegendPropertiesDialog::buildFontsTab()
             "layerHeaderAlignment");
     fontRow(grid, 3, tr("Sub-heading"), "subheadingFont", "subheadingColor", "subheadingAlignment");
     fontRow(grid, 4, tr("Item"), "itemFont", "itemColor", "itemAlignment");
+    fontRow(grid, 5, tr("Color bar title"), "rampTitleFont", "rampTitleColor");
+    fontRow(grid, 6, tr("Color bar values"), "rampValueFont", "rampValueColor");
     grid->setColumnStretch(1, 1);
     layout->addWidget(box);
     layout->addStretch(1);
@@ -1105,7 +1135,19 @@ QWidget *LegendPropertiesDialog::buildSymbolsTab()
                                   {tr("Horizontal"), int(Style::RampOrientation::Horizontal)}}));
     rampForm->addRow(tr("Length:"), spin("rampLength", 40, 600));
     rampForm->addRow(tr("Thickness:"), spin("rampThickness", 4, 80));
-    rampForm->addRow(tr("Values:"), spin("rampTickCount", 2, 15));
+    rampForm->addRow(
+        tr("Value labels:"),
+        combo("rampValueLabels", {{tr("At the two ends"), int(Style::ValueLabels::Ends)},
+                                  {tr("Evenly spaced"), int(Style::ValueLabels::Even)}}));
+    rampForm->addRow(tr("Evenly spaced values:"), spin("rampTickCount", 2, 15));
+    auto *openEnd = check("rampOpenEndText", tr("Say \"and above\" at the top value"));
+    openEnd->setToolTip(tr("When the layer's range was set by hand and higher values take the "
+                           "top color"));
+    rampForm->addRow(openEnd);
+    rampForm->addRow(check("rampShowTitle", tr("Title above the bar")));
+    rampForm->addRow(tr("Space below the title:"), spin("rampTitleSpacing", 0, 50));
+    rampForm->addRow(tr("Units:"), combo("rampUnitsInTitle", {{tr("In the title"), 1},
+                                                              {tr("After each value"), 0}}));
     rampForm->addRow(check("rampHighAtTop", tr("High values at the top (vertical bars)")));
     rampForm->addRow(
         tr("Number format:"),

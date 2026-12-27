@@ -841,6 +841,16 @@ MeshSpliceResult spliceMeshCavities(const MeshResult &old, const QVector<bool> &
             coupling.tri = out.oldToNewCell[coupling.tri];
             out.mesh.cellCouplings.append(coupling);
         }
+    // The [2D_REFINEMENT] rows describe the cells and vertices as meshed. A splice that removes,
+    // adds or renumbers any leaves them describing another mesh, and the engine stops an
+    // AMR DYNAMIC run on such a tree: drop them (AMR options page, decision D4).
+    bool unchanged = fills.isEmpty() && !removed.contains(true);
+    for (int i = 0; unchanged && i < out.oldToNewVertex.size(); ++i)
+        unchanged = out.oldToNewVertex[i] == i;
+    if (!unchanged) {
+        out.mesh.refineBase.clear();
+        out.mesh.refineSplit.clear();
+    }
     out.mesh.ok = true;
     return out;
 }

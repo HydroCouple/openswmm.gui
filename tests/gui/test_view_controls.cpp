@@ -12,6 +12,7 @@
  *              Preferences' lighting.
  *            - Collapse and Visible are kept in SWMMVis::ViewControls.
  *            - Keyboard: Left and Right move along the row, Enter activates, Esc returns to the map.
+ *            - The on-map legend, when anchored, stays clear of the controls and their cards.
  *            - Accessible names.
  *            - The 3D View commands follow the active document and act on its camera.
  *            Settings live in tests/output/globe3d/p2/p2.5/settings (reviewable).
@@ -24,13 +25,17 @@
 #include "core/preferencesmanager.h"
 #include "map/mapcanvas.h"
 #include "project/openswmmvisworkspace.h"
+#include "render/legendoverlaystyle.h"
 #include "scene/globesceneitem.h"
 #include "scene/globeview.h"
 #include "scene/scenecameramodel.h"
 #include "scene/scenenavigationcontroller.h"
 #include "scene/sceneviewactions.h"
 #include "swmmvisprojectwindow.h"
+#include "ui/models/maptoolsmodel.h"
 #include "ui/theme/thememanager.h"
+#include "ui/widgets/legendoverlay.h"
+#include "ui/widgets/maptoolsoverlay.h"
 #include "ui/widgets/overlaychrome.h"
 #include "ui/widgets/planlockchip.h"
 #include "ui/widgets/sunpopover.h"
@@ -43,6 +48,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFontMetricsF>
+#include <QJsonObject>
 #include <QLocale>
 #include <QMenu>
 #include <QPointer>
@@ -50,12 +56,16 @@
 #include <QSettings>
 #include <QSlider>
 #include <QTest>
+#include <QToolButton>
 
 #include <cmath>
 
 using openswmmvis::scene::GlobeView;
 using openswmmvis::scene::SceneCameraModel;
 using openswmmvis::scene::SceneViewActions;
+using openswmmvis::ui::LegendOverlay;
+using openswmmvis::ui::MapToolsModel;
+using openswmmvis::ui::MapToolsOverlay;
 using openswmmvis::ui::OverlayColors;
 using openswmmvis::ui::PlanLockChip;
 using openswmmvis::ui::SunPopover;
@@ -148,6 +158,9 @@ private slots:
     void collapseAndVisibleAreSaved();
     void keyboardAlongTheRow();
     void sunPopoverPerSpec();
+    void anchoredLegendStaysClear();
+    void legendMadeBeforeThe3DView();
+    void legendLeavesTheToolWheelFree();
     void readoutByMode();
     void commandsFollowTheDocument();
 };
@@ -573,6 +586,147 @@ void TestViewControls::sunPopoverPerSpec()
     QTest::keyClick(popover, Qt::Key_Escape);
     ViewControlsState::instance()->setVisible(true);
     prefs->resetLighting();
+}
+
+/*! \brief The compass, the row and an open card: what the legend must not cover. */
+static QRegion controlsArea(const ViewControlsOverlay *controls)
+{
+    QRegion area = QRegion(controls->compassRect()) | controls->rowRect();
+    if (const SunPopover *sun = controls->sunPopover(); sun && sun->isVisible())
+        area |= sun->cardRect().translated(sun->pos());
+    return area;
+}
+
+void TestViewControls::anchoredLegendStaysClear()
+{
+    using Style = OpenSWMM::Render::LegendOverlayStyle;
+    Harness h;
+    QVERIFY(h.open());
+    ViewControlsOverlay *controls = h.globe->viewControls();
+    LegendOverlay legend(h.canvas);
+    Style *style = legend.style();
+    style->setTitle(QStringLiteral("A legend wide enough to reach over the buttons"));
+    style->setShowTitle(true);
+    style->setExplicitHeight(200);
+    legend.show();
+    const auto clear = [&] { return !controlsArea(controls).intersects(legend.geometry()); };
+    const auto corner = [&] { // where the bottom-right anchor puts it without the controls
+        return QPoint(h.canvas->width() - 12 - legend.width(), h.canvas->height() - 12 - 200);
+    };
+
+    QCOMPARE(style->anchor(), Style::Anchor::BottomRight);
+    const QJsonObject saved = style->toJson();
+    QVERIFY2(clear(), "bottom right");
+    QCOMPARE(legend.x(), corner().x()); // still on the right edge
+    QCOMPARE(legend.height(), 200);
+    const QPoint above = legend.pos();
+
+    // It follows the compass, which drops a little when the row turns into the lower pill; an open
+    // card moves it further up, until the card closes.
+    const auto gap = [&] { return controls->compassRect().top() - (legend.geometry().bottom() + 1); };
+    QCOMPARE(gap(), 8);
+    ViewControlsState::instance()->setCollapsed(true);
+    QCOMPARE(gap(), 8);
+    ViewControlsState::instance()->setCollapsed(false);
+    QCOMPARE(legend.pos(), above);
+    QTest::mouseClick(controls->sunButton(), Qt::LeftButton);
+    QVERIFY(controls->sunPopover()->isVisible());
+    QVERIFY2(clear(), "an open card");
+    controls->sunPopover()->dismiss();
+    QCOMPARE(legend.pos(), above);
+
+    // Without the controls, and on the 2D map, it is in its corner.
+    ViewControlsState::instance()->setVisible(false);
+    QCOMPARE(legend.pos(), corner());
+    ViewControlsState::instance()->setVisible(true);
+    QCOMPARE(legend.pos(), above);
+    h.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
+    QCOMPARE(legend.pos(), corner());
+    h.window->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
+    QCOMPARE(legend.pos(), above);
+
+    // It follows the window, and scrolls when there is no room for all of it.
+    for (const QSize &size : {QSize(700, 420), QSize(1100, 800)}) {
+        h.window->resize(size);
+        QTRY_VERIFY2(clear(), qPrintable(QStringLiteral("%1 px high").arg(size.height())));
+        QVERIFY(h.canvas->rect().contains(legend.geometry()));
+    }
+    QCOMPARE(style->toJson(), saved); // only the place on screen changed
+
+    // Every other anchor: a legend that reaches the controls ends above them, one that does not
+    // stays where it was.
+    style->setExplicitHeight(2000);
+    for (const auto anchor : {Style::Anchor::TopRight, Style::Anchor::Right}) {
+        style->setAnchor(anchor);
+        QVERIFY2(clear(), "a tall legend on the right");
+        QCOMPARE(legend.y(), 12);
+    }
+    style->setExplicitHeight(100);
+    style->setAnchor(Style::Anchor::TopRight);
+    QCOMPARE(legend.y(), 12);
+    style->setAnchor(Style::Anchor::BottomLeft);
+    QCOMPARE(legend.pos(), QPoint(12, h.canvas->height() - 12 - 100));
+
+    // Where the user dragged it, it stays, also over the controls.
+    const QPoint dragged(h.canvas->width() - legend.width() - 20, controls->compassRect().top());
+    style->setAnchor(Style::Anchor::Free);
+    legend.move(dragged);
+    QVERIFY(!clear());
+    ViewControlsState::instance()->setCollapsed(true);
+    ViewControlsState::instance()->setCollapsed(false);
+    QCOMPARE(legend.pos(), dragged);
+}
+
+void TestViewControls::legendMadeBeforeThe3DView()
+{
+    // A project opened on the 2D map with its legend shown, then switched to 3D.
+    MapCanvas canvas;
+    canvas.resize(900, 700);
+    LegendOverlay legend(&canvas);
+    legend.style()->setTitle(QStringLiteral("Made first"));
+    legend.style()->setShowTitle(true);
+    legend.show();
+    canvas.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&canvas));
+    GlobeView globe(&canvas);
+    globe.setShownOverCanvas(true);
+    QTRY_VERIFY(!controlsArea(globe.viewControls()).intersects(legend.geometry()));
+}
+
+void TestViewControls::legendLeavesTheToolWheelFree()
+{
+    // On a short map a legend above the controls would reach the tool wheel, a quarter of the way
+    // down the right edge: it sits to the left of the controls instead.
+    Harness h;
+    QVERIFY(h.open());
+    const ViewControlsOverlay *controls = h.globe->viewControls();
+    MapToolsModel tools;
+    MapToolsOverlay wheel(h.canvas, &tools);
+    QVERIFY(wheel.isVisible());
+    LegendOverlay legend(h.canvas);
+    legend.style()->setTitle(QStringLiteral("A legend over the buttons"));
+    legend.style()->setShowTitle(true);
+    legend.style()->setExplicitHeight(200);
+    legend.show();
+    const auto overHub = [&] { return legend.geometry().intersects(wheel.hub()->geometry()); };
+    const auto besideTheControls = [&] {
+        return legend.geometry().right() + 1 == controls->rowRect().left() - 8 &&
+               legend.geometry().bottom() + 1 == h.canvas->height() - 12;
+    };
+    // Room for both: above the controls, on the right edge.
+    QVERIFY(!overHub());
+    QCOMPARE(legend.geometry().right() + 1, h.canvas->width() - 12);
+    QCOMPARE(controls->compassRect().top() - (legend.geometry().bottom() + 1), 8);
+    // No room: beside them, at its full height.
+    legend.style()->setExplicitHeight(h.canvas->height() - 200);
+    QVERIFY(!overHub());
+    QVERIFY(!controlsArea(controls).intersects(legend.geometry()));
+    QVERIFY(besideTheControls());
+    QCOMPARE(legend.height(), h.canvas->height() - 200);
+    // The wheel hidden: above again.
+    tools.setVisible(false);
+    legend.style()->setExplicitHeight(h.canvas->height() - 201);
+    QCOMPARE(legend.geometry().right() + 1, h.canvas->width() - 12);
 }
 
 void TestViewControls::readoutByMode()

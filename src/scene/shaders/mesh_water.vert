@@ -30,14 +30,16 @@ layout(std140, binding = 0) uniform Water {
     vec4 sunEye;         // R30: the sun in eye space, shading strength (0: unlit)
     vec4 shallow;        // straight RGB
     vec4 deep;           // straight RGB
-    vec4 waves[4];       // per ripple: direction east and north, wavenumber (rad/m), steepness
+    vec4 waves[4];       // the four ripples' directions east, their directions north, their
+                         // wavenumbers (rad/m), their steepnesses
     vec4 phases;         // per ripple: its phase on the clock (rad)
     vec4 flow;           // the flow map: the two phases' ages (s) and weights
     vec4 chop;           // the chop's drift (meters), cell (meters), slope per unit gradient
     vec4 edge;           // R37: minimum depth (meters), line width (device px), least opacity
     vec4 edgeColor;      // R37: the boundary line, straight RGB and alpha
     vec4 depth;          // the cells' depth bias (mesh_cells.vert): relative, additive, -, -
-    vec4 exposure;       // R38: the sun's brightness on the lit body (1 unlit), -, -, -
+    vec4 exposure;       // R38: the sun's brightness on the lit body (1 unlit); the far
+                         // glitter's twinkle clock (turns); the wind's heading (east, north)
     vec4 gust;           // the wind's gusts: drift (meters, wrapped), patch cell (meters), contrast
     vec4 flowRough;      // the current: roughness gain, speed of full gain (m/s); turbidity cell
                          // (meters), turbidity contrast

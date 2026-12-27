@@ -26,7 +26,12 @@
 #include "map/mapcanvas.h"
 #include "map/mapundostack.h"
 #include "map/textlayercommands.h"
+#include "plot/profileplotwidget.h"
+#include "plot/profileplotoptions.h"
+#include "plot/groundwatersectionstyle.h"
 #include "project/modelannotations.h"
+#include "project/savedprofilebinding.h"
+#include "project/profilesectionstore.h"
 #include "project/openswmmvisworkspace.h"
 #include "project/projectserializer.h"
 #include "swmmvisprojectwindow.h"
@@ -35,6 +40,9 @@
 #include <QDir>
 #include <QFile>
 #include <QSignalSpy>
+#include <QToolButton>
+#include <QSettings>
+#include <QAction>
 #include <QTest>
 #include <QUndoStack>
 
@@ -130,6 +138,7 @@ class TestModelAnnotationLayers : public QObject
 private slots:
     void initTestCase();
     void modelLabelsBecomeOneTextLayer();
+    void openingIsNotAnEdit();
     void editsAreWrittenToTheModel();
     void changesLabelsCannotHoldWriteNothing();
     void addDeleteAndUndoKeepTheModelInStep();
@@ -141,12 +150,19 @@ private slots:
     void projectKeepsHowTheBackdropIsShown();
     void renamedLinksFollowIntoSavedProfiles();
     void profilePlotSavesItsLinks();
+    void savedNetworkProfileFollowsEditsAndReverts();
     void geoPackageModelKeepsLabelsBackdropAndProfiles();
 };
 
 void TestModelAnnotationLayers::initTestCase()
 {
     QVERIFY(QDir().mkpath(outputDir()));
+    // Settings the profile writes (track options, groundwater display) stay in the output folder.
+    QCoreApplication::setOrganizationName(QStringLiteral("OpenSWMMModelAnnotations"));
+    QCoreApplication::setApplicationName(QStringLiteral("ModelAnnotations"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       outputDir() + QStringLiteral("/settings"));
 }
 
 void TestModelAnnotationLayers::modelLabelsBecomeOneTextLayer()
@@ -171,6 +187,41 @@ void TestModelAnnotationLayers::modelLabelsBecomeOneTextLayer()
     QVERIFY(outfall->font().italic());
     QCOMPARE(labels->modelAnchor(outfall->id()), QStringLiteral("O1"));
     QVERIFY(sameModelLabels(modelLabelsOf(*labels), engineLabels(window.get())));
+}
+
+void TestModelAnnotationLayers::openingIsNotAnEdit()
+{
+    // The labels and backdrop are what the file holds, so opening the model or reopening its
+    // project leaves nothing to save; changing the labels still does (issue #29).
+    const QString deck = freshDeck(QStringLiteral("clean.inp"));
+    const QString oswp = outputDir() + QStringLiteral("/clean.oswp");
+    QFile::remove(oswp);
+    QString error;
+    {
+        std::unique_ptr<SWMMVisProjectWindow> window(openWindow(deck));
+        QVERIFY(window);
+        OpenSWMMVisAnnotationLayer *labels = findModelLabelsLayer(window->canvas()->layers());
+        QVERIFY(labels);
+        QVERIFY(openedBackdrop(window.get()));
+        QVERIFY2(!window->hasChanges(), "opening a model with labels is not an edit");
+        labels->setName(QStringLiteral("Street names"));
+        QVERIFY(window->hasChanges());
+        QVERIFY2(ProjectSerializer::saveToFile(oswp, window.get(), &error), qPrintable(error));
+    }
+    std::unique_ptr<SWMMVisProjectWindow> window(openWindow(deck));
+    QVERIFY(window);
+    QVERIFY2(ProjectSerializer::applyFromFile(oswp, window.get(), &error), qPrintable(error));
+    OpenSWMMVisAnnotationLayer *labels = findModelLabelsLayer(window->canvas()->layers());
+    QVERIFY(labels);
+    QCOMPARE(labels->name(), QStringLiteral("Street names"));
+    QVERIFY2(!window->hasChanges(), "reopening a project is not an edit");
+    labels->annotations().first()->setX(labels->annotations().first()->x() + 5.0);
+    QVERIFY(window->hasChanges());
+    window->setHasChanges(false);
+    auto *notes = new OpenSWMMVisAnnotationLayer(QStringLiteral("Notes"));
+    notes->setParent(window->canvas());
+    window->canvas()->addLayer(notes, false);
+    QVERIFY2(window->hasChanges(), "a text layer the user adds is an edit");
 }
 
 void TestModelAnnotationLayers::editsAreWrittenToTheModel()
@@ -479,6 +530,94 @@ void TestModelAnnotationLayers::profilePlotSavesItsLinks()
                                         {QStringLiteral("C2"), QStringLiteral("C3")}}));
     QVERIFY(!plot.saveProfileAs(QStringLiteral("   "), &error));
     QVERIFY(plot.findChild<QAction *>(QStringLiteral("saveProfile")));
+}
+
+/**
+ * @brief A network profile saved under a name goes to the project and the model's [PROFILES];
+ * it then follows its edits (display options, station, zoom, groundwater display); Revert returns
+ * to the last Save; a second tab opens it without marking the project changed, and a tab on other
+ * pipes refuses it. Saved profiles counts the project's and the model's profiles once each.
+ */
+void TestModelAnnotationLayers::savedNetworkProfileFollowsEditsAndReverts()
+{
+    const QString deck = freshDeck(QStringLiteral("saved_network_profile.inp"));
+    std::unique_ptr<SWMMVisProjectWindow> window(openWindow(deck));
+    QVERIFY(window);
+    const SWMM_Engine engine = window->modelLayer()->engine();
+    ProfileRouter::Path path;
+    QString error;
+    QVERIFY2(profilePath(engine, {QStringLiteral("C2"), QStringLiteral("C3")}, &path.nodes,
+                         &path.linkIds, &error),
+             qPrintable(error));
+    ProfilePlotDialog plot(window->modelLayer(), nullptr, path, window.get());
+    auto *store = ProfileSectionStore::forOwner(window.get());
+    auto *save = plot.findChild<QAction *>(QStringLiteral("saveProfile"));
+    auto *revert = plot.findChild<QAction *>(QStringLiteral("revertProfile"));
+    auto *list = plot.findChild<QToolButton *>(QStringLiteral("savedProfilesButton"));
+    auto *options = plot.findChild<ProfilePlotOptions *>();
+    auto *chart = plot.findChild<ProfilePlotWidget *>();
+    QVERIFY(save && revert && list && options && chart);
+    QVERIFY(!revert->isEnabled());
+    QCOMPARE(list->text(), QStringLiteral("Saved profiles (1)")); // the model's Main line
+
+    QVERIFY2(plot.saveProfileAs(QStringLiteral("Lower reach"), &error), qPrintable(error));
+    QCOMPARE(store->definitions().size(), 1);
+    const auto saved = store->definitions()[0];
+    QCOMPARE(saved.kind, ProfileSection::ProfileKind::Network);
+    QCOMPARE(saved.title, QStringLiteral("Lower reach"));
+    QCOMPARE(saved.networkLinks, (QStringList{QStringLiteral("C2"), QStringLiteral("C3")}));
+    QCOMPARE(saved.networkNodes,
+             (QStringList{QStringLiteral("J2"), QStringLiteral("J3"), QStringLiteral("O1")}));
+    QCOMPARE(plot.windowTitle(), QStringLiteral("Lower reach"));
+    QCOMPARE(readProfiles(engine).last().name, QStringLiteral("Lower reach"));
+    QCOMPARE(list->text(), QStringLiteral("Saved profiles (2)"));
+    QVERIFY(revert->isEnabled());
+
+    auto entry = [&] { return store->definitions()[0]; };
+    const bool egl = !options->currentEgl();
+    options->setCurrentEgl(egl);
+    ProfilePlotOptions read;
+    QVERIFY2(read.fromJson(entry().displayOptions, &error), qPrintable(error));
+    QCOMPARE(read.currentEgl(), egl);
+    chart->setStationCursor(120.0);
+    emit chart->stationCursorChanged(120.0);
+    QVERIFY(entry().view);
+    QCOMPARE(entry().view->markerStation, 120.0);
+    chart->setVisibleXRange(50.0, 150.0);
+    QVERIFY(entry().view->zoom);
+    QCOMPARE(entry().view->zoom->xMinimum, 50.0);
+    const bool table = !plot.groundwaterStyle()->showTable();
+    plot.groundwaterStyle()->setShowTable(table);
+    QCOMPARE(entry().view->groundwater.value("values").toObject().value("showTable").toBool(),
+             table);
+
+    revert->trigger();
+    QCOMPARE(options->currentEgl(), !egl);
+    QVERIFY(chart->fitMode());
+    QVERIFY(!entry().view->zoom);
+    options->setCurrentEgl(egl);
+    save->trigger(); // saved: no name asked, the revert point moves
+    options->setCurrentEgl(!egl);
+    revert->trigger();
+    QCOMPARE(options->currentEgl(), egl);
+
+    window->setHasChanges(false);
+    ProfilePlotDialog reopened(window->modelLayer(), nullptr, path, window.get());
+    QVERIFY2(reopened.openSaved(saved.id, &error), qPrintable(error));
+    QCOMPARE(reopened.windowTitle(), QStringLiteral("Lower reach"));
+    QCOMPARE(reopened.findChild<ProfilePlotOptions *>()->currentEgl(), egl);
+    QVERIFY(!window->hasChanges());
+
+    ProfileRouter::Path upper;
+    QVERIFY(profilePath(engine, {QStringLiteral("C1")}, &upper.nodes, &upper.linkIds, &error));
+    ProfilePlotDialog other(window->modelLayer(), nullptr, upper, window.get());
+    QVERIFY(!other.openSaved(saved.id, &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!other.savedBinding()->isSaved());
+
+    QSignalSpy asked(&plot, &ProfilePlotDialog::savedProfilesRequested);
+    list->click();
+    QCOMPARE(asked.count(), 1);
 }
 
 void TestModelAnnotationLayers::geoPackageModelKeepsLabelsBackdropAndProfiles()

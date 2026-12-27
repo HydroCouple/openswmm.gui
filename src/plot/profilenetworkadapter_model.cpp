@@ -316,6 +316,7 @@ ProfileBuilder::PathStatic buildPathStaticFromModel(SWMMModelLayer *model,
         double g1 = 0.0, g2 = 0.0, g3 = 0.0, g4 = 0.0;
         if (swmm_link_get_xsect(eng, engLinkIdx, &xsShape, &g1, &g2, &g3, &g4) == 0) {
             l.isStreet = (xsShape == SWMM_XSECT_STREET);
+            l.circular = xsShape == SWMM_XSECT_CIRCULAR || xsShape == SWMM_XSECT_FORCE_MAIN;
             // NOT g1: swmm_link_get_xsect reports a TABLE INDEX there for
             // STREET and IRREGULAR, so assigning it made a street conduit on
             // the first street a zero-height tube.

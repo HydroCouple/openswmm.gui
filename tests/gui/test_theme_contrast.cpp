@@ -16,6 +16,7 @@
 
 #include <QColor>
 
+#include "history/lanecolors.h"
 #include "ui/theme/themetokens.h"
 
 using openswmmvis::ui::ThemeColors;
@@ -164,6 +165,27 @@ void TestThemeContrast::verifyScheme(const ThemeColors &c)
     // Plot chrome that carries information.
     CHECK_RATIO(c.plotAxis, c.plotBackground, 4.5);
     CHECK_RATIO(c.plotNodeLabel, c.plotBackground, 4.5);
+
+    // Scenario change kinds: chip labels are text, map strokes are graphics.
+    CHECK_RATIO(c.changeAddedChipText, c.changeAddedChip, 4.5);
+    CHECK_RATIO(c.changeRemovedChipText, c.changeRemovedChip, 4.5);
+    CHECK_RATIO(c.changeModifiedChipText, c.changeModifiedChip, 4.5);
+    CHECK_RATIO(c.changeMovedChipText, c.changeMovedChip, 4.5);
+    CHECK_RATIO(c.changeConflictChipText, c.changeConflictChip, 4.5);
+    CHECK_RATIO(c.changeInfoChipText, c.changeInfoChip, 4.5);
+    CHECK_RATIO(c.changeAdded, c.surfaceRaised, 3.0);
+    CHECK_RATIO(c.changeRemoved, c.surfaceRaised, 3.0);
+    CHECK_RATIO(c.changeModified, c.surfaceRaised, 3.0);
+    CHECK_RATIO(c.changeMoved, c.surfaceRaised, 3.0);
+    CHECK_RATIO(c.changeConflict, c.surfaceRaised, 3.0);
+    CHECK_RATIO(c.changeInfo, c.surfaceRaised, 3.0);
+
+    // Scenario lanes in the revision graph: graphics, on the light or dark set of hues.
+    const bool darkSurface = c.surfaceRaised.lightnessF() < 0.5;
+    for (int lane = 0; lane < 9; ++lane) {
+        const QColor laneColor = openswmmvis::history::laneColor(lane, darkSurface);
+        CHECK_RATIO(laneColor, c.surfaceRaised, 3.0);
+    }
 }
 
 void TestThemeContrast::schemes()

@@ -942,8 +942,10 @@ private slots:
         }
         QCOMPARE(fields, expected);
         QCOMPARE(model->index(model->rowCount() - 1, 0).data().toString(), QStringLiteral("Layer"));
+        // The water table (3D) is listed: the fixture's aquifer has a water table.
         QCOMPARE(layerItems, (QStringList{"results2d.waterVisibility", "results2d.meshVertices",
-                                          "results2d.meshEdges", "results2d.waterSurface"}));
+                                          "results2d.meshEdges", "results2d.groundwaterTable",
+                                          "results2d.waterSurface"}));
         // A heading edits nothing: arrow keys step over it, and a click on it selects the
         // group's first field.
         auto *view = panel.findChild<QTreeView *>("additionalResultList");
@@ -2579,9 +2581,10 @@ private slots:
         }
         QCOMPARE(headings, (QStringList{"Surface water — Vector", "Surface water — Scalar",
                                         "Groundwater — Vector", "Groundwater — Scalar"}));
-        // The terrain draws nothing under results and is not listed; the water surface (3D) is.
+        // The terrain draws nothing under results and is not listed; the water surface (3D) is,
+        // and so is the water table (3D), since the fixture's aquifer has one.
         QCOMPARE(rows, (QStringList{"results2d.meshVertices", "results2d.meshEdges",
-                                    "results2d.waterSurface"}));
+                                    "results2d.groundwaterTable", "results2d.waterSurface"}));
     }
 
     /** @brief Audit, on a real results file, what every color classification editor of every

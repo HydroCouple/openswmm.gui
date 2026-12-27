@@ -16,9 +16,15 @@
 #include "swmmvisprojectwindow.h"
 #if __has_include(<openswmm/engine/openswmm_abi_tag.h>)
 #include <openswmm/engine/openswmm_abi_tag.h>
+#include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_process_components.h>
 #endif
 #include "ui_swmmvis.h"
 #include "plugins/extensionmanager.h"
+#include "plugins/componentstore.h"
+#include "plugins/installedcomponents.h"
+#include "plugins/registryinstaller.h"
+#include "plugins/registryservice.h"
 #include "plugins/extensionsharedribbon.h"
 #include "plugins/guiextensionhost.h"
 #include "plugins/extensionmodelaccess.h"
@@ -38,9 +44,11 @@
 #include "plugins/extensionviewaccess.h"
 #include "plot/swmmoutrunlayer.h"
 #include "plot/profilerouter.h"
+#include "history/scenarioservice.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QApplication>
+#include <QStatusBar>
 #include <QToolBar>
 
 namespace
@@ -165,6 +173,36 @@ void SWMMVis::initializeExtensions()
 #endif
     const bool safe = QCoreApplication::arguments().contains("--no-extensions") ||
                       QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier);
+    // Before anything is loaded: what an update replaced is deleted, and what the registry has
+    // revoked is moved out of use and named. No request is made; the kept catalogue is read.
+    auto *installedStore = openswmmvis::ComponentStore::instance();
+    installedStore->sweepSuperseded();
+    const auto switchedOff = openswmmvis::RegistryInstaller::applyRevocations(
+        openswmmvis::RegistryService::instance(), installedStore);
+    for (const auto &sentence : switchedOff)
+        onLogMessage(sentence, OpenSWMMVisLogMessage::Warning);
+    if (!switchedOff.isEmpty())
+        statusBar()->showMessage(tr("%n installed plugin(s) were switched off because the registry "
+                                    "revoked them. See Tools, Plugins, Updates.",
+                                    nullptr, static_cast<int>(switchedOff.size())),
+                                 20000);
+    // Installed components reach the engine this process hosts: model components through its
+    // component search path, compute backends through its backend search path. Only a version
+    // whose folder still matches its receipt is handed over, because the engine may load every
+    // library it finds there. With nothing installed, nothing is scanned.
+    const auto handed = openswmmvis::InstalledComponents::read(*installedStore);
+    for (const auto &sentence : handed.withheld)
+        onLogMessage(sentence, OpenSWMMVisLogMessage::Warning);
+    for (const auto &folder : handed.componentFolders) {
+        const int code = swmm_component_search_path_add(QDir::toNativeSeparators(folder).toUtf8().constData());
+        // SWMM_ERR_PLUGIN: this engine was built without the component layer.
+        if (code != SWMM_OK && code != SWMM_ERR_PLUGIN)
+            onLogMessage(tr("The engine did not accept the installed component folder %1.").arg(folder),
+                         OpenSWMMVisLogMessage::Warning);
+    }
+    if (!handed.backendFolders.isEmpty())
+        qputenv("OPENSWMM_GPU_PLUGIN_PATH",
+                handed.backendSearchPath(qEnvironmentVariable("OPENSWMM_GPU_PLUGIN_PATH")).toLocal8Bit());
     manager->start(
         [this, sharedRibbon](const QString &id) -> std::unique_ptr<ExtensionHost> {
             ExtensionUiBridge bridge;
@@ -298,6 +336,22 @@ void SWMMVis::initializeExtensions()
             bridge.openModelFile = [this](const QString &path, QString *error) {
                 return openModelFile(path, error);
             };
+            bridge.scenarioState = [this](const QUuid &sessionId) {
+                return scenarioStateForSession(sessionId);
+            };
+            bridge.createScenario =
+                [this](const QUuid &sessionId, const QString &name, const QString &description,
+                       std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done,
+                       QString *error) {
+                    return createScenarioForSession(sessionId, name, description, std::move(done),
+                                                    error);
+                };
+            bridge.commitScenario =
+                [this](const QUuid &sessionId, const QString &message,
+                       std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done,
+                       QString *error) {
+                    return commitScenarioForSession(sessionId, message, std::move(done), error);
+                };
             bridge.plotVariables = [](IModelInstance *instance, const QString &category) {
                 QList<QVariantMap> values;
                 auto *window = modelWindow(instance);
@@ -464,6 +518,96 @@ void SWMMVis::initializeExtensions()
             return host;
         },
         safe);
+}
+
+SWMMVisProjectWindow *SWMMVis::projectWindowForSession(const QUuid &sessionId) const
+{
+    auto *registry = openswmmvis::ExtensionStateRegistry::instance();
+    auto *window = registry
+                       ? qobject_cast<SWMMVisProjectWindow *>(registry->ownerForSession(sessionId))
+                       : nullptr;
+    return window && isAncestorOf(window) && !window->isClosing() ? window : nullptr;
+}
+
+OpenSWMM::Sdk::ScenarioState SWMMVis::scenarioStateForSession(const QUuid &sessionId) const
+{
+    OpenSWMM::Sdk::ScenarioState out;
+    auto *window = projectWindowForSession(sessionId);
+    if (!window) {
+        out.reason = tr("No open model has this session.");
+        return out;
+    }
+    const auto *service = window->scenarioService();
+    const openswmmvis::history::State &state = service->state();
+    out.scenario = state.status.scenario;
+    out.baseRevision = state.status.baseRevisionId;
+    out.uncommitted = window->hasChanges() || state.status.dirty;
+    for (const auto &ref : state.refs)
+        if (ref.isScenario())
+            out.scenarios << ref.name;
+    if (!service->isAvailable())
+        out.reason = service->unavailableReason();
+    else if (!state.ok())
+        out.reason = state.error;
+    else if (state.status.baseRevisionId.isEmpty())
+        out.reason = tr("The project has no revision yet: commit it first.");
+    out.available = out.reason.isEmpty();
+    return out;
+}
+
+bool SWMMVis::createScenarioForSession(
+    const QUuid &sessionId, const QString &name, const QString &description,
+    std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done, QString *error)
+{
+    auto *window = projectWindowForSession(sessionId);
+    if (!window) {
+        if (error)
+            *error = tr("No open model has this session.");
+        return false;
+    }
+    const QString base = window->scenarioService()->state().status.baseRevisionId;
+    const QString trimmed = name.trimmed();
+    return window->startToolScenario(
+        trimmed, description,
+        [trimmed, base, done](const openswmmvis::history::Result &r) {
+            OpenSWMM::Sdk::ScenarioResult out;
+            out.ok = r.ok();
+            out.error = r.error;
+            if (out.ok) {
+                out.scenario = trimmed;
+                out.revision = base;
+            }
+            if (done)
+                done(out);
+        },
+        error);
+}
+
+bool SWMMVis::commitScenarioForSession(
+    const QUuid &sessionId, const QString &message,
+    std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done, QString *error)
+{
+    auto *window = projectWindowForSession(sessionId);
+    if (!window) {
+        if (error)
+            *error = tr("No open model has this session.");
+        return false;
+    }
+    const QPointer<SWMMVisProjectWindow> owner(window);
+    return window->commitToolEdit(
+        message,
+        [owner, done](const openswmmvis::history::Result &r) {
+            OpenSWMM::Sdk::ScenarioResult out;
+            out.ok = r.ok();
+            out.error = r.error;
+            if (out.ok)
+                out.revision = r.value;
+            if (owner)
+                out.scenario = owner->scenarioService()->state().status.scenario;
+            if (done)
+                done(out);
+        },
+        error);
 }
 
 QUuid SWMMVis::attachResultsFile(const QUuid &sessionId, quint64 loadGeneration,

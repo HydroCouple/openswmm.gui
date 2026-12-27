@@ -30,6 +30,18 @@ public:
      */
     const QVector<ProfileSection::Definition> &definitions() const { return definitions_; }
     /**
+     * @brief Saved definitions of one kind (2D sections or network profiles), in stored order.
+     * @return Owned copy; the store's order across kinds is kept within each kind.
+     */
+    QVector<ProfileSection::Definition> definitions(ProfileSection::ProfileKind kind) const
+    {
+        QVector<ProfileSection::Definition> result;
+        for (const auto &definition : definitions_)
+            if (definition.kind == kind)
+                result.append(definition);
+        return result;
+    }
+    /**
      * @brief Inspect the restoration error that blocks edits and serialization.
      * @return Empty on a usable store, otherwise the retained diagnostic.
      */
@@ -40,6 +52,8 @@ public:
      * @param[out] error Optional failure diagnostic.
      * @return True for insertion, replacement or identical JSON; false preserves definitions for validation/load errors or the 1,000-entry limit.
      * @note Changed data emits definitionsChanged() then edited(); identical content emits neither.
+     *       The stored entry's savedAt is the time of its last content change (UTC), whatever the
+     *       caller passed.
      */
     bool saveDefinition(const ProfileSection::Definition &definition, QString *error = nullptr);
     /**

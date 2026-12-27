@@ -32,11 +32,15 @@
 #include "ui/models/maptoolsmodel.h"
 #include "ui/dialogs/preferencesdialog.h"
 #include "ui/dialogs/componentexecutiondialog.h"
+#include "ui/dialogs/composeropendialog.h"
 #include "ui/dialogs/modelcheckdialog.h"
 #include "ui/dialogs/hotstartinspectordialog.h"
 #include "project/modelsnapshot.h"
 #include "selection/selectionmanager.h"
 #include "simulation/componentexecution.h"
+#include "simulation/composerlaunch.h"
+#include "plugins/componentstore.h"
+#include "plugins/installedcomponents.h"
 #include "ui/theme/iconfactory.h"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include "ui/toolbars/mesheditingtoolbar.h"
@@ -53,6 +57,9 @@
 #include "scene/globeview.h"
 #include "scene/sceneviewactions.h"
 
+#include <QMessageBox>
+#include <QProcess>
+#include <QSettings>
 #include <QAction>
 #include <QApplication>
 #include <QFileInfo>
@@ -86,6 +93,63 @@ void SWMMVis::registerActions()
     });
     if (ui->menuAnalysis)
         ui->menuAnalysis->addAction(componentExecution);
+    // Open in Composer: write a composition from the saved model and open HydroCouple Composer's
+    // window on it, with the components installed from the catalogue in its palette.
+    auto *openInComposer = new QAction(tr("Open in Composer…"), this);
+    openInComposer->setObjectName(QStringLiteral("actionOpenInComposer"));
+    openInComposer->setToolTip(tr("Write a composition from the saved model and open HydroCouple "
+                                  "Composer on it"));
+    connect(openInComposer, &QAction::triggered, this, [this] {
+        namespace sim = openswmmvis::simulation;
+        auto *pw = activeProjectWindow();
+        if (!pw || pw->isClosing() || !pw->modelLayer())
+            return;
+        auto *registry = sim::ComponentEngineRegistry::forProject(pw);
+        const auto installed = openswmmvis::InstalledComponents::read(*openswmmvis::ComponentStore::instance());
+        for (const auto &sentence : installed.withheld)
+            onLogMessage(sentence, OpenSWMMVisLogMessage::Warning);
+        ComposerOpenDialog dialog(QFileInfo(pw->modelLayer()->modelFilePath()).completeBaseName(),
+                                  registry->mode(), static_cast<int>(installed.componentFolders.size()), this);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        // Composer is given the saved model (never the engine in memory), so save first.
+        if (pw->hasChanges() || pw->modelLayer()->modelFilePath().isEmpty()) {
+            if (QMessageBox::question(this, tr("Open in Composer"),
+                                      tr("Composer is given the saved model. Save the project now?"),
+                                      QMessageBox::Save | QMessageBox::Cancel) != QMessageBox::Save)
+                return;
+            QString error;
+            if (!pw->save(&error) || pw->modelLayer()->modelFilePath().isEmpty()) {
+                QMessageBox::warning(this, tr("Open in Composer"),
+                                     tr("The project could not be saved:\n%1").arg(error));
+                return;
+            }
+        }
+        sim::ComposerLaunchRequest request;
+        request.name = dialog.name();
+        request.model = pw->modelLayer()->modelFilePath();
+        request.settings = registry->settings();
+        request.settings.insert(QStringLiteral("mode"), dialog.mode());
+        request.fromModel = dialog.fromModel();
+        request.program = QSettings().value(QStringLiteral("SWMMVis/Components/ComposerProgram")).toString();
+        request.components = QSettings().value(QStringLiteral("SWMMVis/Components/LibraryDirectory")).toString();
+        request.installed = installed.componentFolders;
+        QString why;
+        const auto launch = sim::prepareComposerLaunch(request, &why);
+        if (!launch) {
+            QMessageBox::warning(this, tr("Open in Composer"), why);
+            return;
+        }
+        if (!QProcess::startDetached(launch->program, launch->arguments, QFileInfo(launch->document).absolutePath())) {
+            QMessageBox::warning(this, tr("Open in Composer"),
+                                 tr("Composer could not be started. The composition was written to %1.")
+                                     .arg(launch->document));
+            return;
+        }
+        onLogMessage(tr("Opened %1 in Composer.").arg(launch->document));
+    });
+    if (ui->menuAnalysis)
+        ui->menuAnalysis->addAction(openInComposer);
     // G-09 Check Model: open and initialize a copy as a run would; one window per project.
     auto *checkModel = new QAction(tr("Check Model"), this);
     checkModel->setObjectName(QStringLiteral("actionCheckModel"));
@@ -485,6 +549,23 @@ void SWMMVis::initializeCompactToolbar()
         {"actionLayerStylingDock", QT_TR_NOOP("Layer Styling")},
         {"actionStyleManager", QT_TR_NOOP("Styles")},
         {"actionShowWelcome", QT_TR_NOOP("Welcome")},
+        // Scenario Manager — large faces (design screens 01 and 22)
+        {"actionScenarioManager", QT_TR_NOOP("Scenario\nManager")},
+        {"actionNewScenario", QT_TR_NOOP("New\nscenario")},
+        {"actionSwitchScenario", QT_TR_NOOP("Switch")},
+        {"actionMilestone", QT_TR_NOOP("Milestone")},
+        {"actionUpdateFromBaseline", QT_TR_NOOP("Update from\nBaseline")},
+        {"actionFollowBaseline", QT_TR_NOOP("Follow\nBaseline")},
+        {"actionCommitRevision", QT_TR_NOOP("Commit…")},
+        {"actionUndoRevision", QT_TR_NOOP("Undo\nrevision")},
+        {"actionCompareWith", QT_TR_NOOP("Compare\nwith…")},
+        {"actionCombineInto", QT_TR_NOOP("Combine\ninto…")},
+        {"actionExportPatch", QT_TR_NOOP("Export\npatch")},
+        {"actionApplyPatch", QT_TR_NOOP("Apply\npatch…")},
+        {"actionControlActions", QT_TR_NOOP("Control\nactions")},
+        {"actionCleanUpHistory", QT_TR_NOOP("Clean\nup…")},
+        {"actionResultDeltas", QT_TR_NOOP("Result\ndeltas")},
+        {"actionPlotVsBaseline", QT_TR_NOOP("Plot vs\nbaseline")},
         // View — large faces and stacked rows (owner 2026-12-09)
         {"actionMapRenderer2D", QT_TR_NOOP("2D\nCanvas")},
         {"actionMapRenderer3D", QT_TR_NOOP("3D\nScene")},
@@ -553,8 +634,9 @@ void SWMMVis::initializeCompactToolbar()
         {"actionMeshAssignFromRaster", QT_TR_NOOP("From\nRaster")},
         {"actionMeshAssignFromVector", QT_TR_NOOP("From\nShapefile")},
         {"actionMeshAssignInfilToSelection", QT_TR_NOOP("Infiltration\nto Selection")},
-        {"actionAssignGroundwater", QT_TR_NOOP("Assign Groundwater")},
-        {"actionMesh2DGWParams", QT_TR_NOOP("Aquifer Properties")},
+        {"actionAssignGroundwater", QT_TR_NOOP("Assign Spatial Values")},
+        {"actionMesh2DGWParams", QT_TR_NOOP("Groundwater\nPanel")},
+        {"actionMesh2DGWSettings", QT_TR_NOOP("Model Settings")},
         {"actionMesh2DGWInitCond", QT_TR_NOOP("State")},
         {"actionMesh2DGWEdgeBoundaries", QT_TR_NOOP("Edge Boundaries")},
         {"actionMesh2DGWNodeBeds", QT_TR_NOOP("Node Beds")},
@@ -565,6 +647,7 @@ void SWMMVis::initializeCompactToolbar()
         {"actionMeshProfile", QT_TR_NOOP("Mesh\nProfile")},
         // Terrain
         {"actionTerrainProfile", QT_TR_NOOP("Terrain\nProfile")},
+        {"actionSaveOnlineTerrain", QT_TR_NOOP("Save Online\nTerrain")},
         // Analysis
         {"actionSummarizeResults", QT_TR_NOOP("Summarize")},
         {"actionTabularView", QT_TR_NOOP("Tabular\nView")},
@@ -750,13 +833,25 @@ void SWMMVis::initializeCompactToolbar()
     addGroup(mToolBarAnalysis, tr("Export"), {"actionExport2DResults"});
     addGroup(mToolBarAnalysis, tr("Toolbox"), {"actionToggleDockToolbox"});
 
+    // Scenario Manager (design screens 01 and 22).
+    addGroup(mToolBarHistory, tr("Workspace"), {"actionScenarioManager"});
+    addGroup(mToolBarHistory, tr("Scenario"),
+             {"actionNewScenario", "actionSwitchScenario", "actionMilestone",
+              "actionUpdateFromBaseline", "actionFollowBaseline"});
+    addGroup(mToolBarHistory, tr("Revision"), {"actionCommitRevision", "actionUndoRevision"});
+    addGroup(mToolBarHistory, tr("Compare"), {"actionCompareWith", "actionCombineInto"});
+    addGroup(mToolBarHistory, tr("Patch"), {"actionExportPatch", "actionApplyPatch"});
+    addGroup(mToolBarHistory, tr("Results"),
+             {"actionResultDeltas", "actionPlotVsBaseline", "actionControlActions"});
+    addGroup(mToolBarHistory, tr("File"), {"actionCleanUpHistory"});
+
     // Left-pack (iteration 3): groups are horizontally Fixed, so an
     // Expanding zero-min trailing spacer absorbs the leftover row width
     // — set icon separation, unused gap at the end by design.
     // RibbonCompactor discounts the spacer's one inter-item spacing by
     // objectName.
-    for (QToolBar *bar :
-         {mToolBarHome, mToolBarModel, mToolBarData, mToolBarAnalysis, mToolBarFeatures}) {
+    for (QToolBar *bar : {mToolBarHome, mToolBarModel, mToolBarData, mToolBarAnalysis,
+                          mToolBarFeatures, mToolBarHistory}) {
         auto *spacer = new QWidget(bar);
         spacer->setObjectName(QStringLiteral("ribbonBarSpacer"));
         spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -787,6 +882,7 @@ void SWMMVis::initializeCompactToolbar()
     // Its actions are still project-gated by applyProjectOpenToActions.
     mCompactToolbar->addTab(QStringLiteral("features"), tr("Features"), {mToolBarFeatures});
     mCompactToolbar->addTab(QStringLiteral("analysis"), tr("Analysis"), {mToolBarAnalysis});
+    mCompactToolbar->addTab(QStringLiteral("history"), tr("Scenario Manager"), {mToolBarHistory});
 
     // Undo and Redo sit at the right end of the tab strip, before the command palette launcher,
     // on every tab (Map tools plan D1). Explicit buttons, unlike QToolBar::addAction faces, keep
@@ -868,7 +964,7 @@ void SWMMVis::initializeCompactToolbar()
     for (QToolBar *bar :
          {mToolBarHome, static_cast<QToolBar *>(mViewToolbar), mToolBarModel, mToolBarData,
           static_cast<QToolBar *>(mTerrainToolbar), static_cast<QToolBar *>(mMeshEditingToolbar),
-          mToolBarAnalysis, mToolBarFeatures}) {
+          mToolBarAnalysis, mToolBarFeatures, mToolBarHistory}) {
         const auto groups = bar->findChildren<RibbonGroup *>(Qt::FindDirectChildrenOnly);
         if (!groups.isEmpty())
             new openswmmvis::ui::RibbonCompactor(bar, groups);
@@ -901,6 +997,8 @@ void SWMMVis::updateContextualTabs()
 
     disconnect(mMeshTabConnAdd);
     disconnect(mMeshTabConnRemove);
+    disconnect(mTerrainTabConn);
+    disconnect(mTerrainTabChoicesConn);
 
     auto *pw = activeProjectWindow();
     MapCanvas *canvas = pw ? pw->canvas() : nullptr;
@@ -941,6 +1039,15 @@ void SWMMVis::updateContextualTabs()
         return false;
     };
 
+    // So does a map on the Earth (owner 2026-12-20), and online terrain as the Ground: the tab
+    // saves online terrain as a raster and takes Mapterhorn as the DEM, for who has no raster yet.
+    auto *ground = pw ? pw->terrainDisplay() : nullptr;
+    const auto hasTerrain = [hasRaster, ground](MapCanvas *c) {
+        return hasRaster(c) ||
+               (ground && (ground->onlineAvailable() ||
+                           ground->heightSource() == openswmmvis::scene::HeightSource::Online));
+    };
+
     // The playback strip shows with any results layer (1D or 2D, including
     // the live layer a running simulation attaches).
     /**
@@ -959,7 +1066,7 @@ void SWMMVis::updateContextualTabs()
     };
 
     mCompactToolbar->setTabVisible(QStringLiteral("mesh2d"), hasMesh2DContent(canvas));
-    mCompactToolbar->setTabVisible(QStringLiteral("terrain"), hasRaster(canvas));
+    mCompactToolbar->setTabVisible(QStringLiteral("terrain"), hasTerrain(canvas));
     mPlaybackStrip->setResultsAvailable(hasResults(canvas));
     if (canvas) {
         /**
@@ -967,9 +1074,9 @@ void SWMMVis::updateContextualTabs()
          * Takes no arguments and returns no value; connections use the compact-controller lifetime
          * and are explicitly replaced on project switches. Does not own the raw canvas.
          */
-        const auto refresh = [this, canvas, hasMesh2DContent, hasRaster, hasResults] {
+        const auto refresh = [this, canvas, hasMesh2DContent, hasTerrain, hasResults] {
             mCompactToolbar->setTabVisible(QStringLiteral("mesh2d"), hasMesh2DContent(canvas));
-            mCompactToolbar->setTabVisible(QStringLiteral("terrain"), hasRaster(canvas));
+            mCompactToolbar->setTabVisible(QStringLiteral("terrain"), hasTerrain(canvas));
             mPlaybackStrip->setResultsAvailable(hasResults(canvas));
         };
         // Receiver context is the CONTROLLER, not `this`:
@@ -980,6 +1087,12 @@ void SWMMVis::updateContextualTabs()
         // appeared (iteration-3 regression fix).
         mMeshTabConnAdd = connect(canvas, &MapCanvas::layerAdded, mCompactToolbar, refresh);
         mMeshTabConnRemove = connect(canvas, &MapCanvas::layerRemoved, mCompactToolbar, refresh);
+        mTerrainTabConn =
+            connect(ground, &openswmmvis::scene::TerrainDisplayModel::displayChanged,
+                    mCompactToolbar, refresh);
+        mTerrainTabChoicesConn =
+            connect(ground, &openswmmvis::scene::TerrainDisplayModel::groundChoicesChanged,
+                    mCompactToolbar, refresh);
     }
 }
 
@@ -990,8 +1103,8 @@ QMenu *SWMMVis::createPopupMenu()
     auto *menu = new QMenu(this);
     for (const char *name :
          {"actionToggleDockToolbox", "actionToggleDockLayers", "actionToggleDockObjectBrowser",
-          "actionToggleDockProperties", "actionToggleDockSectionView", "actionToggleDockAttributeTable",
-          "actionToggleDockLegend", "actionToggleDockSimulationStatus", "actionToggleDockMessageLogs"}) {
+          "actionToggleDockProperties", "actionToggleDockSectionView", "actionToggleDockGroundwater",
+          "actionToggleDockAttributeTable", "actionToggleDockLegend", "actionToggleDockSimulationStatus", "actionToggleDockMessageLogs"}) {
         if (auto *act = findChild<QAction *>(QLatin1String(name)))
             menu->addAction(act);
     }

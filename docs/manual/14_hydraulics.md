@@ -506,8 +506,8 @@ five numerical cells per MEDIA layer; **Richards 1D** uses the configured
 **Numerical cells per porous layer**. Dynamic Wave routes ordinary network links
 and downstream heads.
 
-The storage node's **Bottom Connection** row opens the **Node Beds** page of
-**2D Groundwater**, focused on that node. Assign a storage-node **LID Control**
+The storage node's **Bottom Connection** row opens the **Node beds** page of
+**Groundwater Tables**, focused on that node. Assign a storage-node **LID Control**
 first; a node without one shows **No storage LID**. Choose **Bottom destination**:
 
 | Choice | Meaning |

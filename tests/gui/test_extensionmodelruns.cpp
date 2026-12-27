@@ -10,6 +10,7 @@
  */
 #include "swmmvis.h"
 #include "swmmvisprojectwindow.h"
+#include "core/preferencesmanager.h"
 #include "core/unitsystem.h"
 #include "animation/animationcontroller.h"
 #include "plugins/extensionstateregistry.h"
@@ -505,6 +506,13 @@ private slots:
      * as the 2D map does. */
     void liveRunStepsThe3DMeshOnTheGround()
     {
+        // Live frames come at the progress tick (1 s by default): a quiet machine runs this dam
+        // break in about 3 s, 3 frames. A 250 ms tick gives the checks their 5 at any machine
+        // speed.
+        auto *prefs = PreferencesManager::instance();
+        const int oldTick = prefs->progressTickMs();
+        prefs->setProgressTickMs(250);
+        const auto restoreTick = qScopeGuard([&] { prefs->setProgressTickMs(oldTick); });
         // The dam break in a projected CRS (the 3D view's globe frame), with more report steps.
         const auto projected =
             fixtureCopy("fixture/projected.inp", "THREADS              1",
@@ -512,7 +520,7 @@ private slots:
                         QStringLiteral(SDK_MODEL_RUNS_2D_FIXTURE_PATH));
         QVERIFY(!projected.isEmpty());
         const auto longer = fixtureCopy("fixture/longer.inp", "END_TIME             0:00:06",
-                                        "END_TIME             0:05:00", projected);
+                                        "END_TIME             0:02:00", projected);
         QVERIFY(!longer.isEmpty());
         QVERIFY(openModel(longer));
 

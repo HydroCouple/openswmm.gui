@@ -461,7 +461,7 @@ attribute or result field, grouped under headings. A mesh lists its rows under
 **Vertices**, **Edges** and **Cells** (a row colors the mesh by one attribute;
 a cell row also carries that attribute's filled contours, contour lines and
 labels), above them the fixed **Boundary Conditions**, **Coupled Nodes**,
-**Coupled Cells** and **Groundwater Markers** rows; a results layer lists its
+**Coupled Cells**, **Roof Cells** and **Groundwater Markers** rows; a results layer lists its
 scalar and vector fields the same way. Each row is independently visible,
 reorderable and styleable (see \ref manual_styling). Rows are added and removed
 in the layer's style panel; **Properties…** on a row opens the panel on it.

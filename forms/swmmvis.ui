@@ -296,6 +296,7 @@
     <addaction name="separator"/>
     <addaction name="menuImport"/>
     <addaction name="separator"/>
+    <addaction name="actionExportProject"/>
     <addaction name="actionExportMap"/>
     <addaction name="separator"/>
     <addaction name="actionPrint"/>
@@ -552,6 +553,20 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+Shift+S</string>
+   </property>
+   <property name="menuRole">
+    <enum>QAction::NoRole</enum>
+   </property>
+  </action>
+  <action name="actionExportProject">
+   <property name="text">
+    <string>&amp;Export project…</string>
+   </property>
+   <property name="toolTip">
+    <string>Write one self-contained GeoPackage with the model, its input files, history and runs</string>
+   </property>
+   <property name="statusTip">
+    <string>Write one self-contained GeoPackage with the model, its input files, history and runs</string>
    </property>
    <property name="menuRole">
     <enum>QAction::NoRole</enum>

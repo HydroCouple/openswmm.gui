@@ -281,7 +281,7 @@ private slots:
         const QList<std::pair<QDateTime, QDateTime>> ranges{
             {utc(2026, 1, 1, 0), utc(2026, 1, 1, 12)},
             {utc(2026, 1, 1, 0), utc(2026, 1, 11, 0)},
-            {utc(2025, 3, 7, 5), utc(2028, 2, 1, 0)}};
+            {utc(2025, 3, 7, 5), utc(2028, 7, 1, 0)}}; // room for 2028's label at 300 px
         for (const auto &range : ranges) {
             for (int width : {1000, 500, 300}) {
                 QChart *chart = new QChart;

@@ -120,6 +120,17 @@ public:
     /*! \brief Fit \p canvasExtent into the view; false when it is empty. */
     virtual bool zoomToExtent(const MapExtent &canvasExtent) = 0;
 
+    /*!
+     * \brief Zoom to an object, or several, with the canvas-CRS bounds \p bounds (a point for a
+     *        node). The map shows \p framed, the caller's margin included; a view that draws
+     *        objects at their size frames \p bounds with a margin of its own.
+     */
+    virtual void zoomToObject(const MapExtent &bounds, const MapExtent &framed)
+    {
+        Q_UNUSED(bounds);
+        setExtent(framed);
+    }
+
     /*! \brief Fit the selection (of \p onlyLayer, or of every layer) into the view. */
     virtual bool zoomToSelection(const OpenSWMMVisLayer *onlyLayer = nullptr) = 0;
 

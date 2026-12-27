@@ -287,6 +287,14 @@ add_swmmvis_unit_test(test_boundaryconditioning
 )
 target_link_libraries(test_boundaryconditioning PRIVATE GDAL::GDAL Qt6::Concurrent)
 
+# The Windows icon is the transparent app artwork at every size (no black frame).
+add_swmmvis_unit_test(test_appicon
+    test_appicon.cpp
+)
+target_link_libraries(test_appicon PRIVATE Qt6::Gui)
+target_compile_definitions(test_appicon
+    PRIVATE SWMMVIS_RESOURCES_DIR="${PROJECT_SOURCE_DIR}/resources")
+
 # Channel burn-in, phases P2/P3: the corridor lattice and its mesh products.
 # Gates V5 (conformal lattice, exact z), V6 (all-quad corridor) and V7 (the
 # densification guard). Needs Qt6::Gui for QPolygonF, and meshpatch/
@@ -445,6 +453,8 @@ add_swmmvis_unit_test(test_legendoverlaystyle
     ${PROJECT_SOURCE_DIR}/src/render/legenditemtree.cpp
 )
 target_link_libraries(test_legendoverlaystyle PRIVATE Qt6::Gui)
+target_compile_definitions(test_legendoverlaystyle PRIVATE
+    LEGEND_STYLES="${PROJECT_SOURCE_DIR}/tests/data/styles")
 
 # Map legend geometry: where the title, headings, symbols and labels go. Fonts need a
 # QGuiApplication (offscreen), so this links Qt6::Gui.
@@ -878,17 +888,6 @@ set_target_properties(test_flowparticles PROPERTIES AUTOMOC ON)
 target_link_libraries(test_flowparticles PRIVATE Qt6::Gui Qt6::Concurrent)
 target_compile_definitions(test_flowparticles PRIVATE
     FLOW_PARTICLE_TEST_OUTPUT="${PROJECT_SOURCE_DIR}/tests/verification/flow_particles")
-
-add_swmmvis_unit_test(test_particletracesolver
-    test_particletracesolver.cpp
-    ${PROJECT_SOURCE_DIR}/src/output/particletracesolver.cpp
-    ${PROJECT_SOURCE_DIR}/src/output/particletracerun.cpp
-    ${PROJECT_SOURCE_DIR}/src/render/flowparticlemesh.cpp
-    ${PROJECT_SOURCE_DIR}/src/layers/meshspatialgrid.cpp)
-set_target_properties(test_particletracesolver PROPERTIES AUTOMOC ON)
-target_link_libraries(test_particletracesolver PRIVATE Qt6::Concurrent)
-target_compile_definitions(test_particletracesolver PRIVATE
-    PARTICLE_TRACE_TEST_OUTPUT="${PROJECT_SOURCE_DIR}/tests/output/particle_trace")
 
 add_swmmvis_unit_test(test_flowparticle_rendering
     test_flowparticle_rendering.cpp

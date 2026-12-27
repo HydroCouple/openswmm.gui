@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/swmmvis">
+        <file alias="AppIcon">swmmvis.png</file>
         <file alias="New">images/new.svg</file>
         <file alias="SaveAs">images/save_as.svg</file>
         <file alias="Save">images/save.svg</file>
@@ -103,6 +104,7 @@
         <file alias="SelectAll">images/select_all.svg</file>
         <file alias="SelectNone">images/select_none.svg</file>
         <file alias="ExportMap">images/export_map.svg</file>
+        <file alias="ExportProject">images/export_project.svg</file>
         <file alias="Export2DResults">images/export_2d_results.svg</file>
         <file alias="ClearRecent">images/clear_recent.svg</file>
         <file alias="UserFlags">images/user_flags.svg</file>
@@ -126,6 +128,27 @@
         <file alias="DockLegend">images/dock_legend.svg</file>
         <file alias="DockSimulationStatus">images/dock_simulation_status.svg</file>
         <file alias="DockMessageLogs">images/dock_message_logs.svg</file>
+        <file alias="DockScenarios">images/dock_scenarios.svg</file>
+        <file alias="DockChanges">images/dock_changes.svg</file>
+        <file alias="DockControlActions">images/dock_control_actions.svg</file>
+        <file alias="DockChangeDetails">images/dock_change_details.svg</file>
+        <!-- Scenario management: the Scenario Manager tab. -->
+        <file alias="ScenarioManager">images/history_workspace.svg</file>
+        <file alias="ScenarioNew">images/history_new_scenario.svg</file>
+        <file alias="ScenarioSwitch">images/history_switch.svg</file>
+        <file alias="Milestone">images/history_milestone.svg</file>
+        <file alias="UpdateFromBaseline">images/history_update_from_baseline.svg</file>
+        <file alias="FollowBaseline">images/history_follow_baseline.svg</file>
+        <file alias="ControlActions">images/history_control_actions.svg</file>
+        <file alias="CleanUpHistory">images/history_clean_up.svg</file>
+        <file alias="Commit">images/history_commit.svg</file>
+        <file alias="UndoRevision">images/history_undo_revision.svg</file>
+        <file alias="CompareWith">images/history_compare.svg</file>
+        <file alias="CombineInto">images/history_combine.svg</file>
+        <file alias="ExportPatch">images/history_export_patch.svg</file>
+        <file alias="ApplyPatch">images/history_apply_patch.svg</file>
+        <file alias="ResultDeltas">images/history_result_deltas.svg</file>
+        <file alias="PlotVsBaseline">images/history_plot_baseline.svg</file>
         <file alias="Plugins">images/plugins.svg</file>
         <file alias="WindowMinimize">images/window_minimize.svg</file>
         <file alias="WindowZoom">images/window_zoom.svg</file>
@@ -214,6 +237,7 @@
         <!-- Groundwater (2D) group — pending engine [2D_AQUIFER] support. -->
         <file alias="GW2DParams">images/gw2d_params.svg</file>
         <file alias="GW2DInit">images/gw2d_init.svg</file>
+        <file alias="GW2DSettings">images/gw2d_settings.svg</file>
         <!-- Layer-tree icons for 2D mesh and 2D output sublayers (workplans/sublayer-icons). -->
         <file alias="MeshTerrain">images/mesh_terrain.svg</file>
         <file alias="MeshEdges">images/mesh_edges.svg</file>
@@ -236,6 +260,7 @@
         <file alias="VelocityMagnitude">images/velocity_magnitude.svg</file>
         <file alias="Infiltration">images/infiltration.svg</file>
         <file alias="GroundwaterTable">images/groundwater_table.svg</file>
+        <file alias="AddScalar">images/add_scalar.svg</file>
         <file alias="GroundwaterFlow">images/groundwater_flow.svg</file>
         <file alias="SoilMoisture">images/soil_moisture.svg</file>
         <file alias="Concentration">images/concentration.svg</file>
@@ -277,6 +302,7 @@
         <file alias="Saved2DSections">images/saved_2d_sections.svg</file>
         <file alias="RainfallVisualization">images/rainfall_visualization.svg</file>
         <file alias="TerrainProfile">images/terrain_profile.svg</file>
+        <file alias="SaveOnlineTerrain">images/save_online_terrain.svg</file>
     </qresource>
     <!-- Slice S.SC.1.a (2026-05-25) — Cross-section thumbnails for the
          LinkCompoundEditDialog XSection page's QListWidget shape palette.

@@ -31,6 +31,9 @@
  */
 
 #include "layers/swmm2dresultslayer.h"
+#include "map/spatialreferencesystem.h"
+#include "particletrace_fixture.h"
+#include "scene/meshsnapshot.h"
 #include "plot/meshprofilesampler.h"
 #include "plot/meshprofileplotwidget.h"
 #include "plot/meshprofileplotoptions.h"
@@ -66,12 +69,25 @@
 
 #include <atomic>
 #include <QThreadPool>
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMap>
+#include <QtEndian>
 
+#include "io/hdf5lock.h"
+#include <hdf5.h>
+
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <chrono>
 #include <cstring>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <thread>
 #include <vector>
 
 namespace
@@ -672,6 +688,255 @@ public:
     }
 };
 
+// 3D 10M open (2026-12-22): a small saved run of the 3D view's fixtures (6 frames, EPSG:25832).
+std::unique_ptr<HDF5Mesh2DSource> openSavedRun(const QString &folder)
+{
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    const QString path = QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+                             .filePath(folder + QStringLiteral("/mesh2d.2d.h5"));
+    if (!file->open(path))
+        return nullptr;
+    return file;
+}
+
+// 3D 10M open (2026-12-23): globe3d_mesh_regional with its last frame's depths set to 0, so its
+// peak (frame 4) is not the frame an untuned open shows (the last, 5). Written to tests/output.
+QString peakBeforeTheLastRun()
+{
+    const QDir dir(QFileInfo(QString::fromUtf8(__FILE__))
+                       .absoluteDir()
+                       .absoluteFilePath(QStringLiteral("../output/2dresults_peak_tune")));
+    if (!dir.mkpath(QStringLiteral(".")))
+        return {};
+    const QString path = dir.filePath(QStringLiteral("mesh2d.2d.h5"));
+    QFile::remove(path);
+    if (!QFile::copy(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+                         .filePath(QStringLiteral("globe3d_mesh_regional/mesh2d.2d.h5")),
+                     path))
+        return {};
+    const openswmmvis::io::Hdf5Lock lock(openswmmvis::io::hdf5Mutex());
+    bool ok = false;
+    const hid_t file = H5Fopen(path.toUtf8().constData(), H5F_ACC_RDWR, H5P_DEFAULT);
+    if (file >= 0) {
+        const hid_t depth = H5Dopen2(file, "Mesh2_face_depth", H5P_DEFAULT);
+        if (depth >= 0) {
+            const hid_t space = H5Dget_space(depth);
+            hsize_t dims[2] = {0, 0};
+            if (space >= 0 && H5Sget_simple_extent_ndims(space) == 2 &&
+                H5Sget_simple_extent_dims(space, dims, nullptr) == 2 && dims[0] == 6) {
+                const hsize_t start[2] = {5, 0}, count[2] = {1, dims[1]};
+                const hid_t row = H5Screate_simple(1, &dims[1], nullptr);
+                const std::vector<float> zeros(dims[1], 0.0f);
+                ok = H5Sselect_hyperslab(space, H5S_SELECT_SET, start, nullptr, count, nullptr) >=
+                         0 &&
+                     H5Dwrite(depth, H5T_NATIVE_FLOAT, row, space, H5P_DEFAULT, zeros.data()) >= 0;
+                H5Sclose(row);
+            }
+            if (space >= 0)
+                H5Sclose(space);
+            H5Dclose(depth);
+        }
+        ok = H5Fclose(file) >= 0 && ok;
+    }
+    return ok ? path : QString();
+}
+
+// D5-O1 (2026-12-23): saved runs for the topology hand-over, written to tests/output.
+enum class HandOverRun { Triangles, DegenerateTriangle, NonFiniteVertex, Quads };
+QString handOverRun(HandOverRun kind)
+{
+    const QDir dir(QFileInfo(QString::fromUtf8(__FILE__))
+                       .absoluteDir()
+                       .absoluteFilePath(QStringLiteral("../output/2dresults_hand_over")));
+    if (!dir.mkpath(QStringLiteral(".")))
+        return {};
+    if (kind == HandOverRun::Quads) { // 12 x 10 quads on a bumpy bed, 3 frames
+        // Under the app's HDF5 lock: a worker of an earlier source may be reading.
+        const openswmmvis::io::Hdf5Lock lock(openswmmvis::io::hdf5Mutex());
+        return particletrace_fixture::writeResults(dir.path(), QStringLiteral("quads.2d.h5"), 12,
+                                                   10, QPointF(0.5, 0.0), 3, 60.0, true, QPointF(),
+                                                   0.0, 1.0, 0.3)
+            .path;
+    }
+    const QString name = kind == HandOverRun::Triangles            ? QStringLiteral("triangles")
+                         : kind == HandOverRun::DegenerateTriangle ? QStringLiteral("degenerate")
+                                                                   : QStringLiteral("nonfinite");
+    const QString path = dir.filePath(name + QStringLiteral(".2d.h5"));
+    QFile::remove(path);
+    if (!QFile::copy(QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+                         .filePath(QStringLiteral("globe3d_mesh/mesh2d.2d.h5")),
+                     path))
+        return {};
+    if (kind == HandOverRun::Triangles)
+        return path;
+    // A degenerate triangle: vertex 1 moved onto vertex 0 (cell 0 is 0, 1, 22: two of its
+    // corners in one place, so the layer collapses it by its area). A non-finite vertex:
+    // vertex 0's x NaN.
+    const openswmmvis::io::Hdf5Lock lock(openswmmvis::io::hdf5Mutex());
+    bool ok = false;
+    const hid_t file = H5Fopen(path.toUtf8().constData(), H5F_ACC_RDWR, H5P_DEFAULT);
+    if (file >= 0) {
+        const hid_t ds = H5Dopen2(file, "Mesh2_node_x", H5P_DEFAULT);
+        if (ds >= 0) {
+            const hid_t space = H5Dget_space(ds);
+            hsize_t n = 0;
+            if (H5Sget_simple_extent_dims(space, &n, nullptr) == 1 && n > 1) {
+                std::vector<double> x(n);
+                if (H5Dread(ds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, x.data()) >= 0) {
+                    if (kind == HandOverRun::DegenerateTriangle)
+                        x[1] = x[0]; // y already equal (6100000)
+                    else
+                        x[0] = std::numeric_limits<double>::quiet_NaN();
+                    ok = H5Dwrite(ds, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, x.data()) >=
+                         0;
+                }
+            }
+            H5Sclose(space);
+            H5Dclose(ds);
+        }
+        ok = H5Fclose(file) >= 0 && ok;
+    }
+    return ok ? path : QString();
+}
+
+// D5-O3 (2026-12-24): 320 x 240 unit quads (76,800 cells, 77,441 vertices: each of the scene build's loops spans
+// several blocks of 65,536) at integer coordinates; every seventh cell a triangle (its fourth vertex dropped);
+// with \p collapsed, cell 70,000 a zero-area triangle along its row (collapsed, in the second block); the bed
+// 10 m plus multiples of 1/8 m. No libm in its values. Written to tests/output. The scene build leaves the
+// collapsed triangle out of both grids (C-5).
+QString largeMixedRun(bool collapsed)
+{
+    const QDir dir(QFileInfo(QString::fromUtf8(__FILE__))
+                       .absoluteDir()
+                       .absoluteFilePath(QStringLiteral("../output/2dresults_scene_digests")));
+    if (!dir.mkpath(QStringLiteral(".")))
+        return {};
+    constexpr int nx = 320, ny = 240;
+    // Under the app's HDF5 lock: a worker of an earlier source may be reading.
+    const openswmmvis::io::Hdf5Lock lock(openswmmvis::io::hdf5Mutex());
+    const QString path =
+        particletrace_fixture::writeResults(
+            dir.path(), collapsed ? QStringLiteral("mixed.2d.h5") : QStringLiteral("valid.2d.h5"),
+            nx, ny, QPointF(0.5, 0.0), 2, 60.0, false, QPointF(500000.0, 6100000.0))
+            .path;
+    std::vector<double> z;
+    for (int j = 0; j <= ny; ++j)
+        for (int i = 0; i <= nx; ++i)
+            z.push_back(10.0 + ((7 * i + 13 * j) % 11) / 8.0);
+    const auto id = [](int i, int j) { return j * (nx + 1) + i; };
+    std::vector<int> nodes;
+    std::vector<signed char> count;
+    for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i) {
+            const int c = j * nx + i;
+            if (collapsed && c == 70000) { // three vertices of its row
+                nodes.insert(nodes.end(), {id(i, j), id(i + 1, j), id(i + 2, j), -1});
+                count.push_back(3);
+            } else if (c % 7 == 0) {
+                nodes.insert(nodes.end(), {id(i, j), id(i + 1, j), id(i + 1, j + 1), -1});
+                count.push_back(3);
+            } else {
+                nodes.insert(nodes.end(), {id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)});
+                count.push_back(4);
+            }
+        }
+    bool ok = false;
+    const hid_t file = H5Fopen(path.toUtf8().constData(), H5F_ACC_RDWR, H5P_DEFAULT);
+    if (file >= 0) {
+        const auto rewrite = [file](const char *name, hid_t type, const void *values) {
+            const hid_t ds = H5Dopen2(file, name, H5P_DEFAULT);
+            const bool done =
+                ds >= 0 && H5Dwrite(ds, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, values) >= 0;
+            if (ds >= 0)
+                H5Dclose(ds);
+            return done;
+        };
+        ok = rewrite("Mesh2_node_z", H5T_NATIVE_DOUBLE, z.data()) &&
+             rewrite("Mesh2_face_nodes", H5T_NATIVE_INT, nodes.data()) &&
+             rewrite("Mesh2_face_nv", H5T_NATIVE_SCHAR, count.data());
+        ok = H5Fclose(file) >= 0 && ok;
+    }
+    return ok ? path : QString();
+}
+
+// D5-O3 (2026-12-24): the scene build's fixtures, by the name their digests are recorded under.
+enum class SceneRun { DegenerateTriangle, NonFiniteVertex, LargeMixed, LargeValid };
+QString sceneRunName(SceneRun kind)
+{
+    return kind == SceneRun::DegenerateTriangle ? QStringLiteral("triangles, one degenerate")
+           : kind == SceneRun::NonFiniteVertex  ? QStringLiteral("a non-finite vertex")
+           : kind == SceneRun::LargeMixed       ? QStringLiteral("large, mixed")
+                                                : QStringLiteral("large, all valid");
+}
+QString sceneRun(SceneRun kind)
+{
+    return kind == SceneRun::DegenerateTriangle ? handOverRun(HandOverRun::DegenerateTriangle)
+           : kind == SceneRun::NonFiniteVertex  ? handOverRun(HandOverRun::NonFiniteVertex)
+                                                : largeMixedRun(kind == SceneRun::LargeMixed);
+}
+
+// D5-O3 (2026-12-24): a SHA-256 over little-endian bytes, doubles and floats by their bits.
+class ProductDigest
+{
+public:
+    void add(double v) { addBits(std::bit_cast<quint64>(v)); }
+    void add(float v) { addBits(std::bit_cast<quint32>(v)); }
+    void add(int v) { addBits(quint32(v)); }
+    void add(const QPointF &p)
+    {
+        add(p.x());
+        add(p.y());
+    }
+    void add(const QRectF &r)
+    {
+        add(r.left());
+        add(r.top());
+        add(r.right());
+        add(r.bottom());
+    }
+    [[nodiscard]] QString hex() const { return QString::fromLatin1(hash_.result().toHex()); }
+
+private:
+    template <class T> void addBits(T bits)
+    {
+        const T little = qToLittleEndian(bits);
+        hash_.addData(QByteArrayView(reinterpret_cast<const char *>(&little), sizeof little));
+    }
+    QCryptographicHash hash_{QCryptographicHash::Sha256};
+};
+
+// D5-O3 (2026-12-24): the scene build's file path and recorded digests.
+QString sceneDigestsPath()
+{
+    return QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA"))
+        .filePath(QStringLiteral("scene_build_digests.json"));
+}
+QJsonObject readSceneDigests(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
+// Counts the frame reads made through the layer's own source, on the GUI thread. The scene build
+// and the surface fits read the file with readers of their own.
+class CountedSavedRun : public HDF5Mesh2DSource
+{
+public:
+    int depthReads = 0, fluxReads = 0;
+    bool readDepthsAt(int t, std::vector<float> &depths) override
+    {
+        ++depthReads;
+        return HDF5Mesh2DSource::readDepthsAt(t, depths);
+    }
+    bool readEdgeFluxAt(int t, std::vector<float> &flux) override
+    {
+        ++fluxReads;
+        return HDF5Mesh2DSource::readEdgeFluxAt(t, flux);
+    }
+};
+
 } // namespace
 
 class Test2DResultsVizFixes : public QObject
@@ -859,8 +1124,45 @@ private slots:
      * reported through the test framework.
      */
     void edgesAreDeduplicated();
+    // 3D 10M open (2026-12-22): the wireframe's order and directions
+    void theWireframeIsFiledInCellOrderByTheFirstWriter();
     // Scalability S5b (2026-12-12): a worker reading the geometry holds it
     void aGeometryChangeWaitsForAHeldReader();
+    // 3D 10M open (2026-12-22): a saved run's scene is built off the GUI thread
+    void aSavedRunOpensOffTheGuiThreadAsTheSyncOpenDoes();
+    void aFrameAskedForWhileTheSceneBuildsIsTheOneShown();
+    void aBuildOvertakenWhileItRunsIsDropped();
+    void aCrsChangeWhileTheSceneBuildsRebuildsInTheNewCrs();
+    void aWorkerOpenFitsItsFirstFrameOnTheWorker();
+    // 3D 10M open (2026-12-23): the open's peak tune is found by the scene build, and the open's
+    // questions are answered without waiting for a worker's HDF5 read
+    void anOpenTunesToItsPeakOnTheWorkerAsTheSyncOpenDoes();
+    void aMaxDepthSetWhileTheSceneBuildsBeatsThePeakTune();
+    void aFrameAskedWhileTheSceneBuildsBeatsThePeakFrame();
+    void aSavedRunAnswersTheOpenWithoutWaitingForAWorker();
+    void aTuneIsForOneOpenOnly();
+    // 3D 10M open (D5-O1, 2026-12-23): a worker open hands the 3D view its topology
+    void aSavedRunHandsThe3DViewItsTopologyBeforeItsAdoption_data();
+    void aSavedRunHandsThe3DViewItsTopologyBeforeItsAdoption();
+    void aSavedRunHandsOverNoTopologyUnaskedOrWithoutItsScene();
+    void aSourceReplacedWhileItBuildsHandsOverOnlyTheNewOnes();
+    // C-6 M1 (2026-12-24): a built scene is allocated at the size it holds
+    void aBuiltSceneTakesTheMemoryItUses();
+    // C-6 D1 (2026-12-24): the wireframe's edges are filed when first asked
+    void aBuiltSceneFilesNoWireframeUntilAsked_data();
+    void aBuiltSceneFilesNoWireframeUntilAsked();
+    void aMapDrawFilesTheWireframeOnlyWhenItShows();
+    // C-6 D1b (2026-12-24): a new scene rekeys the wireframe; a closed source keeps none
+    void aWireframeRedrawnOverANewSceneDrawsItsEdges();
+    void aClosedSourceKeepsNoWireframe();
+    // C-6 D2c (2026-12-24): a scene triangle computes its centroid where it is read
+    void aSceneTriangleHoldsNoCentroid();
+    // D5-O3 (2026-12-24): the scene build spread over the pool builds what the serial build built
+    void aSavedRunsSceneIsTheOneTheSerialBuildMade_data();
+    void aSavedRunsSceneIsTheOneTheSerialBuildMade();
+    // C-5 (2026-12-24): a triangle the scene build skips stays out of both grids
+    void aSkippedTriangleKeepsTheGridsOnTheMesh_data();
+    void aSkippedTriangleKeepsTheGridsOnTheMesh();
     /**
      * @brief Verify seeking a live source to an earlier timestamp clears follow-live and
      * subsequent time-range refresh preserves the user-selected frame.
@@ -1138,6 +1440,11 @@ private slots:
      * images to VFR_TEST_ARTIFACTS or tests/output/gpu_bands_2026-11-12.
      */
     void gpuBandsMatchMarchedBandsOnScreen();
+
+private:
+    // D5-O3 (2026-12-24): one digest per product of the layer's scene build (installScene_'s list and the
+    // validated cells). Counts lead each list, so an empty product differs from a missing one.
+    static QMap<QString, QString> sceneDigests(const SWMM2DResultsLayer &layer);
 };
 
 void Test2DResultsVizFixes::bellingeNeighborhoodSavedLiveAndRendering()
@@ -1659,8 +1966,8 @@ void Test2DResultsVizFixes::surfaceWorkerRetainsOnlyRequestedHistory()
             QCOMPARE(a.vy, b.vy);
             QCOMPARE(a.vmag, b.vmag);
             float ax = 0, ay = 0, bx = 0, by = 0;
-            QCOMPARE(async->velocityAtScene(a.centroid, ax, ay),
-                     sync->velocityAtScene(b.centroid, bx, by));
+            QCOMPARE(async->velocityAtScene(a.centroid(), ax, ay),
+                     sync->velocityAtScene(b.centroid(), bx, by));
             QCOMPARE(ax, bx);
             QCOMPARE(ay, by);
         }
@@ -1969,7 +2276,7 @@ void Test2DResultsVizFixes::fastPublishLeavesTriangleRecordsToReaders()
     // are synchronized.
     std::vector<std::pair<QPointF, float>> probes;
     for (int i : {0, 1, 2, 3, 1000, 2001, 50000})
-        probes.emplace_back(layer.m_sceneTris[i].centroid, depths[size_t(owner[size_t(i)])]);
+        probes.emplace_back(layer.m_sceneTris[i].centroid(), depths[size_t(owner[size_t(i)])]);
     for (const auto &[at, depth] : probes)
         QCOMPARE(layer.depthAtSceneNow(at), depth);
     const QVector<QPointF> section{{box.left() + 0.5, box.center().y()},
@@ -3074,7 +3381,7 @@ void Test2DResultsVizFixes::smoothMaximumContainsEveryFrame()
     for (int frame = 0; frame < 2; ++frame) {
         layer.setCurrentTimeIndex(frame);
         for (int tri = 0; tri < 2; ++tri) {
-            const QPointF p = layer.m_sceneTris[tri].centroid;
+            const QPointF p = layer.m_sceneTris[tri].centroid();
             const double now = layer.signedDepthAtDisplayTriangle(tri, p);
             const double peak = layer.signedDepthAtDisplayTriangle(tri, p, maximum);
             if (std::isfinite(now))
@@ -3152,7 +3459,6 @@ void Test2DResultsVizFixes::largeDirectFillKeepsPrimitiveChunks()
         t.a = {x, y};
         t.b = {x + 1, y};
         t.c = {x, y - 1};
-        t.centroid = (t.a + t.b + t.c) / 3;
         t.depth = t.dv0 = t.dv1 = t.dv2 = i % 2 ? .75f : .25f;
     }
     auto *style = layer.smoothDepthFillSublayer()->fillStyle();
@@ -4098,7 +4404,7 @@ void Test2DResultsVizFixes::mixedMeshQuadRendersAsFanOfItsCell()
     QVERIFY(layer.cellHasSurface(1));
 
     // Wireframe: 4 quad edges + 3 triangle edges − 1 shared = 6, no diagonal.
-    QCOMPARE(layer.m_sceneEdges.size(), 6);
+    QCOMPARE(layer.sceneEdges().size(), 6);
 
     // The wet shared edge has one smooth stage from the two cell supports.
     // Stored cell means above remain unchanged.
@@ -4178,7 +4484,28 @@ void Test2DResultsVizFixes::edgesAreDeduplicated()
 {
     SWMM2DResultsLayer layer;
     layer.setSource(std::make_unique<FakeSource>(false, std::vector<float>{0.5f}));
-    QCOMPARE(layer.m_sceneEdges.size(), 5);
+    QCOMPARE(layer.sceneEdges().size(), 5);
+}
+
+// 3D 10M open (2026-12-22): the wireframe's edges, each once, in
+// cell order, the first writer of a shared edge keeping it in its
+// own direction; a quad's diagonal never. Pinned by hand: the 3D
+// view's topology files them with the same walk, so comparing the
+// two cannot catch a fault in it.
+void Test2DResultsVizFixes::theWireframeIsFiledInCellOrderByTheFirstWriter()
+{
+    SWMM2DResultsLayer layer;
+    layer.setSource(std::make_unique<FakeMixedSource>(0.4f, 0.2f));
+    // The quad {0,1,2,3}, then the triangle {1,4,2}, whose side
+    // 2-1 the quad filed as 1-2. Scene y = -y.
+    const std::vector<std::pair<QPointF, QPointF>> expected{
+        {{0, 0}, {1, 0}},  {{1, 0}, {1, -1}},   {{1, -1}, {0, -1}},
+        {{0, -1}, {0, 0}}, {{1, 0}, {2, -0.5}}, {{2, -0.5}, {1, -1}}};
+    QCOMPARE(layer.sceneEdges().size(), int(expected.size()));
+    for (int e = 0; e < layer.sceneEdges().size(); ++e) {
+        QCOMPARE(layer.sceneEdges()[e].a, expected[size_t(e)].first);
+        QCOMPARE(layer.sceneEdges()[e].b, expected[size_t(e)].second);
+    }
 }
 
 // Scalability S5b (2026-12-12): the 3D view reads the layer's topology on a worker (holdGeometryFor);
@@ -4215,6 +4542,834 @@ void Test2DResultsVizFixes::aGeometryChangeWaitsForAHeldReader()
     }
     QVERIFY2(done, "the layer was destroyed while a held reader still read its geometry");
     reader.waitForFinished();
+}
+
+void Test2DResultsVizFixes::aSavedRunOpensOffTheGuiThreadAsTheSyncOpenDoes()
+{
+    SWMM2DResultsLayer sync; // the open as it was: the scene built inside setSource
+    sync.setAsyncSurface(true);
+    sync.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    QCOMPARE(sync.cellCount(), 800);
+    QTRY_VERIFY_WITH_TIMEOUT(!sync.surfaceBusy(), 30000);
+
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true); // as the application opens a saved run
+    QSignalSpy changed(&layer, &SWMM2DResultsLayer::sourceChanged);
+    auto file = openSavedRun(QStringLiteral("globe3d_mesh"));
+    QVERIFY(file);
+    const IMesh2DSource *raw = file.get();
+    layer.setSource(std::move(file));
+    // setSource returned before the scene was built: the source is held, the layer is loading.
+    QCOMPARE(layer.source(), raw);
+    QVERIFY(layer.sourceLoading());
+    QCOMPARE(layer.cellCount(), 0);
+    QVERIFY(layer.m_sceneTris.isEmpty());
+    QCOMPARE(changed.count(), 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QCOMPARE(changed.count(), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+
+    // The same scene, and the same first frame on it, as the synchronous open.
+    QVERIFY(layer.extent() == sync.extent());
+    QCOMPARE(layer.m_sceneBBox, sync.m_sceneBBox);
+    QCOMPARE(layer.m_sceneVerts, sync.m_sceneVerts);
+    QCOMPARE(layer.cellVertexIndices(), sync.cellVertexIndices());
+    QCOMPARE(layer.triVertexIndices(), sync.triVertexIndices());
+    QCOMPARE(layer.triCellMap(), sync.triCellMap());
+    QCOMPARE(layer.cellTriRange(), sync.cellTriRange());
+    const auto same = [](float x, float y) { return x == y || (std::isnan(x) && std::isnan(y)); };
+    QCOMPARE(layer.m_sceneTris.size(), sync.m_sceneTris.size());
+    for (qsizetype i = 0; i < layer.m_sceneTris.size(); ++i) {
+        const auto &got = layer.m_sceneTris[i], &want = sync.m_sceneTris[i];
+        QVERIFY(got.a == want.a && got.b == want.b && got.c == want.c &&
+                got.centroid() == want.centroid());
+        // The fitted frame reads the topology and the neighbors built with the scene.
+        QVERIFY(same(got.depth, want.depth) && same(got.dv0, want.dv0) && same(got.dv1, want.dv1) &&
+                same(got.dv2, want.dv2));
+    }
+    QCOMPARE(layer.sceneEdges().size(), sync.sceneEdges().size());
+    for (qsizetype i = 0; i < layer.sceneEdges().size(); ++i) {
+        const auto &got = layer.sceneEdges()[i], &want = sync.sceneEdges()[i];
+        QVERIFY(got.a == want.a && got.b == want.b && got.slope == want.slope);
+    }
+    QCOMPARE(layer.m_maxEdgeSlope, sync.m_maxEdgeSlope);
+    // The pick grid and the cell centroids.
+    for (const auto &t : sync.m_sceneTris)
+        QCOMPARE(layer.pickCellAt(t.centroid()), sync.pickCellAt(t.centroid()));
+    const QRectF half(sync.m_sceneBBox.topLeft(), sync.m_sceneBBox.size() / 2);
+    QCOMPARE(layer.pickCellsInRect(half), sync.pickCellsInRect(half));
+    QCOMPARE(layer.currentTimeIndex(), sync.currentTimeIndex()); // the last frame, as before
+    QCOMPARE(layer.maxDepth(), sync.maxDepth());                 // the seed ran
+    QCOMPARE(layer.hasEdgeFluxData(), sync.hasEdgeFluxData());   // the flux probe
+    // Built by the worker too: the surface neighbors (regional fits, flow
+    // particles) and the edge geometry (velocity from the edge flux).
+    QVERIFY(!sync.surfaceNeighbors_.empty());
+    QVERIFY(layer.surfaceNeighbors_ == sync.surfaceNeighbors_);
+    QVERIFY(sync.have_edge_geom_);
+    QCOMPARE(layer.have_edge_geom_, sync.have_edge_geom_);
+    QVERIFY(layer.edge_length_ == sync.edge_length_ && layer.edge_nx_ == sync.edge_nx_ &&
+            layer.edge_ny_ == sync.edge_ny_);
+}
+
+void Test2DResultsVizFixes::aFrameAskedForWhileTheSceneBuildsIsTheOneShown()
+{
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    QVERIFY(layer.sourceLoading());
+    // Set while the scene builds: a ramp top (a project's saved style) and a frame (a step).
+    layer.setMaxDepth(0.25);
+    layer.setCurrentTimeIndex(2);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+    QCOMPARE(layer.currentTimeIndex(), 2); // not the last frame (5)
+    QCOMPARE(layer.maxDepth(), 0.25);      // the seed does not overwrite it
+}
+
+void Test2DResultsVizFixes::aBuildOvertakenWhileItRunsIsDropped()
+{
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    QSignalSpy changed(&layer, &SWMM2DResultsLayer::sourceChanged);
+    // A second run opened while the first one's scene builds: only the second is adopted.
+    layer.setSource(openSavedRun(QStringLiteral("globe3d_mesh_regional"))); // 7,200 cells
+    auto second = openSavedRun(QStringLiteral("globe3d_mesh"));             // 800 cells
+    QVERIFY(second);
+    const IMesh2DSource *raw = second.get();
+    layer.setSource(std::move(second));
+    QVERIFY(QThreadPool::globalInstance()->waitForDone(30000)); // both builds have ended
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QCoreApplication::processEvents(); // the first build's finish, if still queued
+    QCOMPARE(layer.source(), raw);
+    QCOMPARE(layer.cellCount(), 800);
+    QCOMPARE(changed.count(), 1);
+
+    // Closed while it builds: nothing is adopted after the close.
+    layer.setSource(openSavedRun(QStringLiteral("globe3d_mesh_regional")));
+    layer.closeSource();
+    QVERIFY(QThreadPool::globalInstance()->waitForDone(30000));
+    QCoreApplication::processEvents();
+    QVERIFY(!layer.source());
+    QVERIFY(!layer.sourceLoading());
+    QCOMPARE(layer.cellCount(), 0);
+    QCOMPARE(changed.count(), 2); // the second run's adoption and the close
+}
+
+void Test2DResultsVizFixes::aCrsChangeWhileTheSceneBuildsRebuildsInTheNewCrs()
+{
+    // The fixture's model CRS (EPSG:25832) on a canvas one UTM zone east.
+    SpatialReferenceSystem model(QStringLiteral("EPSG"), 25832);
+    SpatialReferenceSystem canvas(QStringLiteral("EPSG"), 32633);
+    SWMM2DResultsLayer sync;
+    sync.setAsyncSurface(true);
+    sync.setSRS(new SpatialReferenceSystem(model, &sync), true);
+    sync.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    sync.onCanvasCRSChanged(&canvas);
+
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setSRS(new SpatialReferenceSystem(model, &layer), true);
+    layer.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    QVERIFY(layer.sourceLoading());
+    layer.onCanvasCRSChanged(&canvas); // while the scene builds
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QCOMPARE(layer.m_sceneBBox, sync.m_sceneBBox);
+    QCOMPARE(layer.m_sceneVerts, sync.m_sceneVerts);
+}
+
+void Test2DResultsVizFixes::aWorkerOpenFitsItsFirstFrameOnTheWorker()
+{
+    // The synchronous open still fits its first frame at once, so its map never starts empty.
+    SWMM2DResultsLayer sync;
+    sync.setAsyncSurface(true);
+    sync.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    QCOMPARE(sync.published_key_.frame, 5); // the last of the fixture's 6 frames
+
+    // After the worker open the map was empty while the scene built: at the adoption
+    // (sourceChanged) the first frame is on the surface worker, not fitted on the GUI thread.
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    bool adopted = false, shownAtAdoption = true, busyAtAdoption = false;
+    QObject::connect(&layer, &SWMM2DResultsLayer::sourceChanged, &layer, [&] {
+        adopted = true;
+        shownAtAdoption = layer.published_key_.frame >= 0;
+        busyAtAdoption = layer.surfaceBusy();
+    });
+    layer.setSource(openSavedRun(QStringLiteral("globe3d_mesh")));
+    QTRY_VERIFY_WITH_TIMEOUT(adopted, 30000);
+    QVERIFY(!shownAtAdoption);
+    QVERIFY(busyAtAdoption);
+    QCOMPARE(layer.requestedTimeIndex(), 5); // asked for: the last frame, as before
+    // Then shown (aSavedRunOpensOffTheGuiThreadAsTheSyncOpenDoes compares the fitted frame).
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+    QCOMPARE(layer.currentTimeIndex(), 5);
+    QCOMPARE(layer.published_key_.frame, 5);
+}
+
+void Test2DResultsVizFixes::anOpenTunesToItsPeakOnTheWorkerAsTheSyncOpenDoes()
+{
+    const QString path = peakBeforeTheLastRun();
+    QVERIFY2(!path.isEmpty(), "the fixture was not written");
+
+    // The synchronous open tunes inside setSource: the peak frame (4, not the last) and the ramp's
+    // top at the wet depths' 98th percentile (0.11 m, under the peak of 0.110069 m).
+    SWMM2DResultsLayer sync;
+    sync.setAsyncSurface(true);
+    sync.setTuneToPeakOnOpen(true);
+    QSignalSpy syncTuned(&sync, &SWMM2DResultsLayer::tunedToPeak);
+    auto syncFile = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(syncFile->open(path));
+    sync.setSource(std::move(syncFile));
+    QCOMPARE(syncTuned.count(), 1);
+    QCOMPARE(syncTuned.at(0).at(0).toInt(), 6); // frames
+    QCOMPARE(syncTuned.at(0).at(1).toInt(), 4); // the peak frame
+    QVERIFY(std::abs(syncTuned.at(0).at(2).toDouble() - 0.110069) < 1e-6);
+    QCOMPARE(sync.currentTimeIndex(), 4);
+    QCOMPARE(sync.maxDepth(), double(0.11f));
+
+    // The worker open reads no frame on the GUI thread, before or at the adoption. The layer tree
+    // asks for the edge fluxes while the scene builds. A maximum velocity set first keeps the
+    // velocity seed (a GUI scan of small runs, not this step's) out of the count.
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTuneToPeakOnOpen(true);
+    layer.setMaxVelocity(0.5);
+    QSignalSpy tuned(&layer, &SWMM2DResultsLayer::tunedToPeak);
+    auto file = std::make_unique<CountedSavedRun>();
+    QVERIFY(file->open(path));
+    const CountedSavedRun *counted = file.get();
+    layer.setSource(std::move(file));
+    QVERIFY(layer.sourceLoading());
+    QVERIFY(layer.hasEdgeFluxData());
+    QCOMPARE(tuned.count(), 0);
+    int frameAtAdoption = -1, depthReadsAtAdoption = -1, fluxReadsAtAdoption = -1;
+    double maxDepthAtAdoption = 0;
+    QObject::connect(&layer, &SWMM2DResultsLayer::sourceChanged, &layer, [&] {
+        frameAtAdoption = layer.requestedTimeIndex(); // published later, by the worker (D4c)
+        maxDepthAtAdoption = layer.maxDepth();
+        depthReadsAtAdoption = counted->depthReads;
+        fluxReadsAtAdoption = counted->fluxReads;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QCOMPARE(frameAtAdoption, 4);
+    QCOMPARE(maxDepthAtAdoption, sync.maxDepth());
+    QCOMPARE(depthReadsAtAdoption, 0);
+    QCOMPARE(fluxReadsAtAdoption, 0);
+    QCOMPARE(tuned.count(), 1);
+    QCOMPARE(tuned.at(0), syncTuned.at(0));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+    QCOMPARE(layer.published_key_.frame, 4);
+}
+
+void Test2DResultsVizFixes::aMaxDepthSetWhileTheSceneBuildsBeatsThePeakTune()
+{
+    const QString path = peakBeforeTheLastRun();
+    QVERIFY2(!path.isEmpty(), "the fixture was not written");
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTuneToPeakOnOpen(true);
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(path));
+    layer.setSource(std::move(file));
+    QVERIFY(layer.sourceLoading());
+    layer.setMaxDepth(0.42); // as the project's saved style does while the scene builds
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    // the first frame is published by the worker (D4c)
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+    QCOMPARE(layer.maxDepth(), 0.42);
+    QCOMPARE(layer.currentTimeIndex(), 4); // still the peak frame
+}
+
+void Test2DResultsVizFixes::aFrameAskedWhileTheSceneBuildsBeatsThePeakFrame()
+{
+    const QString path = peakBeforeTheLastRun();
+    QVERIFY2(!path.isEmpty(), "the fixture was not written");
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTuneToPeakOnOpen(true);
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(path));
+    layer.setSource(std::move(file));
+    QVERIFY(layer.sourceLoading());
+    layer.setCurrentTimeIndex(2); // the user's step while the scene builds
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    // the first frame is published by the worker (D4c)
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 30000);
+    QCOMPARE(layer.currentTimeIndex(), 2);
+    QCOMPARE(layer.maxDepth(), double(0.11f)); // the ramp is still tuned
+}
+
+void Test2DResultsVizFixes::aSavedRunAnswersTheOpenWithoutWaitingForAWorker()
+{
+    // While the scene build reads the mesh (it holds the HDF5 lock for up to a second at 10M
+    // cells), the GUI thread asks the open source for its result catalog, its time axis, whether
+    // it holds edge fluxes and which coupling nodes report lid states. Asked first while the lock
+    // is held: open() read them.
+    auto file = openSavedRun(QStringLiteral("globe3d_mesh"));
+    QVERIFY(file);
+    std::atomic<bool> held{false};
+    std::thread holder([&] {
+        const openswmmvis::io::Hdf5Lock lock(openswmmvis::io::hdf5Mutex());
+        held = true;
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+    });
+    while (!held)
+        std::this_thread::yield();
+    QElapsedTimer clock;
+    clock.start();
+    QStringList warnings;
+    const auto variables = file->faceVariables(&warnings);
+    const QDateTime last = file->simTimeAt(5);
+    const std::optional<bool> edgeFlux = file->edgeFluxPresent();
+    QStringList blown{QStringLiteral("stale")};
+    const bool lids = file->readBlownOutLidsAt(-1, blown); // asked before a frame is shown
+    const qint64 waited = clock.elapsed();
+    holder.join(); // before any check: a failed one returns, and the thread must not outlive it
+    QVERIFY2(waited < 1000, qPrintable(QStringLiteral("waited %1 ms").arg(waited)));
+
+    // The same answers as a source opened now, with the lock free.
+    auto fresh = openSavedRun(QStringLiteral("globe3d_mesh"));
+    QVERIFY(fresh);
+    QStringList freshWarnings;
+    const auto freshVariables = fresh->faceVariables(&freshWarnings);
+    QVERIFY(!freshVariables.isEmpty());
+    QCOMPARE(variables.size(), freshVariables.size());
+    for (qsizetype i = 0; i < variables.size(); ++i)
+        QCOMPARE(variables[i].key(), freshVariables[i].key());
+    QCOMPARE(warnings, freshWarnings);
+    QVERIFY(last.isValid());
+    QCOMPARE(last, fresh->simTimeAt(5));
+    QVERIFY(edgeFlux.has_value() && *edgeFlux);
+    QVERIFY(!lids); // this run has no sealed lids
+    QVERIFY(blown.isEmpty());
+}
+
+void Test2DResultsVizFixes::aTuneIsForOneOpenOnly()
+{
+    // The tune is for the open it was asked for. A later open in the same layer (a live run, or
+    // the run-finished reload of its .h5) shows its last frame, untuned, as before.
+    const QString path = peakBeforeTheLastRun();
+    QVERIFY2(!path.isEmpty(), "the fixture was not written");
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setTuneToPeakOnOpen(true);
+    QSignalSpy tuned(&layer, &SWMM2DResultsLayer::tunedToPeak);
+    auto first = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(first->open(path));
+    layer.setSource(std::move(first));
+    QCOMPARE(tuned.count(), 1);
+    QCOMPARE(layer.currentTimeIndex(), 4); // the peak frame
+
+    auto second = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(second->open(path));
+    layer.setSource(std::move(second));
+    QCOMPARE(tuned.count(), 1);            // not tuned again
+    QCOMPARE(layer.currentTimeIndex(), 5); // the last frame, as an untuned open shows
+}
+
+void Test2DResultsVizFixes::aSavedRunHandsThe3DViewItsTopologyBeforeItsAdoption_data()
+{
+    QTest::addColumn<int>("kind");
+    QTest::addColumn<bool>("collapsed");
+    QTest::newRow("triangles") << int(HandOverRun::Triangles) << false;
+    QTest::newRow("a degenerate triangle") << int(HandOverRun::DegenerateTriangle) << true;
+    QTest::newRow("quads") << int(HandOverRun::Quads) << false;
+}
+
+void Test2DResultsVizFixes::aSavedRunHandsThe3DViewItsTopologyBeforeItsAdoption()
+{
+    // 3D 10M open (D5-O1, 2026-12-23): the 3D view's locator waited for the whole scene build,
+    // the adoption and a second walk of the edges (about 10 s at 10M cells under load). Asked
+    // (the window shows a 3D view), the worker hands the topology over before the adoption: the
+    // one the 3D view would read from the adopted layer, which then keeps no copy of it.
+    QFETCH(int, kind);
+    QFETCH(bool, collapsed);
+    const QString run = handOverRun(HandOverRun(kind));
+    QVERIFY(!run.isEmpty());
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTopologyHandOver(true); // as the application asks for its 3D view
+    std::shared_ptr<const openswmmvis::scene::MeshTopology> handed;
+    bool loadingAtHandOver = false;
+    connect(&layer, &SWMM2DResultsLayer::topologyHandedOver, &layer, [&] {
+        handed = layer.handedOverTopology();
+        loadingAtHandOver = layer.sourceLoading();
+    });
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(run));
+    layer.setSource(std::move(file));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QVERIFY2(handed, "no topology was handed over");
+    QVERIFY2(loadingAtHandOver, "the topology came after the adoption");
+    QVERIFY2(!layer.handedOverTopology(), "the adopted layer keeps a second copy of its topology");
+
+    // The topology the 3D view reads from the adopted layer (meshTopology), field by field.
+    const openswmmvis::scene::MeshTopology read = openswmmvis::scene::meshTopology(layer);
+    QCOMPARE(handed->scene, read.scene);
+    QVERIFY(handed->bed == read.bed);
+    QVERIFY(handed->triangles == read.triangles);
+    QVERIFY(handed->triangleCell == read.triangleCell);
+    QVERIFY(handed->cellTriangle0 == read.cellTriangle0);
+    QVERIFY(handed->edges == read.edges);
+    QVERIFY(handed->edgeIndex.start == read.edgeIndex.start &&
+            handed->edgeIndex.ends == read.edgeIndex.ends &&
+            handed->edgeIndex.ids == read.edgeIndex.ids);
+    QVERIFY(handed->cells == read.cells);
+    QCOMPARE(handed->cellCount, read.cellCount);
+    QCOMPARE(handed->geomRevision, read.geomRevision); // the adopted scene's revision
+    // A degenerate triangle is collapsed before the hand-over, as the layer collapses it.
+    const std::array<int, 3> none{-1, -1, -1};
+    QCOMPARE(std::count(read.triangles.cbegin(), read.triangles.cend(), none) > 0, collapsed);
+}
+
+void Test2DResultsVizFixes::aSavedRunHandsOverNoTopologyUnaskedOrWithoutItsScene()
+{
+    // D5-O1 (2026-12-23): 2D alone (no 3D view asks) builds no second topology; nor does a run
+    // with a non-finite vertex, whose scene vertices the 3D view never reads (it shows no mesh).
+    for (const bool asked : {false, true}) {
+        SWMM2DResultsLayer layer;
+        layer.setAsyncSurface(true);
+        layer.setAsyncOpen(true);
+        layer.setTopologyHandOver(asked);
+        QSignalSpy handed(&layer, &SWMM2DResultsLayer::topologyHandedOver);
+        auto file = std::make_unique<HDF5Mesh2DSource>();
+        QVERIFY(
+            file->open(handOverRun(asked ? HandOverRun::NonFiniteVertex : HandOverRun::Triangles)));
+        layer.setSource(std::move(file));
+        QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+        QVERIFY(layer.cellCount() > 0);
+        QCOMPARE(handed.count(), 0);
+        QVERIFY(!layer.handedOverTopology());
+    }
+}
+
+void Test2DResultsVizFixes::aSourceReplacedWhileItBuildsHandsOverOnlyTheNewOnes()
+{
+    // D5-O1 (2026-12-23): a source replaced while its scene builds leaves that build's hand-over
+    // unwanted: only the new source's topology is handed over, and none is held after the
+    // adoption.
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTopologyHandOver(true);
+    std::vector<int> handedCells;
+    connect(&layer, &SWMM2DResultsLayer::topologyHandedOver, &layer, [&] {
+        handedCells.push_back(layer.handedOverTopology() ? layer.handedOverTopology()->cellCount
+                                                         : -1);
+    });
+    for (const HandOverRun kind : {HandOverRun::Triangles, HandOverRun::Quads}) {
+        auto file = std::make_unique<HDF5Mesh2DSource>();
+        QVERIFY(file->open(handOverRun(kind)));
+        layer.setSource(std::move(file)); // the second before the first's build is adopted
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QTest::qWait(100); // the first build's hand-over, posted late, would have come by now
+    QCOMPARE(handedCells, std::vector<int>{layer.cellCount()}); // the 120 quads' only
+    QVERIFY2(!layer.handedOverTopology(), "a replaced build's topology is held after the adoption");
+}
+
+QMap<QString, QString> Test2DResultsVizFixes::sceneDigests(const SWMM2DResultsLayer &layer)
+{
+    QMap<QString, QString> out;
+    const auto digest = [&out](const char *name, const auto &fill) {
+        ProductDigest d;
+        fill(d);
+        out.insert(QString::fromLatin1(name), d.hex());
+    };
+    const auto grid = [](ProductDigest &d, const MeshSpatialGrid &g) {
+        d.add(g.extent); // not cellW and cellH: std::hypot sizes them
+        d.add(g.cols);
+        d.add(g.rows);
+        d.add(int(g.cellOffsets.size()));
+        for (int v : g.cellOffsets)
+            d.add(v);
+        d.add(int(g.cellIndices.size()));
+        for (int v : g.cellIndices)
+            d.add(v);
+    };
+    digest("extent", [&](ProductDigest &d) {
+        const MapExtent e = layer.extent();
+        d.add(e.xMin());
+        d.add(e.yMin());
+        d.add(e.xMax());
+        d.add(e.yMax());
+    });
+    digest("sceneBBox", [&](ProductDigest &d) { d.add(layer.m_sceneBBox); });
+    digest("sceneVerts", [&](ProductDigest &d) {
+        d.add(int(layer.m_sceneVerts.size()));
+        for (const QPointF &p : layer.m_sceneVerts)
+            d.add(p);
+    });
+    digest("cells", [&](ProductDigest &d) {
+        d.add(int(layer.cells_.size()));
+        for (const auto &cell : layer.cells_)
+            for (int v : cell)
+                d.add(v);
+    });
+    digest("tris", [&](ProductDigest &d) {
+        d.add(int(layer.tris_.size()));
+        for (const auto &tri : layer.tris_)
+            for (int v : tri)
+                d.add(v);
+    });
+    digest("triCell", [&](ProductDigest &d) {
+        d.add(int(layer.triCell_.size()));
+        for (int v : layer.triCell_)
+            d.add(v);
+    });
+    digest("cellTri0", [&](ProductDigest &d) {
+        d.add(int(layer.cellTri0_.size()));
+        for (int v : layer.cellTri0_)
+            d.add(v);
+    });
+    digest("cellSplit", [&](ProductDigest &d) {
+        d.add(int(layer.cellSplit_.size()));
+        for (const auto &s : layer.cellSplit_) {
+            for (int v : s.v)
+                d.add(v);
+            d.add(s.nSub);
+            for (const auto &sub : s.sub)
+                for (int v : sub)
+                    d.add(v);
+            d.add(s.area[0]);
+            d.add(s.area[1]);
+        }
+    });
+    digest("smoothTopology", [&](ProductDigest &d) {
+        d.add(int(layer.surfaceTopology_.edges.size()));
+        for (const auto &e : layer.surfaceTopology_.edges) {
+            const bool keep = e.a0 < e.a1; // the sides in a fixed order: std::sort's ties differ
+            d.add(keep ? e.a0 : e.a1);
+            d.add(keep ? e.a1 : e.a0);
+            d.add(keep ? e.b0 : e.b1);
+            d.add(keep ? e.b1 : e.b0);
+        }
+    });
+    digest("neighbors", [&](ProductDigest &d) {
+        d.add(int(layer.surfaceNeighbors_.size()));
+        for (const auto &n : layer.surfaceNeighbors_)
+            for (int v : n)
+                d.add(v);
+    });
+    digest("sceneTris", [&](ProductDigest &d) { // the geometry; a frame's fit fills the rest
+        d.add(int(layer.m_sceneTris.size()));
+        for (const auto &t : layer.m_sceneTris) {
+            d.add(t.a);
+            d.add(t.b);
+            d.add(t.c);
+            d.add(t.centroid());
+        }
+    });
+    digest("centroids", [&](ProductDigest &d) {
+        d.add(int(layer.cellCentroidScene_.size()));
+        for (const QPointF &p : layer.cellCentroidScene_)
+            d.add(p);
+    });
+    digest("sceneEdges", [&](ProductDigest &d) {
+        d.add(int(layer.sceneEdges().size()));
+        for (const auto &e : layer.sceneEdges()) {
+            d.add(e.a);
+            d.add(e.b);
+            d.add(e.slope);
+        }
+    });
+    digest("maxEdgeSlope", [&](ProductDigest &d) { d.add(layer.maxEdgeSlope()); });
+    digest("triGrid", [&](ProductDigest &d) { grid(d, layer.m_triGrid); });
+    digest("pickGrid", [&](ProductDigest &d) { grid(d, layer.m_pickGrid); });
+    return out;
+}
+
+void Test2DResultsVizFixes::aBuiltSceneTakesTheMemoryItUses()
+{
+    // C-6 M1 (2026-12-24): a built scene's per-triangle
+    // records, its smoothing topology's edges, its search
+    // grids' memberships and the edges handed to the 3D
+    // view are allocated at the size they hold. A growing
+    // vector rounds up to a power of two; on Windows the
+    // whole block is committed (about 2 GB at 10M cells).
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(true);
+    layer.setTopologyHandOver(true);
+    std::shared_ptr<const openswmmvis::scene::MeshTopology> handed;
+    connect(&layer, &SWMM2DResultsLayer::topologyHandedOver, &layer,
+            [&] { handed = layer.handedOverTopology(); });
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(handOverRun(HandOverRun::Quads)));
+    layer.setSource(std::move(file));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QVERIFY(handed);
+    QCOMPARE(layer.m_sceneTris.capacity(), layer.m_sceneTris.size());
+    const auto &smoothing = layer.surfaceTopology_.edges;
+    QVERIFY(!smoothing.empty());
+    QCOMPARE(smoothing.capacity(), smoothing.size());
+    QVERIFY(!layer.m_triGrid.isEmpty() && !layer.m_pickGrid.isEmpty());
+    QCOMPARE(layer.m_triGrid.cellIndices.capacity(), layer.m_triGrid.cellIndices.size());
+    QCOMPARE(layer.m_pickGrid.cellIndices.capacity(), layer.m_pickGrid.cellIndices.size());
+    QCOMPARE(handed->edges.capacity(), handed->edges.size());
+}
+
+void Test2DResultsVizFixes::aBuiltSceneFilesNoWireframeUntilAsked_data()
+{
+    QTest::addColumn<int>("run");
+    QTest::addColumn<bool>("async");
+    for (const bool async : {false, true}) {
+        const char *mode = async ? "worker" : "setSource";
+        QTest::addRow("triangles, %s", mode) << int(HandOverRun::Triangles) << async;
+        QTest::addRow("quads, %s", mode) << int(HandOverRun::Quads) << async;
+    }
+}
+
+void Test2DResultsVizFixes::aBuiltSceneFilesNoWireframeUntilAsked()
+{
+    // C-6 D1 (2026-12-24): the build files no wireframe
+    // edges (763 MB at 10M cells); the first ask files
+    // them as the 3D view's walk does, exactly sized.
+    QFETCH(int, run);
+    QFETCH(bool, async);
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(async);
+    layer.setAsyncOpen(async);
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(handOverRun(HandOverRun(run))));
+    layer.setSource(std::move(file));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 30000);
+    QVERIFY(!layer.m_sceneVerts.isEmpty());
+    QVERIFY(layer.m_sceneEdges.isEmpty()); // none filed
+    const auto &edges = layer.sceneEdges();
+    const auto walk = openswmmvis::scene::meshTopology(layer);
+    QCOMPARE(size_t(edges.size()), walk.edges.size());
+    QCOMPARE(edges.capacity(), edges.size());
+    for (qsizetype e = 0; e < edges.size(); ++e) {
+        QCOMPARE(edges[e].a, layer.m_sceneVerts[walk.edges[e][0]]);
+        QCOMPARE(edges[e].b, layer.m_sceneVerts[walk.edges[e][1]]);
+    }
+    QVERIFY(&layer.sceneEdges() == &edges); // filed once
+}
+
+void Test2DResultsVizFixes::aMapDrawFilesTheWireframeOnlyWhenItShows()
+{
+    // C-6 D1b: a 2D map draw without the wireframe
+    // files no edges; the first with it files them.
+    class Renderer : public SWMM2DResultsQSGRenderer
+    {
+    public:
+        QSGNode *sync(QSGNode *old = nullptr) { return updatePaintNode(old, nullptr); }
+    };
+    SWMM2DResultsLayer layer;
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(handOverRun(HandOverRun::Quads)));
+    layer.setSource(std::move(file));
+    layer.setVisible(true);
+    for (auto *s : layer.sublayers())
+        s->setVisible(false);
+    layer.cellDepthFillSublayer()->setVisible(true);
+    Renderer renderer;
+    renderer.setWidth(400);
+    renderer.setHeight(400);
+    renderer.setMapExtent(layer.extent());
+    renderer.setLayer(&layer);
+    std::unique_ptr<QSGNode> root(renderer.sync());
+    QVERIFY(layer.m_sceneEdges.isEmpty()); // fills only
+    layer.meshEdgeSublayer()->setVisible(true);
+    root.reset(renderer.sync(root.release()));
+    QCOMPARE(layer.m_sceneEdges.size(), qsizetype(12 * 11 + 10 * 13)); // 262 sides
+}
+
+void Test2DResultsVizFixes::aWireframeRedrawnOverANewSceneDrawsItsEdges()
+{
+    // C-6 D1b: the wireframe's chunk index is rebuilt
+    // with the scene: a renderer that drew one mesh's
+    // wireframe draws the next mesh's, as a new one does.
+    class Renderer : public SWMM2DResultsQSGRenderer
+    {
+    public:
+        QSGNode *sync(QSGNode *old = nullptr) { return updatePaintNode(old, nullptr); }
+    };
+    auto vertices = [](QSGNode *root) { // all geometry
+        qint64 n = 0;
+        QVector<QSGNode *> todo{root};
+        for (qsizetype i = 0; i < todo.size(); ++i) {
+            for (auto *c = todo[i]->firstChild(); c; c = c->nextSibling())
+                todo.append(c);
+            if (todo[i]->type() == QSGNode::GeometryNodeType)
+                n += static_cast<QSGGeometryNode *>(todo[i])->geometry()->vertexCount();
+        }
+        return n;
+    };
+    SWMM2DResultsLayer layer;
+    auto quads = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(quads->open(handOverRun(HandOverRun::Quads)));
+    layer.setSource(std::move(quads));
+    layer.setVisible(true);
+    for (auto *s : layer.sublayers())
+        s->setVisible(false);
+    layer.meshEdgeSublayer()->setVisible(true);
+    Renderer drawn;
+    drawn.setWidth(400);
+    drawn.setHeight(400);
+    drawn.setMapExtent(layer.extent());
+    drawn.setLayer(&layer);
+    std::unique_ptr<QSGNode> root(drawn.sync());
+    QVERIFY(vertices(root.get()) > 0);
+    auto tris = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(tris->open(handOverRun(HandOverRun::Triangles)));
+    layer.setSource(std::move(tris)); // elsewhere
+    drawn.setMapExtent(layer.extent());
+    root.reset(drawn.sync(root.release()));
+    Renderer fresh;
+    fresh.setWidth(400);
+    fresh.setHeight(400);
+    fresh.setMapExtent(layer.extent());
+    fresh.setLayer(&layer);
+    std::unique_ptr<QSGNode> freshRoot(fresh.sync());
+    QVERIFY(vertices(freshRoot.get()) > 0);
+    QCOMPARE(vertices(root.get()), vertices(freshRoot.get()));
+}
+
+void Test2DResultsVizFixes::aClosedSourceKeepsNoWireframe()
+{
+    // C-6 D1b: closing the source drops its wireframe
+    // (filed or not), as before the edges were lazy.
+    SWMM2DResultsLayer layer;
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(handOverRun(HandOverRun::Quads)));
+    layer.setSource(std::move(file));
+    QVERIFY(!layer.m_sceneVerts.isEmpty());
+    layer.closeSource();
+    QVERIFY(layer.sceneEdges().isEmpty());
+    QCOMPARE(layer.maxEdgeSlope(), 0.0f);
+}
+
+void Test2DResultsVizFixes::aSceneTriangleHoldsNoCentroid()
+{
+    // Corners and values, 80 bytes a triangle: 96 held the centroid too (320 MB at 20M triangles).
+    // centroid() sums the corners as the build did, so the sceneTris and centroids digests stay as
+    // recorded.
+    QCOMPARE(sizeof(SWMM2DResultsLayer::SceneTri), std::size_t(80));
+}
+
+void Test2DResultsVizFixes::aSavedRunsSceneIsTheOneTheSerialBuildMade_data()
+{
+    QTest::addColumn<int>("run");
+    QTest::addColumn<bool>("onWorker");
+    for (const bool worker : {false, true})
+        for (const SceneRun run : {SceneRun::DegenerateTriangle, SceneRun::NonFiniteVertex,
+                                   SceneRun::LargeMixed, SceneRun::LargeValid})
+            QTest::newRow(
+                qPrintable(sceneRunName(run) + (worker ? QStringLiteral(", worker open")
+                                                       : QStringLiteral(", in setSource"))))
+                << int(run) << worker;
+}
+
+void Test2DResultsVizFixes::aSavedRunsSceneIsTheOneTheSerialBuildMade()
+{
+    // D5-O3 (2026-12-24): the scene build, spread over the thread pool, builds what the serial build built,
+    // product by product: each product's digest equals the one recorded from the serial build (HEAD 61d7d7455;
+    // the grids of the three runs with a skipped triangle re-recorded after C-5, from the fixed build forced
+    // serial) in scene_build_digests.json, in setSource (the GUI thread) and on the worker of a saved run's open.
+    // SWMMVIS_RECORD_SCENE_DIGESTS names a file to record into instead; both opens of a run must then agree.
+    QFETCH(int, run);
+    QFETCH(bool, onWorker);
+    const QString name = sceneRunName(SceneRun(run));
+    const QString path = sceneRun(SceneRun(run));
+    QVERIFY(!path.isEmpty());
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(onWorker);
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(path));
+    layer.setSource(std::move(file));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 60000);
+    QVERIFY(layer.cellCount() > 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 60000);
+    const QMap<QString, QString> got = sceneDigests(layer);
+
+    const QString record = qEnvironmentVariable("SWMMVIS_RECORD_SCENE_DIGESTS");
+    if (!record.isEmpty()) {
+        QJsonObject all = readSceneDigests(record);
+        if (all.contains(name)) { // the other open of this run recorded it
+            const QJsonObject first = all.value(name).toObject();
+            for (auto it = got.cbegin(); it != got.cend(); ++it)
+                QVERIFY2(first.value(it.key()).toString() == it.value(),
+                         qPrintable(it.key() + QStringLiteral(": the two opens differ")));
+        } else {
+            QJsonObject products;
+            for (auto it = got.cbegin(); it != got.cend(); ++it)
+                products.insert(it.key(), it.value());
+            all.insert(name, products);
+            QFile out(record);
+            QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            out.write(QJsonDocument(all).toJson(QJsonDocument::Indented));
+        }
+        QSKIP("recorded");
+    }
+
+    const QJsonObject want = readSceneDigests(sceneDigestsPath()).value(name).toObject();
+    QVERIFY2(!want.isEmpty(), "no digests recorded for this run");
+    QCOMPARE(want.size(), got.size());
+    for (auto it = got.cbegin(); it != got.cend(); ++it)
+        QVERIFY2(want.value(it.key()).toString() == it.value(),
+                 qPrintable(it.key() + QStringLiteral(" differs from the serial build's")));
+}
+
+void Test2DResultsVizFixes::aSkippedTriangleKeepsTheGridsOnTheMesh_data()
+{
+    QTest::addColumn<int>("run");
+    QTest::addColumn<bool>("onWorker");
+    for (const bool worker : {false, true})
+        for (const SceneRun run : {SceneRun::DegenerateTriangle, SceneRun::LargeMixed})
+            QTest::newRow(
+                qPrintable(sceneRunName(run) + (worker ? QStringLiteral(", worker open")
+                                                       : QStringLiteral(", in setSource"))))
+                << int(run) << worker;
+}
+
+void Test2DResultsVizFixes::aSkippedTriangleKeepsTheGridsOnTheMesh()
+{
+    // C-5 (2026-12-24): the scene build leaves a triangle it skips (here one of zero area) out of both grids,
+    // so the grids cover the mesh alone. Before, the skipped triangle's empty box sat at (0, 0): the grids of
+    // a mesh at x 500,000 m reached the origin, hit their 1024 x 1024 cap, and a point pick scanned every
+    // triangle.
+    QFETCH(int, run);
+    QFETCH(bool, onWorker);
+    const QString path = sceneRun(SceneRun(run));
+    QVERIFY(!path.isEmpty());
+    SWMM2DResultsLayer layer;
+    layer.setAsyncSurface(true);
+    layer.setAsyncOpen(onWorker);
+    auto file = std::make_unique<HDF5Mesh2DSource>();
+    QVERIFY(file->open(path));
+    layer.setSource(std::move(file));
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.sourceLoading(), 60000);
+    QVERIFY(layer.cellCount() > 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!layer.surfaceBusy(), 60000);
+
+    const QRectF mesh = layer.m_sceneBBox;
+    QVERIFY(mesh.left() > 1000.0); // the fixture lies far from the origin
+    for (const MeshSpatialGrid *grid : {&layer.m_triGrid, &layer.m_pickGrid}) {
+        QVERIFY(!grid->isEmpty());
+        const QRectF e = grid->extent;
+        QVERIFY2(e.left() >= mesh.left() && e.right() <= mesh.right() && e.top() >= mesh.top() &&
+                     e.bottom() <= mesh.bottom(),
+                 qPrintable(QStringLiteral("a grid reaches (%1, %2), outside the mesh")
+                                .arg(e.left())
+                                .arg(e.top())));
+    }
+    // A pick at the mesh's center scans a few dozen candidates, not every triangle.
+    const int *begin = nullptr, *end = nullptr;
+    layer.m_pickGrid.candidatesAtPoint(mesh.center().x(), mesh.center().y(), begin, end);
+    QVERIFY(end - begin > 0);
+    QVERIFY2(end - begin <= 64, qPrintable(QStringLiteral("%1 candidates").arg(end - begin)));
 }
 
 // Issue 2 — scrubbing a live source to an earlier frame clears follow-live, so

@@ -13,6 +13,7 @@
 #include "ui/dialogs/climatologydialog.h"
 #include "ui/dialogs/heatconfigdialog.h"
 
+#include <openswmm/engine/openswmm_2d.h>
 #include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_gw_transport.h>
 
@@ -49,6 +50,19 @@ QString configurationIdentity(SWMM_Engine engine, const QString &anchor,
         // dedicated getter because its values are not generic extensions.
         const QByteArray name = key.toUtf8();
         char value[1024] = {};
+        if (key == QStringLiteral("2D_RAINFALL")) { // rows, not one value
+            int rows = 0;
+            swmm_2d_rainfall_tags_count(engine, &rows);
+            for (int r = 0; r < rows; ++r) {
+                int gage = -1;
+                double factor = 0.0;
+                swmm_2d_rainfall_tags_get_tag(engine, r, value, sizeof value);
+                swmm_2d_rainfall_tags_get(engine, r, &gage, &factor);
+                id += QChar(0x1e) + key + QLatin1Char('=') + QString::fromUtf8(value) +
+                      QStringLiteral(" %1 %2").arg(gage).arg(factor, 0, 'g', 17);
+            }
+            continue;
+        }
         if (key.startsWith(QStringLiteral("GW_TRANSPORT:"))) {
             const QByteArray transportName =
                 key.mid(QStringLiteral("GW_TRANSPORT:").size()).toUtf8();

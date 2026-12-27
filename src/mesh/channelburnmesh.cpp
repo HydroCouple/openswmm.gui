@@ -598,6 +598,11 @@ burnChannelsIntoMesh(const MeshResult &old, ChannelMeshBurnInputs in,
         return out;
     auto splice = spliceMeshCavities(old, removed, fills);
     out.mesh = std::move(splice.mesh);
+    if (old.hasRefinement() && !out.mesh.hasRefinement())
+        out.warnings << QStringLiteral(
+            "The channel burn changed the mesh's cells, so its refinement "
+            "tree ([2D_REFINEMENT]) was dropped. AMR DYNAMIC needs the "
+            "mesh generated again with the hierarchical method.");
     out.oldToNewVertex = splice.oldToNewVertex;
     out.oldToNewCell = splice.oldToNewCell;
     fills = QVector<MeshResult>{};

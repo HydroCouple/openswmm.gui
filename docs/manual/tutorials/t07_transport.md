@@ -263,8 +263,8 @@ needs.
 ### 7. The reaction system
 
 **Model → Reaction System…** opens the **Reaction System** editor. Its title
-becomes **Reaction System — \<file\>** once a config file is bound, or
-**Reaction System — (no file bound)**.
+becomes **Reaction System: \<file\>** once a config file is bound, or
+**Reaction System: (no file bound)**.
 
 Eight tabs, of which seven are usable:
 
@@ -274,13 +274,13 @@ Eight tabs, of which seven are usable:
 | **Species** | `[REACTION_SPECIES]` | **Kind** (`BULK` / `WALL`), **Name**, **Units**, **Atol**, **Rtol** — with **Add** / **Remove** |
 | **Coefficients** | `[REACTION_COEFFICIENTS]` | **Kind** (`PARAMETER` / `CONSTANT`), **Name**, **Value** |
 | **Terms** | `[REACTION_TERMS]` | **Name**, **Expression** |
-| **Expressions** | `[REACTION_PIPES]` / `[REACTION_TANKS]` | **Species**, **Scope** (*Pipes* / *Tanks*), **Form** (`RATE`, `EQUIL`, `FORMULA`, or *None*), **Expression** |
+| **Expressions** | `[REACTION_PIPES]` / `[REACTION_TANKS]` / `[REACTION_SUBSURFACE]` | a switch for **Pipes and 2D surface**, **Tanks** or **Groundwater**, then **Species**, **Form** (*Rate*, *Equilibrium*, *Formula*) and **Expression**, with **Zone** and **Soil** in groundwater |
 | **Initial Quality** | `[REACTION_QUALITY]` | global **Species** / **Value**, plus per-node and per-link overrides (**Scope**, **Element**, **Species**, **Value**) |
 | **File** | the raw `.rxn` | monospace editor with a syntax highlighter, live validation, **Discard text edits** |
 | **Sources** | — | disabled: *[REACTION_SOURCES] arrives with engine phase R-sources; the engine rejects the section today, so there is nothing to edit.* |
 
-The **Expressions** tab's hint states the semantics exactly: *RATE integrates
-dφ/dt = expr; EQUIL solves 0 = expr; FORMULA assigns φ = expr.*
+The tooltip of the **Form** column states the semantics: *Rate integrates dφ/dt =
+expression; Equilibrium solves 0 = expression; Formula assigns φ = expression.*
 
 The tutorial's `.rxn` is one species with an Arrhenius correction:
 
@@ -309,7 +309,7 @@ GLOBAL    CL2      2.0
 ```
 
 `TEMP` is a **hydraulic variable** available to every expression, alongside
-`D`, `Q`, `U`, `RE`, `US`, `FF`, `AV`, `HRT` and `DT`. Because
+`DT`. Because
 `HEAT_TRANSPORT` is on, `TEMP` is the heat module's computed water temperature,
 so the decay rate tracks the diurnal warming supplied by the air-temperature
 series. With heat off, `TEMP` falls back to the `[REACTION_OPTIONS] TEMPERATURE`

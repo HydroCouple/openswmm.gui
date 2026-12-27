@@ -12,6 +12,7 @@
  * marker images.
  */
 
+#include "io/hdf5lock.h"
 #include "io/mesh2dh5reader.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "layers/swmm2dresultslayer.h"
@@ -34,6 +35,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGraphicsScene>
 #include <QImage>
@@ -52,7 +54,10 @@
 #include <QTreeView>
 #include <QTimeZone>
 #include <QtTest>
+#include <atomic>
+#include <chrono>
 #include <memory>
+#include <thread>
 #include <vector>
 
 using OpenSWMM::Render::CoupledNodeStyle;
@@ -432,6 +437,34 @@ private slots:
         QVERIFY(lastBlown + 1 < frames);
         QVERIFY(reader.readCouplingNodeLidStatesAt(frames - 1, codes));
         QCOMPARE(codes[0], 1);
+    }
+
+    /** @brief C-8 (2026-12-24): asked before a frame is
+     *  shown (frame -1), a run with sealed lids reports
+     *  them, none blown, without an HDF5 read, so the
+     *  open's activation never waits while the scene
+     *  build holds the lock. */
+    void aFrameNotShownReadsNoLidStates()
+    {
+        HDF5Mesh2DSource source;
+        QVERIFY(source.open(m_h5));
+        std::atomic<bool> held{false};
+        std::thread holder([&] {
+            const openswmmvis::io::Hdf5Lock lock(openswmmvis::io::hdf5Mutex());
+            held = true;
+            std::this_thread::sleep_for(std::chrono::seconds(3));
+        });
+        while (!held)
+            std::this_thread::yield();
+        QElapsedTimer clock;
+        clock.start();
+        QStringList blown{QStringLiteral("stale")};
+        const bool lids = source.readBlownOutLidsAt(-1, blown);
+        const qint64 waited = clock.elapsed();
+        holder.join(); // before any check
+        QVERIFY2(waited < 1000, qPrintable(QStringLiteral("waited %1 ms").arg(waited)));
+        QVERIFY(lids); // this run has sealed lids
+        QVERIFY(blown.isEmpty());
     }
 
     /** @brief A sidecar without sealed lids reports none. */

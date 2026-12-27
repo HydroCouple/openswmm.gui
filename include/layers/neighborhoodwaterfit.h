@@ -111,7 +111,7 @@ struct Stats {
 
 struct Plane {
     double x = 0, y = 0, xx = 0, xy = 0, yy = 0, bx = 0, by = 0, gx = 0, gy = 0;
-    bool wet = false;
+    bool wet = false, sloped = false;
 };
 
 // Owned by the serialized surface worker. Every field is reinitialized for
@@ -455,6 +455,13 @@ reconstruct(const std::vector<VertexDepthReconstruct::CellSplit> &cells,
         if (det > 1e-12 * (p.xx + p.yy) * (p.xx + p.yy)) {
             p.gx = (p.yy * p.bx - p.xy * p.by) / det;
             p.gy = (p.xx * p.by - p.xy * p.bx) / det;
+            p.sloped = true;
+        } else if (p.xx + p.yy > 0) {
+            // Neighbors along one line only: the least-norm gradient keeps the
+            // slope resolved along that line.
+            p.gx = p.bx / (p.xx + p.yy);
+            p.gy = p.by / (p.xx + p.yy);
+            p.sloped = true;
         }
     }
     const double inf = std::numeric_limits<double>::infinity();
@@ -482,8 +489,18 @@ reconstruct(const std::vector<VertexDepthReconstruct::CellSplit> &cells,
                 const double projected = std::clamp(q + plane.gx * (x[vertex] - plane.x) +
                                                         plane.gy * (y[vertex] - plane.y),
                                                     0.0, bound);
-                lower[v] = std::min({lower[v], row.depth, projected});
-                upper[v] = std::max({upper[v], row.depth, projected});
+                // With a stage gradient from its wet neighbors the projection
+                // alone brackets this cell's volume. Its mean depth differs
+                // from a corner depth by the bed relief, and that much slack
+                // lets a level pool on a sloping bed take an alternating
+                // corner mode that no cell volume can see.
+                if (plane.sloped) {
+                    lower[v] = std::min(lower[v], projected);
+                    upper[v] = std::max(upper[v], projected);
+                } else {
+                    lower[v] = std::min({lower[v], row.depth, projected});
+                    upper[v] = std::max({upper[v], row.depth, projected});
+                }
             }
         }
     }

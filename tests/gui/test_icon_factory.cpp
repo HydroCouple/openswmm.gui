@@ -52,6 +52,7 @@ struct ReviewedIcon {
 const ReviewedIcon reviewedIcons[] = {
     {"Aquifer", "actionNewAquifer", "Aquifer (1D)"},
     {"GW2DParams", "actionMesh2DGWParams", "Aquifer parameters (2D)"},
+    {"GW2DSettings", "actionMesh2DGWSettings", "Groundwater model settings (2D)"},
     {"AssignGroundwater", "actionAssignGroundwater", "Assign groundwater"},
     {"GW2DInit", "actionMesh2DGWInitCond", "Groundwater initial state"},
     {"Select", "actionSelect", "Pointer / rectangle selection"},

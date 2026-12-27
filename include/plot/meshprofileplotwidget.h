@@ -30,6 +30,7 @@
 
 #include "plot/meshprofileplotoptions.h"
 #include "plot/meshprofilesampler.h"
+#include "plot/groundwatersectionpainter.h"
 
 #include <QDateTime>
 #include <QPointer>
@@ -38,6 +39,7 @@
 #include <QWidget>
 
 class QRubberBand;
+class GroundwaterSectionStyle;
 
 class MeshProfilePlotWidget : public QWidget
 {
@@ -91,6 +93,20 @@ public:
      */
     void setAxisLabels(const QString &xLabel, const QString &yLabel);
 
+    // ── Groundwater (water table, saturation shading, color bar) ────────
+    /*! \brief The soil columns under the section, in the plot's distance and elevation units;
+     *         empty draws no groundwater. Refits the view when it follows the data. */
+    void setGroundwater(const QVector<GroundwaterSection::Station> &stations);
+    /*! \brief How the groundwater is drawn (borrowed; changes repaint). */
+    void setGroundwaterStyle(GroundwaterSectionStyle *style);
+    [[nodiscard]] bool hasGroundwater() const;
+    /*! \brief The stations as drawn (interpolated between cell centres or held per cell, as
+     *         the groundwater style says): the readout and the markers use these. */
+    [[nodiscard]] const QVector<GroundwaterSection::Station> &drawnGroundwater() const
+    {
+        return m_gwDrawn;
+    }
+
     // ── Position cursor (chart ↔ map sync) ──────────────────────────────
     /*! \brief Show/move the vertical position cursor at \p chainage (scene
      *  units along the path). Clamped to the path extent. Display-only — does
@@ -104,6 +120,8 @@ public:
      * @return Whether the position guide is enabled; not a guarantee that its coordinate lies in the current visible range.
      */
     [[nodiscard]] bool hasCursor() const { return m_hasCursor; }
+    /** @brief True while the view follows the profile's extent (not zoomed or panned). */
+    [[nodiscard]] bool fitMode() const { return m_fitMode; }
     /**
      * @return Last stored profile-unit coordinate, retained while hidden; inspect hasCursor() before treating it as active.
      */
@@ -145,6 +163,14 @@ public:
      */
     bool setAxisEdgeValue(AxisEdge edge, double value);
     /**
+     * @brief Show chainages @p xMinimum to @p xMaximum, keeping the elevation range: the scalar
+     * tracks' zoom and pan.
+     * @return False for a nonfinite or empty range, leaving the view unchanged; true leaves fit
+     * mode and repaints.
+     * @note viewRangeChanged() follows from the paint pass, as for every other range change.
+     */
+    bool setVisibleXRange(double xMinimum, double xMaximum);
+    /**
      * @return Normalized data rectangle with horizontal chainage and vertical elevation units; no pixel transformation or source access occurs.
      */
     [[nodiscard]] QRectF visibleDataRange() const;
@@ -154,6 +180,8 @@ public:
      * so they never run under the title. The tracks pane below follows it (leftMarginChanged()).
      */
     [[nodiscard]] int leftMargin() const;
+    /*! \brief The right gutter: 16 px, wider while the color bar stands beside the plot. */
+    [[nodiscard]] int rightMargin() const;
     /**
      * @brief The y ticks: round elevations inside the visible range (plot::roundTicks()).
      * @return Ascending values; empty for an empty range.
@@ -175,6 +203,16 @@ public:
      * @note Schedules repaint without resampling data or immediately emitting viewRangeChanged(). Future setProfile() updates follow auto bounds.
      */
     void fitToExtent();
+    /**
+     * @brief The drawn element under \p pos, named as the Display panel's rows.
+     * @param[in] pos Widget position.
+     * @return "colorbar", "legend", "time", "marker", "series:<id>", "table", "cells", "ground",
+     * "surface", "max", "depth", "maxfill", "shade" or "soil", topmost first: lines within 4 px win
+     * over fills under the pointer. Empty when nothing drawn is there or \p pos is outside the plot.
+     * @note Draws each element alone into a small image around \p pos, so it finds exactly what
+     * is painted, hidden elements excluded.
+     */
+    [[nodiscard]] QString elementAt(const QPointF &pos) const;
 
 signals:
     /*! \brief Emitted while the user drags the position cursor on the chart.
@@ -195,6 +233,16 @@ signals:
      * @param[in] px New leftMargin() in logical pixels; deduplicated against the last painted one.
      */
     void leftMarginChanged(int px);
+    /*! \brief The right gutter changed (it widens for a color bar beside the plot). */
+    void rightMarginChanged(int px);
+    /*! \brief The color bar was clicked: open the groundwater settings. */
+    void groundwaterSettingsRequested();
+    /**
+     * @brief A left click (no drag) on a drawn element, named as by elementAt() at the press.
+     * @note In Select mode any element; in the other modes only the legend, time label and color
+     * bar. The click's usual effect (the marker moving, the color bar's popup) still happens.
+     */
+    void elementClicked(const QString &id);
 
 protected:
     /**
@@ -289,6 +337,8 @@ private:
      * @param[in,out] p Active widget painter. This pass reads cached samples/options only and never queries result sources; individual passes preserve state where needed by their drawing sequence.
      */
     void paintMaxEnvelope(QPainter &p) const;
+    /** @brief The maximum envelope's fill and/or line alone (elementAt() tells them apart). */
+    void paintMaxEnvelopeParts(QPainter &p, bool fill, bool line) const;
     /**
      * @brief Paint option-enabled current wet fill using exact signed intervals or the legacy bridged surface.
      * @param[in,out] p Active widget painter. This pass reads cached samples/options only and never queries result sources; individual passes preserve state where needed by their drawing sequence.
@@ -308,7 +358,7 @@ private:
      * @brief Draw visible, error-free Elevation-role series with per-series pen/opacity, clipped to the data rectangle and broken at invalid status or interval boundaries.
      * @param[in,out] p Active widget painter. This pass reads cached samples/options only and never queries result sources; individual passes preserve state where needed by their drawing sequence.
      */
-    void paintAdditionalElevations(QPainter &p) const;
+    void paintAdditionalElevations(QPainter &p, const QString &onlyId = QString()) const;
     /**
      * @brief Draw option-enabled three-pixel crossing markers near the visible plot rectangle.
      * @param[in,out] p Active widget painter. This pass reads cached samples/options only and never queries result sources; individual passes preserve state where needed by their drawing sequence.
@@ -335,6 +385,11 @@ private:
     QDateTime m_currentDateTime;
     QRectF m_lastEmittedViewRange;
     int m_lastEmittedLeftMargin = -1;
+    int m_lastEmittedRightMargin = -1;
+    QVector<GroundwaterSection::Station> m_groundwater;
+    QVector<GroundwaterSection::Station> m_gwDrawn; ///< m_groundwater as the style draws it
+    QPointer<GroundwaterSectionStyle> m_gwStyle;
+    mutable QRectF m_colorBarRect; ///< last painted, clickable
     QString m_xLabel = QStringLiteral("Distance");
     QString m_yLabel = QStringLiteral("Elevation");
 
@@ -359,6 +414,8 @@ private:
     QPoint m_overlayDragLastPos;
 
     // Position cursor (a draggable vertical line synced with the map arrow).
+    QString m_pressElement;  ///< elementAt() at the last left press, for elementClicked()
+    QPoint m_pressElementPos;
     bool m_hasCursor = false;
     double m_cursorChainage = 0.0;
     bool m_cursorDragging = false;

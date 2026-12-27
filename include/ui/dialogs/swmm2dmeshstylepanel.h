@@ -32,6 +32,7 @@ class QTreeView;
 
 namespace OpenSWMM::Render
 {
+class CoupledCellSublayer;
 class ISublayer;
 class MeshEdgeSublayer;
 class MeshFillSublayer;
@@ -174,7 +175,8 @@ private:
     [[nodiscard]] QWidget *buildCoupledNodeTab(QWidget *parent);
     /** @brief Build the coupled-cell footprint controls (fill, outline color and width).
      * @param parent Owner of the returned page. @return New page widget. */
-    [[nodiscard]] QWidget *buildCoupledCellTab(QWidget *parent);
+    [[nodiscard]] QWidget *buildCoupledCellTab(QWidget *parent,
+                                               OpenSWMM::Render::CoupledCellSublayer *sub);
     /** @brief Build the R7 Groundwater Markers page ([GW_SOURCES] / [2D_AQUIFER_NODE]).
      * @param parent Owner of the returned page. @return New page widget. */
     [[nodiscard]] QWidget *buildGroundwaterMarkerTab(QWidget *parent);

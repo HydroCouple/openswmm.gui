@@ -31,14 +31,20 @@
 
 #include <openswmm/engine/openswmm_engine.h>
 
+#include "assignment/groundwaterreactionlaws.h"
+
 #include <QDialog>
 #include <QMap>
 #include <QStringList>
+#include <QVector>
 
+class QButtonGroup;
 class QComboBox;
 class QDoubleSpinBox;
+class QHBoxLayout;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QPlainTextEdit;
 class QPushButton;
 class QTableWidget;
@@ -301,6 +307,30 @@ private:
      * Callback setters publish live and can reload refused edits.
      */
     void loadExpressions();
+    /// Style the window from the current theme's tokens.
+    void applyTheme();
+    /// Show the laws of the chosen switch segment, its sentence and its variables.
+    void showExpressionScope();
+    /// Add a pipe or tank law for the species in @p row, or (row < 0) a groundwater law.
+    void addExpressionRow(int row);
+    void removeExpressionRows();
+    /// Read [REACTION_SUBSURFACE] from the engine's reaction text.
+    void loadGroundwaterLaws();
+    /// Show m_laws, reusing the cells so an open editor survives.
+    void fillGroundwaterTable();
+    /// Append a law without an expression; it reaches the engine once it has one.
+    bool appendGroundwaterLaw();
+    /// Species, zone, soil or form choices of a groundwater table column.
+    [[nodiscard]] QStringList groundwaterChoices(int column) const;
+    /// Publish the edit of one groundwater table cell.
+    void editGroundwaterLaw(int row, int column);
+    /**
+     * @brief Replace the groundwater laws through the reaction text, as applyConfigurationTables().
+     * @details Laws without an expression stay in the table only. The engine validates the whole
+     * system first, so a refused law leaves the old system, and the table shows it again.
+     * @return False when the engine refused; its message is in the status line.
+     */
+    bool writeGroundwaterLaws(const QVector<openswmmvis::assignment::SubsurfaceLaw> &laws);
     /**
      * @brief Rebuild global values and saved override rows from engine state.
      * @details Uses species-native numerical values, stores exact hydrated override values and
@@ -431,7 +461,16 @@ private:
     QLineEdit *m_newTermName = nullptr;
 
     // Expressions
-    QTableWidget *m_exprTable = nullptr;
+    QTableWidget *m_exprTable = nullptr;       ///< Pipe and tank laws; one scope shows at a time.
+    QTableWidget *m_groundwaterTable = nullptr; ///< Row i shows m_laws[i].
+    QVector<openswmmvis::assignment::SubsurfaceLaw> m_laws;
+    QString m_lawError; ///< Why the groundwater laws cannot be edited here, or empty.
+    QButtonGroup *m_scopeButtons = nullptr; ///< Ids are SWMM_RXN_SCOPE_*.
+    QLabel *m_scopeText = nullptr;
+    QPushButton *m_addExpression = nullptr;
+    QPushButton *m_removeExpressions = nullptr;
+    QMenu *m_speciesMenu = nullptr; ///< Species without a law in the shown scope.
+    QHBoxLayout *m_variables = nullptr;
 
     // Initial quality
     QTableWidget *m_initGlobalTable = nullptr;

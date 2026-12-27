@@ -29,12 +29,14 @@
 #include <QSettings>
 #include <QUuid>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <utility>
 
 #include "core/openswmmvislogmessage.h"
 #include "sdk/IModelRuns.hpp"
 #include "sdk/IRunParticipants.hpp"
+#include "sdk/IScenarioService.hpp"
 #include "simulation/runparticipantslot.h"
 #include "layers/swmmmodellayer.h"      // NewProjectSpec (nested type)
 #include "selection/selectionmanager.h" // SWMMObjectRef
@@ -50,6 +52,7 @@ class SWMMVis;
 namespace ProfileSection
 {
 struct Definition;
+enum class ProfileKind;
 }
 QT_END_NAMESPACE
 
@@ -94,6 +97,7 @@ struct ExportReport;
 }
 
 class QCheckBox;
+class QFrame;
 class QLabel;
 class QToolButton;
 class QComboBox;
@@ -104,6 +108,7 @@ class QDateTimeEdit;
 class QProgressBar;
 class QTimer; // 2026-07-19 — mScrubCoalesceTimer (scrub coalescing)
 class QStandardItemModel;
+class QJsonObject;
 class QDragEnterEvent;
 class QDragMoveEvent;
 class QDropEvent;
@@ -128,6 +133,7 @@ class ObjectBrowserPanel;
 class PropertiesPanel;
 namespace openswmmvis::ui
 {
+class GroundwaterPanel;
 class SectionViewPanel;
 }
 class AttributeTablePanel;
@@ -135,6 +141,11 @@ class SimulationStatusModel;
 class CheckpointModel;
 class CheckpointsDialog;
 class ProfilePlotDialog;
+class MeshProfilePlotDialog;
+namespace openswmmvis::project
+{
+struct SavedProfileEntry;
+}
 
 namespace openswmmvis::ui
 {
@@ -162,7 +173,28 @@ namespace openswmmvis::ui
 class FeatureLayerPanel;
 }
 class FeatureLayer;
+class MeshGenerationDialog;
 class SWMMVisProjectWindow;
+namespace openswmmvis::ui
+{
+class ChangeDetailsPanel;
+class ControlActionsPanel;
+class ScenarioChangesPanel;
+class ScenariosPanel;
+}
+namespace openswmmvis::history
+{
+class ControlActionsModel;
+class ScenarioService;
+struct Change;
+struct PatchInfo;
+struct MatchOptions;
+struct PatchReport;
+struct PatchResolution;
+struct SeriesReport;
+struct Result;
+struct UpdateReport;
+}
 
 /*!
  * \class SWMMVis
@@ -183,7 +215,10 @@ class SWMMVis : public QMainWindow
     friend class TestExtensionResultsReader; ///< R3 native acceptance of results cursors.
     friend class TestExtensionRunParticipants; ///< R4 native acceptance of run participants.
     friend class TestExtensionModelFiles;      ///< Native acceptance of opening model files.
+    friend class TestToolScenarios;            ///< A tool's edit in a scenario of its own (G12).
+    friend class TestScenarioConformance;      ///< The scenario mockups' screens, captured (S10).
     friend class TestTraceJourney; ///< Flow balance / travel time progress in the status bar.
+    friend class TestMeshRecipe; ///< The mesh dialog's draw-zone step.
 
 public:
     /**
@@ -394,6 +429,146 @@ private:
      */
     void initializeObjectBrowserDockWidget();
     /**
+     * @brief Create the scenario management surfaces (HydroCouple/openswmm.gui#20): the Scenario
+     * Manager actions, ribbon bar and menu, and the Scenarios dock beside the Object Browser.
+     * Call once, after the docks and before the menus and the catalog sweep.
+     */
+    void initializeHistory();
+    /// Show @p pw's history in the Scenarios dock, the status bar and the History actions.
+    void bindHistory(SWMMVisProjectWindow *pw);
+    /// The status bar's Scenario item and the History actions follow the bound history.
+    void updateHistoryStatus();
+    /// The first time a project with history opens, turn the Scenario Manager on; it stays as
+    /// the user leaves it after that.
+    void arrangeScenarioDocksOnce();
+    /// Scenario Manager › Scenario Manager (screen 22). On: keep the layout, then show Scenarios,
+    /// Changes and Change details as the design's screen 01 does. Off: close them and put the
+    /// layout back.
+    void setScenarioManagerShown(bool shown);
+    /// The version of saveState(): it changes when the toolbars no longer fit older layouts.
+    static constexpr int kWindowStateVersion = 2;
+    /// The bound project's history service, or null.
+    openswmmvis::history::ScenarioService *activeScenarioService() const;
+    /// History › Commit… (screen 03): save the edits, then record them as a revision.
+    void commitRevision();
+    /// Open the Commit revision dialog for @p pw's saved working copy, drafted from the journal's
+    /// standing @p edits.
+    void openCommitDialog(SWMMVisProjectWindow *pw, const QStringList &edits);
+    /// History › Milestone…: name a revision of the active project.
+    void createMilestone();
+    /// History › Switch scenario… (@p name preselected): load another scenario, then reload.
+    void switchScenario(const QString &name = {});
+    void openSwitchDialog(SWMMVisProjectWindow *pw, const QString &name, const QString &draft);
+    /// New scenario from this run… (screen 02): save the edits, give a run older than the
+    /// history a revision, then ask for the scenario; create it, and switch to it and reload
+    /// when asked. An empty @p runId starts from the working copy (History › New scenario…).
+    void newScenarioFromRun(const QString &runId);
+    void openNewScenarioDialog(SWMMVisProjectWindow *pw, const QString &runId,
+                               const QString &draft);
+    /// History › Undo revision…: confirm, then record a revision that reverses the working
+    /// copy's base revision, then reload.
+    void undoRevision();
+    void openUndoDialog(SWMMVisProjectWindow *pw, const QString &revisionId,
+                        const QVector<openswmmvis::history::Change> &changes, const QString &patch);
+    /// History › Apply patch… (screens 04 and 18): pick a patch, or several to apply in order,
+    /// save the edits, check against the working copy, ask how to match and resolve, then apply
+    /// and commit (a revision per patch) and reload.
+    void applyPatch();
+    /// A check of @p paths outside Three-way and one for it. A single patch gives reports of
+    /// one entry.
+    using PatchesChecked = std::function<void(
+        const openswmmvis::history::Result &, const openswmmvis::history::SeriesReport &,
+        const openswmmvis::history::Result &, const openswmmvis::history::SeriesReport &)>;
+    /// Check @p paths in @p mode with @p answers, numbered across the patches.
+    void checkPatches(SWMMVisProjectWindow *pw, const QStringList &paths, int mode,
+                      const QVector<openswmmvis::history::PatchResolution> &answers,
+                      const openswmmvis::history::MatchOptions &match, PatchesChecked done);
+    /// The first check of @p paths and its dialog. With @p matching false the project's
+    /// remembered matching is left off.
+    void startPatches(SWMMVisProjectWindow *pw, const QStringList &paths,
+                      const QHash<QString, openswmmvis::history::PatchInfo> &infos, bool matching);
+    void openApplyPatchDialog(SWMMVisProjectWindow *pw,
+                              const QHash<QString, openswmmvis::history::PatchInfo> &infos,
+                              const openswmmvis::history::SeriesReport &report,
+                              const openswmmvis::history::Result &threeWay,
+                              const openswmmvis::history::SeriesReport &merged, bool matching);
+    /// History › Export patch…: pick two states and a title, then a file to write.
+    void exportPatch();
+    /// History › Update from Baseline… (screen 05): save the edits, dry-run the update of every
+    /// scenario built on Baseline, ask which to update and how, update them and offer Undo update.
+    ///
+    /// Review… (screen 19) names the scenarios @p only it is about and the scenario @p source they
+    /// follow: they are the ones included, the first one selected.
+    void updateFromBaseline(const QString &source = {}, const QStringList &only = {});
+    /// Ask for scenario @p name's new name and rename it.
+    void renameScenario(const QString &name);
+    /// Ask, then delete scenario @p name; its revisions and runs stay in the project.
+    void deleteScenario(const QString &name);
+    /// Make @p scenario follow @p source, or none when it is empty (G20).
+    void setScenarioFollow(const QString &scenario, const QString &source);
+    /// Show what the last follow did over the map, once the project's state shows it (screen 19).
+    void showPendingFollow();
+    /// The project's file, when something else changed it since it was read (G21).
+    void checkProjectFile();
+    /// The status bar's Reload: open the project again with the changes something else made to
+    /// its file. Unsaved edits would write over them, so they are discarded, after asking.
+    void reloadChangedProject();
+    /// Scenario Manager › Clean up… (screen 20): a dry run of what can go from the project file,
+    /// then the clean up itself.
+    void cleanUpHistory();
+    /// File › Export project… (screen 23): one self-contained GeoPackage to send or archive.
+    void exportProject();
+    /// @p report is the first dry run's (rebase, everything missing, children included).
+    void openUpdateDialog(SWMMVisProjectWindow *pw,
+                          const openswmmvis::history::UpdateReport &report, const QString &source,
+                          const QStringList &only);
+    /// Undo update @p batch of the project at @p path, which moved the scenarios @p moved.
+    void undoScenarioUpdate(const QString &path, const QString &batch, const QStringList &moved);
+    /// History › Combine into… (screen 13): save the edits, then combine one scenario into
+    /// another in the dialog, which switches the working copy to the target (C3-42).
+    void combineInto();
+    /// @p draft is the journal's draft, for committing uncommitted changes first.
+    void openCombineDialog(SWMMVisProjectWindow *pw, const QString &draft);
+    /// Before history replaces @p pw's working copy: settle editors' unapplied changes as for a
+    /// close and save the edits. False when the user cancelled or the save did not happen.
+    bool prepareWorkingCopyReplacement(SWMMVisProjectWindow *pw);
+    /// Close @p pw and open its file again, after history replaced the working copy.
+    void reloadProjectWindow(SWMMVisProjectWindow *pw);
+    /// Reload, restoring @p view, a map view saved with a revision (G16), when it is not empty.
+    /// Otherwise the current view comes back, held in memory: the project settings file keeps
+    /// what was last saved.
+    void reloadProjectWindow(SWMMVisProjectWindow *pw, const QJsonObject &view);
+    /// Apply the project settings at @p oswp (none when it does not exist) with @p view in place
+    /// of their own view, in memory: how the reopen of such a reload applies its settings.
+    /// Arguments and result as ProjectSerializer::applyFromFile().
+    bool applySettingsWithView(SWMMVisProjectWindow *window, const QString &oswp,
+                               const QJsonObject &view, QString *error, QStringList *warnings,
+                               int sessionIndex);
+    /// History › Compare with…: show the active project's compare bar, change overlay and
+    /// Changes table (screen 01).
+    void compareWith();
+    /// History › Result deltas (G11): show the active project's result deltas bar and color the
+    /// map by how a result changed from the baseline run.
+    void showResultDeltas();
+    /// History › Plot vs baseline (G11): plot the selected objects in the newest run kept in the
+    /// active project against its baseline run, both read from the project.
+    void plotVsBaseline();
+    /// A run's menu › Plot results: plot the selected objects in one run kept in the active
+    /// project, against @p baseline when it is not empty.
+    void plotRun(const QString &runId, const QString &baseline);
+    /// Scenario Manager › Control actions, or a run's menu (G23): show the tab for @p runId, or for
+    /// the newest run of the working copy's line when it is empty.
+    void showControlActions(const QString &runId = {});
+    /// Read the tab's run when it is open and shows another one.
+    void refreshControlActions();
+    /// Mark the actions the tab lists on the time slider while the tab is open.
+    void updateControlActionTicks();
+    /// A row was picked: select its link and move the time slider to @p at.
+    void showControlAction(const QString &link, const QDateTime &at, const QString &change);
+    /// Change details › Revert this change: put one object back as the working copy's base
+    /// revision has it, then reload.
+    void revertChange(const QString &kind, const QString &id);
+    /**
      * @brief Create owned Properties, Section View, Features and Attribute Table docks and their
      * edit bridges.
      * Tabifies right panels, connects rainfall requests and bidirectional object refresh, updates
@@ -456,6 +631,22 @@ private:
      * Does not check filesystem existence/writability or use the project sidecar path.
      */
     [[nodiscard]] QString featureGpkgPathFor(SWMMVisProjectWindow *pw) const;
+    /**
+     * @brief "Draw size zone on map" from the meshing panel: open (or create) the project's
+     * "Mesh size zones" layer, make it a size zone in the mesh options and start drawing a
+     * polygon whose max_size is @p sizeM.
+     * @param pw Required borrowed project window; refuses (with a message) before it is saved.
+     * @param sizeM Largest cell size for new zones, metres.
+     * @return The zone layer, or null when refused.
+     */
+    FeatureLayer *beginMeshSizeZoneDrawing(SWMMVisProjectWindow *pw, double sizeM);
+    /**
+     * @brief Show the meshing panel for @p pw in its dock beside the map. A panel open for
+     * another project is closed first (its settings saved).
+     */
+    void openMeshPanel(SWMMVisProjectWindow *pw);
+    /** @brief Close the meshing panel, saving its settings, and hide its dock. */
+    void closeMeshPanel();
     /**
      * @brief Prompt for a feature schema, create its table in the saved model's feature
      * GeoPackage and add it to canvas.
@@ -1086,6 +1277,21 @@ private slots:
      */
     void onAddRasterLayer();
 
+    /*! @brief Opens a raster on a worker and adds it to \p canvas, with undo; a failure is logged.
+     *  \p zoomToAll fits the map afterwards; \p done is called either way. A \p name, when
+     *  given, is the layer's from the start instead of the file's. */
+    void openRasterLayer(const QPointer<MapCanvas> &canvas, const QString &path, bool zoomToAll,
+                         const std::function<void()> &done, const QString &name = {});
+
+    /*! @brief Terrain tab: the dialog that saves online terrain of the active project's area as a
+     *  raster, which then joins the project as a layer. */
+    void onSaveOnlineTerrain();
+
+    /*! @brief Terrain tab, Mapterhorn in the DEM list: the model's area and the export's margin,
+     *  downloaded beside the model and made the terrain, in place of an earlier download. Without
+     *  a saved model or a network, the export dialog instead. */
+    void onUseOnlineTerrainAsDem();
+
     /**
      * @brief "Repair Data Source…": ask for the file of a layer that could not be reopened
      *   and reopen it in place (ProjectSerializer::relinkUnavailableLayer).
@@ -1628,8 +1834,12 @@ private slots:
      * a live matching model engine are required. Missing project is inert; missing model prompts.
      * Node indices are used for engine title lookup without validation here. Wires attribute
      * requests to a per-profile comparison view, closed when the profile closes.
+     * Opens in the active project (one argument, so a signal can name it with UniqueConnection).
+     * @return The new view (owned by its dock), or null when nothing was opened.
      */
-    void openProfilePlotFor(const ProfileRouter::Path &path);
+    ProfilePlotDialog *openProfilePlotFor(const ProfileRouter::Path &path);
+    /** @brief openProfilePlotFor() in project @p pw (borrowed; null is inert). */
+    ProfilePlotDialog *openProfilePlotIn(SWMMVisProjectWindow *pw, const ProfileRouter::Path &path);
 
     /**
      * @brief Open an analysis mesh profile with the active project's active 2D results when
@@ -1655,8 +1865,16 @@ private slots:
      * returns/prompts. Passes current raster-to-model vertical factor, binds subsequent factor
      * updates only while that same raster stays selected, and leaves raster/project externally
      * owned. Does not retrace against a newly selected raster or mutate elevations.
+     * Without a raster, on a map on the Earth, plots Mapterhorn's heights when the online
+     * terrain preference is Always or the project's Ground is online terrain, asks first when it
+     * is Ask, and prompts for a DEM when it is Never (owner 2026-12-21).
      */
     void openTerrainProfilePlotFor(const QVector<QPointF> &scenePolyline);
+    /*! \brief Downloads Mapterhorn's heights around \p scenePolyline into GDAL's memory and
+     *  opens a terrain profile of them, titled "Terrain — Mapterhorn"; the memory goes with the
+     *  profile. A failure is a message. */
+    void openOnlineTerrainProfilePlotFor(SWMMVisProjectWindow *pw,
+                                         const QVector<QPointF> &scenePolyline);
 
     /**
      * @brief Arm the active project's network profile selection tool.
@@ -1677,13 +1895,19 @@ private slots:
      * @param definition Optional borrowed saved section consumed synchronously. Matching owner/ID
      * reveals existing view; mesh primaries match stored path or layer ID. Result primaries never
      * fall back to authored mesh. Missing geometry informs; definition refusal deletes the new
-     * view and warns. View/store connections handle saved definitions. No raw inputs are owned
-     * by this dispatcher; caller must preserve context across warnings and nested dialogs.
+     * view and warns. The view is tied to the saved entry, which follows its edits. No raw
+     * inputs are owned by this dispatcher; caller must preserve context across warnings and
+     * nested dialogs.
+     * @param quiet No message boxes: a reopen at project open tries again later instead.
+     * @return The view shown (new or revealed), or null when nothing was opened.
      */
-    void openMeshProfileDialog(const QVector<QPointF> &scenePolyline,
-                               class SWMM2DResultsLayer *results, const QString &title,
-                               SWMMVisProjectWindow *owner = nullptr,
-                               const ProfileSection::Definition *definition = nullptr);
+    MeshProfilePlotDialog *openMeshProfileDialog(const QVector<QPointF> &scenePolyline,
+                                                 class SWMM2DResultsLayer *results,
+                                                 const QString &title,
+                                                 SWMMVisProjectWindow *owner = nullptr,
+                                                 const ProfileSection::Definition *definition =
+                                                     nullptr,
+                                                 bool quiet = false);
     /**
      * @brief Resolve a saved section by ID and open it only with its matching primary source.
      * @param owner Optional borrowed project; null is inert.
@@ -1691,8 +1915,35 @@ private slots:
      * loaded result sources, without canonical symlink resolution. Result sections with missing
      * primary source inform instead of substituting another run; mesh sections delegate matching
      * to openMeshProfileDialog. No definition mutation or ownership transfer.
+     * @param quiet No message boxes (a reopen at project open).
+     * @return True when the section is shown.
      */
-    void openSavedMeshProfile(SWMMVisProjectWindow *owner, const QString &id);
+    bool openSavedMeshProfile(SWMMVisProjectWindow *owner, const QString &id, bool quiet = false);
+    /**
+     * @brief Show the project's Saved profiles window (one per project), filtered to @p kind.
+     * @param pw Borrowed project; null is inert.
+     */
+    void showSavedProfiles(SWMMVisProjectWindow *pw,
+                           std::optional<ProfileSection::ProfileKind> kind = std::nullopt);
+    /**
+     * @brief Open a saved profile of @p pw: a 2D section with its saved source, a network profile
+     *   on its pipes. A tab already showing the entry is brought forward; a profile only in the
+     *   model's [PROFILES] opens unsaved, under its name.
+     * @param quiet No message boxes (a reopen at project open).
+     * @return True when the profile is shown.
+     */
+    bool openSavedProfile(SWMMVisProjectWindow *pw,
+                          const openswmmvis::project::SavedProfileEntry &entry, bool quiet = false);
+    /**
+     * @brief Record on @p pw the saved profiles its profile tabs show, in tab order (1D, then 2D),
+     *   plus any 2D section still waiting for its source; the project file keeps the list.
+     */
+    void updateOpenProfiles(SWMMVisProjectWindow *pw);
+    /**
+     * @brief Reopen the saved profiles @p pw's project file lists as open, unless reopening is
+     *   off. A 2D section whose result file or mesh is not loaded yet opens when it is added.
+     */
+    void reopenProfiles(SWMMVisProjectWindow *pw);
 
     /**
      * @brief Plot one requested edge attribute against the active project's active 2D results
@@ -1898,7 +2149,13 @@ private:
         const openswmmvis::plot::ObjectRef &ref,
         const QVector<openswmmvis::plot::ResultDescriptor> &descriptors);
     /**
-     * @brief Open the 2D aquifer editor on \p page, targeted at \p edges of the active mesh.
+     * @brief Show the Groundwater dock on one part of the aquifer input.
+     * @param part GroundwaterPanel::Part value.
+     */
+    void showGroundwaterPanel(int part);
+    /**
+     * @brief Open the groundwater settings, tables or state window on \p page, targeted at
+     *   \p edges of the active mesh.
      * @param page Mesh2DGroundwaterDialog::Page value (the enum is nested, so not declarable
      *   here).
      * @param edges Zero-based (cell, local edge) pairs; the Edge boundaries page opens on them.
@@ -1935,6 +2192,10 @@ private:
     std::optional<double> mMeshHoverZ;
     QComboBox *mComboBoxMapScale = nullptr;
     QComboBox *mComboBoxFlowUnits = nullptr;
+    QLabel *mScenarioStatusCaption = nullptr; ///< "Scenario", beside the value.
+    QLabel *mScenarioStatusLabel = nullptr;   ///< "Alt A · 5 uncommitted changes · base R5"
+    QFrame *mScenarioStatusSeparator = nullptr;
+    class QToolButton *mScenarioReload = nullptr; ///< Reload, while the file was changed outside.
     QComboBox *mComboBoxEngineVersion = nullptr;
     QProgressBar *mProgressBar = nullptr;
     /*! Stage text shown beside \ref mProgressBar ("Parsing 2D mesh…").
@@ -1946,6 +2207,7 @@ private:
     QCheckBox *mCheckBoxAnimationCycle = nullptr; // loop playback at end-of-range (default on)
     // Causal "as-of within timespan" sync controls (look-back window).
     QLabel *mLabelAnimationWindow = nullptr;
+    QLabel *mLabelAnimationMarks = nullptr;
     QDoubleSpinBox *mSpinAnimationWindow = nullptr;
     // Issue 1 — single-thumb scrubber (cursor) + painted look-back window band.
     // Replaces the laggy two-thumb RangeSliderWidget; the window is driven by
@@ -2002,6 +2264,21 @@ private:
     // Iteration 2 (R3) — the formerly .ui-authored Analysis bar, rebuilt in
     // code with the SAME objectName so saved window state keeps working.
     class QToolBar *mToolBarAnalysis = nullptr;
+    class QToolBar *mToolBarHistory = nullptr; ///< The Scenario Manager tab.
+    openswmmvis::ui::ScenariosPanel *mScenariosPanel = nullptr;
+    class QDockWidget *mScenariosDock = nullptr;
+    openswmmvis::ui::ScenarioChangesPanel *mChangesPanel = nullptr;
+    class QDockWidget *mChangesDock = nullptr;
+    openswmmvis::history::ControlActionsModel *mControlActions = nullptr;
+    openswmmvis::ui::ControlActionsPanel *mControlActionsPanel = nullptr;
+    class QDockWidget *mControlActionsDock = nullptr;
+    QString mControlActionsRun;   ///< Chosen from a run's menu; empty follows the newest run.
+    QString mControlActionsShown; ///< The project, run and finish time last read.
+    openswmmvis::ui::ChangeDetailsPanel *mChangeDetailsPanel = nullptr;
+    class QDockWidget *mChangeDetailsDock = nullptr;
+    QPointer<openswmmvis::history::ScenarioService> mBoundScenarioService;
+    struct PendingFollow;
+    std::shared_ptr<PendingFollow> mPendingFollow; ///< A follow showPendingFollow() has to show.
     // The playback strip above the status bar (replaced the Animation tab).
     openswmmvis::ui::PlaybackStrip *mPlaybackStrip = nullptr;
     // Ribbon groups later phases re-anchor into: the analysis layer
@@ -2011,6 +2288,8 @@ private:
     openswmmvis::ui::RibbonGroup *mGroupPlots = nullptr;
     QMetaObject::Connection mMeshTabConnAdd;
     QMetaObject::Connection mMeshTabConnRemove;
+    QMetaObject::Connection mTerrainTabConn; ///< The active project's Ground.
+    QMetaObject::Connection mTerrainTabChoicesConn; ///< Whether its map is on the Earth.
 
     QSettings mSettings;
     QStandardItemModel *mLogMessagesModel = nullptr;
@@ -2022,6 +2301,8 @@ private:
     PropertiesPanel *mPropertiesPanel = nullptr;
     // Slice SP.4 — dockable vector section / profile view of the selection.
     openswmmvis::ui::SectionViewPanel *mSectionViewPanel = nullptr;
+    // Aquifer zones of the active mesh, edited beside the map.
+    openswmmvis::ui::GroundwaterPanel *mGroundwaterPanel = nullptr;
     AttributeTablePanel *mAttributeTablePanel = nullptr;
     // Editable feature layers — the Features dock and its host dock widget
     // (MESH_DIALOG_TABS_AND_FEATURE_LAYERS_PLAN §5.1). Tabified behind the
@@ -2029,6 +2310,10 @@ private:
     // target.
     openswmmvis::ui::FeatureLayerPanel *mFeatureLayerPanel = nullptr;
     class QDockWidget *mFeatureDock = nullptr;
+    // Meshing panel (MESH_SIZE_ZONES_RIVER_QUADS_AND_DIALOG_REDESIGN_PLAN phase 5): the Generate
+    // Mesh settings, docked beside the map so zones and rivers can be drawn while it is open.
+    class QDockWidget *mMeshDock = nullptr;
+    QPointer<MeshGenerationDialog> mMeshPanel;
     openswmmvis::ui::PlotDock *mTimeSeriesDock = nullptr;
     openswmmvis::ui::PlotDock *mProfiles1DDock = nullptr;
     openswmmvis::ui::PlotDock *mProfiles2DDock = nullptr;
@@ -2061,6 +2346,9 @@ private:
     QHash<int, QUuid> mLatestRunAttempts; ///< Current attempt epoch for each reusable status row.
     QHash<QUuid, QPointer<SWMMVisProjectWindow>> mRunAttemptOwners; ///< Counted run/preparation reservations.
     QHash<QString, QUuid> mPreparingRunAttempts; ///< Session/engine preparations, before runner creation.
+    /// The view a reloading model file comes back with (reloadProjectWindow), until its open
+    /// takes it.
+    QHash<QString, QJsonObject> mHeldViews;
     QHash<QUuid, QUuid> mLastAcceptedRunAttempts; ///< Last accepted UUID per session, including preparation failure.
     /// IRunParticipants registrations per open session; native runs copy their session's list.
     QHash<QUuid, openswmmvis::simulation::RunParticipantSlots> mRunParticipants;
@@ -2138,6 +2426,22 @@ private:
      * @return The results layer's view attachment UUID, or null. */
     QUuid attachResultsFile(const QUuid &sessionId, quint64 loadGeneration, const QString &path,
                             QString *error = nullptr);
+    /** @brief The open project window of a model session, or null.
+     * @param[in] sessionId Model session from ISessionEvents. */
+    SWMMVisProjectWindow *projectWindowForSession(const QUuid &sessionId) const;
+    /** @brief IScenarioService::scenarioState for one session (scenario management G12). */
+    OpenSWMM::Sdk::ScenarioState scenarioStateForSession(const QUuid &sessionId) const;
+    /** @brief Start a tool's scenario in a session's window (IScenarioService::createScenario).
+     * @return False, with @p error, for a refusal; @p done never runs then. */
+    bool createScenarioForSession(const QUuid &sessionId, const QString &name,
+                                  const QString &description,
+                                  std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done,
+                                  QString *error);
+    /** @brief Save a session's model and commit it with @p message (IScenarioService::commit).
+     * @return False, with @p error, for a refusal; @p done never runs then. */
+    bool commitScenarioForSession(const QUuid &sessionId, const QString &message,
+                                  std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done,
+                                  QString *error);
     QHash<SWMMVisProjectWindow *, CheckpointModel *> mCheckpointModels;
     QHash<SWMMVisProjectWindow *, QPointer<CheckpointsDialog>> mCheckpointDialogs;
 

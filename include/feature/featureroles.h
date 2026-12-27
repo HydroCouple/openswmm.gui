@@ -52,7 +52,8 @@ enum class FeatureLayerRole {
     ParameterZone,     ///< Roughness, initial depth, land use, soil group.
     SwmmDelineation,   ///< Source for Import Feature Layer → SWMM objects.
     BoundaryCondition, ///< Lines mapped onto 2D mesh boundary edges.
-    Corridor           ///< Lines with a width: quad strips (triangle engine D12.2).
+    Corridor,          ///< Lines with a width: quad strips (triangle engine D12.2).
+    SizeZone           ///< Polygons with a largest cell size (mesh zones plan, section A).
 };
 
 /**

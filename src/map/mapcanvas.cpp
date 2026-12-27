@@ -1064,7 +1064,7 @@ bool MapCanvas::zoomToExtent(const MapExtent &bounds)
     if (!framed.isValid())
         return false;
     setExtent(framed);
-    emit zoomFramed(framed);
+    emit boundsFramed(bounds);
     return true;
 }
 
@@ -1180,7 +1180,7 @@ void MapCanvas::setScaleDenominator(double denom)
     // meters → map units (inverse of the conversion inside metresPerPixel()).
     double mapUnitsPerPixel = targetMpp;
     if (m_canvasSRS) {
-        if (m_canvasSRS->isProjected()) {
+        if (m_canvasSRS->isProjected() || m_canvasSRS->isLocal()) {
             const double f = m_canvasSRS->linearUnitsToMetres();
             if (f > 0.0)
                 mapUnitsPerPixel = targetMpp / f;
@@ -1974,6 +1974,14 @@ MapUndoStack *MapCanvas::undoStack() const
     return m_undoStack;
 }
 
+void MapCanvas::setControlsArea(const QRect &area)
+{
+    if (area == m_controlsArea)
+        return;
+    m_controlsArea = area;
+    emit controlsAreaChanged();
+}
+
 QWidget *MapCanvas::surfaceWidget() const
 {
     return const_cast<MapCanvas *>(this);
@@ -2016,6 +2024,15 @@ void MapCanvas::setShowScaleBar(bool show)
 ScaleBarSettings *MapCanvas::scaleBarSettings() const
 {
     return m_scaleBarSettings;
+}
+
+void MapCanvas::setDecorationMargins(const QMargins &margins)
+{
+    if (margins == m_decorationMargins)
+        return;
+    m_decorationMargins = margins;
+    update();
+    emit decorationMarginsChanged();
 }
 
 void MapCanvas::syncScaleBarFromPreferences()
@@ -2424,6 +2441,16 @@ QPixmap MapCanvas::captureMap(QString *error)
         m_sceneDirty = true;
         m_qsgFrameDirty = true;
         QPixmap image;
+        // Controls floating on the map (the Map tools bar) or on the 3D view over it are not part
+        // of the picture.
+        QList<QWidget *> hidden;
+        const auto boxes = findChildren<QWidget *>();
+        for (QWidget *box : boxes) {
+            if (box->isVisibleTo(this) && box->property(kExcludeFromCapture).toBool()) {
+                box->hide();
+                hidden.append(box);
+            }
+        }
         if (renderVisibleComposition()) {
             m_compositionWidget->repaint();
             QImage frame = m_compositionWidget->grabFramebuffer();
@@ -2436,24 +2463,15 @@ QPixmap MapCanvas::captureMap(QString *error)
             for (QObject *child : children()) {
                 auto *box = qobject_cast<QWidget *>(child);
                 if (box && box != m_compositionWidget && !box->isWindow() &&
-                    box->isVisibleTo(this) && !box->property(kExcludeFromCapture).toBool())
+                    box->isVisibleTo(this))
                     box->render(&painter, box->pos(), QRegion(),
                                 QWidget::RenderFlags(QWidget::DrawChildren));
             }
         } else {
-            // Controls floating on the map (the Map tools bar) are not part of the picture.
-            QList<QWidget *> hidden;
-            for (QObject *child : children()) {
-                auto *box = qobject_cast<QWidget *>(child);
-                if (box && box->isVisibleTo(this) && box->property(kExcludeFromCapture).toBool()) {
-                    box->hide();
-                    hidden.append(box);
-                }
-            }
             image = grab();
-            for (QWidget *box : std::as_const(hidden))
-                box->show();
         }
+        for (QWidget *box : std::as_const(hidden))
+            box->show();
         bool ready = true;
         for (auto *layer : std::as_const(m_layers)) {
             auto *flow = qobject_cast<SWMM2DResultsLayer *>(layer);
@@ -4296,7 +4314,9 @@ double MapCanvas::metresPerPixel() const
     if (!m_canvasSRS)
         return mapp;
 
-    if (m_canvasSRS->isProjected())
+    // A local CRS is at its own linear unit: "Local (ft)" is in feet. The untitled one's unit is
+    // meters, so its units stay raw.
+    if (m_canvasSRS->isProjected() || m_canvasSRS->isLocal())
         return mapp * m_canvasSRS->linearUnitsToMetres();
 
     if (m_canvasSRS->isGeographic()) {
@@ -4307,7 +4327,7 @@ double MapCanvas::metresPerPixel() const
         return mapp * (M_PI / 180.0) * R * std::abs(std::cos(lat));
     }
 
-    return mapp; // local / unknown CRS — raw units
+    return mapp; // unknown CRS — raw units
 }
 
 void MapCanvas::renderScaleBar(QPainter &painter) const
@@ -4336,23 +4356,24 @@ void MapCanvas::renderScaleBar(QPainter &painter) const
     if (barPixels < 2)
         barPixels = 2;
 
+    const QRect area = decorationRect();
     int barX, barY;
     switch (m_scaleBarSettings->position()) {
     case ScaleBarSettings::BottomRight:
-        barX = width() - margin - barPixels;
-        barY = height() - margin - 6;
+        barX = area.right() + 1 - margin - barPixels;
+        barY = area.bottom() + 1 - margin - 6;
         break;
     case ScaleBarSettings::TopLeft:
-        barX = margin;
-        barY = margin + 20;
+        barX = area.left() + margin;
+        barY = area.top() + margin + 20;
         break;
     case ScaleBarSettings::TopRight:
-        barX = width() - margin - barPixels;
-        barY = margin + 20;
+        barX = area.right() + 1 - margin - barPixels;
+        barY = area.top() + margin + 20;
         break;
     default: // BottomLeft
-        barX = margin;
-        barY = height() - margin - 6;
+        barX = area.left() + margin;
+        barY = area.bottom() + 1 - margin - 6;
         break;
     }
 
@@ -4407,8 +4428,9 @@ void MapCanvas::renderCoordinates(QPainter &painter, double mapX, double mapY) c
     QFontMetrics fm(painter.font());
     int textW = fm.horizontalAdvance(text);
     int textH = fm.height();
-    int x = width() - textW - 12;
-    int y = height() - 8;
+    const QRect area = decorationRect();
+    int x = area.right() + 1 - textW - 12;
+    int y = area.bottom() + 1 - 8;
 
     painter.fillRect(x - 3, y - textH, textW + 6, textH + 4, QColor(255, 255, 255, 180));
     painter.setPen(Qt::black);

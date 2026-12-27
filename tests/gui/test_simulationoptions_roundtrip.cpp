@@ -10,6 +10,7 @@
 #include <QSpinBox>
 #include "ui/dialogs/simoptions/datespage.h"
 #include "ui/dialogs/simoptions/twodpage.h"
+#include "amr_tree_deck.h"
 #include "ui/dialogs/simoptions/filespage.h"
 #include "ui/dialogs/simoptions/titlenotespage.h"
 #include <QTextEdit>
@@ -460,6 +461,80 @@ private slots:
 
 
 
+    /** @brief Require a project's empty output and report paths to leave a model without
+     * paths unchanged, and still clear a path the model holds (GUI issue #24).
+     * A model copy of its own keys the per-model settings; they are restored afterwards. */
+    void fileIoEmptyProjectPathsLeaveTheModelAlone()
+    {
+        QSettings priorSettings;
+        QMap<QString, QVariant> priorValues;
+        for (const auto &key : priorSettings.allKeys())
+            priorValues[key] = priorSettings.value(key);
+        const auto restoreSettings = qScopeGuard([&] {
+            QSettings settings;
+            settings.clear();
+            for (auto it = priorValues.begin(); it != priorValues.end(); ++it)
+                settings.setValue(it.key(), it.value());
+        });
+
+        const QString root = fixture("ui_file_io_empty_paths");
+        QVERIFY(QDir().mkpath(root));
+        const QString model = QDir(root).absoluteFilePath("model.inp");
+        QFile::remove(model);
+        QVERIFY(QFile::copy(fixture("mini_2d.inp"), model));
+        const auto option = [](SWMMVisProjectWindow *window, const char *key) {
+            return openswmmvis::readEngineString(
+                [&](char *b, int n) {
+                    return swmm_options_get_ext(window->modelLayer()->engine(), key, b, n);
+                },
+                QStringLiteral("<unset>"));
+        };
+
+        QString error;
+        auto window = openProjectWindow(model, &error);
+        QVERIFY2(window, qPrintable(error));
+        QCOMPARE(option(window.get(), "IO_OUTPUT_PATH"), QStringLiteral("<unset>"));
+        const QString project = QDir(root).absoluteFilePath("saved.oswp");
+        QVERIFY2(ProjectSerializer::saveToFile(project, window.get(), &error), qPrintable(error));
+        QFile saved(project);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QJsonObject config = QJsonDocument::fromJson(saved.readAll())
+                                       .object()
+                                       .value("sessions")
+                                       .toArray()
+                                       .first()
+                                       .toObject()
+                                       .value("outputConfiguration")
+                                       .toObject();
+        QVERIFY(config.contains("IO_OUTPUT_PATH") && config.contains("IO_REPORT_PATH"));
+        QCOMPARE(config.value("IO_OUTPUT_PATH").toString(), QString());
+        QCOMPARE(config.value("IO_REPORT_PATH").toString(), QString());
+
+        // Reading the project back adds no empty path options: the model saves as it was.
+        auto restored = openProjectWindow(model, &error);
+        QVERIFY2(restored, qPrintable(error));
+        QStringList warnings;
+        QVERIFY2(ProjectSerializer::applyFromFile(project, restored.get(), &error, &warnings),
+                 qPrintable(error));
+        QCOMPARE(option(restored.get(), "IO_OUTPUT_PATH"), QStringLiteral("<unset>"));
+        QCOMPARE(option(restored.get(), "IO_REPORT_PATH"), QStringLiteral("<unset>"));
+        const QString written = QDir(root).absoluteFilePath("restored.inp");
+        QCOMPARE(swmm_model_write(restored->modelLayer()->engine(), written.toUtf8().constData()),
+                 0);
+        QVERIFY(!readAll(written).contains("IO_OUTPUT_PATH"));
+        QVERIFY(!readAll(written).contains("IO_REPORT_PATH"));
+
+        // A path the model holds is still cleared by the project's empty one.
+        auto holding = openProjectWindow(model, &error);
+        QVERIFY2(holding, qPrintable(error));
+        QCOMPARE(
+            swmm_options_set_ext(holding->modelLayer()->engine(), "IO_OUTPUT_PATH", "old/run.out"),
+            0);
+        QVERIFY2(ProjectSerializer::applyFromFile(project, holding.get(), &error, &warnings),
+                 qPrintable(error));
+        QCOMPARE(option(holding.get(), "IO_OUTPUT_PATH"), QString());
+    }
+
     /** @brief Require native implicit-FV edits to remain pending until Apply and participate in one undo/redo command.
      * Checks cancel preservation, scientific volume tolerance 2e-11, implicit LTS
      * disablement, unchanged mesh/celerity controls and rejection of a later NaN edit.
@@ -777,6 +852,112 @@ private slots:
             QCOMPARE(QString::fromLatin1(value), QStringLiteral("HANCOCK"));
         }
         roundTrip(deck, QStringLiteral("simopts_roundtrip_2d_hancock"));
+    }
+
+    /** @brief The same identity with wind from two series and every WIND key off its default,
+     *  generated in simopts_roundtrip_wind_out/. Skips on an engine without the keys. */
+    void twoDWind()
+    {
+        QFile source(fixture(QStringLiteral("mini_2d.inp")));
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        QByteArray text = source.readAll();
+        const QByteArray section("[2D_OPTIONS]\n");
+        QVERIFY(text.contains(section));
+        text.replace(section, section + "WIND_STRESS YES\nWIND_SPEED_SERIES WSPD\n"
+                                        "WIND_DIRECTION_SERIES WDIR\nWIND_SPEED_UNITS KNOTS\n"
+                                        "WIND_DRAG CONSTANT\nWIND_CD 0.00123456789\n"
+                                        "WIND_CD_MAX 0.0031\nWIND_MIN_DEPTH 0.0123456789\n"
+                                        "WIND_AIR_DENSITY 1.2\nWIND_WATER_DENSITY 998.2\n");
+        text += "\n[TIMESERIES]\nWSPD 0:00 10\nWSPD 1:00 20\nWDIR 0:00 270\nWDIR 1:00 300\n";
+        const QString dir = fixture(QStringLiteral("simopts_roundtrip_wind_out"));
+        QVERIFY(QDir().mkpath(dir));
+        const QString deck = QDir(dir).filePath(QStringLiteral("mini_2d_wind.inp"));
+        QFile out(deck);
+        QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(out.write(text), text.size());
+        out.close();
+        {
+            auto probe = openLayer(deck);
+            char value[32] = {};
+            if (!probe ||
+                swmm_options_get_ext(probe->engine(), "WIND_STRESS", value, sizeof value) != 0 ||
+                value[0] == '\0')
+                QSKIP("The linked engine predates WIND_STRESS.");
+            QCOMPARE(QString::fromLatin1(value), QStringLiteral("YES"));
+        }
+        roundTrip(deck, QStringLiteral("simopts_roundtrip_2d_wind"));
+    }
+
+    /** @brief AMR: the Adaptive Mesh tab's six keys, edited on a mesh with a refinement tree,
+     *  reach the engine on Apply, survive a save and reopen, and an unedited Apply of the saved
+     *  model writes nothing. The deck is generated in amr_options_out/. Skips on an engine
+     *  without the keys. */
+    void amrKeysPersist()
+    {
+        const QString dir = fixture(QStringLiteral("amr_options_out"));
+        QVERIFY(QDir().mkpath(dir));
+        const QString deck = QDir(dir).filePath(QStringLiteral("amr_tree_roundtrip.inp"));
+        QVERIFY(writeAmrTreeDeck(deck));
+        auto layer = openLayer(deck);
+        QVERIFY(layer);
+        SWMM_Engine e = layer->engine();
+        auto get = [](SWMM_Engine engine, const char *key) {
+            char value[64] = {};
+            return swmm_options_get_ext(engine, key, value, sizeof value) == 0
+                       ? QString::fromLatin1(value).trimmed()
+                       : QString();
+        };
+        if (get(e, "AMR").isEmpty())
+            QSKIP("The linked engine predates [2D_OPTIONS] AMR.");
+        SimulationOptionsDialog dlg(e, layer.get(), QStringLiteral("6.0.0"), nullptr, nullptr);
+        auto editor = [&](const char *key) -> QWidget * {
+            for (QWidget *w : dlg.findChildren<QWidget *>())
+                if (w->property("optionKey")
+                        .toString()
+                        .split(QLatin1Char(','))
+                        .contains(QLatin1String(key)))
+                    return w;
+            return nullptr;
+        };
+        auto *mode = qobject_cast<QComboBox *>(editor("AMR"));
+        auto *terrainTol = qobject_cast<QDoubleSpinBox *>(editor("AMR_TERRAIN_TOL"));
+        auto *terrainRatio = qobject_cast<QDoubleSpinBox *>(editor("AMR_TERRAIN_RATIO"));
+        auto *surfaceTol = qobject_cast<QDoubleSpinBox *>(editor("AMR_SURFACE_TOL"));
+        auto *interval = qobject_cast<QSpinBox *>(editor("AMR_INTERVAL"));
+        auto *minLevel = qobject_cast<QSpinBox *>(editor("AMR_MIN_LEVEL"));
+        QVERIFY(mode && terrainTol && terrainRatio && surfaceTol && interval && minLevel);
+        // The engine's defaults, shown as read.
+        QCOMPARE(mode->currentData().toString(), QStringLiteral("OFF"));
+        QCOMPARE(terrainTol->value(), 0.05);
+        QCOMPARE(terrainRatio->value(), 0.25);
+        QCOMPARE(surfaceTol->value(), 0.002);
+        QCOMPARE(interval->value(), 1);
+        QCOMPARE(minLevel->value(), 0);
+
+        mode->setCurrentIndex(mode->findData(QStringLiteral("DYNAMIC")));
+        QCOMPARE(mode->currentData().toString(), QStringLiteral("DYNAMIC"));
+        terrainTol->setValue(0.07);
+        terrainRatio->setValue(0.3);
+        surfaceTol->setValue(0.005);
+        interval->setValue(2);
+        minLevel->setValue(1);
+        QVERIFY(QMetaObject::invokeMethod(&dlg, "onApply", Qt::DirectConnection));
+        QVERIFY(dlg.wroteAnyChanges());
+        auto expectSaved = [&](SWMM_Engine engine) {
+            QCOMPARE(get(engine, "AMR"), QStringLiteral("DYNAMIC"));
+            QCOMPARE(get(engine, "AMR_TERRAIN_TOL").toDouble(), 0.07);
+            QCOMPARE(get(engine, "AMR_TERRAIN_RATIO").toDouble(), 0.3);
+            QCOMPARE(get(engine, "AMR_SURFACE_TOL").toDouble(), 0.005);
+            QCOMPARE(get(engine, "AMR_INTERVAL").toInt(), 2);
+            QCOMPARE(get(engine, "AMR_MIN_LEVEL").toInt(), 1);
+        };
+        expectSaved(e);
+        const QString saved = QDir(dir).filePath(QStringLiteral("amr_tree_saved.inp"));
+        QCOMPARE(swmm_model_write(e, saved.toUtf8().constData()), 0);
+        auto restored = openLayer(saved);
+        QVERIFY(restored);
+        expectSaved(restored->engine());
+        roundTrip(saved, QStringLiteral("amr_options_out/amr_tree_saved"));
     }
 
     /** @brief Preserve theta precision and save/reload the physical-time smoothing interval. */

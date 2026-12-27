@@ -598,6 +598,8 @@ LegendRampSpec ClassificationScheme::rampSpec(double lo, double hi) const
     }
     spec.belowColor = m_belowColor;
     spec.aboveColor = m_aboveColor;
+    // With a range from the data there is nothing above it.
+    spec.openTop = m_useCustomRange && !m_aboveColor.isValid();
     spec.numbers = m_numbers;
     return spec;
 }

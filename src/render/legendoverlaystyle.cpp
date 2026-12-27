@@ -99,12 +99,40 @@ void propertyFromJson(LegendOverlayStyle &style, const QMetaProperty &property,
     }
 }
 
+/** @brief The application font at @p scale times its size, so the legend follows the user's
+ *  system theme.
+ * @param scale Size factor. @param weight Weight. @return Font. */
+QFont applicationFont(double scale, QFont::Weight weight)
+{
+    QFont f;
+    if (f.pointSizeF() > 0) // a size in pixels stays as it is
+        f.setPointSizeF(qRound(f.pointSizeF() * scale));
+    f.setWeight(weight);
+    return f;
+}
+
+/// Written by toJson() since the Card look; a saved style without it is older.
+const QString kStyleVersion = QStringLiteral("styleVersion");
+
 } // namespace
 
 LegendOverlayStyle::LegendOverlayStyle(QObject *parent) : MapBoxStyle(Anchor::BottomRight, parent)
 {
-    // Default-constructed fonts resolve to the application font, so the legend follows the
-    // user's system theme.
+    // The Card look (other fonts are default-constructed: the application font). With the usual
+    // 13 pt application font: names of bars 16 pt, layer headings 12 pt.
+    m_rampTitleFont = applicationFont(16.0 / 13.0, QFont::Bold);
+    m_rampValueFont = applicationFont(1.0, QFont::Medium);
+    m_layerHeaderFont = applicationFont(12.0 / 13.0, QFont::DemiBold);
+    setCardBox();
+}
+
+void LegendOverlayStyle::setCardBox()
+{
+    setPadding(14);
+    setMarginBottom(14 - 5); // the last row already has the row spacing below it
+    setFrameColor(QColor(10, 28, 46, 36)); // faint, so the card shows on a pale map
+    setCornerRadius(10);
+    setBackgroundColor(QColor(255, 255, 255, 237));
 }
 
 QString LegendOverlayStyle::itemKey(const QObject *layer, const QString &)
@@ -216,6 +244,7 @@ void LegendOverlayStyle::resetToDefaults()
         property.write(this, property.read(&defaults));
     }
     resetBoxToDefaults();
+    setCardBox();
 }
 
 namespace
@@ -232,6 +261,68 @@ const QStringList &presetExcludedKeys()
 }
 } // namespace
 
+QJsonObject LegendOverlayStyle::builtinPreset(BuiltinLook look)
+{
+    QJsonObject j = LegendOverlayStyle().presetJson();
+    for (const char *key : {"anchor", "anchorMarginX", "anchorMarginY"})
+        j.remove(QLatin1String(key));
+    if (look == BuiltinLook::Card)
+        return j;
+    // Classic: what new legends looked like before Card. Do not change these values: styles
+    // saved by those builds are read with them.
+    const QJsonObject font = overlayFontToJson(QFont());
+    for (const char *key : {"layerHeaderFont", "rampTitleFont", "rampValueFont"})
+        j[QLatin1String(key)] = font;
+    for (const char *key : {"titleColor", "layerHeaderColor", "subheadingColor", "itemColor",
+                            "rampTitleColor", "rampValueColor"})
+        j[QLatin1String(key)] = QStringLiteral("#ff141414");
+    for (const char *key : {"padding", "marginLeft", "marginTop", "marginRight", "marginBottom"})
+        j[QLatin1String(key)] = 8;
+    j[QStringLiteral("frameColor")] = QStringLiteral("#b4505050");
+    j[QStringLiteral("cornerRadius")] = 6;
+    j[QStringLiteral("backgroundColor")] = QStringLiteral("#e1ffffff");
+    j[QStringLiteral("rowSpacing")] = 2;
+    j[QStringLiteral("groupSpacing")] = 6;
+    j[QStringLiteral("headerSpacing")] = 0;
+    j[QStringLiteral("rampOrientation")] = QStringLiteral("Vertical");
+    j[QStringLiteral("rampLength")] = 120;
+    j[QStringLiteral("rampThickness")] = 14;
+    j[QStringLiteral("rampShowOutline")] = true;
+    j[QStringLiteral("rampShowTickMarks")] = true;
+    j[QStringLiteral("rampShowTitle")] = false;
+    j[QStringLiteral("rampTitleSpacing")] = 2;
+    j[QStringLiteral("rampUnitsInTitle")] = false;
+    j[QStringLiteral("rampValueLabels")] = QStringLiteral("Even");
+    j[QStringLiteral("rampOpenEndText")] = false;
+    return j;
+}
+
+namespace
+{
+/** @brief A saved style with what it lacks filled in: one from before the Card look was drawn
+ *  as Classic, its color bars' text in the row font and color.
+ * @param saved Object read from a project, a style file or the application settings.
+ * @return @p saved itself when it has a style version (or is empty). */
+QJsonObject withOlderLook(const QJsonObject &saved)
+{
+    if (saved.isEmpty() || saved.contains(kStyleVersion))
+        return saved;
+    QJsonObject j = LegendOverlayStyle::builtinPreset(LegendOverlayStyle::BuiltinLook::Classic);
+    for (const char *part : {"Font", "Color"})
+        if (const auto v = saved.constFind(QLatin1String("item") + QLatin1String(part));
+            v != saved.constEnd())
+            for (const char *text : {"rampTitle", "rampValue"})
+                j[QLatin1String(text) + QLatin1String(part)] = *v;
+    // A file older than the four margins has one padding for all sides.
+    if (saved.contains(QStringLiteral("padding")))
+        for (const char *key : {"marginLeft", "marginTop", "marginRight", "marginBottom"})
+            j.remove(QLatin1String(key));
+    for (auto it = saved.constBegin(); it != saved.constEnd(); ++it)
+        j[it.key()] = it.value();
+    return j;
+}
+} // namespace
+
 QJsonObject LegendOverlayStyle::presetJson() const
 {
     QJsonObject j = toJson();
@@ -240,8 +331,9 @@ QJsonObject LegendOverlayStyle::presetJson() const
     return j;
 }
 
-void LegendOverlayStyle::applyPreset(const QJsonObject &preset)
+void LegendOverlayStyle::applyPreset(const QJsonObject &look)
 {
+    const QJsonObject preset = withOlderLook(look);
     QJsonObject merged = toJson();
     for (auto it = preset.constBegin(); it != preset.constEnd(); ++it) {
         if (presetExcludedKeys().contains(it.key()))
@@ -352,6 +444,15 @@ QString LegendOverlayStyle::displayLabelFor(const QString &propertyName) const
         {QStringLiteral("rampShowTickMarks"), QStringLiteral("Color ramps — Tick marks")},
         {QStringLiteral("rampShowEndCaps"), QStringLiteral("Color ramps — End caps")},
         {QStringLiteral("rampLabelSpacing"), QStringLiteral("Color ramps — Space to values")},
+        {QStringLiteral("rampShowTitle"), QStringLiteral("Color ramps — Show title")},
+        {QStringLiteral("rampTitleFont"), QStringLiteral("Color ramps — Title font")},
+        {QStringLiteral("rampTitleColor"), QStringLiteral("Color ramps — Title color")},
+        {QStringLiteral("rampTitleSpacing"), QStringLiteral("Color ramps — Space below title")},
+        {QStringLiteral("rampUnitsInTitle"), QStringLiteral("Color ramps — Units in the title")},
+        {QStringLiteral("rampValueLabels"), QStringLiteral("Color ramps — Value labels")},
+        {QStringLiteral("rampValueFont"), QStringLiteral("Color ramps — Value font")},
+        {QStringLiteral("rampValueColor"), QStringLiteral("Color ramps — Value color")},
+        {QStringLiteral("rampOpenEndText"), QStringLiteral("Color ramps — Say \"and above\"")},
     };
     const auto it = labels.constFind(propertyName);
     return it != labels.constEnd() ? it.value() : MapBoxStyle::displayLabelFor(propertyName);
@@ -360,6 +461,7 @@ QString LegendOverlayStyle::displayLabelFor(const QString &propertyName) const
 QJsonObject LegendOverlayStyle::toJson() const
 {
     QJsonObject j;
+    j[kStyleVersion] = 2; // 1: before the Card look, not written
     writeBoxJson(j);
     // Every legend property, saved under its property name.
     const QMetaObject &meta = staticMetaObject;
@@ -386,8 +488,9 @@ QJsonObject LegendOverlayStyle::toJson() const
     return j;
 }
 
-void LegendOverlayStyle::fromJson(const QJsonObject &j)
+void LegendOverlayStyle::fromJson(const QJsonObject &saved)
 {
+    const QJsonObject j = withOlderLook(saved);
     readBoxJson(j);
     const QMetaObject &meta = staticMetaObject;
     for (int i = meta.propertyOffset(); i < meta.propertyCount(); ++i) {
@@ -398,7 +501,7 @@ void LegendOverlayStyle::fromJson(const QJsonObject &j)
     }
     // A legend saved before these settings existed drew sub-headings in the item font and
     // color, and spaced the title by the row spacing.
-    const auto has = [&j](const char *key) { return j.contains(QLatin1String(key)); };
+    const auto has = [&saved](const char *key) { return saved.contains(QLatin1String(key)); };
     if (!has("subheadingFont") && has("itemFont"))
         setSubheadingFont(m_itemFont);
     if (!has("subheadingColor") && has("itemColor"))
@@ -525,6 +628,17 @@ LEGEND_SETTER(bool, RampShowTickMarks, m_rampShowTickMarks, rampShowTickMarksCha
 LEGEND_SETTER(bool, RampShowEndCaps, m_rampShowEndCaps, rampShowEndCapsChanged, v)
 LEGEND_SETTER(int, RampLabelSpacing, m_rampLabelSpacing, rampLabelSpacingChanged,
               std::clamp(v, 0, 50))
+LEGEND_SETTER(bool, RampShowTitle, m_rampShowTitle, rampShowTitleChanged, v)
+LEGEND_SETTER(const QFont &, RampTitleFont, m_rampTitleFont, rampTitleFontChanged, v)
+LEGEND_SETTER(const QColor &, RampTitleColor, m_rampTitleColor, rampTitleColorChanged, v)
+LEGEND_SETTER(int, RampTitleSpacing, m_rampTitleSpacing, rampTitleSpacingChanged,
+              std::clamp(v, 0, 50))
+LEGEND_SETTER(bool, RampUnitsInTitle, m_rampUnitsInTitle, rampUnitsInTitleChanged, v)
+LEGEND_SETTER(LegendOverlayStyle::ValueLabels, RampValueLabels, m_rampValueLabels,
+              rampValueLabelsChanged, v)
+LEGEND_SETTER(const QFont &, RampValueFont, m_rampValueFont, rampValueFontChanged, v)
+LEGEND_SETTER(const QColor &, RampValueColor, m_rampValueColor, rampValueColorChanged, v)
+LEGEND_SETTER(bool, RampOpenEndText, m_rampOpenEndText, rampOpenEndTextChanged, v)
 
 QString LegendOverlayStyle::formatRampValue(double value) const
 {

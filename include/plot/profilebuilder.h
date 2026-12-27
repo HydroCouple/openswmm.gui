@@ -219,6 +219,8 @@ struct LinkStatic {
     bool openTop = false;     /*!< Draw with no soffit line (open channel,
                                         or a street). Presentation only — see
                                         linkFullDepth() in xsectsampler.h. */
+    bool circular = false;    /*!< CIRCULAR or FORCE_MAIN: maxDepth is the
+                                        diameter (the link strip's "Ø"). */
     bool isStreet = false;    /*!< STREET cross-section: the invert is a
                                         road gutter line and is drawn with the
                                         pavement brush. Carried as a plain

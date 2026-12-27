@@ -836,6 +836,94 @@ bool GuiExtensionHost::openModelFile(const QString &path, QString *error)
     const auto open = mBridge.openModelFile;
     return open(path, error);
 }
+ScenarioState GuiExtensionHost::scenarioState(const QUuid &sessionId) const
+{
+    if (QThread::currentThread() != thread() || mStopping || !mBridge.scenarioState) {
+        ScenarioState state;
+        state.reason = QStringLiteral("Scenarios are unavailable: the application is stopping, or "
+                                      "the call is off the GUI thread.");
+        return state;
+    }
+    return mBridge.scenarioState(sessionId);
+}
+bool GuiExtensionHost::readyForScenarios(const QUuid &sessionId, quint64 loadGeneration,
+                                         QString *error) const
+{
+    const auto state = mStateRegistry && QThread::currentThread() == thread()
+                           ? mStateRegistry->session(sessionId)
+                           : ModelSessionState{};
+    if (QThread::currentThread() != thread() || mStopping || !mStateRegistry ||
+        state.sessionId.isNull() || state.status != SessionStatus::Ready ||
+        state.loadGeneration != loadGeneration || mStateRegistry->isSaving(sessionId)) {
+        if (error)
+            *error = QStringLiteral("The current ready model generation is unavailable.");
+        return false;
+    }
+    return true;
+}
+namespace
+{
+/// @p done, dropped once @p context is destroyed (when one was given).
+std::function<void(const ScenarioResult &)>
+guardedDone(QObject *context, std::function<void(const ScenarioResult &)> done)
+{
+    const QPointer<QObject> guard(context);
+    const bool owned = context != nullptr;
+    return [guard, owned, done = std::move(done)](const ScenarioResult &result) {
+        if (done && (!owned || guard))
+            done(result);
+    };
+}
+} // namespace
+bool GuiExtensionHost::createScenario(const QUuid &sessionId, quint64 loadGeneration,
+                                      const QString &name, const QString &description,
+                                      QObject *context,
+                                      std::function<void(const ScenarioResult &)> done,
+                                      QString *error)
+{
+    if (error)
+        error->clear();
+    if (!readyForScenarios(sessionId, loadGeneration, error))
+        return false;
+    if (!mBridge.createScenario) {
+        if (error)
+            *error = QStringLiteral("Scenarios are unavailable in this application.");
+        return false;
+    }
+    const auto create = mBridge.createScenario;
+    return create(sessionId, name.trimmed(), description.trimmed(),
+                  guardedDone(context, std::move(done)), error);
+}
+bool GuiExtensionHost::commit(const QUuid &sessionId, quint64 loadGeneration,
+                              const QString &summary, const QString &details, const QString &tool,
+                              QObject *context, std::function<void(const ScenarioResult &)> done,
+                              QString *error)
+{
+    if (error)
+        error->clear();
+    if (!readyForScenarios(sessionId, loadGeneration, error))
+        return false;
+    if (!mBridge.commitScenario) {
+        if (error)
+            *error = QStringLiteral("Scenarios are unavailable in this application.");
+        return false;
+    }
+    if (summary.trimmed().isEmpty()) {
+        if (error)
+            *error = QStringLiteral("A commit needs a summary.");
+        return false;
+    }
+    // The extension's identity comes from the host, so a tool cannot speak for another.
+    const QString made = tool.trimmed().isEmpty()
+                             ? QStringLiteral("Made with the %1 extension.").arg(mId)
+                             : QStringLiteral("Made with %1 (%2).").arg(tool.trimmed(), mId);
+    QString message = summary.trimmed();
+    if (!details.trimmed().isEmpty())
+        message += QStringLiteral("\n\n") + details.trimmed();
+    message += QStringLiteral("\n\n") + made;
+    const auto commit = mBridge.commitScenario;
+    return commit(sessionId, message, guardedDone(context, std::move(done)), error);
+}
 bool GuiExtensionHost::setStatusBarItem(const QString &id, const QString &text,
                                         const QString &toolTip)
 {

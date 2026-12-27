@@ -12,6 +12,10 @@
 #include "ui/dialogs/profileplotdialog.h"
 
 #include "project/modelannotations.h"
+#include "project/savedprofiles.h"
+#include "project/savedprofilebinding.h"
+#include "project/profilesectionstore.h"
+#include "plot/profilezoom.h"
 #include "ui/util/usernotice.h"
 #include "ui/theme/iconfactory.h"
 #include "ui/dialogs/dialoglayoutpersistence.h"
@@ -24,17 +28,30 @@
 #include "layers/swmmmodellayer.h"
 #include "layers/swmmresultslayer.h"
 #include "map/mapcanvas.h"
+#include "map/meshprofileoverlay.h"
+#include "plot/groundwatersectionstyle.h"
+#include "results/sigmacolumnmodel.h"
+#include "render/sublayers/groundwatertablesublayer.h"
+#include "ui/widgets/groundwaterdisplaypopup.h"
+#include "map/tools/maptoolprofilemarker.h"
+#include "scene/globeview.h"
 #include "map/mapextent.h"
 #include "map/spatialreferencesystem.h"
 #include "plot/profileattributesampler.h"
 #include "plot/meshprofilesampler.h"
 #include "plot/profileattributetrackoptions.h"
 #include "plot/profileattributetrackswidget.h"
+#include "plot/profiledisplayrows.h"
+#include "plot/profileelementmodel.h"
+#include "ui/widgets/profiledisplaypanel.h"
 #include "plot/profilenetworkadapter.h"
 #include "plot/profileplotoptions.h"
 #include "plot/profilesourcefetcher.h"
 #include "swmmvisprojectwindow.h"
 #include "core/unitsystem.h"
+
+#include <QCursor>
+#include <QLocale>
 #include "plot/plotattribute.h"
 #include "ui/dialogs/profileoptionsdialog.h"
 #include "ui/dialogs/profileresultsources.h"
@@ -48,6 +65,7 @@
 #include <openswmm/engine/openswmm_nodes.h>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 #include <QAction>
@@ -150,9 +168,13 @@ ProfilePlotDialog::ProfilePlotDialog(SWMMModelLayer *model, AnimationController 
     // active right now — not whichever one was active at construction.
     m_pathStatic = ProfileNetworkAdapter::buildPathStaticFromModel(model, path);
 
+    // This tab's groundwater display starts as the shared default (see groundwaterStyle()).
+    m_gwStyle = new GroundwaterSectionStyle(this);
+    m_gwStyle->fromJson(GroundwaterSectionStyle::shared()->toJson());
     buildLayout();
     populateSourcesPanel();
     rebindSources();
+    setupSavedProfile();
 
     refreshLidWaterStates();
 
@@ -194,6 +216,8 @@ SWMMVisProjectWindow *ProfilePlotDialog::projectWindow() const
 
 void ProfilePlotDialog::plotActivationChanged(bool active)
 {
+    // The marker leaves the map with the plot and comes back with it; its button keeps its state.
+    bindMapMarker(active && m_actMapMarker && m_actMapMarker->isChecked());
     if (active && m_anim)
         onAnimationTimeChanged(m_anim->currentDateTime());
 }
@@ -208,6 +232,7 @@ ProfilePlotDialog::~ProfilePlotDialog()
     // a signal already in the queue can still be delivered to a moved-
     // from receiver.  Disconnect every external sender up-front so any
     // late delivery is a no-op against this object.
+    setMapMarkerShown(false); // unbind the overlay and give the map its tool back
     if (m_anim)
         disconnect(m_anim.data(), nullptr, this, nullptr);
     if (m_model)
@@ -283,21 +308,23 @@ void ProfilePlotDialog::buildLayout()
     // Sources drop-down — replaces the old right-side sources panel.
     // Each result layer in the project's AnimationController gets a
     // checkable QAction; the button's text shows a (selected/total)
-    // summary, updated whenever the popup is dismissed.
-    m_sourceButton = new QToolButton(toolbar);
+    // summary, updated whenever the popup is dismissed. The button is not shown: the runs are
+    // the Display panel's "Compared runs" rows (P4); its menu keeps the per-run actions.
+    m_sourceButton = new QToolButton(this);
+    m_sourceButton->hide();
     m_sourceButton->setText(tr("Sources"));
     m_sourceButton->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("ResultSources")));
     m_sourceButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_sourceButton->setPopupMode(QToolButton::InstantPopup);
     m_sourceMenu = new QMenu(m_sourceButton);
     m_sourceButton->setMenu(m_sourceMenu);
-    toolbar->addWidget(m_sourceButton);
-    toolbar->addSeparator();
 
     // Hydraulic overlays share one group and the same options as the
     // Display Options editor. HGL restores the user's line/fill combination.
-    auto *actHgl = toolbar->addAction(
-        openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileHgl")), tr("HGL"));
+    // Not on the toolbar (P4: the Display panel's rows switch the same options); the named
+    // actions stay so each switch's state is saved with the dialog's layout.
+    auto *actHgl = new QAction(
+        openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileHgl")), tr("HGL"), this);
     actHgl->setObjectName(QStringLiteral("showCurrentHgl"));
     actHgl->setCheckable(true);
     actHgl->setChecked(m_options->currentHglLine() || m_options->currentHglFill());
@@ -315,25 +342,22 @@ void ProfilePlotDialog::buildLayout()
         }
         emit m_options->changed();
     });
-    auto *actEgl = toolbar->addAction(
-        openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileEgl")), tr("EGL"));
+    auto *actEgl = new QAction(
+        openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileEgl")), tr("EGL"), this);
     actEgl->setObjectName(QStringLiteral("showCurrentEgl"));
     actEgl->setCheckable(true);
     actEgl->setChecked(m_options->currentEgl());
     actEgl->setToolTip(tr("Show energy grade line (EGL), including velocity head."));
     connect(actEgl, &QAction::toggled, m_options, &ProfilePlotOptions::setCurrentEgl);
-    auto *actFlooding = toolbar->addAction(
-        openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileFlooding")), tr("Surcharge"));
+    auto *actFlooding = new QAction(
+        openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileFlooding")), tr("Surcharge"),
+        this);
     actFlooding->setObjectName(QStringLiteral("showFloodingGlyphs"));
     actFlooding->setCheckable(true);
     actFlooding->setChecked(m_options->showFloodingGlyphs());
     actFlooding->setToolTip(tr(
         "Show surface surcharge / flooding glyphs when node head reaches the surcharge threshold. Independent of HGL visibility."));
     connect(actFlooding, &QAction::toggled, m_options, &ProfilePlotOptions::setShowFloodingGlyphs);
-    for (auto *action : {actHgl, actEgl, actFlooding}) {
-        if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(action)))
-            button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    }
     connect(m_options, &ProfilePlotOptions::changed, this, [this, actHgl, actEgl, actFlooding] {
         const QSignalBlocker hglBlock(actHgl), eglBlock(actEgl), floodBlock(actFlooding);
         actHgl->setChecked(m_options->currentHglLine() || m_options->currentHglFill());
@@ -343,21 +367,20 @@ void ProfilePlotDialog::buildLayout()
 
     const bool haveLid = std::any_of(m_pathStatic.nodes.cbegin(), m_pathStatic.nodes.cend(),
                                      [](const auto &node) { return !node.lidLayers.isEmpty(); });
+    m_haveLid = haveLid; // the Display panel offers the LID rows
     m_actLidWater =
-        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileLidWater")),
-                           tr("LID water states"));
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileLidWater")),
+                    tr("LID water states"), this);
     m_actLidWater->setObjectName(QStringLiteral("showLidWaterStates"));
     m_actLidWater->setCheckable(true);
     m_actLidWater->setChecked(true);
-    m_actLidWater->setVisible(haveLid);
     m_actLidWater->setToolTip(tr(
         "Blue intensity shows pore saturation. Solid cyan marks a resolved water table; dashed cyan marks the base of a perched saturated zone. Uses the primary results source."));
     m_actLidHead =
-        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileLidHead")),
-                           tr("Outlet-layer head"));
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileLidHead")),
+                    tr("Outlet-layer head"), this);
     m_actLidHead->setObjectName(QStringLiteral("showLidOutletHead"));
     m_actLidHead->setCheckable(true);
-    m_actLidHead->setVisible(haveLid);
     m_actLidHead->setToolTip(tr(
         "Show Richards total head in the porous cell at the lowest outgoing connection on this profile (or the lowest outgoing connection if none is on the profile). Hover over the LID for the connection and layer."));
     connect(m_actLidWater, &QAction::toggled, this, &ProfilePlotDialog::refreshLidWaterStates);
@@ -365,8 +388,9 @@ void ProfilePlotDialog::buildLayout()
 
     // Quick toggle for the 2D inundation overlay; mirrors the
     // show2DInundation option (also in Display Options).
-    m_actShow2D = toolbar->addAction(
-        openswmmvis::ui::IconFactory::icon(QStringLiteral("Inundation2D")), tr("2D Inundation"));
+    m_actShow2D = new QAction(
+        openswmmvis::ui::IconFactory::icon(QStringLiteral("Inundation2D")), tr("2D Inundation"),
+        this);
     m_actShow2D->setObjectName(QStringLiteral("show2DInundation"));
     m_actShow2D->setToolTip(tr("Overlay the active 2D results layer's water "
                                "surface (mesh bed + interpolated depth) along "
@@ -379,8 +403,8 @@ void ProfilePlotDialog::buildLayout()
     // Its maximum over the run, the 2D counterpart of the Max HGL; mirrors
     // the showMax2DInundation option (also in Display Options).
     m_actShowMax2D =
-        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Inundation2DMax")),
-                           tr("Max 2D Inundation"));
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Inundation2DMax")),
+                    tr("Max 2D Inundation"), this);
     m_actShowMax2D->setObjectName(QStringLiteral("showMax2DInundation"));
     m_actShowMax2D->setToolTip(tr("Overlay the maximum over the run of the active 2D results "
                                   "layer's water surface along the profile, beneath the "
@@ -389,13 +413,41 @@ void ProfilePlotDialog::buildLayout()
     m_actShowMax2D->setChecked(m_options->showMax2DInundation());
     connect(m_actShowMax2D, &QAction::toggled, m_options,
             &ProfilePlotOptions::setShowMax2DInundation);
+    // The station cursor and its marker on the map and in the 3D view, draggable in either.
+    m_actMapMarker =
+        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ProfileMarker")),
+                           tr("Marker on map and 3D"));
+    m_actMapMarker->setObjectName(QStringLiteral("showMapMarker"));
+    m_actMapMarker->setProperty("noLayoutPersistence", true); // it takes the map tool
+    m_actMapMarker->setCheckable(true);
+    m_actMapMarker->setToolTip(tr("Show a marker on the map and in the 3D view that follows the "
+                                  "profile's station cursor; drag either to move the other."));
+    connect(m_actMapMarker, &QAction::toggled, this, &ProfilePlotDialog::setMapMarkerShown);
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_actMapMarker)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     toolbar->addSeparator();
-    auto *actSaveProfile = toolbar->addAction(
-        openswmmvis::ui::IconFactory::icon(QStringLiteral("Save")), tr("Save Profile…"));
-    actSaveProfile->setObjectName(QStringLiteral("saveProfile"));
-    actSaveProfile->setToolTip(tr("Save this profile's links in the model, to plot it again "
-                                  "from Analysis ▸ Saved Profiles."));
-    connect(actSaveProfile, &QAction::triggered, this, &ProfilePlotDialog::promptSaveProfile);
+    // Save keeps the profile in the project (and its links in the model's [PROFILES]); once saved
+    // it follows its edits, and Revert returns to the last Save.
+    m_saveAction =
+        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("Save")), tr("Save"));
+    m_saveAction->setObjectName(QStringLiteral("saveProfile"));
+    auto *saveMenu = new QMenu(this);
+    m_saveAsNewAction = saveMenu->addAction(tr("Save as new…"));
+    m_saveAsNewAction->setObjectName(QStringLiteral("saveProfileAsNew"));
+    m_revertAction = saveMenu->addAction(tr("Revert to saved"));
+    m_revertAction->setObjectName(QStringLiteral("revertProfile"));
+    m_saveAction->setMenu(saveMenu);
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_saveAction))) {
+        button->setPopupMode(QToolButton::MenuButtonPopup);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    }
+    m_savedListButton = new QToolButton(toolbar);
+    m_savedListButton->setObjectName(QStringLiteral("savedProfilesButton"));
+    m_savedListButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_savedListButton->setAutoRaise(true);
+    m_savedListButton->setToolTip(
+        tr("Open, rename, duplicate or delete the profiles saved in the project and the model"));
+    toolbar->addWidget(m_savedListButton);
     root->addWidget(toolbar);
 
     // Header banner with the path summary.
@@ -412,8 +464,34 @@ void ProfilePlotDialog::buildLayout()
     auto *centre = new QHBoxLayout;
     centre->setSpacing(6);
     root->addLayout(centre, /*stretch=*/1);
+    // The Display panel (P4): one row per thing drawn, right of the figure, hidden at first.
+    m_displayPanel = new ProfileDisplayPanel(this);
 
     m_plot = new ProfilePlotWidget(this);
+    m_plot->setGroundwaterStyle(m_gwStyle);
+    {
+        // One popup, from the shading row's "Color map and range…" or a click on the color bar.
+        const auto popup = [this] {
+            if (!m_gwPopup)
+                m_gwPopup = new GroundwaterDisplayPopup(m_gwStyle, /*alongPipes=*/true, this);
+            return m_gwPopup.data();
+        };
+        connect(m_displayPanel, &ProfileDisplayPanel::moreRequested, this,
+                [popup](const QString &id, QWidget *anchor) {
+                    if (id == QLatin1String("shade"))
+                        popup()->popUpBelow(anchor);
+                });
+        connect(m_plot, &ProfilePlotWidget::groundwaterSettingsRequested, this,
+                [popup] { popup()->popUpAt(QCursor::pos()); });
+        connect(m_gwStyle, &GroundwaterSectionStyle::changed, this,
+                [this] {
+                    if (m_markerOverlay)
+                        placeMapMarker(m_plot->stationCursor());
+                });
+    }
+    // Station cursor -> the marker on the map and in the 3D view (display-only there: no echo).
+    connect(m_plot, &ProfilePlotWidget::stationCursorChanged, this,
+            &ProfilePlotDialog::placeMapMarker);
     m_plot->setPath(m_pathStatic);
     m_plot->setOptions(m_options);
 
@@ -468,15 +546,33 @@ void ProfilePlotDialog::buildLayout()
     m_tracksScroll->setMinimumHeight(kTracksPaneMinHeightPx);
     m_profileSplit->setStretchFactor(0, 3);
     m_profileSplit->setStretchFactor(1, 1);
-    centre->addWidget(m_profileSplit, /*stretch=*/1);
+    m_displaySplit = new QSplitter(Qt::Horizontal, this);
+    m_displaySplit->setObjectName(QStringLiteral("displaySplitter"));
+    m_displaySplit->addWidget(m_profileSplit);
+    m_displaySplit->addWidget(m_displayPanel);
+    m_displaySplit->setCollapsible(0, false);
+    m_displaySplit->setCollapsible(1, false);
+    m_displaySplit->setStretchFactor(0, 1);
+    m_displaySplit->setStretchFactor(1, 0);
+    centre->addWidget(m_displaySplit, /*stretch=*/1);
 
-    buildAttributeTracksUi(toolbar);
+    buildAttributeTracksUi();
     toolbar->addSeparator();
-    auto *actOptions =
+    // The Display panel styles what the plot draws, one row per element; "All properties…" at
+    // its foot keeps the full options tree (P4).
+    m_displayAction =
         toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("ChartProperties")),
-                           tr("Display Options…"));
+                           tr("Display"));
+    m_displayAction->setObjectName(QStringLiteral("showDisplayPanel"));
+    m_displayAction->setCheckable(true);
+    m_displayAction->setToolTip(tr("Show or hide the Display panel: what is drawn, and how"));
+    if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(m_displayAction)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_displayPanel->setVisible(m_displayAction->isChecked());
+    connect(m_displayAction, &QAction::toggled, m_displayPanel, &QWidget::setVisible);
     auto *actExport = toolbar->addAction(
-        openswmmvis::ui::IconFactory::icon(QStringLiteral("ExportImage")), tr("Export PNG…"));
+        openswmmvis::ui::IconFactory::icon(QStringLiteral("ExportImage")), tr("Export image…"));
+    actExport->setObjectName(QStringLiteral("exportProfile"));
 
     // Distance / elevation axis labels — pulled from the active project's
     // UnitSystem so the suffix matches the rest of the GUI.  Re-applied
@@ -649,6 +745,7 @@ void ProfilePlotDialog::buildLayout()
         auto *dlg =
             new ProfileOptionsDialog(m_options, m_anim.data(), m_projectWindow.data(), this);
         dlg->setTrackOptions(m_trackOptions); // adds the Attribute Tracks tab
+        dlg->setGroundwaterStyle(m_gwStyle); // and the Groundwater tab
         dlg->setAttribute(Qt::WA_DeleteOnClose);
         dlg->setWindowFlags(dlg->windowFlags() | openswmmvis::ui::floatingPanelFlags());
         connect(dlg, &ProfileOptionsDialog::sourcesChanged, this, [this]() {
@@ -707,7 +804,75 @@ void ProfilePlotDialog::buildLayout()
         dlg->raise();
         dlg->activateWindow();
     };
-    connect(actOptions, &QAction::triggered, this, openOptionsDialog);
+    // The panel's foot: what left the toolbar.
+    {
+        auto *footer = new QWidget;
+        auto *footerRow = new QHBoxLayout(footer);
+        footerRow->setContentsMargins(0, 0, 0, 0);
+        footerRow->addWidget(m_tracksButton);
+        auto *showTracks = new QToolButton(footer);
+        showTracks->setObjectName(QStringLiteral("showTracks"));
+        showTracks->setDefaultAction(m_actShowTracks);
+        showTracks->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        showTracks->setAutoRaise(true);
+        footerRow->addWidget(showTracks);
+        footerRow->addStretch(1);
+        m_displayPanel->addFooterWidget(footer);
+        auto *allProperties = new QPushButton(tr("All properties…"));
+        allProperties->setObjectName(QStringLiteral("allProperties"));
+        allProperties->setToolTip(
+            tr("The full list of display settings, for anything not shown here"));
+        m_displayPanel->addFooterWidget(allProperties);
+        connect(allProperties, &QPushButton::clicked, this, openOptionsDialog);
+    }
+    // The rows: a second view on the options, the groundwater style, the tracks, the runs and the
+    // marker and LID switches.
+    m_displayRows = new ProfileElementModel(this);
+    m_displayRows->watch(m_options, &ProfilePlotOptions::changed);
+    m_displayRows->watch(m_gwStyle, &GroundwaterSectionStyle::changed);
+    m_displayRows->watch(m_trackOptions, &ProfileAttributeTrackOptions::changed);
+    m_displayRows->watch(m_actMapMarker, &QAction::toggled);
+    m_displayRows->watch(m_actLidWater, &QAction::toggled);
+    m_displayRows->watch(m_actLidHead, &QAction::toggled);
+    m_displayPanel->setModel(m_displayRows);
+    {
+        QVector<ProfileDisplayPanel::Look> looks;
+        for (const QString &name : ProfileDisplayRows::networkProfileLooks())
+            looks.append({name, ProfileDisplayRows::networkProfileLook(name)});
+        m_displayPanel->setLooks(QStringLiteral("network"), looks,
+                                 ProfileDisplayRows::networkProfileDefaults());
+    }
+    // A track added or removed adds or removes its row.
+    connect(m_trackOptions, &ProfileAttributeTrackOptions::changed, this,
+            &ProfilePlotDialog::refreshDisplayRows);
+    connect(m_displayPanel, &ProfileDisplayPanel::removeRequested, this, [this](const QString &id) {
+        for (const auto attribute : m_trackOptions->visibleAttributes())
+            if (ProfileDisplayRows::trackId(attribute) == id) {
+                m_trackOptions->setAttributeVisible(attribute, false);
+                return;
+            }
+        for (const auto &[species, nodeScope] : m_trackOptions->visibleSpeciesTracks())
+            if (ProfileDisplayRows::trackId(species, nodeScope) == id) {
+                m_trackOptions->setSpeciesTrackVisible(species, nodeScope, false);
+                return;
+            }
+    });
+    // A click on the plot or a track opens its row, while the panel is shown. A compared run's
+    // HGL opens that run's row.
+    connect(m_plot, &ProfilePlotWidget::elementClicked, this, [this](const QString &id, int series) {
+        if (!m_displayPanel->isVisible())
+            return;
+        const QString run = id == QLatin1String("hgl") && series >= 0 &&
+                                    series < m_seriesRunIds.size()
+                                ? QStringLiteral("run:") + m_seriesRunIds[series]
+                                : QString();
+        m_displayPanel->selectElement(m_displayRows->ids().contains(run) ? run : id);
+    });
+    connect(m_tracks, &ProfileAttributeTracksWidget::trackClicked, this, [this](int track) {
+        if (m_displayPanel->isVisible())
+            m_displayPanel->selectElement(m_trackRowIds.value(track));
+    });
+    refreshDisplayRows();
     connect(actExport, &QAction::triggered, this, [this]() {
         const QString path = QFileDialog::getSaveFileName(this, tr("Export Profile Plot"),
                                                           QString(), tr("PNG image (*.png)"));
@@ -835,19 +1000,13 @@ void ProfilePlotDialog::buildLayout()
 
     // Double-click in the plot → zoom the main map to that element.
     /**
-     * @brief Set a padded map extent for nondegenerate numeric bounds. Arguments `xMin`, `yMin`,
-     * `xMax`, `yMax`: canvas-expected coordinates, minimum strictly below maximum on both axes.
-     * Returns: no value; absent canvas/degenerate bounds are ignored, so a point-only node bound
-     * does not zoom. Padding is 30 percent plus one coordinate unit.
+     * @brief Zoom the map, 2D or 3D, to bounds in the model's coordinates. Arguments `xMin`,
+     * `yMin`, `xMax`, `yMax`: a node's are a point. Returns: no value; ignored without a project
+     * window. SWMMVisProjectWindow::zoomToModelRect adds the margin.
      */
     auto zoomCanvasToBounds = [this](double xMin, double yMin, double xMax, double yMax) {
-        if (!m_canvas)
-            return;
-        if (xMax <= xMin || yMax <= yMin)
-            return;
-        const double padX = (xMax - xMin) * 0.30 + 1.0;
-        const double padY = (yMax - yMin) * 0.30 + 1.0;
-        m_canvas->setExtent(MapExtent(xMin - padX, yMin - padY, xMax + padX, yMax + padY));
+        if (m_projectWindow)
+            m_projectWindow->zoomToModelRect(QRectF(QPointF(xMin, yMin), QPointF(xMax, yMax)));
     };
     connect(m_plot, &ProfilePlotWidget::nodeDoubleClicked, this,
             [this, zoomCanvasToBounds](int idx) {
@@ -889,8 +1048,7 @@ void ProfilePlotDialog::buildLayout()
     // populates itself automatically, so "Properties…" is just a select.
     /**
      * @brief Request node-coordinate map zoom for a path index. Argument `idx`: zero-based route
-     * node index; invalid/missing cached coordinate is ignored. Returns: no value; point bounds are
-     * rejected by zoomCanvasToBounds, so no extent change occurs for that path.
+     * node index; invalid/missing cached coordinate is ignored. Returns: no value.
      */
     auto zoomToNode = [this, zoomCanvasToBounds](int idx) {
         if (!m_model)
@@ -904,8 +1062,7 @@ void ProfilePlotDialog::buildLayout()
     };
     /**
      * @brief Request padded zoom to a path link polyline. Argument `idx`: zero-based route link
-     * index; invalid/empty geometry is ignored. Returns: no value; horizontal/vertical degenerate
-     * bounding boxes are also rejected by the shared zoom helper.
+     * index; invalid/empty geometry is ignored. Returns: no value.
      */
     auto zoomToLink = [this, zoomCanvasToBounds](int idx) {
         if (!m_model)
@@ -1207,6 +1364,7 @@ void ProfilePlotDialog::populateSourcesPanel()
 
     // The source set defines which species the Tracks menu can offer.
     refreshTracksMenuSpecies();
+    refreshDisplayRows(); // and which runs the Display panel compares
 }
 
 void ProfilePlotDialog::subscribeProjectClose(SWMMVisProjectWindow *pw)
@@ -1328,11 +1486,74 @@ void ProfilePlotDialog::onSourceActionToggled()
     settings.endGroup();
 
     rebindSources();
+    if (m_displayRows)
+        m_displayRows->refresh(); // a run's eye or pen
 }
 
 // ---------------------------------------------------------------------------
 // Re-bind / refresh
 // ---------------------------------------------------------------------------
+
+void ProfilePlotDialog::refreshDisplayRows()
+{
+    if (!m_displayRows)
+        return;
+    const QList<QAction *> sourceActions =
+        m_sourceMenu ? m_sourceMenu->actions() : QList<QAction *>();
+    QVector<QPair<QAction *, QPointer<SWMMResultsLayer>>> runs;
+    for (QAction *act : sourceActions)
+        if (QPointer<SWMMResultsLayer> layer = m_actionLayer.value(act))
+            runs.append({act, layer});
+    QStringList key{m_hasGroundwater ? QStringLiteral("groundwater") : QString(),
+                    m_haveLid ? QStringLiteral("lid") : QString()};
+    for (const auto &[act, layer] : std::as_const(runs))
+        key << QStringLiteral("run:") + layer->resultsFilePath() + QChar(0x1f) + act->text();
+    for (const auto attribute : m_trackOptions->visibleAttributes())
+        key << ProfileDisplayRows::trackId(attribute);
+    for (const auto &[species, nodeScope] : m_trackOptions->visibleSpeciesTracks())
+        key << ProfileDisplayRows::trackId(species, nodeScope);
+    if (key == m_displayRowsKey)
+        return; // the same rows; their values refresh through the watched signals
+    m_displayRowsKey = key;
+
+    ProfileDisplayRows::NetworkProfileAccess access;
+    access.options = m_options;
+    access.groundwater = m_hasGroundwater ? m_gwStyle : nullptr;
+    access.tracks = m_trackOptions;
+    if (runs.size() > 1) // one run has no comparison to style
+        for (const auto &[act, layer] : std::as_const(runs)) {
+            ProfileDisplayRows::NetworkRun run;
+            run.id = layer->resultsFilePath();
+            run.name = act->text();
+            const QPointer<QAction> action(act);
+            const QPointer<SWMMResultsLayer> source(layer);
+            run.shown = [action] { return action && action->isChecked(); };
+            run.setShown = [action](bool on) {
+                if (action)
+                    action->setChecked(on);
+            };
+            run.pen = [source] { return source ? source->profileHglLinePen() : QPen(); };
+            run.setPen = [this, source](const QPen &pen) {
+                if (!source)
+                    return;
+                source->setProfileHglLinePen(pen);
+                onSourceActionToggled(); // saves each run's style, then rebinds
+            };
+            access.runs.append(run);
+        }
+    if (m_haveLid) {
+        access.lidWaterShown = [this] { return m_actLidWater->isChecked(); };
+        access.setLidWaterShown = [this](bool on) { m_actLidWater->setChecked(on); };
+        access.lidHeadShown = [this] { return m_actLidHead->isChecked(); };
+        access.setLidHeadShown = [this](bool on) { m_actLidHead->setChecked(on); };
+    }
+    access.markerShown = [this] { return m_actMapMarker && m_actMapMarker->isChecked(); };
+    access.setMarkerShown = [this](bool on) {
+        if (m_actMapMarker)
+            m_actMapMarker->setChecked(on);
+    };
+    m_displayRows->setElements(ProfileDisplayRows::networkProfile(access));
+}
 
 bool ProfilePlotDialog::pushEditedPlotStylesToSources()
 {
@@ -1414,6 +1635,7 @@ void ProfilePlotDialog::rebindSources()
     const int cookie = ++m_loadCookie;
     refreshLidWaterStates();
     if (!m_sourceMenu) {
+        m_seriesRunIds.clear();
         m_plot->setSeries({});
         return;
     }
@@ -1424,6 +1646,7 @@ void ProfilePlotDialog::rebindSources()
     // every (layer × output) series for that layer.
     struct Job {
         QString sourceId;
+        QString runId; ///< the results file: the Display panel's "run:<file>" row
         QColor color;
         // Identity only (cache key): the worker never dereferences it. What
         // the fetch reads from the layer is captured in `plan` right here.
@@ -1451,6 +1674,7 @@ void ProfilePlotDialog::rebindSources()
         j.sourceId = layer->scenarioName().isEmpty()
                          ? QFileInfo(layer->resultsFilePath()).completeBaseName()
                          : layer->scenarioName();
+        j.runId = layer->resultsFilePath();
         j.color = layer->profileLineColor();
         j.layer = layer.data();
         j.plan = ProfileSourceFetcher::plan(layer, m_pathStatic);
@@ -1463,6 +1687,7 @@ void ProfilePlotDialog::rebindSources()
         jobs.push_back(j);
     }
     if (jobs.isEmpty()) {
+        m_seriesRunIds.clear();
         m_plot->setSeries({});
         if (m_loadingBar)
             m_loadingBar->setVisible(false);
@@ -1494,6 +1719,7 @@ void ProfilePlotDialog::rebindSources()
 
     struct RebindResult {
         QVector<ProfilePlotWidget::SeriesBinding> bindings;
+        QStringList runIds; ///< per binding, its Job::runId
         QHash<SWMMResultsLayer *, std::shared_ptr<ProfileBuilder::SourceDerived>> freshEntries;
         QHash<SWMMResultsLayer *, std::shared_ptr<ProfileBuilder::SourceSeries>> freshSeries;
     };
@@ -1541,6 +1767,7 @@ void ProfilePlotDialog::rebindSources()
                 b.brush = brush;
                 b.visible = visible;
                 result.bindings.push_back(b);
+                result.runIds.push_back(j.runId);
             };
 
             // HGL — split into independent line + fill toggles. Series
@@ -1613,6 +1840,7 @@ void ProfilePlotDialog::rebindSources()
                 m_sourceSeriesCache.insert(it.key(), r.freshSeries.value(it.key()));
                 ensureCacheInvalidationWired(it.key());
             }
+            m_seriesRunIds = r.runIds;
             m_plot->setSeries(r.bindings);
             if (m_loadingBar)
                 m_loadingBar->setVisible(false);
@@ -1979,13 +2207,275 @@ void ProfilePlotDialog::forEachPathStation(
 // 2D inundation overlay
 // ---------------------------------------------------------------------------
 
+void ProfilePlotDialog::setMapMarkerShown(bool on)
+{
+    if (m_plot)
+        m_plot->setStationCursorEnabled(on);
+    bindMapMarker(on && isPlotActive());
+}
+
+void ProfilePlotDialog::bindMapMarker(bool on)
+{
+    if (!on) {
+        if (!m_markerOverlay)
+            return; // nothing bound (the tool is taken only with the overlay)
+        if (m_canvas) {
+            if (m_markerTool && m_canvas->activeTool() == m_markerTool)
+                m_canvas->setActiveTool(m_markerPrevTool ? m_markerPrevTool.data() : nullptr);
+            if (m_markerOverlay)
+                m_canvas->removeOverlay(m_markerOverlay.get());
+        }
+        if (m_markerTool)
+            m_markerTool->setOverlay(nullptr);
+        m_markerOverlay.reset();
+        repaintMapOverlay(QStringLiteral("profile-marker-off"));
+        return;
+    }
+    if (!m_canvas || m_markerOverlay)
+        return;
+    m_markerOverlay = std::make_unique<MeshProfileOverlay>();
+    m_markerOverlay->setDrawLine(false); // the path is the network's; only the marker is ours
+    refreshMapMarkerPath();
+    m_canvas->addOverlay(m_markerOverlay.get());
+    if (!m_markerTool) {
+        m_markerTool = new MapToolProfileMarker(m_canvas, this);
+        // Map or 3D drag -> station cursor (display-only: no echo).
+        connect(m_markerTool, &MapToolProfileMarker::markerChainageChanged, this,
+                [this](double chainage) {
+                    const double real = realForMarkerChainage(chainage);
+                    m_plot->setStationCursor(real);
+                    placeMapMarker(real);
+                    if (m_binding)
+                        m_binding->captureChanged(); // a saved profile keeps the station
+                });
+    }
+    m_markerTool->setOverlay(m_markerOverlay.get());
+    if (m_canvas->activeTool() != m_markerTool) {
+        m_markerPrevTool = m_canvas->activeTool();
+        m_canvas->setActiveTool(m_markerTool);
+    }
+    placeMapMarker(m_plot->stationCursor());
+}
+
+void ProfilePlotDialog::refreshMapMarkerPath()
+{
+    m_markerStations.clear();
+    if (!m_markerOverlay)
+        return;
+    QVector<QPointF> scene;
+    double along = 0.0;
+    forEachPathStationScene([&](double chain, const QPointF &pt) {
+        if (!scene.isEmpty())
+            along += std::hypot(pt.x() - scene.back().x(), pt.y() - scene.back().y());
+        if (!m_markerStations.isEmpty() && chain < m_markerStations.back().x())
+            chain = m_markerStations.back().x(); // keep the table increasing
+        scene.append(pt);
+        m_markerStations.append(QPointF(chain, along));
+    });
+    m_markerOverlay->setPolyline(scene);
+    if (m_plot)
+        placeMapMarker(m_plot->stationCursor());
+}
+
+double ProfilePlotDialog::markerChainageForReal(double real) const
+{
+    if (m_markerStations.isEmpty())
+        return -1.0;
+    if (real <= m_markerStations.first().x())
+        return m_markerStations.first().y();
+    for (int i = 1; i < m_markerStations.size(); ++i) {
+        const QPointF a = m_markerStations[i - 1], b = m_markerStations[i];
+        if (real > b.x())
+            continue;
+        const double span = b.x() - a.x();
+        return span > 0.0 ? a.y() + (real - a.x()) / span * (b.y() - a.y()) : a.y();
+    }
+    return m_markerStations.last().y();
+}
+
+double ProfilePlotDialog::realForMarkerChainage(double chainage) const
+{
+    if (m_markerStations.isEmpty())
+        return 0.0;
+    if (chainage <= m_markerStations.first().y())
+        return m_markerStations.first().x();
+    for (int i = 1; i < m_markerStations.size(); ++i) {
+        const QPointF a = m_markerStations[i - 1], b = m_markerStations[i];
+        if (chainage > b.y())
+            continue;
+        const double span = b.y() - a.y();
+        return span > 0.0 ? a.x() + (chainage - a.y()) / span * (b.x() - a.x()) : a.x();
+    }
+    return m_markerStations.last().x();
+}
+
+void ProfilePlotDialog::placeMapMarker(double real)
+{
+    if (!m_markerOverlay || real < 0.0)
+        return;
+    m_markerOverlay->setArrowChainage(markerChainageForReal(real));
+    // The distance as the plot's axis gives it, in the project's length unit.
+    const double length = m_pathStatic.chainage.size() >= 2
+                              ? m_pathStatic.chainage.last() - m_pathStatic.chainage.first()
+                              : 0.0;
+    auto *us = m_projectWindow ? m_projectWindow->unitSystem() : UnitSystem::instance();
+    const QString unit = us ? us->lengthLabel() : QString();
+    const QString number = QLocale().toString(real, 'f', length < 100.0 ? 1 : 0);
+    m_markerOverlay->setMarkerLabel(unit.isEmpty() ? number : number + QLatin1Char(' ') + unit);
+    m_markerOverlay->setMarkerWaterTable(markerWaterTableMetres(real));
+    repaintMapOverlay(QStringLiteral("profile-marker"));
+}
+
+void ProfilePlotDialog::repaintMapOverlay(const QString &reason)
+{
+    // Through the 3D view when the project has one: it repaints its overlay and the map.
+    IMapSurface *surface = m_projectWindow ? m_projectWindow->globeView() : nullptr;
+    if (!surface)
+        surface = m_canvas.data();
+    if (surface)
+        surface->invalidate(IMapSurface::Overlay, reason);
+}
+
+void ProfilePlotDialog::rebuildGroundwaterStations()
+{
+    disconnect(m_gwTimeConnection);
+    disconnect(m_gwRowConnection);
+    disconnect(m_gwLateConnection);
+    m_gwLayer = nullptr;
+    m_gwChainage.clear();
+    m_gwCells.clear();
+    m_gwBreaks.clear();
+    SWMM2DResultsLayer *results =
+        m_projectWindow && m_model && m_canvas ? m_projectWindow->active2DResultsLayer() : nullptr;
+    m_gwGeneration = results && results->source() ? results->source()->resultGeneration() : -1;
+    if (results) {
+        // A live run publishes groundwater after its tick's depths are shown, and its first
+        // payload after a profile that was already open: look again when the results moved
+        // without a frame change.
+        m_gwLateConnection =
+            connect(results, &SWMM2DResultsLayer::repaintRequested, this, [this, results] {
+                IMesh2DSource *source = results->source();
+                const int generation = source ? source->resultGeneration() : -1;
+                if (generation == m_gwGeneration)
+                    return;
+                m_gwGeneration = generation;
+                if (m_gwLayer)
+                    refreshGroundwater();
+                else if (openswmmvis::results::SigmaColumnModel(source).hasGroundwater())
+                    rebuildGroundwaterStations();
+            });
+    }
+    if (results && results->source() &&
+        openswmmvis::results::SigmaColumnModel(results->source()).hasGroundwater()) {
+        // The path in the results' scene, its geometric chainage mapped back to link lengths.
+        QVector<QPointF> scenePath;
+        QVector<double> sceneChain, realChain;
+        forEachPathStationScene([&](double chain, const QPointF &sp) {
+            const double length = scenePath.isEmpty() ? 0.0 : QLineF(scenePath.last(), sp).length();
+            if (!scenePath.isEmpty() && length == 0.0)
+                return;
+            sceneChain.push_back(sceneChain.isEmpty() ? 0.0 : sceneChain.last() + length);
+            realChain.push_back(chain);
+            scenePath.push_back(sp);
+        });
+        const auto section =
+            MeshProfileSampler::buildMeshProfile(nullptr, results, scenePath, 0.0, false);
+        int interval = 1;
+        for (const auto &sample : section.samples) {
+            while (interval + 1 < sceneChain.size() && sample.chainage > sceneChain[interval])
+                ++interval;
+            if (interval >= sceneChain.size())
+                break;
+            const double span = sceneChain[interval] - sceneChain[interval - 1];
+            const double fraction = span > 0.0 ? (sample.chainage - sceneChain[interval - 1]) / span : 0.0;
+            m_gwChainage.push_back(realChain[interval - 1] +
+                                   fraction * (realChain[interval] - realChain[interval - 1]));
+            m_gwCells.push_back(sample.triIdx);
+            m_gwBreaks.push_back(sample.breakBefore);
+        }
+        m_gwLayer = results;
+        m_gwTimeConnection = connect(results, &SWMM2DResultsLayer::currentTimeChanged, this,
+                                     [this](int) { refreshGroundwater(); });
+        // The marker's drop follows the 3D table row.
+        m_gwRowConnection = connect(results->groundwaterTableSublayer(),
+                                    &OpenSWMM::Render::ISublayer::invalidated, this, [this] {
+                                        if (m_markerOverlay)
+                                            placeMapMarker(m_plot->stationCursor());
+                                    });
+    }
+    m_hasGroundwater = m_gwLayer != nullptr; // the Display panel offers the groundwater rows
+    refreshDisplayRows();
+    refreshGroundwater();
+}
+
+void ProfilePlotDialog::refreshGroundwater()
+{
+    m_gwStations.clear();
+    if (m_gwLayer && m_gwLayer->source())
+        m_gwGeneration = m_gwLayer->source()->resultGeneration();
+    if (m_gwLayer && m_gwLayer->source() && !m_gwCells.isEmpty()) {
+        openswmmvis::results::SigmaColumnModel model(m_gwLayer->source());
+        // The profile's elevations are in the model's units.
+        int units = 0;
+        if (m_model && m_model->engine())
+            swmm_get_flow_units(m_model->engine(), &units);
+        model.setElevationUnits(units >= 3 ? QStringLiteral("m") : QStringLiteral("ft"));
+        // The aquifer's water contents come from the mesh layer the results belong to.
+        QPointer<SWMM2DMeshLayer> mesh;
+        if (m_canvas)
+            for (OpenSWMMVisLayer *layer : m_canvas->layers())
+                if (auto *m = qobject_cast<SWMM2DMeshLayer *>(layer)) {
+                    mesh = m;
+                    break;
+                }
+        model.setParameters([mesh](int cell, double &thetaS, double &thetaR) {
+            if (!mesh)
+                return false;
+            thetaS = mesh->groundwaterCellValue(cell, QByteArrayLiteral("gw.thetaS"));
+            thetaR = mesh->groundwaterCellValue(cell, QByteArrayLiteral("gw.thetaR"));
+            return std::isfinite(thetaS) && std::isfinite(thetaR);
+        });
+        QVector<openswmmvis::results::SigmaColumn> columns;
+        auto *source = m_gwLayer->source();
+        if (model.read(m_gwCells, source->simTimeAt(m_gwLayer->currentTimeIndex()), columns)) {
+            m_gwStations.reserve(columns.size());
+            for (int i = 0; i < columns.size(); ++i) {
+                GroundwaterSection::Station station;
+                station.chainage = m_gwChainage[i];
+                station.breakBefore = m_gwBreaks[i];
+                station.column = columns[i];
+                station.cell = m_gwCells[i];
+                m_gwStations.append(station);
+            }
+        }
+    }
+    m_plot->setGroundwater(m_gwStations);
+    if (m_markerOverlay)
+        placeMapMarker(m_plot->stationCursor());
+}
+
+double ProfilePlotDialog::markerWaterTableMetres(double real) const
+{
+    // The marker drops to the table while the 3D view shows it (and the profiles do).
+    const auto *row = m_gwLayer ? m_gwLayer->groundwaterTableSublayer() : nullptr;
+    if (!m_gwStyle->showTable() || !row || !row->isVisible())
+        return std::numeric_limits<double>::quiet_NaN();
+    const double table = GroundwaterSection::tableAt(m_plot->drawnGroundwater(), real);
+    int units = 0;
+    if (m_model && m_model->engine())
+        swmm_get_flow_units(m_model->engine(), &units);
+    return units >= 3 ? table : table * 0.3048;
+}
+
 void ProfilePlotDialog::rebuildSurface2DStations()
 {
+    refreshMapMarkerPath(); // the path moved: so does the marker's
     m_surface2D.clear();
     m_surface2DMaxApplied = false;
     if (m_surface2DLayer)
         disconnect(m_surface2DLayer.data(), nullptr, this, nullptr);
     m_surface2DLayer = nullptr;
+    rebuildGroundwaterStations(); // after the disconnect above, which may have cut ours
 
     /**
      * @brief Clear displayed 2D surface samples. Takes no arguments and returns no value; cached
@@ -2196,23 +2686,25 @@ void ProfilePlotDialog::onAnimationTimeChanged(const QDateTime &dt)
 // Attribute tracks (synced pane below the profile)
 // ---------------------------------------------------------------------------
 
-void ProfilePlotDialog::buildAttributeTracksUi(QToolBar *toolbar)
+void ProfilePlotDialog::buildAttributeTracksUi()
 {
     using openswmmvis::plot::PlotAttribute;
     using openswmmvis::plot::labelFor;
 
-    // ── Toolbar: "Tracks ▾" attribute picker + master show/hide toggle ──
-    auto *tracksButton = new QToolButton(toolbar);
-    tracksButton->setText(tr("Tracks"));
-    tracksButton->setIcon(openswmmvis::ui::IconFactory::icon(QStringLiteral("ChartProperties")));
-    tracksButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    tracksButton->setPopupMode(QToolButton::InstantPopup);
-    tracksButton->setToolTip(tr("Attribute Tracks — add profile charts of node/link attributes "
-                                "below the plot, x-axis synced to the profile"));
-    m_tracksMenu = new QMenu(tracksButton);
-    tracksButton->setMenu(m_tracksMenu);
-    toolbar->addSeparator();
-    toolbar->addWidget(tracksButton);
+    // ── "Add track ▾" attribute picker + master show/hide toggle, at the Display panel's
+    //    foot (P4) ──
+    m_tracksButton = new QToolButton(this);
+    m_tracksButton->setObjectName(QStringLiteral("addTrack"));
+    m_tracksButton->setText(tr("Add track"));
+    m_tracksButton->setIcon(
+        openswmmvis::ui::IconFactory::icon(QStringLiteral("AttributeTracks")));
+    m_tracksButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_tracksButton->setPopupMode(QToolButton::InstantPopup);
+    m_tracksButton->setAutoRaise(true);
+    m_tracksButton->setToolTip(tr("Attribute Tracks — add profile charts of node/link attributes "
+                                  "below the plot, x-axis synced to the profile"));
+    m_tracksMenu = new QMenu(m_tracksButton);
+    m_tracksButton->setMenu(m_tracksMenu);
 
     // Checkable menu entries — one per trackable attribute, grouped.
     // QAction::setData carries the enum so one handler serves all.
@@ -2247,8 +2739,8 @@ void ProfilePlotDialog::buildAttributeTracksUi(QToolBar *toolbar)
     // DialogLayoutWatcher toggle group, like ComparisonPlotDialog's panel
     // toggles.
     m_actShowTracks =
-        toolbar->addAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("AttributeTracks")),
-                           tr("Show Attribute Tracks"));
+        new QAction(openswmmvis::ui::IconFactory::icon(QStringLiteral("AttributeTracks")),
+                    tr("Show tracks"), this);
     m_actShowTracks->setObjectName(QStringLiteral("showAttributeTracks"));
     m_actShowTracks->setCheckable(true);
     m_actShowTracks->setChecked(true);
@@ -2273,7 +2765,10 @@ void ProfilePlotDialog::buildAttributeTracksUi(QToolBar *toolbar)
 
     // The plot's left gutter widens with its y tick labels; the tracks follow it.
     connect(m_plot, &ProfilePlotWidget::leftMarginChanged, this, [this](int px) {
-        m_tracks->setHorizontalMargins(px, ProfilePlotWidget::chartRightMarginPx());
+        m_tracks->setHorizontalMargins(px, m_plot->rightMargin());
+    });
+    connect(m_plot, &ProfilePlotWidget::rightMarginChanged, this, [this](int px) {
+        m_tracks->setHorizontalMargins(m_plot->leftMargin(), px);
     });
 
     // ── X-axis sync, both directions, one re-entrancy guard ────────────
@@ -2476,7 +2971,7 @@ void ProfilePlotDialog::syncTracksAxes()
         return;
     syncTracksGutter();
     m_tracks->setVirtualChainage(m_plot->virtualChainageTable());
-    m_tracks->setHorizontalMargins(m_plot->leftMargin(), ProfilePlotWidget::chartRightMarginPx());
+    m_tracks->setHorizontalMargins(m_plot->leftMargin(), m_plot->rightMargin());
     m_tracks->setRealChainageMapper([plot = QPointer<ProfilePlotWidget>(m_plot)](double vx) {
         return plot ? plot->virtualToRealChainage(vx) : vx;
     });
@@ -2499,6 +2994,7 @@ void ProfilePlotDialog::rebuildTracks()
     const QVector<PlotAttribute> attrs = m_trackOptions->visibleAttributes();
     const QVector<QPair<QString, bool>> speciesTracks = m_trackOptions->visibleSpeciesTracks();
     if ((attrs.isEmpty() && speciesTracks.isEmpty()) || !m_sourceMenu) {
+        m_trackRowIds.clear();
         m_tracks->setTracks({});
         return;
     }
@@ -2535,6 +3031,7 @@ void ProfilePlotDialog::rebuildTracks()
         jobs.push_back(j);
     }
     if (jobs.isEmpty()) {
+        m_trackRowIds.clear();
         m_tracks->setTracks({});
         return;
     }
@@ -2556,6 +3053,7 @@ void ProfilePlotDialog::rebuildTracks()
         QString title;
         QPen pen;
         QString cacheKey;
+        QString rowId; ///< its Display panel row (P4)
     };
     QVector<TrackSpec> specs;
     specs.reserve(attrs.size() + speciesTracks.size());
@@ -2566,6 +3064,7 @@ void ProfilePlotDialog::rebuildTracks()
         spec.title = P::labelWithUnits(a, us);
         spec.pen = m_trackOptions->penFor(a);
         spec.cacheKey = QStringLiteral("a:%1").arg(int(a));
+        spec.rowId = ProfileDisplayRows::trackId(a);
         specs.push_back(spec);
     }
     // Species tracks (Y2b-2 follow-up) — name-keyed; a visible species no
@@ -2596,9 +3095,11 @@ void ProfilePlotDialog::rebuildTracks()
                          .arg(d.label(), speciesUnits, st.second ? tr("nodes") : tr("links"));
         spec.pen = m_trackOptions->speciesTrackPenFor(st.first, st.second);
         spec.cacheKey = st.first + (st.second ? QLatin1String("@node") : QLatin1String("@link"));
+        spec.rowId = ProfileDisplayRows::trackId(st.first, st.second);
         specs.push_back(spec);
     }
     if (specs.isEmpty()) {
+        m_trackRowIds.clear();
         m_tracks->setTracks({});
         return;
     }
@@ -2612,6 +3113,7 @@ void ProfilePlotDialog::rebuildTracks()
     using TW = ProfileAttributeTracksWidget;
     struct TracksResult {
         QVector<TW::Track> tracks;
+        QStringList rowIds; ///< per track, its Display panel row
         QHash<QPair<SWMMResultsLayer *, QString>,
               std::shared_ptr<const ProfileAttributeSampler::AttributeProfile>>
             fresh;
@@ -2652,6 +3154,7 @@ void ProfilePlotDialog::rebuildTracks()
                 t.sources.push_back(sp);
             }
             res.tracks.push_back(t);
+            res.rowIds.push_back(spec.rowId);
         }
         return res;
     });
@@ -2671,6 +3174,7 @@ void ProfilePlotDialog::rebuildTracks()
                 m_attrCache.insert(it.key(), it.value());
                 ensureCacheInvalidationWired(it.key().first);
             }
+            m_trackRowIds = r.rowIds;
             m_tracks->setTracks(r.tracks);
             // Land the animated curve on the current period straight away.
             if (m_anim) {
@@ -2698,25 +3202,38 @@ bool ProfilePlotDialog::saveProfileAs(const QString &name, QString *error)
     openswmmvis::project::ModelProfile profile{name.trimmed(), {}};
     for (int link : std::as_const(m_routerPath.linkIds))
         profile.links.append(QString::fromUtf8(swmm_link_id(m_model->engine(), link)));
+    if (!m_binding->saveAs(name, error))
+        return false;
+    // Network profiles are also kept in the model, by name and pipes, for other SWMM tools.
     if (!openswmmvis::project::saveProfile(m_model->engine(), profile, error))
         return false;
     m_model->markEdited();
     return true;
 }
 
-void ProfilePlotDialog::promptSaveProfile()
+void ProfilePlotDialog::promptSave(bool asNew)
 {
+    if (m_binding->isSaved() && !asNew) {
+        QString error;
+        if (!m_binding->save(&error))
+            openswmmvis::ui::notifyUser(this, openswmmvis::ui::NoticeSeverity::Error,
+                                        tr("The profile was not saved: %1").arg(error));
+        return;
+    }
     if (!m_model || !m_model->engine() || m_routerPath.nodes.size() < 2)
         return;
     const SWMM_Engine engine = m_model->engine();
     const QString suggested =
-        tr("%1 to %2")
-            .arg(QString::fromUtf8(swmm_node_id(engine, m_routerPath.nodes.first())),
-                 QString::fromUtf8(swmm_node_id(engine, m_routerPath.nodes.last())));
+        m_binding->isSaved()
+            ? tr("%1 (copy)").arg(m_binding->savedName())
+            : tr("%1 to %2")
+                  .arg(QString::fromUtf8(swmm_node_id(engine, m_routerPath.nodes.first())),
+                       QString::fromUtf8(swmm_node_id(engine, m_routerPath.nodes.last())));
     bool accepted = false;
-    const QString name = QInputDialog::getText(this, tr("Save Profile"), tr("Profile name:"),
-                                               QLineEdit::Normal, suggested, &accepted)
-                             .trimmed();
+    const QString name =
+        QInputDialog::getText(this, asNew ? tr("Save as new profile") : tr("Save Profile"),
+                              tr("Profile name:"), QLineEdit::Normal, suggested, &accepted)
+            .trimmed();
     if (!accepted || name.isEmpty())
         return;
     const auto saved = openswmmvis::project::readProfiles(engine);
@@ -2730,4 +3247,133 @@ void ProfilePlotDialog::promptSaveProfile()
     if (!saveProfileAs(name, &error))
         openswmmvis::ui::notifyUser(this, openswmmvis::ui::NoticeSeverity::Error,
                                     tr("The profile was not saved: %1").arg(error));
+}
+
+void ProfilePlotDialog::setupSavedProfile()
+{
+    using openswmmvis::project::SavedProfileBinding;
+    auto *store = m_projectWindow ? ProfileSectionStore::forOwner(m_projectWindow) : nullptr;
+    m_binding = new SavedProfileBinding(
+        store, [this] { return savedDefinition(); },
+        [this](const ProfileSection::Definition &saved, QString *error) {
+            const auto shown = savedDefinition();
+            if (saved.kind != ProfileSection::ProfileKind::Network ||
+                saved.networkLinks != shown.networkLinks) {
+                if (error)
+                    *error = tr("The saved profile follows other pipes than this one.");
+                return false;
+            }
+            if (!m_options->fromJson(saved.displayOptions, error) ||
+                !m_trackOptions->fromJson(saved.trackOptions, error))
+                return false;
+            if (saved.view)
+                applyViewState(*saved.view);
+            return true;
+        },
+        this);
+    // Every edit a saved profile keeps reaches its entry.
+    const auto edited = [this] { m_binding->captureChanged(); };
+    connect(m_options, &ProfilePlotOptions::changed, m_binding, edited);
+    connect(m_trackOptions, &ProfileAttributeTrackOptions::changed, m_binding, edited);
+    connect(m_actMapMarker, &QAction::toggled, m_binding, edited);
+    connect(m_plot, &ProfilePlotWidget::stationCursorChanged, m_binding, edited);
+    connect(m_plot, &ProfilePlotWidget::visibleXRangeChanged, m_binding, edited);
+    connect(m_gwStyle, &GroundwaterSectionStyle::changed, this, [this] {
+        // The user's choice becomes the next profile's default; a saved view shown is not one.
+        if (!m_applyingView)
+            GroundwaterSectionStyle::shared()->fromJson(m_gwStyle->toJson());
+        m_binding->captureChanged();
+    });
+    connect(m_binding, &SavedProfileBinding::bindingChanged, this,
+            &ProfilePlotDialog::refreshSavedControls);
+    connect(m_binding, &SavedProfileBinding::renamed, this,
+            [this](const QString &name) { setWindowTitle(name); });
+    connect(m_binding, &SavedProfileBinding::saveFailed, this, [this](const QString &error) {
+        openswmmvis::ui::notifyUser(this, openswmmvis::ui::NoticeSeverity::Error,
+                                    tr("The saved profile was not updated: %1").arg(error));
+    });
+    connect(m_saveAction, &QAction::triggered, this, [this] { promptSave(false); });
+    connect(m_saveAsNewAction, &QAction::triggered, this, [this] { promptSave(true); });
+    connect(m_revertAction, &QAction::triggered, this, [this] {
+        QString error;
+        if (!m_binding->revert(&error))
+            openswmmvis::ui::notifyUser(this, openswmmvis::ui::NoticeSeverity::Error,
+                                        tr("The profile was not reverted: %1").arg(error));
+    });
+    connect(m_savedListButton, &QToolButton::clicked, this,
+            &ProfilePlotDialog::savedProfilesRequested);
+    if (store)
+        connect(store, &ProfileSectionStore::definitionsChanged, this,
+                &ProfilePlotDialog::refreshSavedControls);
+    refreshSavedControls();
+}
+
+void ProfilePlotDialog::refreshSavedControls()
+{
+    const bool saved = m_binding->isSaved();
+    m_saveAction->setEnabled(m_binding->hasStore());
+    m_revertAction->setEnabled(m_binding->canRevert());
+    m_saveAction->setToolTip(
+        saved ? tr("Saved as %1. It updates as you change it; Save sets the point Revert returns "
+                   "to.")
+                    .arg(m_binding->savedName())
+              : tr("Save this profile in the project, and its pipes in the model"));
+    if (saved && windowTitle() != m_binding->savedName())
+        setWindowTitle(m_binding->savedName());
+    QList<openswmmvis::project::ModelProfile> modelProfiles;
+    if (m_model && m_model->engine())
+        modelProfiles = openswmmvis::project::readProfiles(m_model->engine());
+    auto *store = m_projectWindow ? ProfileSectionStore::forOwner(m_projectWindow, false) : nullptr;
+    const auto entries = openswmmvis::project::savedProfileEntries(
+        store ? store->definitions() : QVector<ProfileSection::Definition>{}, modelProfiles);
+    m_savedListButton->setText(tr("Saved profiles (%1)").arg(entries.size()));
+}
+
+ProfileSection::Definition ProfilePlotDialog::savedDefinition() const
+{
+    ProfileSection::Definition shown;
+    shown.kind = ProfileSection::ProfileKind::Network;
+    shown.title = windowTitle();
+    if (const SWMM_Engine engine = m_model ? m_model->engine() : nullptr) {
+        for (int link : std::as_const(m_routerPath.linkIds))
+            shown.networkLinks.append(QString::fromUtf8(swmm_link_id(engine, link)));
+        for (int node : std::as_const(m_routerPath.nodes))
+            shown.networkNodes.append(QString::fromUtf8(swmm_node_id(engine, node)));
+    }
+    shown.displayOptions = m_options->toJson();
+    shown.trackOptions = m_trackOptions->toJson();
+    shown.view = viewState();
+    return shown;
+}
+
+ProfileSection::ViewState ProfilePlotDialog::viewState() const
+{
+    ProfileSection::ViewState view;
+    view.markerShown = m_actMapMarker && m_actMapMarker->isChecked();
+    const double station = m_plot->stationCursor();
+    if (std::isfinite(station) && station >= 0.0)
+        view.markerStation = station;
+    view.zoom = ProfileSection::zoomOf(*m_plot);
+    view.groundwater = m_gwStyle->toJson();
+    return view;
+}
+
+void ProfilePlotDialog::applyViewState(const ProfileSection::ViewState &view)
+{
+    m_applyingView = true;
+    if (std::isfinite(view.markerStation)) {
+        m_plot->setStationCursor(view.markerStation);
+        if (m_markerOverlay)
+            placeMapMarker(m_plot->stationCursor());
+    }
+    m_actMapMarker->setChecked(view.markerShown);
+    ProfileSection::applyZoom(*m_plot, view.zoom);
+    if (!view.groundwater.isEmpty())
+        m_gwStyle->fromJson(view.groundwater);
+    m_applyingView = false;
+}
+
+bool ProfilePlotDialog::openSaved(const QString &id, QString *error)
+{
+    return m_binding->open(id, error);
 }

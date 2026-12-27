@@ -28,7 +28,8 @@
  *
  *         Position is stored in widget-pixel coordinates relative to
  *         the canvas. On canvas resize the overlay is clamped back into
- *         the visible rect so it never escapes off-screen.
+ *         the visible rect so it never escapes off-screen. An anchored
+ *         legend also stays clear of the 3D view's controls.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
@@ -185,7 +186,7 @@ private slots:
 private:
     /**
      * @brief Measure visible legend content and apply automatic/explicit dimensions and placement.
-     * @note Null canvas/style or no content collapses size to zero. Interactive resize defers recomputation; explicit dimensions override natural dimensions. The box is no taller than the canvas less the anchor margins; content taller than the box scrolls.
+     * @note Null canvas/style or no content collapses size to zero. Interactive resize defers recomputation; explicit dimensions override natural dimensions. The box is no taller than the canvas less the anchor margins, and an anchored one fits its place beside the 3D view's controls (anchoredRect()); content taller than the box scrolls.
      */
     void recomputeLayout();
     /**
@@ -194,10 +195,16 @@ private:
      */
     void clampInsideCanvas();
     /**
-     * @brief Place the overlay at the style anchor (anchoredMapBoxPosition()), or clamp its current Free position.
+     * @brief Place the overlay at the style anchor (anchoredRect()), or clamp its current Free position.
      * @note Bounds are clipped to the canvas; missing canvas/style is a no-op.
      */
     void anchorToCanvas(); // re-place per style().anchor() if not Free.
+    /**
+     * @brief Where the style anchor puts a box of @p size, clear of the 3D view's controls (MapCanvas::controlsArea()).
+     * @param[in] size Widget size, at most the canvas height less the margins.
+     * @return anchoredMapBoxPosition()'s place; when that is over the controls, above them (shorter when there is less room), or to their left when above would cover the tool wheel. A Free legend is never moved.
+     */
+    [[nodiscard]] QRect anchoredRect(const QSize &size) const;
 
     // ── Slice US.B2 — interactive resize ────────────────────────────────
     /*! Bitmask of edges within grip range of \p pos (widget coords):

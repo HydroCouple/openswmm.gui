@@ -65,8 +65,9 @@ ViewReadout::ViewReadout(scene::GlobeView *view) : QWidget(view), m_view(view)
 {
     m_refreshTimer.setSingleShot(true);
     connect(&m_refreshTimer, &QTimer::timeout, this, &ViewReadout::refresh);
+    // Part of exported pictures (MapCanvas::captureMap()), unlike the controls: the sources shown
+    // must be credited there too.
     setObjectName(QStringLiteral("viewReadout"));
-    setProperty("excludeFromMapCapture", true);
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_NoSystemBackground);
@@ -129,9 +130,16 @@ QString ViewReadout::chipText() const
 
 QString ViewReadout::attribution() const
 {
-    if (!m_view || m_view->imageryNames().isEmpty())
+    if (!m_view)
         return {};
-    return tr("Imagery © %1").arg(m_view->imageryNames().join(QStringLiteral(", ")));
+    QStringList credits;
+    if (!m_view->imageryNames().isEmpty())
+        credits.append(tr("Imagery © %1").arg(m_view->imageryNames().join(QStringLiteral(", "))));
+    if (m_view->showsOnlineTerrain())
+        credits.append(tr("Terrain © Mapterhorn, Copernicus"));
+    else if (m_view->onlineTerrainUnavailable())
+        credits.append(tr("Online terrain unavailable"));
+    return credits.join(QStringLiteral(" · "));
 }
 
 double ViewReadout::metersPerPixel() const

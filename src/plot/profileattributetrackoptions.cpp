@@ -11,6 +11,7 @@
  */
 
 #include "plot/profileattributetrackoptions.h"
+#include "plot/propertyjson.h"
 
 #include <QMetaObject>
 #include <QMetaProperty>
@@ -522,4 +523,14 @@ QPen ProfileAttributeTrackOptions::linkCapacityPen() const
 void ProfileAttributeTrackOptions::setLinkCapacityPen(const QPen &p)
 {
     setPenFor(PlotAttribute::LinkCapacity, p);
+}
+
+QJsonObject ProfileAttributeTrackOptions::toJson() const
+{
+    return PropertyJson::toJson(*this);
+}
+
+bool ProfileAttributeTrackOptions::fromJson(const QJsonObject &json, QString *error)
+{
+    return PropertyJson::fromJson(*this, json, error);
 }

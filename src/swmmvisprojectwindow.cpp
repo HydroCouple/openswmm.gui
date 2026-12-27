@@ -1,4 +1,17 @@
 #include "core/swmmunits.h"
+#include "history/changesetmodel.h"
+#include "history/engineobjectdescriber.h"
+#include "history/journalrecorder.h"
+#include "history/scenarioservice.h"
+#include "map/controlactionlabel.h"
+#include "map/resultdeltasoverlay.h"
+#include "map/scenariochangesoverlay.h"
+#include "ui/dialogs/roofdeliverydialog.h"
+#include "ui/panels/follownotice.h"
+#include "ui/panels/resultdeltasbar.h"
+#include "ui/panels/scenariocomparebar.h"
+#include "ui/panels/sidebysideview.h"
+#include "ui/widgets/maplegendcard.h"
 #include "ui/dialogs/textlayersdialog.h"
 #include "simulation/runpathresolver.h"
 #include "simulation/simulationrunner.h" // outputs a model names, for Save As warnings
@@ -6,14 +19,17 @@
 #include "map/mapundostack.h"
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_nodes.h>
+#include <openswmm/engine/openswmm_scenario.h>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QDateTime>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 #include <QStandardPaths>
 #include "project/modelsnapshot.h"     // Keep values for a model the engine cannot reopen
 #include "ui/dialogs/dialogregistry.h" // open editors closed before a units change
 #include <openswmm/engine/openswmm_infrastructure.h>
+#include "layers/roofdelivery.h"
 #include "layers/traceanalysislayer.h"
 #include "layers/particletracelayer.h"
 /**
@@ -64,6 +80,7 @@
 #include "map/tools/maptoolfeaturedraw.h"
 #include "map/tools/maptoolfeatureedit.h"
 #include "map/tools/maptoolpan.h"
+#include "scene/geoframe.h"
 #include "scene/globeview.h"
 #include "scene/terraindisplaymodel.h"
 #include "map/tools/maptoolzoom.h"
@@ -96,9 +113,11 @@
 #include "plugins/filefilterregistry.h"
 #include "selection/gisselectionbridge.h"
 #include "selection/selectionmanager.h"
+#include "selection/selectionops.h"
 #include "mesh/meshobjectref.h" // MeshCell ref parsing for cell highlight
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDebug>
@@ -161,6 +180,7 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
     // Per-project services (parented to this window so they die with it)
     mUnits = new UnitSystem(this);
     mSelectionManager = new SelectionManager(this);
+    mScenarioService = new openswmmvis::history::ScenarioService(this);
     connect(ProfileSectionStore::forOwner(this), &ProfileSectionStore::edited, this,
             [this] { setHasChanges(true); });
     connect(GroundwaterRecipeStore::forOwner(this), &GroundwaterRecipeStore::edited, this,
@@ -228,8 +248,23 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
     });
     // The canvas has already dropped the layer from layers() when this fires.
     connect(mCanvas, &MapCanvas::layerRemoved, this, [this] { syncGroundChoices(); });
+    // Queued: after the Terrain tab, which takes the first raster that opens.
+    connect(mCanvas, &MapCanvas::layerAdded, this, &SWMMVisProjectWindow::takeAwaitedTerrain,
+            Qt::QueuedConnection);
     connect(mTerrainDisplay, &openswmmvis::scene::TerrainDisplayModel::terrainRequested, this,
             &SWMMVisProjectWindow::chooseTerrainByPath);
+    // Online terrain: where the map is on the Earth, and what the user said about it.
+    const auto syncOnlineAvailable = [this] {
+        mTerrainDisplay->setOnlineAvailable(
+            openswmmvis::scene::GeoFrame(mCanvas->canvasSRS()).isGlobe());
+    };
+    connect(mCanvas, &MapCanvas::canvasSRSChanged, this, syncOnlineAvailable);
+    syncOnlineAvailable();
+    connect(PreferencesManager::instance(), &PreferencesManager::preferenceChanged, this,
+            [this](const QString &, const QString &key) {
+                if (key == QLatin1String("OnlineTerrain"))
+                    syncOnlineTerrain();
+            });
     connect(mCanvas, &MapCanvas::layerAdded, this, [this](OpenSWMMVisLayer *layer) {
         if (auto *text = qobject_cast<OpenSWMMVisAnnotationLayer *>(layer)) {
             connect(text, &OpenSWMMVisAnnotationLayer::annotationsChanged, this,
@@ -238,7 +273,10 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
             connect(text, &OpenSWMMVisLayer::visibilityChanged, this,
                     [this] { setHasChanges(true); });
             connect(text, &OpenSWMMVisLayer::opacityChanged, this, [this] { setHasChanges(true); });
-            setHasChanges(true);
+            // The model's own [LABELS] layer is added as the model opens: it holds what the file
+            // does, so adding it is no edit (#29). Its later changes still are, through the above.
+            if (text->modelSection().isEmpty())
+                setHasChanges(true);
         }
         if (auto *trace = qobject_cast<openswmmvis::trace::TraceAnalysisLayer *>(layer)) {
             connect(trace->traceStyle(), &OpenSWMM::Render::SublayerStyle::styleChanged, this,
@@ -450,6 +488,8 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
     // cleared by finishModelLoad(), which resets the flag after the load.
     connect(mModelLayer, &SWMMModelLayer::modelEdited, this, [this]() { setHasChanges(true); });
     connect(mModelLayer, &SWMMModelLayer::geometryChanged, this, [this]() { setHasChanges(true); });
+    connect(mModelLayer, &SWMMModelLayer::roofDeliveryRequested, this,
+            &SWMMVisProjectWindow::showRoofDelivery);
     // Rename has already re-keyed the layer's typed selection. Keep the canonical
     // cross-view bus coherent without disturbing same-name objects in another namespace.
     connect(mModelLayer, &SWMMModelLayer::objectRenamed, this,
@@ -489,6 +529,53 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
             [this](const QString &) { setHasChanges(true); });
     connect(mModelLayer, &SWMMModelLayer::transectChanged, this,
             [this](const QString &) { setHasChanges(true); });
+
+    // The edit journal follows the undo stack (HydroCouple/openswmm.gui#20, G4): each command
+    // that changes the model, as the signals above report, is journaled for the commit message.
+    {
+        using openswmmvis::history::JournalRecorder;
+        const QPointer<openswmmvis::history::ScenarioService> service(mScenarioService);
+        JournalRecorder::Sinks sinks;
+        sinks.append = [service](const QString &text, const QString &refs) {
+            if (service)
+                service->journalAppend(text, refs);
+        };
+        sinks.undo = [service](const QString &text) {
+            if (service)
+                service->journalUndo(text);
+        };
+        sinks.redo = [service](const QString &text) {
+            if (service)
+                service->journalRedo(text);
+        };
+        auto *recorder = new JournalRecorder(mCanvas->undoStack(), sinks, this);
+        const auto changed = [recorder] { recorder->noteModelChange(); };
+        connect(mModelLayer, &SWMMModelLayer::modelEdited, recorder, changed);
+        connect(mModelLayer, &SWMMModelLayer::geometryChanged, recorder, changed);
+        connect(mModelLayer, &SWMMModelLayer::attributeChanged, recorder, changed);
+        connect(mModelLayer, &SWMMModelLayer::optionsChanged, recorder, changed);
+        connect(mModelLayer, &SWMMModelLayer::typesChanged, recorder, changed);
+        connect(mModelLayer, &SWMMModelLayer::dataObjectsChanged, recorder, changed);
+        connect(mModelLayer, &SWMMModelLayer::hydrographChanged, recorder, changed);
+        connect(mModelLayer, &SWMMModelLayer::controlRulesChanged, recorder, changed);
+        connect(mModelLayer, &SWMMModelLayer::transectChanged, recorder, changed);
+        connect(mModelLayer, &SWMMModelLayer::objectRenamed, recorder,
+                [recorder](const QString &oldName, const QString &newName, int kind) {
+                    // The history's object kinds; a rename journaled with its old ID lets the
+                    // compare show it as a rename.
+                    const char *name = kind == SWMMModelLayer::kKindNode    ? "node"
+                                       : kind == SWMMModelLayer::kKindLink  ? "link"
+                                       : kind == SWMMModelLayer::kKindCatch ? "subcatchment"
+                                       : kind == SWMMModelLayer::kKindGage  ? "gage"
+                                                                            : nullptr;
+                    if (name)
+                        recorder->noteRename(QLatin1String(name), oldName, newName);
+                    else
+                        recorder->noteModelChange();
+                });
+        connect(mScenarioService, &openswmmvis::history::ScenarioService::committed, recorder,
+                &JournalRecorder::markCommitted);
+    }
 
     // Tools — each tool is bound to mCanvas at construction
     mPanTool = new OpenSWMMVisMapToolPan(mCanvas, this);
@@ -706,6 +793,8 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
         // Reposition when canvas resizes
         mCanvas->installEventFilter(this);
     }
+    setupScenarioCompare();
+    setupResultDeltas();
 
     // Auto-length is always on: conduit lengths and subcatchment areas follow
     // their map geometry whenever it is drawn or edited. Map tools and undo
@@ -822,6 +911,8 @@ SWMMVisProjectWindow::~SWMMVisProjectWindow()
             mExtensionRegistry->beginClosing(extensionSessionId());
         emit aboutToClose();
     }
+    if (!mSideBySideFolder.isEmpty())
+        QDir(mSideBySideFolder).removeRecursively();
 }
 
 QUuid SWMMVisProjectWindow::extensionSessionId() const
@@ -1592,13 +1683,17 @@ bool SWMMVisProjectWindow::finishModelLoad(QList<QString> &warnings, QList<QStri
                     if (*busy)
                         return;
                     *busy = true;
+                    // The bus is a set, but the layer's selection is ordered and
+                    // Plot Profile starts at its first node: keep the pick order.
+                    const QList<SWMMObjectRef> ordered =
+                        SelectionOps::inPickOrder(mModelLayer, current);
                     // Typed hand-off: SWMM names are per-type namespaces, so
                     // each ref carries its kind into the layer — selecting a
                     // subcatchment in the Object Browser must not light up a
                     // same-named rain gage on the map.
                     QVector<SWMMModelLayer::SelectedElement> sel;
-                    sel.reserve(current.size());
-                    for (const SWMMObjectRef &r : current) {
+                    sel.reserve(ordered.size());
+                    for (const SWMMObjectRef &r : ordered) {
                         quint8 kind = 0;
                         switch (r.objectType) {
                         case SWMMObjectRef::Node:
@@ -1641,6 +1736,19 @@ bool SWMMVisProjectWindow::finishModelLoad(QList<QString> &warnings, QList<QStri
                             refs.insert({SWMMObjectRef::Subcatchment, e.name});
                         if (e.kinds & SWMMModelLayer::kKindGage)
                             refs.insert({SWMMObjectRef::RainGage, e.name});
+                    }
+                    // The layer owns nodes, links, subcatchments and rain gages only: curves,
+                    // time series and mesh refs selected in other panels stay selected.
+                    for (const SWMMObjectRef &r : mSelectionManager->selection()) {
+                        switch (r.objectType) {
+                        case SWMMObjectRef::Node:
+                        case SWMMObjectRef::Link:
+                        case SWMMObjectRef::Subcatchment:
+                        case SWMMObjectRef::RainGage:
+                            break;
+                        default:
+                            refs.insert(r);
+                        }
                     }
                     mSelectionManager->select(refs, SelectionManager::Replace);
                     *busy = false;
@@ -1882,6 +1990,9 @@ bool SWMMVisProjectWindow::finishModelLoad(QList<QString> &warnings, QList<QStri
             attempt->start();
         }
     }
+    // The history of a .gpkg project follows the file just opened.
+    mScenarioService->setProjectPath(modelFilePath());
+    mScenarioService->refresh();
     return true;
 }
 
@@ -2400,6 +2511,34 @@ bool SWMMVisProjectWindow::initializeBlankModel(const SWMMModelLayer::NewProject
 // Save / Save As
 // ---------------------------------------------------------------------------
 
+void SWMMVisProjectWindow::showRoofDelivery(QStringList names)
+{
+    if (!mModelLayer || !mModelLayer->engine() || names.isEmpty())
+        return;
+    // One subcatchment of a larger selection stands for the whole selection: Properties edits
+    // them together and names only the first.
+    if (names.size() == 1 && mSelectionManager) {
+        QStringList selected;
+        for (const SWMMObjectRef &ref : mSelectionManager->selection())
+            if (ref.objectType == SWMMObjectRef::Subcatchment)
+                selected << ref.name;
+        if (selected.contains(names.first())) {
+            selected.sort();
+            names = selected;
+        }
+    }
+    SWMM2DMeshLayer *mesh = nullptr;
+    for (auto *layer : mCanvas->layers())
+        if (auto *candidate = qobject_cast<SWMM2DMeshLayer *>(layer);
+            candidate && (!mesh || candidate->isActiveMesh()))
+            mesh = candidate;
+    delete mRoofDelivery; // one at a time, over the subcatchments just asked for
+    mRoofDelivery =
+        new openswmmvis::ui::RoofDeliveryDialog(mModelLayer, mesh, mSelectionManager, names, this);
+    mRoofDelivery->setAttribute(Qt::WA_DeleteOnClose);
+    mRoofDelivery->show();
+}
+
 bool SWMMVisProjectWindow::save(QString *errorOut)
 {
     if (!mModelLayer || mModelLayer->modelFilePath().isEmpty() || mUntitled) {
@@ -2473,6 +2612,7 @@ bool SWMMVisProjectWindow::externalMeshHasUnsavedEdits() const
 
 bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, bool copyExternalMesh)
 {
+    emit aboutToSave();
     QString localError;
     if (!errorOut)
         errorOut = &localError;
@@ -2611,6 +2751,21 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
                                "edits on inactive meshes. Keep this project open to "
                                "retain those edits")
                                 .arg(ml->name()));
+    }
+
+    // A subcatchment without an outlet, or a delivery to 2D cells the engine does not support,
+    // would be written to a file that does not open again.
+    if (mModelLayer) {
+        const auto checks = openswmmvis::roof::checkOutlets(
+            mModelLayer->engine(), chosenMesh ? &chosenMesh->mesh() : nullptr);
+        if (!checks.errors.isEmpty()) {
+            *errorOut = tr("The model was not saved, because it would not open again.\n\n%1\n\n"
+                           "The project stays open with your changes. Correct this and save again.")
+                            .arg(checks.errors.join(QStringLiteral("\n")));
+            setHasChanges(true);
+            return false;
+        }
+        mLastSaveWarnings.append(checks.warnings);
     }
 
     // An imported mesh owns an immutable source snapshot until its first Save.
@@ -2953,6 +3108,7 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
                 if (externalSnapshot.isEmpty() && !chosenMesh->ownsGeneratedTopology())
                     return failSave(tr("read the external mesh"), meshReadPath,
                                     tr("the mesh file is empty"));
+                externalSnapshot = openswmmvis::roof::withoutRows(externalSnapshot);
             }
             extMeshLayer = chosenMesh;
         }
@@ -3437,6 +3593,9 @@ bool SWMMVisProjectWindow::saveAs(const QString &newPath, QString *errorOut, boo
                                  << " dmReads=" << dmReads << " dmWrites=" << dmWrites
                                  << " total=" << total.elapsed() << " ms";
 
+    // The saved file is the working copy the history compares: re-read it.
+    mScenarioService->setProjectPath(modelFilePath());
+    mScenarioService->refreshAfterSave();
     // Emitted last so subscribers see the save fully settled (sidecars
     // written, mesh references patched). Every save path funnels through
     // here — Save, Save As, auto-save-before-run, the 2D OUTPUT_FILE
@@ -3460,7 +3619,550 @@ bool SWMMVisProjectWindow::eventFilter(QObject *watched, QEvent *event)
         mMeasurePanel->isVisible()) {
         repositionMeasurePanel();
     }
+    if (watched == mCanvas && event->type() == QEvent::Resize && mCompareBar &&
+        mCompareBar->isVisible())
+        repositionCompareBar();
+    if (watched == mCanvas && event->type() == QEvent::Resize && mDeltasBar &&
+        mDeltasBar->isVisible())
+        repositionDeltasBar();
+    if (mFollowNotice && mFollowNotice->isVisible() &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Show ||
+         event->type() == QEvent::Hide) &&
+        (watched == mCanvas || watched == mCompareBar || watched == mDeltasBar))
+        repositionFollowNotice();
     return QMdiSubWindow::eventFilter(watched, event);
+}
+
+// ---------------------------------------------------------------------------
+// Scenario compare (HydroCouple/openswmm.gui#20, design screen 01)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+/// A map overlay's legend as a card over @p canvas that the user can drag (issue #26). Where it
+/// is dropped is kept in the settings under @p name, so it outlives the window, which a scenario
+/// switch opens again.
+openswmmvis::ui::MapLegendCard *addLegendCard(MapCanvas *canvas, const QString &name,
+                                              openswmmvis::ui::MapLegendCard::Measure measure,
+                                              openswmmvis::ui::MapLegendCard::Paint paint)
+{
+    using openswmmvis::ui::MapLegendCard;
+    auto *card = new MapLegendCard(std::move(measure), std::move(paint), canvas);
+    card->setObjectName(name);
+    const QPointer<MapCanvas> map(canvas);
+    card->setScaleBarAtLeft([map] {
+        const ScaleBarSettings *bar = map ? map->scaleBarSettings() : nullptr;
+        return bar && map->showScaleBar() && bar->position() == ScaleBarSettings::BottomLeft;
+    });
+    // It keeps to the map's part for decorations, and its corner follows the scale bar.
+    card->setArea([map] { return map ? map->decorationRect() : QRect(); });
+    QObject::connect(canvas, &MapCanvas::decorationMarginsChanged, card, &MapLegendCard::refresh);
+    QObject::connect(canvas, &MapCanvas::showScaleBarChanged, card, &MapLegendCard::refresh);
+    if (ScaleBarSettings *bar = canvas->scaleBarSettings())
+        QObject::connect(bar, &ScaleBarSettings::changed, card, &MapLegendCard::refresh);
+
+    const QString key = QStringLiteral("SWMMVis/MapLegends/") + name;
+    if (const QVariant saved = QSettings().value(key); saved.isValid())
+        card->setPlacement(saved.toPointF());
+    QObject::connect(card, &MapLegendCard::placementChanged, card, [card, key] {
+        QSettings settings;
+        if (const std::optional<QPointF> placement = card->placement())
+            settings.setValue(key, *placement);
+        else
+            settings.remove(key);
+    });
+    return card;
+}
+
+} // namespace
+
+void SWMMVisProjectWindow::setupScenarioCompare()
+{
+    using openswmmvis::history::ChangeSetModel;
+    // The changes' views describe objects from the model open in this window.
+    ChangeSetModel *changes = mScenarioService->changes();
+    const QPointer<SWMMVisProjectWindow> self(this);
+    changes->setDescriber(openswmmvis::history::engineObjectDescriber([self]() -> SWMM_Engine {
+        SWMMModelLayer *layer = self ? self->modelLayer() : nullptr;
+        return layer ? layer->engine() : nullptr;
+    }));
+
+    // The bar floats over the top of the map, as the Measure panel floats at its bottom: the
+    // canvas stays this window's widget, which tools and layers rely on (canvas->parent()).
+    mCompareBar = new openswmmvis::ui::ScenarioCompareBar(mCanvas);
+    mCompareBar->hide();
+    mCompareBar->setService(mScenarioService);
+    ScenarioChangesOverlay *overlay = mCompareBar->overlay();
+    // Never removed: the bar, a child of the canvas, dies while the canvas is being destroyed.
+    mCanvas->addOverlay(overlay);
+    const QPointer<openswmmvis::ui::ScenarioCompareBar> bar(mCompareBar);
+    const QPointer<openswmmvis::ui::MapLegendCard> legend = addLegendCard(
+        mCanvas, QStringLiteral("scenarioChangesLegend"),
+        [bar](const QFont &base) { return bar ? bar->overlay()->legendSize(base) : QSizeF(); },
+        [bar](QPainter &p, const QPointF &at) {
+            if (bar)
+                bar->overlay()->paintLegend(p, at);
+        });
+
+    // Through the 3D view when the project has one: it repaints its overlay widget and the canvas.
+    const auto repaint = [this, legend] {
+        IMapSurface *surface = mGlobe ? static_cast<IMapSurface *>(mGlobe) : mCanvas;
+        surface->invalidate(IMapSurface::Overlay, QStringLiteral("scenario-changes"));
+        if (legend)
+            legend->refresh();
+    };
+    connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::overlayChanged, this, repaint);
+    connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::closeRequested, mCompareBar,
+            &QWidget::hide);
+    // Side by side and Swipe (G15): the compared revision on a second map, kept in step with the
+    // compare.
+    connect(mCompareBar, &openswmmvis::ui::ScenarioCompareBar::viewChanged, this,
+            [this] { setSideBySide(mCompareBar->isTwoMaps()); });
+    connect(mCompareBar->linkCheck(), &QCheckBox::toggled, this, [this](bool linked) {
+        if (mSideBySide)
+            mSideBySide->setLinked(linked);
+    });
+    connect(mScenarioService, &openswmmvis::history::ScenarioService::compareChanged, this, [this] {
+        if (mSideBySide && mScenarioService->compareFromRevision() != mSideBySide->revisionId())
+            showSideBySideRevision();
+    });
+    // Model coordinates to the scene: the canvas CRS, then y flipped.
+    const auto bindTransform = [this, overlay, repaint] {
+        const auto toCanvas = modelToCanvas();
+        overlay->setModelToScene([toCanvas](const QPointF &p) {
+            const QPointF c = toCanvas(p);
+            return QPointF(c.x(), -c.y());
+        });
+        overlay->rebuild();
+        repaint();
+    };
+    bindTransform();
+    connect(mCanvas, &MapCanvas::canvasSRSChanged, this, bindTransform);
+    connect(mScenarioService, &openswmmvis::history::ScenarioService::stateChanged, this,
+            [this, changes, bindTransform] {
+                // The units and the model's CRS follow the file the service just read.
+                SWMMModelLayer *layer = modelLayer();
+                const SWMM_Engine engine = layer ? layer->engine() : nullptr;
+                changes->setFlowUnits(openswmmvis::history::engineFlowUnits(engine));
+                changes->setMapUnits(openswmmvis::history::engineMapUnits(engine));
+                bindTransform();
+            });
+
+    // One selection: an object picked on the map selects its change, and a change picked in the
+    // table or the details selects its object on the map when the working copy holds it.
+    const auto refKind = [](const SWMMObjectRef &ref) -> QString {
+        switch (ref.objectType) {
+        case SWMMObjectRef::Node:
+            return QStringLiteral("node");
+        case SWMMObjectRef::Link:
+            return QStringLiteral("link");
+        case SWMMObjectRef::Subcatchment:
+            return QStringLiteral("subcatchment");
+        default:
+            return {};
+        }
+    };
+    connect(mSelectionManager, &SelectionManager::selectionChanged, this,
+            [this, changes, refKind](const QSet<SWMMObjectRef> &current) {
+                if (mSyncingChangeSelection)
+                    return;
+                QString kind, id;
+                if (current.size() == 1) {
+                    kind = refKind(*current.begin());
+                    id = current.begin()->name;
+                }
+                const QScopedValueRollback<bool> guard(mSyncingChangeSelection, true);
+                if (!kind.isEmpty() && !changes->changesOf(kind, id).isEmpty())
+                    changes->setSelectedObject(kind, id);
+                else if (!changes->selectedId().isEmpty())
+                    changes->setSelectedObject({}, {});
+            });
+    connect(changes, &ChangeSetModel::selectedObjectChanged, this,
+            [this, changes](const QString &kind, const QString &id) {
+                if (mSyncingChangeSelection || id.isEmpty())
+                    return;
+                const auto &geometry = changes->describer().geometry;
+                if (!geometry || geometry(kind, id).isEmpty())
+                    return; // not in the working copy: a removed object
+                const SWMMObjectRef::ObjectType type =
+                    kind == QLatin1String("node")   ? SWMMObjectRef::Node
+                    : kind == QLatin1String("link") ? SWMMObjectRef::Link
+                                                    : SWMMObjectRef::Subcatchment;
+                const QScopedValueRollback<bool> guard(mSyncingChangeSelection, true);
+                mSelectionManager->select(SWMMObjectRef(type, id));
+            });
+}
+
+openswmmvis::ui::SideBySideView *SWMMVisProjectWindow::sideBySideView() const
+{
+    return mSideBySide.data();
+}
+
+void SWMMVisProjectWindow::setSideBySide(bool on)
+{
+    using openswmmvis::ui::SideBySideView;
+    if (!mCompareBar)
+        return;
+    ScenarioChangesOverlay *overlay = mCompareBar->overlay();
+    if (!on) {
+        ++mSideBySideLoad;
+        delete mSideBySide.data();
+        if (!mSideBySideFolder.isEmpty())
+            QDir(mSideBySideFolder).removeRecursively();
+        mSideBySideFolder.clear();
+        overlay->setSide(ScenarioChangesOverlay::Side::Both);
+        emit mCompareBar->overlayChanged();
+        if (mSideBySideFrom3D) {
+            mSideBySideFrom3D = false;
+            setMapRenderer(MapRenderer::Scene3D);
+        }
+        return;
+    }
+    if (mSideBySide) {
+        // Side by side and Swipe share the maps and the revision (C4-10).
+        mSideBySide->setSwipe(mCompareBar->isSwipe());
+        repositionCompareBar();
+        return;
+    }
+    // Two maps in 2D: the 3D view steps aside while they are shown, and comes back after.
+    if (mMapRenderer == MapRenderer::Scene3D) {
+        mSideBySideFrom3D = true;
+        setMapRenderer(MapRenderer::Canvas2D);
+    }
+    overlay->setSide(ScenarioChangesOverlay::Side::Target);
+    emit mCompareBar->overlayChanged();
+    mSideBySide = new SideBySideView(mCanvas, mSelectionManager, mScenarioService, this);
+    mSideBySide->setLinked(mCompareBar->linkCheck()->isChecked());
+    mSideBySide->setSwipe(mCompareBar->isSwipe());
+    repositionCompareBar();
+    showSideBySideRevision();
+}
+
+void SWMMVisProjectWindow::showSideBySideRevision()
+{
+    const QString revision = mScenarioService->compareFromRevision();
+    const QString model = mModelLayer ? mModelLayer->modelFilePath() : QString();
+    if (!mSideBySide || revision.isEmpty() || model.isEmpty())
+        return;
+    // Beside the model, as its snapshots are (.swmmvis/<purpose>/), and removed after.
+    if (!mSideBySideFolder.isEmpty())
+        QDir(mSideBySideFolder).removeRecursively();
+    mSideBySideFolder =
+        QFileInfo(model).absolutePath() + QStringLiteral("/.swmmvis/compare/") + revision.left(12);
+    QDir().mkpath(mSideBySideFolder);
+    const QString inp = mSideBySideFolder + QStringLiteral("/model.inp");
+    const quint64 load = ++mSideBySideLoad;
+    const QPointer<SWMMVisProjectWindow> self(this);
+    mScenarioService->exportModel(
+        revision, inp, [self, load, revision, inp](const openswmmvis::history::Result &r) {
+            if (!self || load != self->mSideBySideLoad || !self->mSideBySide)
+                return;
+            QString error = r.error;
+            if (r.ok()) {
+                const auto toCanvas = self->modelToCanvas();
+                const auto toScene = [toCanvas](const QPointF &p) {
+                    const QPointF c = toCanvas(p);
+                    return QPointF(c.x(), -c.y());
+                };
+                if (self->mSideBySide->showRevision(
+                        revision, inp, self->mModelLayer ? self->mModelLayer->srs() : nullptr,
+                        toScene, &error))
+                    return;
+            }
+            emit self->mScenarioService->operationFailed(tr("Side by side"), error);
+        });
+}
+
+void SWMMVisProjectWindow::showCompareBar()
+{
+    if (!mCompareBar)
+        return;
+    // One bar over the map at a time.
+    if (mDeltasBar)
+        mDeltasBar->hide();
+    mCompareBar->show();
+    repositionCompareBar();
+}
+
+void SWMMVisProjectWindow::showResultDeltas()
+{
+    if (!mDeltasBar)
+        return;
+    if (mCompareBar)
+        mCompareBar->hide();
+    mDeltasBar->show();
+    mDeltasBar->showLatest();
+    repositionDeltasBar();
+}
+
+QString SWMMVisProjectWindow::toolScenarioRefusal() const
+{
+    if (!mScenarioService || !mScenarioService->isAvailable())
+        return mScenarioService ? mScenarioService->unavailableReason()
+                                : tr("This model has no history.");
+    const openswmmvis::history::State &state = mScenarioService->state();
+    if (!state.ok())
+        return state.error;
+    if (state.status.baseRevisionId.isEmpty())
+        return tr("The project has no revision yet: commit it first.");
+    return {};
+}
+
+bool SWMMVisProjectWindow::startToolScenario(
+    const QString &name, const QString &description,
+    std::function<void(const openswmmvis::history::Result &)> done, QString *error)
+{
+    using openswmmvis::history::Result;
+    using openswmmvis::history::ScenarioService;
+    const auto refuse = [error](const QString &text) {
+        if (error)
+            *error = text;
+        return false;
+    };
+    if (const QString refusal = toolScenarioRefusal(); !refusal.isEmpty())
+        return refuse(refusal);
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty())
+        return refuse(tr("Name the scenario."));
+    for (const auto &ref : mScenarioService->state().refs)
+        if (ref.name == trimmed)
+            return refuse(tr("%1 exists: choose another name.").arg(trimmed));
+    // Unsaved changes are saved first, as Switch does: they may be no change at all once saved.
+    if (hasChanges()) {
+        QString saveError;
+        if (!save(&saveError))
+            return refuse(saveError.isEmpty() ? tr("The model could not be saved.") : saveError);
+    }
+    const auto fail = [done](const QString &text) {
+        Result r;
+        r.code = -1;
+        r.error = text;
+        if (done)
+            done(r);
+    };
+    // The draft is read after the refresh the save queued, so the state is the saved one there.
+    const QPointer<ScenarioService> service(mScenarioService);
+    service->journalDraft([service, trimmed, description, done, fail](const Result &) {
+        if (!service)
+            return;
+        const openswmmvis::history::State &state = service->state();
+        if (state.status.dirty) {
+            fail(tr("The model has uncommitted changes: commit or park them first."));
+            return;
+        }
+        service->createScenario(trimmed, state.status.baseRevisionId, description.trimmed(),
+                                [service, trimmed, done](const Result &r) {
+                                    if (!r.ok() || !service) {
+                                        if (done)
+                                            done(r);
+                                        return;
+                                    }
+                                    service->switchTo(trimmed, SWMM_SCN_REFUSE, done);
+                                });
+    });
+    return true;
+}
+
+bool SWMMVisProjectWindow::commitToolEdit(
+    const QString &message, std::function<void(const openswmmvis::history::Result &)> done,
+    QString *error)
+{
+    using openswmmvis::history::Result;
+    const auto refuse = [error](const QString &text) {
+        if (error)
+            *error = text;
+        return false;
+    };
+    if (!mScenarioService || !mScenarioService->isAvailable())
+        return refuse(mScenarioService ? mScenarioService->unavailableReason()
+                                       : tr("This model has no history."));
+    if (isClosing())
+        return refuse(tr("The model is closing."));
+    if (hasChanges()) {
+        QString saveError;
+        if (!save(&saveError))
+            return refuse(saveError.isEmpty() ? tr("The model could not be saved.") : saveError);
+    }
+    mScenarioService->commit(message, [done](const Result &r) {
+        if (!done)
+            return;
+        if (r.code == SWMM_SCN_NOTHING_TO_COMMIT) {
+            Result none;
+            none.code = -1;
+            none.error = tr("The model has no changes to commit.");
+            done(none);
+            return;
+        }
+        done(r);
+    });
+    return true;
+}
+
+void SWMMVisProjectWindow::repositionDeltasBar()
+{
+    if (!mDeltasBar || !mCanvas)
+        return;
+    mDeltasBar->setGeometry(0, 0, mCanvas->width(), mDeltasBar->sizeHint().height());
+    mDeltasBar->raise();
+}
+
+openswmmvis::ui::FollowNotice *SWMMVisProjectWindow::followNotice()
+{
+    if (!mFollowNotice) {
+        mFollowNotice = new openswmmvis::ui::FollowNotice(mCanvas);
+        mFollowNotice->hide();
+        // It sits under the bars: it follows their size and whether they are shown.
+        for (QWidget *bar :
+             {static_cast<QWidget *>(mCompareBar), static_cast<QWidget *>(mDeltasBar)})
+            if (bar)
+                bar->installEventFilter(this);
+    }
+    return mFollowNotice;
+}
+
+void SWMMVisProjectWindow::repositionFollowNotice()
+{
+    if (!mFollowNotice || !mCanvas || !mFollowNotice->isVisible())
+        return;
+    // Under the bar over the map, if one is shown.
+    int top = 14;
+    for (const QWidget *bar :
+         {static_cast<const QWidget *>(mCompareBar), static_cast<const QWidget *>(mDeltasBar)})
+        if (bar && bar->isVisible())
+            top += bar->height();
+    const int width = qMax(200, mCanvas->width() - 32);
+    mFollowNotice->setGeometry(16, top, width, mFollowNotice->heightForWidth(width));
+    mFollowNotice->raise();
+}
+
+void SWMMVisProjectWindow::showFollowNotice()
+{
+    followNotice()->show();
+    repositionFollowNotice();
+}
+
+void SWMMVisProjectWindow::setupResultDeltas()
+{
+    // Like the compare bar: it floats over the top of the map, and its overlay draws the
+    // working copy's objects colored by how a result changed between two runs.
+    const QPointer<SWMMVisProjectWindow> self(this);
+    const auto engine = [self]() -> SWMM_Engine {
+        SWMMModelLayer *layer = self ? self->modelLayer() : nullptr;
+        return layer ? layer->engine() : nullptr;
+    };
+    mDeltasBar = new openswmmvis::ui::ResultDeltasBar(mCanvas);
+    mDeltasBar->hide();
+    mDeltasBar->setObjectIds([engine](const QString &kind) {
+        return openswmmvis::history::engineObjectIds(engine(), kind);
+    });
+    mDeltasBar->setFlowUnits([engine] { return openswmmvis::history::engineFlowUnits(engine()); });
+    mDeltasBar->setService(mScenarioService);
+    ResultDeltasOverlay *overlay = mDeltasBar->overlay();
+    overlay->setGeometry(openswmmvis::history::engineObjectDescriber(engine).geometry);
+    // Never removed: the bar, a child of the canvas, dies while the canvas is being destroyed.
+    mCanvas->addOverlay(overlay);
+    const QPointer<openswmmvis::ui::ResultDeltasBar> bar(mDeltasBar);
+    const QPointer<openswmmvis::ui::MapLegendCard> legend = addLegendCard(
+        mCanvas, QStringLiteral("resultDeltasLegend"),
+        [bar](const QFont &base) { return bar ? bar->overlay()->legendSize(base) : QSizeF(); },
+        [bar](QPainter &p, const QPointF &at) {
+            if (bar)
+                bar->overlay()->paintLegend(p, at);
+        });
+
+    const auto repaint = [this, legend] {
+        IMapSurface *surface = mGlobe ? static_cast<IMapSurface *>(mGlobe) : mCanvas;
+        surface->invalidate(IMapSurface::Overlay, QStringLiteral("result-deltas"));
+        if (legend)
+            legend->refresh();
+    };
+    connect(mDeltasBar, &openswmmvis::ui::ResultDeltasBar::overlayChanged, this, repaint);
+    connect(mDeltasBar, &openswmmvis::ui::ResultDeltasBar::closeRequested, mDeltasBar,
+            &QWidget::hide);
+    const auto bindTransform = [this, overlay, repaint] {
+        const auto toCanvas = modelToCanvas();
+        overlay->setModelToScene([toCanvas](const QPointF &p) {
+            const QPointF c = toCanvas(p);
+            return QPointF(c.x(), -c.y());
+        });
+        overlay->rebuild();
+        repaint();
+    };
+    bindTransform();
+    connect(mCanvas, &MapCanvas::canvasSRSChanged, this, bindTransform);
+    connect(mScenarioService, &openswmmvis::history::ScenarioService::stateChanged, this,
+            bindTransform);
+}
+
+bool SWMMVisProjectWindow::showControlAction(const QString &link, const QString &change)
+{
+    SWMM_Engine engine = mModelLayer ? mModelLayer->engine() : nullptr;
+    if (!engine || link.isEmpty() || swmm_link_index(engine, link.toUtf8().constData()) < 0)
+        return false;
+    const auto repaint = [this] {
+        IMapSurface *surface = mGlobe ? static_cast<IMapSurface *>(mGlobe) : mCanvas;
+        surface->invalidate(IMapSurface::Overlay, QStringLiteral("control-action"));
+    };
+    if (!mControlAction) {
+        mControlAction = new ControlActionLabel(mCanvas);
+        mCanvas->addOverlay(mControlAction);
+        const auto clear = [this, repaint] {
+            mControlAction->set({}, {}, {});
+            repaint();
+        };
+        connect(mCanvas, &MapCanvas::canvasSRSChanged, this, clear);
+        connect(mSelectionManager, &SelectionManager::selectionChanged, this,
+                [this, clear](const QSet<SWMMObjectRef> &now) {
+                    if (!mControlAction->link().isEmpty() &&
+                        !now.contains(SWMMObjectRef(SWMMObjectRef::Link, mControlAction->link())))
+                        clear();
+                });
+    }
+    mSelectionManager->select(SWMMObjectRef(SWMMObjectRef::Link, link));
+    // Beside the link's middle.
+    const QPolygonF line = openswmmvis::history::engineObjectDescriber([engine] {
+                               return engine;
+                           }).geometry(QStringLiteral("link"), link);
+    if (!line.isEmpty()) {
+        const QPointF a = line[(line.size() - 1) / 2], b = line[line.size() / 2];
+        const QPointF at = modelToCanvas()((a + b) / 2.0);
+        mControlAction->set(link, QStringLiteral("%1: %2").arg(link, change),
+                            QPointF(at.x(), -at.y()));
+    }
+    repaint();
+    return true;
+}
+
+void SWMMVisProjectWindow::repositionCompareBar()
+{
+    if (!mCompareBar || !mCanvas)
+        return;
+    mCompareBar->setGeometry(0, 0, mCanvas->width(), mCompareBar->sizeHint().height());
+    // Side by side, the right map lies over the canvas from its top: the bar stays over it.
+    if (mSideBySide)
+        mSideBySide->place(mCompareBar->isVisible() ? mCompareBar->height() : 0);
+    mCompareBar->raise();
+}
+
+std::function<QPointF(const QPointF &)> SWMMVisProjectWindow::modelToCanvas() const
+{
+    // The model layer's own transform, so the overlay lies on the network as drawn.
+    const QPointer<SWMMModelLayer> layer(mModelLayer);
+    return [layer](const QPointF &p) {
+        double x = p.x(), y = p.y();
+        if (layer)
+            layer->transformLayerToCanvas(p.x(), p.y(), x, y);
+        return QPointF(x, y);
+    };
+}
+
+void SWMMVisProjectWindow::zoomToModelRect(const QRectF &modelRect)
+{
+    // zoomToExtent frames it with a margin, a point with a small square, in 2D and 3D alike.
+    const MapExtent native(modelRect.left(), modelRect.top(), modelRect.right(),
+                           modelRect.bottom());
+    mCanvas->zoomToExtent(mModelLayer ? mCanvas->extentInCanvasCRS(mModelLayer, native) : native);
 }
 
 void SWMMVisProjectWindow::repositionMeasurePanel()
@@ -4095,6 +4797,7 @@ void SWMMVisProjectWindow::setTerrainVerticalUnit(const QString &unit, bool mark
     if (mTerrainVertUnit == newUnit && mTerrainVertFactor == newFactor)
         return;
 
+    const bool unitChanged = mTerrainVertUnit != newUnit;
     mTerrainVertUnit = newUnit;
     mTerrainVertFactor = newFactor;
 
@@ -4120,6 +4823,8 @@ void SWMMVisProjectWindow::setTerrainVerticalUnit(const QString &unit, bool mark
     // dialogs need — re-fire activeTerrainChanged so they re-sample.
     syncTerrainDisplaySource();
     emit activeTerrainChanged(mActiveTerrain);
+    if (unitChanged)
+        emit terrainVerticalUnitChanged(newUnit);
     if (markDirty)
         setHasChanges(true);
 }
@@ -4134,6 +4839,26 @@ void SWMMVisProjectWindow::syncTerrainDisplaySource()
         source.name = mActiveTerrain->name();
     }
     mTerrainDisplay->setSource(source);
+}
+
+void SWMMVisProjectWindow::offerOnlineTerrain()
+{
+    mOnlineTerrainOffered = true;
+    syncOnlineTerrain();
+}
+
+void SWMMVisProjectWindow::syncOnlineTerrain()
+{
+    using openswmmvis::scene::OnlineUse;
+    if (!mOnlineTerrainOffered)
+        return;
+    const PreferencesManager *prefs = PreferencesManager::instance();
+    OnlineUse use = prefs->onlineTerrainDeclined() ? OnlineUse::Off : OnlineUse::Ask;
+    if (prefs->onlineTerrain() == PreferencesManager::OnlineTerrain::Always)
+        use = OnlineUse::Always;
+    else if (prefs->onlineTerrain() == PreferencesManager::OnlineTerrain::Never)
+        use = OnlineUse::Never;
+    mTerrainDisplay->setOnlineUse(use);
 }
 
 void SWMMVisProjectWindow::syncGroundChoices()
@@ -4188,6 +4913,29 @@ void SWMMVisProjectWindow::restoreTerrainState(const QString &absoluteLayerPath,
     const QString unit =
         vertUnit.isEmpty() ? (found ? found->detectVerticalUnit() : QStringLiteral("m")) : vertUnit;
     setTerrainVerticalUnit(unit, false);
+
+    mAwaitedTerrain =
+        !found && QFileInfo::exists(absoluteLayerPath) ? absoluteLayerPath : QString();
+    mAwaitedTerrainUnit = vertUnit;
+}
+
+void SWMMVisProjectWindow::takeAwaitedTerrain()
+{
+    if (mAwaitedTerrain.isEmpty())
+        return;
+    for (OpenSWMMVisLayer *layer : mCanvas->layers()) {
+        auto *raster = qobject_cast<GISRasterLayer *>(layer);
+        if (!raster || raster->filePath() != mAwaitedTerrain)
+            continue;
+        mAwaitedTerrain.clear();
+        // The unit first, as chooseTerrainByPath() does. The Terrain tab may have taken this
+        // raster already, with the unit it detects: the saved unit wins.
+        setTerrainVerticalUnit(mAwaitedTerrainUnit.isEmpty() ? raster->detectVerticalUnit()
+                                                             : mAwaitedTerrainUnit,
+                               false);
+        setActiveTerrain(raster, false);
+        return;
+    }
 }
 
 void SWMMVisProjectWindow::activateAddLidTool()

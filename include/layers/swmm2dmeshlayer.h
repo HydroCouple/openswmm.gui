@@ -23,6 +23,7 @@
 #ifndef OPENSWMMVIS_LAYERS_SWMM2DMESHLAYER_H
 #define OPENSWMMVIS_LAYERS_SWMM2DMESHLAYER_H
 
+#include "assignment/groundwaterzones.h"
 #include "layers/groundwatermapmarkers.h"
 #include "layers/meshspatialgrid.h"
 #include "layers/openswmmvislayer.h"
@@ -32,6 +33,7 @@
 #include "render/isublayerhost.h"
 #include "render/meshattributes.h"
 
+#include <QMap>
 #include <QByteArray>
 #include <QColor>
 #include <QLineF>
@@ -1163,11 +1165,49 @@ public:
     {
         return m_coupledCellSublayer;
     }
+    /*! Cells that receive roof runoff, styled like the coupled cells. */
+    [[nodiscard]] OpenSWMM::Render::CoupledCellSublayer *roofCellSublayer() const
+    {
+        return m_roofCellSublayer;
+    }
+
+    /*! \brief Re-read which cells receive roof runoff from the model engine
+     *  (setInfiltrationModel()'s model), and end the roofs' outlet lines there. Called on model
+     *  edits and when the mesh geometry changes. */
+    void refreshRoofCells();
+    /*! The subcatchments whose runoff lands on each receiving cell, by cell index. */
+    [[nodiscard]] const QMap<int, QStringList> &roofsByCell() const { return m_roofsByCell; }
+    /*! The cells of a highlight row: coupled to 1D nodes, or receiving roof runoff. */
+    [[nodiscard]] QVector<int>
+    highlightedCells(const OpenSWMM::Render::CoupledCellSublayer *row) const;
 
     /*! \brief R7: re-read the groundwater source and node-bed rows from the model engine
      *  (setInfiltrationModel()'s model) and repaint when they changed. Called on model edits;
      *  callers that edit those rows without a model-edit signal call it directly. */
     void refreshGroundwaterMarkers();
+
+    /*! \brief Re-read the [2D_AQUIFER] rows and the zone of every cell from the model engine,
+     *  behind the gw.* cell attributes. Called with refreshGroundwaterMarkers(). */
+    void refreshGroundwaterZones();
+    /*! The aquifer rows as zones of this mesh; empty without rows or while the engine's mesh has
+     *  a different number of cells. */
+    [[nodiscard]] const openswmmvis::assignment::AquiferZoneMap &groundwaterZones() const
+    {
+        return m_gwZones;
+    }
+    /*! The rows groundwaterZones() indexes. */
+    [[nodiscard]] const QVector<openswmmvis::assignment::AquiferRow> &groundwaterRows() const
+    {
+        return m_gwRows;
+    }
+    /*! \brief The aquifer value of \p cell for "gw.Ks", "gw.zs", "gw.thetaS", "gw.thetaR" or "gw.hg0" in
+     *  project units; NaN without a row or for another key. A blank water table reads 0, which
+     *  is where the engine starts it. */
+    [[nodiscard]] double groundwaterCellValue(int cell, const QByteArray &key) const;
+    /*! One local edge of a cell in scene coordinates; null outside the mesh. */
+    [[nodiscard]] QLineF edgeSceneLine(int cell, int edge) const;
+    /*! Lines around the cells of a zone, in scene coordinates. */
+    [[nodiscard]] QVector<QLineF> groundwaterZoneOutline(int zone) const;
 
     /*! One groundwater marker in scene coordinates (canvas CRS, Y down). */
     struct GroundwaterSceneMarker {
@@ -1767,11 +1807,17 @@ private:
     OpenSWMM::Render::MeshBcSublayer *m_meshBcSublayer = nullptr;
     OpenSWMM::Render::CoupledNodeSublayer *m_coupledNodeSublayer = nullptr;
     OpenSWMM::Render::CoupledCellSublayer *m_coupledCellSublayer = nullptr;
+    OpenSWMM::Render::CoupledCellSublayer *m_roofCellSublayer = nullptr;
+    QMap<int, QStringList> m_roofsByCell; ///< refreshRoofCells()
+    size_t m_roofKey = 0;                 ///< What m_roofsByCell was found from; 0 = nothing yet
     OpenSWMM::Render::GroundwaterMarkerSublayer *m_gwMarkerSublayer = nullptr;
     // R7: rows read from the model engine by refreshGroundwaterMarkers(), and
     // their scene positions (rebuilt when the geometry or the rows change).
     QVector<OpenSWMMVis::Groundwater::GroundwaterMapMarker> m_gwMarkers;
     quint64 m_gwMarkerRevision = 0;
+    QVector<openswmmvis::assignment::AquiferRow> m_gwRows; ///< refreshGroundwaterZones()
+    QVector<int> m_gwRowOfCell;
+    openswmmvis::assignment::AquiferZoneMap m_gwZones;
     mutable QVector<GroundwaterSceneMarker> m_gwSceneMarkers;
     mutable quint64 m_gwSceneGeomRev = ~quint64(0);
     mutable quint64 m_gwSceneMarkerRev = ~quint64(0);

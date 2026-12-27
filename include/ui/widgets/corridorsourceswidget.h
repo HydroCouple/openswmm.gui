@@ -15,6 +15,7 @@
 #include <QWidget>
 
 class GISVectorLayer;
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -132,6 +133,9 @@ private:
     QLineEdit *m_width = nullptr;
     QLineEdit *m_across = nullptr;
     QLineEdit *m_along = nullptr;
+    QLineEdit *m_shape = nullptr;     ///< Cell length over width; 0 uses m_along.
+    QLineEdit *m_manningsN = nullptr; ///< Blank uses the Cell values default.
+    QCheckBox *m_fitTerrain = nullptr;
     QLineEdit *m_tag = nullptr;
     QLabel *m_selection = nullptr;
     QLabel *m_message = nullptr;

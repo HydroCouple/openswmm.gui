@@ -16,17 +16,18 @@ the `.inp` — inline, or into a sibling `.2dm` file referenced by
 
 | What | Where |
 | --- | --- |
-| **Generate Mesh** | **Model → Generate Mesh**; ribbon **Model** tab, **2D Mesh** group |
+| **Generate Mesh** (the meshing panel, docked beside the map) | **Model → Generate Mesh**; ribbon **Model** tab, **2D Mesh** group |
 | **Add 2D Mesh…** (import a `.2dm`) | **File → Import → Add 2D Mesh…**; ribbon **Home** tab |
 | Mesh picker, process picker, selection tools and process commands | The ribbon **Mesh 2D** tab |
 | Vertex, edge and cell values | **Properties** (one element, or several of one kind together) and the **Attribute Table** (many) |
 | **Select 2D Cells** / **Select Edge** / **Select Vertex** | **Model → Mesh →**; **Mesh 2D** tab, **Select** group (faces **Cells** / **Edges** / **Vertices**) |
 | **From Raster…** / **From Shapefile…** (Cell Data) | **Model → Mesh →**; ribbon **Mesh 2D** tab |
 | **Assign Infiltration to Selection…** | **Model → Mesh →**; **Mesh 2D** tab, **Infiltration** process group (enabled while cells are selected) |
-| **Aquifer…** / **State & Diagnostics…** (2D groundwater) | **Model → Mesh →**; **Mesh 2D** tab, **Groundwater** process group (faces **Aquifer Properties** / **State**) |
+| **Groundwater Panel** / **Groundwater Model Settings…** / **State & Diagnostics…** (2D groundwater) | **Model → Mesh →**; **Mesh 2D** tab, **Groundwater** process group (faces **Groundwater Panel** / **Model Settings** / **State**) |
 | **Assign Groundwater…** | **Model** menu and **Model → Mesh →**; **Mesh 2D** tab, **Groundwater** process group |
 | Active terrain raster, vertical unit, invert offsets | The Terrain toolbar |
 | **Terrain Profile** | **Model → Terrain Profile**; ribbon **Model** tab |
+| **Save Online Terrain as Raster…** | **Model → Save Online Terrain as Raster…**; ribbon **Terrain** tab |
 | Which mesh the engine reads; 2D solver options | **Model → Simulation Options…** → *Mesh* and *2D Surface Routing* |
 
 The **Mesh 2D** ribbon tab and its actions are contextual — they appear when
@@ -40,8 +41,8 @@ the project has a 2D mesh. None of these commands carry a default shortcut.
 1. Load the DTM raster and any vector layers that should shape the mesh —
    boundary polygon, breaklines, buildings, structures (\ref manual_layers).
 2. Check the project CRS and the DTM's vertical unit (\ref manual_crs).
-3. **Model → Generate Mesh** — set the domain, quality, minimum cell size and
-   the initial cell values, then **Generate**.
+3. **Model → Generate Mesh** — in the panel beside the map, set the terrain,
+   the cell sizes and what each layer does, preview the sizes, then **Generate**.
 4. Inspect and correct the mesh on the **Mesh 2D** tab: vertex elevations, cell
    parameters, edge boundary conditions.
 5. Assign spatially varying cell data from a raster or a shapefile.
@@ -57,7 +58,7 @@ layer (\ref manual_layers). Two things must be right before you generate:
 - **Horizontal CRS.** The mesh is built in the model's CRS. When the raster's
   CRS differs, the pipeline builds a mesh→DTM transform and reprojects the
   sampled points, so a mismatch is handled — but a *missing* raster CRS is not.
-- **Vertical unit.** The **Generate 2D Mesh** dialog reports the DTM vertical
+- **Vertical unit.** The **Generate 2D Mesh** panel reports the DTM vertical
   unit it detected from the raster's CRS metadata and derives a **Z conversion
   (×)** factor from it and the chosen mesh vertical unit. Check both; a
   meters-versus-feet mistake is invisible in the mesh and fatal in the run.
@@ -69,26 +70,120 @@ editing, in three groups:
 
 | Group | Control | What it does |
 | --- | --- | --- |
-| **Active Terrain** | Raster combo | The raster used for Z sampling and invert estimation; **(none)** disables it |
+| **Active Terrain** | Raster combo | The raster used for Z sampling and invert estimation; **(none)** disables it. **Online terrain (Mapterhorn)** downloads one, see below |
 | **Vertical Units** | **DEM** combo | The DEM's vertical unit — **m (meters)** or **ft (feet)** |
 | | **×** factor | Multiplier applied to raw DEM values to reach model vertical units; derived from the two units, editable |
 | **Invert Offsets** | **Node Δ** | Signed offset added to the converted DEM elevation for a new node's invert |
 | | **Link Δ** | Signed offset applied at each link endpoint, used to estimate conduit slope |
 | **Profile** | **Terrain Profile** | Trace a polyline and plot the terrain elevation along it — see \ref manual_profile_plots |
 
-### The Generate 2D Mesh dialog
+### Saving online terrain for a rough mesh {#manual_save_online_terrain}
 
-**Model → Generate Mesh** opens a tabbed dialog — **Sources**, **Quality**,
-**Hydraulics**, and **Run log** — with the output destination in a fixed
-footer. Generation runs
-in the background with a progress bar and a live stage label; **Cancel
-Generation** stops it cleanly at the next stage boundary.
+Without a DTM of your own, a rough model can take its terrain from the free
+[Mapterhorn](https://mapterhorn.com) service. **Save Online Terrain as Raster…**
+downloads an area once and adds it to the project as a raster layer, which the
+mesher then samples like any other. It is in the **Model** menu and on the
+**Terrain** tab, and needs a map with a real-world coordinate system.
 
-The **Quality settings** navigation column is docked beside its settings page.
-Drag its title bar to move it to the left or right, or float it as a separate
-panel. Its minimum width follows the longest category name and the current font,
-so category labels stay readable when text is enlarged. The text column fills
-the navigation panel and follows its width as the dock or dialog is resized.
+| Choice | What it does |
+|---|---|
+| **Area** | **The model and a margin**, **What the 2D map shows**, or **A box drawn on the map**. **Draw…** hides the dialog until you have dragged a box on the 2D map or the 3D view; `Esc` goes back without one. |
+| **Contents** | Shown when the project has an active terrain. **Online terrain only**, or your terrain **with online terrain in its gaps**: one raster to mesh from |
+| **Detail** | Cells as large as the 3D view's online terrain (10 to 19 m, worldwide), or half or a quarter of that where the service has finer data |
+| **Add to heights** | One value added to every online height, to bring the terrain to your model's vertical datum. Your own terrain is not changed. |
+| **File** | A GeoTIFF, beside the project by default. An existing file is never replaced. |
+
+The dialog shows the raster's size and the number of tiles before anything is
+downloaded; one raster can take up to 256 tiles. **Save** is also your yes to
+that download, whatever the preference for online terrain says. If any part of
+the area is missing or the download fails, no file is written.
+
+With **Contents** set to fill your terrain, the raster has your terrain where it
+has data, read at the cell size of **Detail**, so a fine DTM loses detail. Around
+each gap the two blend over 4 cells. Keep your own DTM for the parts that
+need its detail. The new raster joins the DEM list on the **Terrain** tab; choose
+it there to use it.
+
+**Online terrain (Mapterhorn)**, last in the Terrain tab's DEM list, does this in
+one step. It downloads the model and a margin of 500 m (1,500 ft in US units) at
+the worldwide detail into *model*`_mapterhorn.tif` beside the model, and makes it
+the active terrain, listed as **Mapterhorn**. Picking it again downloads it
+afresh into a new file and takes the earlier one off the map; that file stays on
+disk. The list keeps its terrain until the download is done, and **Cancel** or a
+failure leaves it as it was. A model that has not been saved, or that has no
+network yet, gets the dialog instead. The Terrain tab shows for any map with a
+real-world coordinate system, so a project with no raster can start here.
+
+Use it for rough models only. Much of the world comes from a 30 m *surface*
+model, so buildings and trees are in the heights, and they can be meters off
+your model's datum. Compare them with a few known ground levels, such as
+manhole rims, before you rely on the mesh. The file holds heights in meters on
+every map, and its properties name the source, the date, the zoom and the value
+you added.
+
+### The Generate 2D Mesh panel
+
+**Model → Generate Mesh** opens the meshing panel in a dock beside the map, so the
+map stays usable while you set it up: draw a size zone, check a layer, or look at
+the size preview. Drag the dock's title bar to move it, or float it as a window.
+**Close** (or closing the dock) keeps the settings; choosing **Generate Mesh**
+again shows the same panel. The panel belongs to one project window: switching to
+another project closes it, and saving the project stores its current settings.
+
+The **Steps** column lists eight pages, top to bottom in the order a mesh is
+usually set up:
+
+| Page | What it holds |
+| --- | --- |
+| **Area and terrain** | The terrain raster and the mesh area. *Advanced:* vertical units and Z conversion, elevation interpolation without a raster, boundary trimming and source limits |
+| **Cell sizes** | Minimum and maximum cell size, transition rate, and the **Layers that shape the mesh** table. *Advanced:* sizing rules, minimum delivered edge, local refinement, cell shape |
+| **Rivers and channels** | Corridor settings for each row used as a river or channel. *Advanced:* quad modes, required mapped quads, streets, conduit strips, patch planning |
+| **Terrain fit** | Refine to match terrain, elevation tolerance, align edges with terrain features, **Thin flat ground** (with slope match). *Advanced:* break-line detection |
+| **Pipes and nodes** | Nodes, conduits and subcatchments in the mesh; mapping nodes after generation. *Advanced:* rim elevations, flatten radius, node separation, coupleable nodes, subcatchment IDs |
+| **Cell values** | Roughness, initial condition and the region defaults table |
+| **Run log** | Messages of the current generation. *Advanced:* cell budget and terrain cache |
+| **Constraint preview** | The result of **Preview constraints…** |
+
+Each page shows its everyday settings; **Advanced** at the foot of a page opens
+the rest. The output destination and the buttons stay in the footer whatever page
+is shown. Generation runs in the background with a progress bar and a live stage
+label; **Cancel Generation** stops it cleanly at the next stage boundary.
+
+\fig{19_mesh_panel_area_and_terrain.png, The meshing panel docked beside the map on its Area and terrain page}
+
+**Preview sizes** draws, on the map, the largest cell the size rules allow:
+squares coloured from red (fine) to blue (coarse), finer where size zones, refined
+features or the transition rate ask for smaller cells. It redraws about half a
+second after a size or a layer use changes, and the footer gives an estimate:
+"About N cells (±45%), before terrain fitting". The estimate counts the size
+field's equilateral triangles over the mesh area plus the extra cells short input
+edges force, scaled by factors measured on three example models; it does not
+triangulate. Quad areas are counted as triangles, so river quads make the mesh
+smaller than the estimate; terrain fitting and a minimum angle above 28° add
+cells — above 28° shape refinement can multiply the count several times, and the
+footer says so. Turn **Preview sizes** off to take the
+squares off the map.
+
+#### Where the old dialog's controls went
+
+| Old place | Now |
+| --- | --- |
+| Sources: DTM raster, domain | Area and terrain |
+| Sources: vertical units, Z conversion; elevation interpolation (no DTM) | Area and terrain → Advanced |
+| Quality → Boundaries; Quality → Source limits | Area and terrain → Advanced |
+| Sources: boundary polygon, constraining points and lines | Cell sizes → **Layers that shape the mesh** (**Mesh area**, **Fixed point**, **Break line**) |
+| Quality → Cell size: minimum, maximum, transition | Cell sizes |
+| Quality → Cell size: sizing rules, minimum delivered edge; Local refinement; Cell shape | Cell sizes → Advanced |
+| Sources: rivers and channels; Quality → Corridors | Rivers and channels |
+| Quality → Quads and regions (quads, mapped, streets, strips, patch planning) | Rivers and channels → Advanced |
+| Quality → Terrain accuracy: refine, elevation tolerance; Terrain features: align edges | Terrain fit |
+| Quality → Terrain accuracy: tolerance rule, reference, averaging | Terrain fit → **Advanced terrain settings** |
+| Quality → Terrain features: detection tolerance, breakline length, maximum breaklines | Terrain fit → Advanced |
+| Quality → Cell shape: remove unnecessary vertices (and its advanced settings) | Terrain fit → **Thin flat ground** |
+| Sources: 1D geometry influence; 1D ↔ 2D coupling | Pipes and nodes (rim, flatten radius, separation and coupleable nodes under Advanced) |
+| Quality → Quads and regions: subcatchment IDs | Pipes and nodes → Advanced |
+| Hydraulics | Cell values |
+| Quality → Limits: cell budget, terrain cache | Run log → Advanced |
 
 The **Run log** opens when generation starts and remains available afterward.
 It lists elapsed times, stages, diagnostics, and separate triangle/quad counts;
@@ -109,29 +204,62 @@ The final report distinguishes completion, completion with exceptions, cancellat
 failure, and a resource limit. A resource-limited candidate is **not applied** to
 the project; the previous mesh remains available. Review its report and adjust
 the cell budget or requested resolution before generating again. Successful
-generation leaves the dialog open for review; **Close** returns to the map.
+generation leaves the panel open for review.
 
-\fig{19_generate_mesh_sources.png, The Generate 2D Mesh dialog on the Sources tab}
-
-**Sources tab — Sources group**
+**Area and terrain page**
 
 | Control | What it does |
 | --- | --- |
 | **DTM raster** | The raster sampled for elevations; **(none)** falls back to interpolating from junction rim elevations |
-| **DTM vertical unit** | Read-only, auto-detected from the raster CRS |
-| **Mesh vertical unit** | **Automatic (as the engine reads the mesh)**, **Meters (m)** or **Feet (ft)**. The engine reads elevations in meters when the model's coordinate system is in meters (the mesh is written as SI), else in the model's length unit; another choice is refused, as is a coordinate system in any other unit (feet with SI flow units, for example). Rims and the initial depth are converted to it |
-| **Z conversion (×)** | Multiplier applied to every raw DTM Z before it is written to the mesh; recomputed from the two units above, editable |
-| **Domain** | Read-only summary of the meshing domain (the model extent when no boundary layer is chosen) |
+| **DTM vertical unit** (Advanced) | Read-only, auto-detected from the raster CRS |
+| **Mesh vertical unit** (Advanced) | **Automatic (as the engine reads the mesh)**, **Meters (m)** or **Feet (ft)**. The engine reads elevations in meters when the model's coordinate system is in meters (the mesh is written as SI), else in the model's length unit; another choice is refused, as is a coordinate system in any other unit (feet with SI flow units, for example). Rims and the initial depth are converted to it |
+| **Z conversion (×)** (Advanced) | Multiplier applied to every raw DTM Z before it is written to the mesh; recomputed from the two units above, editable |
+| **Domain** | Read-only summary of the meshing domain (the model extent when no layer is used as **Mesh area**) |
 
-**Auxiliary feature layers (optional)**
+**Cell sizes page — Layers that shape the mesh**
 
-| Control | What it does |
-| --- | --- |
-| **Boundary polygon** | The polygon layer whose features define the meshing boundary. Interior rings become holes that the mesher leaves unmeshed. **(none)** falls back to the SWMM model bounding rectangle plus 5%; **Use SWMM subcatchment polygons** dissolves the subcatchments into the boundary |
-| **Constraining points** | A checkable list of point layers; every feature becomes a Steiner point. Layers with 3D geometry also offer **use feature Z** |
-| **Constraining lines** | A checkable list of line layers; every feature becomes a constraint segment, so the mesh has edges along it. Breaklines, walls, curbs and road centerlines belong here |
+One table lists every feature layer of the project and the SWMM subcatchments.
+**Use as** says what a layer does to the mesh; the choices offered follow the
+layer's geometry.
 
-**1D geometry influence (optional)** — these shape the PSLG only; the 1D–2D
+| Use as | What it does | Geometry |
+| --- | --- | --- |
+| **Not used** | Nothing | Any |
+| **Mesh area** | The mesh covers these polygons; interior rings become holes. With no mesh area the domain is the SWMM model's bounding rectangle plus 5% | Polygons, subcatchments |
+| **Size zone** | No cell touching a polygon is larger than its **Largest cell** | Polygons |
+| **Region** | Outlines become cell edges and tag the cells; four-sided regions get quads | Polygons |
+| **Building (hole)** | Leaves these polygons out of the mesh, so water flows around them and roofs can drain to the cells beside them (\ref manual_roof_cells) | Polygons |
+| **Break line** | Cell edges along every line (breaklines, walls, curbs, road centerlines) | Lines |
+| **River or channel** | Rows of quads along the selected lines; set them on **Rivers and channels** | Lines |
+| **Fixed point** | A mesh vertex at every point | Points |
+
+**Largest cell** is the size of a size zone, or a cap on the cells along a line or
+around a point; blank means no cap. **Use Z** takes elevations from 3D features.
+
+**Draw size zone on map** starts drawing a polygon in the "Mesh size zones" layer
+(created the first time) with the size beside the button; the panel stays open,
+and the drawn layer is used as a size zone. **Simplify footprints to the minimum
+cell size** generalizes polygon outlines that are finer than the minimum cell size.
+
+**Rivers and channels page — corridors.** Select centerlines, or the two bank lines
+of a channel, on the map and choose **Add selected features**; each corridor is a row
+of the table below the form, where its values can be changed.
+
+| Field | What it does | New corridor |
+| --- | --- | --- |
+| **Corridor input** | **Centerline with width**, or **Bank pair**, whose width comes from the two banks | Centerline with width |
+| **Total width / Width field** | Centerlines only: one width, or a numeric field per feature | 10 |
+| **Across cells** | Cells across the width | 2 |
+| **Cell shape (length ÷ width)** | Each cell is this many times as long as it is wide, from 1 to 5, so the rows follow the channel. A bank pair shortens cells where the channel bends (no cell turns the flow by more than 15°) and where a bank would stray more than a tenth of the width from a cell edge. **0** spaces cells by **Along spacing** instead | 3 |
+| **Along spacing** | Used when **Cell shape** is 0; 0 keeps the line's own vertices | 0 |
+| **Manning's n** | Roughness of the corridor's cells, from 0.001 to 1; blank uses the n on **Cell values**. Rows with the same region tag must have the same n | Blank |
+| **Fit channel cells to the terrain** | On: with **Unified patch planning** or a tolerance that scales with cell size, the corridor's cells are held to the terrain tolerance like other cells, and generation stops with a message where they miss it. Off: the cells keep the corridor's layout where the ground is rough, and the Run log counts them | On |
+| **Region tag** | Tags the corridor's cells; blank tags them by feature | Blank |
+
+Corridors saved before **Cell shape** existed load with shape 0, the default n and
+terrain fit on, so they give the same mesh.
+
+**Pipes and nodes page — 1D geometry influence** — these shape the PSLG only; the 1D–2D
 coupling itself is authored after generation.
 
 | Control | What it does |
@@ -143,7 +271,7 @@ coupling itself is authored after generation.
 | **Flatten terrain within radius** | Forces every terrain or refinement vertex within this radius of a node to that node's rim elevation, removing the slivers that terrain/rim misalignment creates. **(off)** at 0 |
 | **Enforce minimum node separation** | A node candidate closer than this to an already-kept node is not pinned as a vertex; it stays in the coupling list and the post-generation mapper couples it to its containing cell instead. **On by default** |
 
-**1D ↔ 2D coupling**
+**Pipes and nodes page — 1D ↔ 2D coupling**
 
 | Control | What it does |
 | --- | --- |
@@ -151,8 +279,8 @@ coupling itself is authored after generation.
 | **Map only coupleable nodes** | On by default. Filters out nodes whose effective structure is `NONE`; does not change the geometry-influence controls above |
 | **Set coupleable…** | Opens the node selector to stage eligibility and structure changes, filter by category/name or map selection, and Apply as one undo step. The readout reports eligible nodes; it is not a count of successful spatial mappings |
 
-**Elevation interpolation (no DTM)** — the whole group is disabled while a DTM
-is selected.
+**Area and terrain → Advanced — Elevation interpolation (no DTM)** — the whole
+group is disabled while a DTM is selected.
 
 | Control | What it does |
 | --- | --- |
@@ -160,15 +288,13 @@ is selected.
 | **NN variant** | **Sibson (area-stealing)** or **Laplace (edge-ratio)**; natural neighbor falls back to IDW outside the seed convex hull |
 | **IDW power** | Shepard exponent |
 
-\fig{19_generate_mesh_quality.png, The Quality tab with categories on the left and settings on the right}
+\fig{19_mesh_panel_cell_sizes.png, The Cell sizes page with the cell size limits above the layers table}
 
-**Quality tab — Resolution and terrain accuracy**
+**Cell sizes and Terrain fit pages — Resolution and terrain accuracy**
 
-Select a category on the left to show its settings on the right: **Cell size**,
-**Local refinement**, **Terrain accuracy**, **Terrain features**, **Cell shape**,
-**Quads and regions**, **Corridors**, **Boundaries**, **Source limits**, or **Limits**. Only the selected
-page scrolls; the category list and generation buttons remain available.
-The region and corridor links in Local refinement open the corresponding page.
+Only the selected page scrolls; the Steps column and the buttons remain
+available. The region and corridor links in Local refinement open the
+corresponding page.
 
 The constrained Delaunay generator starts with coarse cells and inserts vertices
 where size, angle, geometry or terrain accuracy requires them. It compares the
@@ -178,18 +304,36 @@ node-removal controls are no longer used.
 
 | Control | What it does | Default |
 | --- | --- | --- |
-| **Minimum target cell size** | Stops discretionary size and terrain refinement at this scale. Required geometry and shape repair can produce smaller cells, reported after generation | 20 ft / 6.096 m |
-| **Maximum target cell size** | **No limit** or an independent length in ft/m. No limit allows coarsening wherever terrain, geometry and local targets permit | No limit |
-| **Refine near selected features** | Optional extra refinement near included nodes, lines and rings. Its target inherits the minimum or uses a custom length. Source geometry remains included when this is off | Off |
-| **Refine to match terrain** | Refine actual triangles against the selected DEM reference | On |
-| **Elevation tolerance** | Allowed vertical deviation. Automatic estimates the larger of 0.1 m and three detected whole-unit elevation increments; the resolved value is reported | Automatic estimate |
-| **Terrain reference** | **Averaged DEM** or **Full DEM**. Averaging follows the minimum target unless a custom scale is chosen in Terrain accuracy | Averaged DEM |
-| **Align edges with terrain features** | Detect ridges, banks and slope breaks as constrained mesh edges | On |
-| **Terrain features** | Independent breakline detection tolerance, minimum line length and line count | Breakline estimates automatic; minimum length four times minimum target |
-| **Size transition rate** (Cell size) | Background-field growth; verified/strict rules also audit the ratio of nominal sizes across shared cell faces. Any finite value at least 1.05, with no fixed upper cap | 2 |
-| **Advanced terrain settings** (Terrain accuracy) | Terrain refinement method and direct DEM reading | Adaptive elevation error; use a local copy |
+| **Minimum target cell size** (Cell sizes) | Stops discretionary size and terrain refinement at this scale. Required geometry and shape repair can produce smaller cells, reported after generation | 20 ft / 6.096 m |
+| **Maximum target cell size** (Cell sizes) | **No limit** or an independent length in ft/m. No limit allows coarsening wherever terrain, geometry and local targets permit | No limit |
+| **Refine near selected features** (Cell sizes → Advanced) | Optional extra refinement near included nodes, lines and rings. Its target inherits the minimum or uses a custom length. Source geometry remains included when this is off | Off |
+| **Refine to match terrain** (Terrain fit) | Refine actual triangles against the selected DEM reference | On |
+| **Elevation tolerance** (Terrain fit) | Allowed vertical deviation. Automatic estimates the larger of 0.1 m and three detected whole-unit elevation increments; the resolved value is reported | Automatic estimate |
+| **Terrain reference** (Terrain fit → Advanced terrain settings) | **Averaged DEM** or **Full DEM**. Averaging follows the minimum target unless a custom scale is chosen in Terrain accuracy | Averaged DEM |
+| **Align edges with terrain features** (Terrain fit) | Detect ridges, banks and slope breaks as constrained mesh edges | On |
+| **Break-line detection** (Terrain fit → Advanced) | Independent breakline detection tolerance, minimum line length and line count | Breakline estimates automatic; minimum length four times minimum target |
+| **Size transition rate** (Cell sizes) | Background-field growth; verified/strict rules also audit the ratio of nominal sizes across shared cell faces. Any finite value at least 1.05, with no fixed upper cap | 2 |
+| **Advanced terrain settings** (Terrain fit) | Terrain refinement method and direct DEM reading | Adaptive elevation error; use a local copy |
 
-**Sizing rules**, on **Cell size**, selects a versioned contract. **Legacy
+**Hierarchical (refinable)**, the fourth **Terrain refinement method**, builds the
+mesh at the target cell size with no terrain sizing of its own, then splits every
+cell whose terrain error exceeds the **Elevation tolerance** into four, level by
+level, up to **Largest refinement level** (1 to 4), through the engine's refinement
+forest (2:1 balance, green closure). Each new midpoint takes the terrain elevation
+at that point, and the Averaged DEM is averaged at the finest cell size by default.
+The mesh keeps its refinement tree (`[2D_REFINEMENT]`), so the engine can coarsen it
+where the water is flat and return to the authored cells where it is not. The
+results of such a run (`AMR DYNAMIC`) offer a **Surface — Refinement level (derived)**
+field: the tree level of the run cell holding each cell at each report (0 for a base
+triangle; a cell kept as authored shows its own level). Such a
+mesh is all triangles: automatic quads are off for the run and authored quad regions
+or patches are refused. The summary reports the cells the level cap left above the
+tolerance. A channel burn changes cells, so it drops the tree and says so. A tree
+that no longer matches the cells is ignored with a warning under `AMR OFF`; under
+`AMR DYNAMIC` the run stops at start. Regenerate to restore it. The run mode and its
+tolerances are on *Simulation Options* › *2D Surface Routing* › **Adaptive Mesh**.
+
+**Sizing rules**, on **Cell sizes → Advanced**, selects a versioned contract. **Legacy
 targets** retains saved construction behavior. **Verified sizes — report
 exceptions** applies footprint size limits and bounded local repair, then reports
 unresolved limits. **Strict sizes — refuse unmet limits** uses the same
@@ -256,20 +400,22 @@ measurements.
 
 | Control | What it does | Default |
 | --- | --- | --- |
-| **Minimum angle** | Smallest requested triangle angle; constrained acute corners and fixed strips can prevent it | 33° |
-| **Prioritize worst triangle angles** | Process poor angles first; turn off to compare FIFO refinement | On |
-| **Quads between facing break lines** | Build aligned quads in suitable streets and ditches | On |
+| **Minimum angle** (Cell sizes → Advanced) | Smallest requested triangle angle; constrained acute corners and fixed strips can prevent it. Above 30° with **Seed near-equilateral points** on, and near 33° in any case, shape refinement can cascade and give several times the cells the sizes ask for; the cell estimate holds up to 28° | 28° |
+| **Prioritize worst triangle angles** (Cell sizes → Advanced) | Process poor angles first; turn off to compare FIFO refinement | On |
+| **Shape passes** (Cell sizes → Advanced) | After thinning, passes that move free vertices toward equilateral triangles when the move keeps every check: the minimum angle, local sizes and, with terrain fitting, the elevation tolerance. Constraint, node and quad-region vertices never move. They add no cells. Settings saved before this control existed load with it off | 3 |
+| **Quads between facing break lines** (Rivers and channels → Advanced) | Build aligned quads in suitable streets and ditches | On |
 | **Conduit quad strip width / region layer / corridors** | Explicit local alignment and spacing requirements | 10 ft / 3.048 m conduit strips; no region override |
-| **Trim boundary vertices: max turn / max deviation** | Simplify boundary, hole and auxiliary-line geometry within the requested deviation | 5° / minimum target ÷ 10 |
-| **Cell budget** | Stop refinement and report the unmet requirements at the resource limit | 20,000,000 |
-| **Terrain cache** | Budget per DEM-tile or feature-mask cache. **Automatic** uses one eighth of physical memory, from 256 MiB to 8 GiB. A larger cache speeds up large DEMs and never changes the mesh. Large feature masks spill to disk; mesh arrays, summaries and feature chains use additional memory | Automatic |
+| **Conduit strip cell shape** (Rivers and channels → Advanced) | Largest length over width of conduit strip cells; the cell size along the conduit still caps the length | 2 |
+| **Trim boundary vertices: max turn / max deviation** (Area and terrain → Advanced) | Simplify boundary, hole and auxiliary-line geometry within the requested deviation | 5° / minimum target ÷ 10 |
+| **Cell budget** (Run log → Advanced) | Stop refinement and report the unmet requirements at the resource limit | 20,000,000 |
+| **Terrain cache** (Run log → Advanced) | Budget per DEM-tile or feature-mask cache. **Automatic** uses one eighth of physical memory, from 256 MiB to 8 GiB. A larger cache speeds up large DEMs and never changes the mesh. Large feature masks spill to disk; mesh arrays, summaries and feature chains use additional memory | Automatic |
 
 **Off (triangles only)** disables all generated quad sources, including conduit
 strips and four-sided regions. Region outlines, tags and local sizes still apply.
 A prebuilt quad patch conflicts with this mode: remove the patch or enable quads.
 The mixed modes prefer quads where they fit; they do not target a quad percentage.
 
-On **Quality → Quads and regions**, choose **Unified patch planning** to plan
+On **Rivers and channels → Advanced**, choose **Unified patch planning** to plan
 mapped regions and open blocks before triangulating the remaining area. This
 selects verified sizing unless strict sizing is already active. Saved projects
 keep legacy routing until changed.
@@ -277,7 +423,7 @@ keep legacy routing until changed.
 | Cell choice | Unified behavior |
 | --- | --- |
 | Global triangles only | Every generated region/strip uses triangles; an explicit required quad is a conflict |
-| Region `cells=triangles` | Keep that region triangular, overriding the dialog's default requirement |
+| Region `cells=triangles` | Keep that region triangular, overriding the panel's default requirement |
 | Region `cells=auto` or empty | Prefer a mapped patch where geometry, size, angle and terrain permit; otherwise retain its outline and fill with triangles |
 | Region `cells=required_quads` | Require a conforming mapped patch; stop with a reason if bounded repair cannot meet its limits |
 | **Require mapped quads in selected regions** | Apply the hard requirement to selected regions unless their feature explicitly requests triangles |
@@ -303,7 +449,7 @@ percentage. Full delivered geometry, sizing and terrain checks still run after
 assembly. These checks do not guarantee every triangle's requested angle or terrain
 tolerance; inspect the reported exceptions and strict-size outcome.
 
-On **Quality → Boundaries**, **Default geometry policy** controls source cleanup:
+On **Area and terrain → Advanced → Boundaries**, **Default geometry policy** controls source cleanup:
 
 - **Use existing trimming settings** keeps the previous trimming and footprint-handling recipe.
 - **Preserve authored geometry** skips discretionary source trimming and footprint generalization.
@@ -322,14 +468,14 @@ existing recipes keep their previous mode until changed.
 In preserve/bounded modes, auxiliary line features can override the default through `mesh_simplify`
 (`inherit`, `preserve`, or `simplify`), `mesh_xy_tol` (mesh horizontal units), and
 `mesh_z_tol` (mesh elevation units, after the configured source conversion). Invalid
-override values stop the run. **Quality → Source limits** sets preserve/simplify
+override values stop the run. **Area and terrain → Advanced → Source limits** sets preserve/simplify
 and optional XY, elevation, corner, ring-area and clearance limits for a boundary
 source or line layer. These limits are used only when the **Boundaries** default
 geometry policy is **Preserve authored geometry** or **Bounded simplification**;
 the page links back to it otherwise. An unchecked limit inherits the **Boundaries** default. Feature attributes
 take precedence over the source settings. Conduits inherit preservation unless
-explicitly changed. Selecting a source here does not include it: include layers
-on **Sources**. These overrides are saved with the project in physical units;
+explicitly changed. Selecting a source here does not include it: give the layer a use
+in the **Cell sizes** layers table. These overrides are saved with the project in physical units;
 changing display units does not change the limits. Unavailable saved sources
 remain listed so their settings can be reviewed or reset.
 
@@ -356,8 +502,10 @@ the full geometry. Changing an input marks the preview stale. Polygon preparatio
 may dissolve selected polygons before this comparison, so the overlay compares
 prepared constraints rather than the undissolved GIS features.
 
-**Remove unnecessary vertices after refinement**, on **Cell shape**, optionally
-reduces cell count while retaining the minimum-angle rules, local target size and
+\fig{19_mesh_panel_terrain_fit.png, The Terrain fit page with terrain accuracy and terrain features}
+
+**Remove unnecessary vertices after refinement**, on **Terrain fit → Thin flat
+ground**, optionally reduces cell count while retaining the minimum-angle rules, local target size and
 certified elevation tolerance. It never removes the mesh's input representation
 of a feature: node pins, constraint vertices and quad-region vertices are retained.
 Only free vertices added during meshing can be removed. Triangle-only regions
@@ -371,6 +519,17 @@ removal, so rejection counts are not unique vertex counts. With **No limit**, fl
 open areas can become large triangles; set a maximum target when their size matters.
 The log distinguishes unavailable terrain certification, no eligible free vertices,
 and attempted removals that were all rejected by the geometry or accuracy checks.
+
+**Slope match**, under **Thin flat ground**, keeps a vertex when removing it would
+tilt a cell more than this angle away from the terrain's slope under it: the
+largest angle between the cell's normal and the terrain normals of the raster
+samples inside it, with elevations scaled by the vertical unit. Gentle swales
+and road crowns then stay even where they are within the elevation tolerance.
+**off** (0) by default; it needs adaptive terrain fitting on a terrain raster and
+is turned off for a run without one, with a note in the Run log. The Run log
+reports the removals it refused, the shape-pass moves, and the share of triangles
+near equilateral (angles from 45° to 75°) and of quads near rectangular (corners
+from 80° to 100°).
 
 Final verification uses the exported geometry and elevations. Fixed strips,
 minimum spacing, missing DEM data or prescribed rim elevations may prevent the
@@ -387,17 +546,15 @@ Existing projects migrate their multiplier to an explicit finite maximum, and
 copy their old elevation tolerance into an independent breakline threshold.
 Saved values, including 20 ft tolerances, are retained. The stronger minimum
 stop can change regenerated meshes; existing mesh files are not changed merely
-by opening the dialog.
+by opening the panel.
 
-The dialog remembers its settings when closed, including **Close** without
+The panel remembers its settings when closed, including **Close** without
 Generate. It reloads them on reopening; saving the project also stores them in
 the `.oswp` sidecar. Distances are stored in canonical units, and layer choices
 use stable layer identifiers. The last generation's cell count and terrain
-result appear in the Quality tab.
+result appear on the Cell sizes page.
 
-\fig{19_generate_mesh_hydraulics.png, The Hydraulics tab with the initial cell values and the region defaults table}
-
-**Hydraulics tab — Initial cell values**
+**Cell values page — Initial cell values**
 
 | Control | What it does | Writes |
 | --- | --- | --- |
@@ -472,7 +629,7 @@ in [MeshKit's native API](https://github.com/HydroCouple/Meshkit/blob/v0.3.0/NAT
 Existing projects retain constant elevation tolerance and the existing flatness
 order. These new choices are opt-in and select verified sizing when needed.
 
-On **Quality → Cell shape**, enable **Remove unnecessary vertices after
+On **Terrain fit → Thin flat ground**, enable **Remove unnecessary vertices after
 refinement**, then open **Advanced coarsening settings → Removal order →
 Resolution and flatness**. The order favors redundant sampling relative to the
 prescribed target and uses compatible physical units for facet normals. It keeps
@@ -480,7 +637,7 @@ one queue entry per vertex. Switching the checkbox off disables removal. The
 order does not grant permission to remove a boundary, hole, line, node, or fixed
 patch vertex, or to exceed the target size, angle, or terrain checks.
 
-On **Quality → Terrain accuracy → Tolerance rule**, choose **Scale with target
+On **Terrain fit → Advanced terrain settings → Tolerance rule**, choose **Scale with target
 cell size (experimental)**. Under **Advanced terrain settings**, set the target
 size at the reference tolerance, an optional smallest tolerance, and a largest
 tolerance. Zero largest tolerance uses the ordinary elevation tolerance. The
@@ -611,7 +768,7 @@ select. Every command is also under **Model → Mesh →**.
 | **Mesh** | **Mesh:** the active mesh every other command acts on · **Auto-couple Nodes** · **Remap 1D↔2D** · **Burn Channels**. The elevation under the cursor is shown in the status bar |
 | **Process** | **Surface Flow**, **Infiltration**, **Groundwater**, **Surface Quality**, **Snow** or **Heat**. The next group shows that process's commands when it has any. Surface Flow values are edited in Properties or the Attribute Table, so it has no command group. A process that is switched off reads, for example, "Snow — off", and its tooltip says where to switch it on. **Model → Mesh → Process** offers the same choice |
 | **Select** | **Cells**, **Edges** and **Vertices** tools · **Clear Selection** · **Edit in Table**, which opens the Attribute Table on the selected element kind |
-| *Process group* | **Infiltration:** Infiltration to Selection…, Review Ownership… · **Groundwater:** Assign Groundwater…, Aquifer Properties…, State…, Edge Boundaries…, Node Beds… · **Surface Quality:** Surface Quality…, Assign Surface Quality… · **Snow:** Assign Snow… · **Heat:** Heat Properties from Raster… |
+| *Process group* | **Infiltration:** Infiltration to Selection…, Review Ownership… · **Groundwater:** Groundwater Panel, Assign Spatial Values, Model Settings, State · **Surface Quality:** Surface Quality…, Assign Surface Quality… · **Snow:** Assign Snow… · **Heat:** Heat Properties from Raster… |
 | **Cell Data** | **From Raster…**, **From Shapefile…** |
 | **Profile** | **Mesh Profile**, the bed and terrain profile tracer |
 
@@ -629,8 +786,7 @@ process's records cannot be changed from any route:
 
 - **Assign Groundwater…** and **Assign Surface Quality…** are disabled, and
   their tooltip names the switch.
-- **Aquifer Properties…**, **Edge Boundaries…**, **Node Beds…** and **Surface
-  Quality…** still open, read-only, with the same explanation at the top, so
+- The **Groundwater** panel and **Surface Quality…** still open, read-only, with the same explanation at the top, so
   the records stay visible. **State…** is unaffected.
 - The **Edit…** button of the Properties **Groundwater** group and the
   attribute table's **Edit groundwater parameters…** are disabled with the
@@ -1094,6 +1250,54 @@ on save: it round-trips coupling maps, Manning's n, units and options that the
 lightweight GUI model does not retain, so syncing only the editable fields back
 into it is lossless for everything you did not touch.
 
+### Roofs that drain to the mesh {#manual_roof_cells}
+
+A roof can be a subcatchment whose runoff lands on the 2D mesh cells around its
+building, with no node or pipe. The building is a hole in the mesh, so rain is
+not counted twice.
+
+1. In the **Generate 2D Mesh** panel, set the building layer's use to
+   **Building (hole)** and generate the mesh.
+2. Choose **Mesh → Create Roof Subcatchments from Buildings…**. It makes one
+   subcatchment per building polygon, 100% impervious, with its area taken from
+   the polygon without courtyards. Choose the name field, rain gage, slope,
+   roughness and depression storage.
+   \fig{19_roof_create_from_buildings.png, Create Roof Subcatchments from Buildings}
+3. To convert subcatchments you already have, select them and choose
+   **Mesh → Deliver Roof Runoff to Cells…**, or right-click them in the
+   attribute table and choose **Deliver runoff to 2D mesh cells…**. For one
+   subcatchment, pick **2D mesh cells** in its **Outlet**; the **…** button
+   opens the same dialog.
+
+The dialog lists what each roof will receive and why a roof is not ready.
+**Apply** changes the ready ones and leaves the others, as one **Undo** step.
+
+| Choice | What it does |
+| --- | --- |
+| **Automatic** | The run finds the cells around the hole that holds the roof's outline and shares the runoff by edge length. It keeps working when the mesh is generated again |
+| **Chosen cells** | For one roof at a time. Pick cells on the map or type their numbers; the shares must add up to 1. Cell numbers change with a new mesh, so SWMMVis does not save one until these roofs are set to **Automatic**; choose their cells again after saving and reopening |
+
+\fig{19_roof_deliver_runoff.png, Deliver Runoff to 2D Mesh Cells with one roof ready and the reason the other two are not}
+
+The map draws a line from the subcatchment to each receiving cell. The mesh
+layer's **Roof Cells** row outlines those cells, and the cell table's **Roof
+runoff from** column names the roofs.
+
+SWMMVis checks the outlets when it saves, which it also does before a run. It
+does not save a model with an empty outlet, chosen cells that are not in the
+mesh, LID units on such a roof, or water age, heat transport or reaction washoff
+together with such roofs. It warns when a roof has no hole around it, when the
+mesh also covers the roof (its rain then counts twice), and when roofs share a
+hole.
+
+```
+[SUBCATCHMENTS]
+Roof1  RG1  *  0.01  100  10  1  0
+
+[2D_SUBCATCHMENT_CELL_MAP]
+Roof1
+```
+
 ### Rainfall on the mesh
 
 Rain reaches the 2D surface according to `[2D_OPTIONS] RAINFALL_MODE`, set on
@@ -1130,19 +1334,74 @@ coordinate of exactly (0,0) as unlocated.
 
 ### 2D groundwater
 
-**Aquifer Properties** and **State** in the **Mesh 2D** tab's **Groundwater**
-process group (or **Model → Mesh → Aquifer…** / **State & Diagnostics…**) open the
-operational groundwater editor. It edits aquifer properties and initial water
-state, preserving global, tag and cell inheritance. Values are checked before
-Apply; invalid or stale edits do not partially overwrite the model.
+The aquifer is edited in the **Groundwater** panel, beside the map. Open it with
+**Groundwater Panel** in the **Mesh 2D** tab's **Groundwater** process group,
+**Model → Mesh → Groundwater Panel**, or **View → Panels → Groundwater**. While it
+is open a click on the map picks mesh cells, and the line at the bottom of the map
+says what a click does. Every edit applies at once and is one undo step. A value
+that is not allowed is refused with the reason, and the stored value stays.
 
-The **Options** tab includes **Groundwater time stepping**:
+The panel has three parts:
+
+| Part | What you do there |
+|---|---|
+| **Zones** | One entry for each set of aquifer values, with its color on the map and the number of cells it governs. Choose a zone to outline its cells, or click a cell to choose its zone. The soil column shows the unsaturated soil in sand, its layers as dashed lines, and the saturated soil in blue. Drag the water table or the base in it, or type the values below. |
+| **Features** | Wells, edge boundaries, node beds and conduit links. Pick a kind, choose the button under it, then click the map. A drawing shows which way the water goes. |
+| **Chemistry** | For the zone chosen at the top: click the unsaturated or the saturated soil to see its reactions, then set starting values, sorption, decay and dispersivities. A grey value comes from all cells, a cell tag or all soil layers; its tooltip says which. |
+
+**Color map by** colors the cells by zone, or by one property such as
+conductivity or initial water table. The cells show the exact colors of the list,
+without the terrain color showing through; lower the opacity of the coloring's row in
+the Layers panel to see what is under it. The 2D map leaves hillshade out. In the 3D
+view the sun shades sloping cells while its hillshade is on. The coloring goes away
+when the panel is closed.
+
+**To make a zone**, click or drag across cells on the map and choose **New Zone**.
+**Give them a new tag** writes one row for the zone and tags its cells; infiltration,
+land use and water quality rows use the same tags. **Keep the cells' tags** writes one
+row for each cell and changes nothing else. The panel starts on the choice that
+changes nothing else. **Add Cells** moves the selected cells into the chosen zone.
+**Delete** removes a zone, and its cells take the values of the next row that covers
+them: a cell row comes before a tag row, and a tag row before the row for all cells.
+
+**Features stand on the map** as round markers while the panel is open, and edges
+with a boundary are drawn in red. Click a marker to open its feature. Boundary edges
+that touch and have equal values are listed as one group, and an edit sets all of
+them. Water that can enter through an edge needs a concentration for every species, so
+the panel adds 0 where there is none. **More settings** holds the rest, such as a
+well's coordinates or a bed's receiving cell.
+
+**Reactions** in groundwater are separate from the pipe reactions. A species without
+a groundwater reaction is carried and does not react. **Add** starts a reaction of
+the chosen species; its left side opens a menu with the form of the law and
+**Remove**. One soil layer can have its own reactions and starting values when the
+zone is solved in **Soil layers** and **Unsaturated chemistry** in **Groundwater Model
+Settings** is **Separate soil layers**.
+
+The **Groundwater** process group opens the rest:
+
+- **Assign Spatial Values** (**Model → Assign Groundwater…**) sets a property from a
+  raster, a shapefile or a constant, for the selected cells or the chosen zone.
+- **Model Settings** opens **Groundwater Model Settings**, with the settings that
+  apply to the whole model: soil and flow, pipes and nodes, time stepping, transport,
+  and soil heat.
+- **State** (**Model → Mesh → State & Diagnostics…**) reports the aquifer during and
+  after a run.
+
+**Edit as Table** in the panel opens **Groundwater Tables**, with every row of the
+aquifer for paste and bulk work. **Show on Map** selects the cells, nodes or conduits
+of the chosen rows and zooms to them. Opened from edge boundaries, the window offers
+**Set for Eligible Edges…** for the edges selected on the map. Edits in the settings
+and the tables wait for **Apply**.
+
+The **Time stepping** page of **Groundwater Model Settings** has:
 
 | Setting | Default | Use |
 |---|---|---|
 | Time stepping | Shared with surface | Choose Independent (experimental) for separate aquifer-cell time steps. |
 | Base interval | Automatic | Check cadence for independent stepping. **Automatic** uses 1 s, and 0.125 s for the cells that exchange with 1D nodes; clear it to type one interval for every cell. |
 | Maximum groundwater step | 3600 s | Maximum elapsed aquifer step. A maximum below the base interval is allowed. |
+| Check margin | Automatic | How long a cell may wait for a check after its accuracy limit asks for one. **Automatic** uses the surface Max time step. A smaller margin, such as 5 s, lets cells take longer steps and is usually faster. |
 | Storage budget fraction | 0.5 | Fraction of directional storage/head room used before requesting an update; greater than zero and at most one. |
 | Relative head-change budget | 0.05 | Scheduling budget, greater than zero and less than one, with a 0.01 m head floor. It is not a global accuracy guarantee. |
 | Also let groundwater stability limit the surface step | Off in Independent | Enables the groundwater stability limit on the surface base step for comparison. Shared always includes this limit. |
@@ -1161,8 +1420,8 @@ the current model. Spatial variation comes from aquifer properties and surface
 coverage; the ET policy and wilting suction apply to the whole mesh.
 
 Groundwater temperature transport carries water temperature. Porous soil heat
-storage and conduction are opt-in: select **Porous soil heat storage** under
-**Transport and thermal settings**, and enable groundwater and the required
+storage and conduction are opt-in: select **Porous soil heat storage** on the
+**Soil heat** page of **Groundwater Model Settings**, and enable groundwater and the required
 temperature/heat processes. Thermal boundaries, material mixing and fixed
 thermal resolution are edited there. SIGMA chemistry and thermal layers may
 use different resolutions. These thermal profiles retain first-order coupling.
@@ -1356,7 +1615,7 @@ two-stage and first-order files have no such attribute.
 A mesh layer's appearance is edited in its style panel, laid out like the 2D
 results panel: a checklist of rows under **Vertices**, **Edges** and **Cells**,
 then a **Layer** group with **Display** and the fixed **Boundary Conditions**,
-**Coupled Nodes**, **Coupled Cells** and **Groundwater Markers** rows. Each row
+**Coupled Nodes**, **Coupled Cells**, **Roof Cells** and **Groundwater Markers** rows. Each row
 colors the mesh by one attribute and is a sublayer of its own in the Layers
 panel and the legend, with its own visibility, opacity and paint order.
 Right-clicking a row in the Layers panel and choosing **Properties…** opens the

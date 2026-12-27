@@ -89,6 +89,11 @@ public:
      */
     void setLeftMargin(int px);
     /**
+     * @brief Align the tracks' right gutter with the elevation plot's (it widens for a color bar).
+     * @param[in] px Logical pixels; nonpositive is ignored. Repaints.
+     */
+    void setRightMargin(int px);
+    /**
      * @param[in] chainage Finite coordinate in section horizontal units, not snapped/clamped to a station or visible range. Nonfinite is ignored.
      * @note Stores/repaints and sends an accessibility value change even for equality; does not emit cursorChainageChanged(), allowing the host to synchronize without an echo. Negative values suppress station text but may still be stored.
      */
@@ -98,12 +103,27 @@ public:
      * @return Number of visible Scalar-role series; error/empty rows still count and reserve track space.
      */
     int trackCount() const;
+    /*! \brief The tracks' natural height: their minimum, so a scroll area or splitter fits them. */
+    QSize sizeHint() const override;
+    /** @brief The id of the series whose track (header and box) is under \p pos; empty if none. */
+    [[nodiscard]] QString seriesAt(const QPointF &pos) const;
 signals:
     /**
      * @brief Notify local mouse/keyboard movement of the shared cursor.
      * @param[in] chainage New stored coordinate; mouse positions clamp to visible X range while keyboard uses source stations, potentially outside it. Programmatic setters do not emit.
      */
     void cursorChainageChanged(double chainage);
+    /*! \brief A track's Remove button was clicked: drop the series \p seriesId. */
+    void removeRequested(const QString &seriesId);
+    /** @brief A left click (no drag) on a track: the Display panel opens its row. */
+    void trackClicked(const QString &seriesId);
+    /**
+     * @brief The user zoomed (wheel) or panned (middle-button drag) the chainage range.
+     * @param[in] xMinimum,xMaximum The new range, minimum below maximum.
+     * @note The dialog applies it to the elevation plot, whose range comes back through
+     * setViewRange(); the tracks already show it.
+     */
+    void viewRangeRequested(double xMinimum, double xMaximum);
 
 protected:
     /**
@@ -116,6 +136,13 @@ protected:
      * @param[in,out] event Borrowed Qt mouse event. Left-button X is clamped to the plot width independent of Y/track availability, then accepted; other buttons delegate to QWidget.
      */
     void mousePressEvent(QMouseEvent *event) override;
+    /*! \brief A pointing hand over a Remove button. */
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    /*! \brief Zoom the chainage range about the pointer, as the elevation plot does. */
+    void wheelEvent(QWheelEvent *event) override;
+    /*! \brief Ends a middle-button pan. */
+    void mouseReleaseEvent(QMouseEvent *event) override;
     /**
      * @brief Navigate sorted unique station chainages with Left/Right/Home/End.
      * @param[in,out] event Borrowed Qt key event. Navigation uses points from all additional series, including hidden/non-scalar/error rows; no built-in stations are added automatically. Empty/other-key cases delegate to QWidget.
@@ -126,7 +153,23 @@ protected:
 private:
     ProfileSection::Section m_section;
     double m_xMin = 0, m_xMax = 1, m_cursor = -1;
+    bool m_panActive = false; ///< middle-button drag in progress
+    double m_lastPanX = 0;    ///< pointer x at the last pan step
     int m_marginLeft = 64; ///< follows the elevation plot's left gutter (setLeftMargin)
+    int m_marginRight = 16; ///< follows the elevation plot's right gutter (setRightMargin)
+    int m_hoverRemove = -1; ///< the track whose Remove button is under the pointer
+    QString m_pressSeries;  ///< seriesAt() at the last left press, for trackClicked()
+    QPointF m_pressSeriesPos;
+    /*! \brief The visible scalar series, top to bottom. */
+    [[nodiscard]] QVector<const ProfileSection::SampledSeries *> tracks() const;
+    /*! \brief Track \p i's value box (the mock's 52 px box under its header). */
+    /*! \brief One track's height: the pane shared by the tracks, at least 72 px each. */
+    [[nodiscard]] double trackHeight() const;
+    [[nodiscard]] QRectF trackBox(int i) const;
+    /*! \brief Track \p i's Remove button: in the right gutter when it fits, else its header. */
+    [[nodiscard]] QRectF removeButton(int i) const;
+    /*! \brief The track under \p pos whose Remove button it is on, or -1. */
+    [[nodiscard]] int removeAt(const QPointF &pos) const;
     /**
      * @brief Replace the accessible description with cursor/navigation text and visible scalar-series provenance.
      * @note Does not emit the cursor signal or sample any source. Called after section/cursor changes.

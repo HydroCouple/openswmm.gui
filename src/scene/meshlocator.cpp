@@ -118,41 +118,58 @@ bool barycentric(double x, double y, const float *a, const float *b, const float
 
 /*!
  * \brief G-D2 (2026-12-16): the area of triangle \p a, \p b, \p c inside the rectangle
- *        [\p x0, \p x1] x [\p y0, \p y1]: the triangle clipped by each side in turn.
+ *        [\p x0, \p x1] x [\p y0, \p y1]: the triangle clipped by each side in turn. Step A
+ *        (2026-12-21): a side every point is inside of is skipped (its pass would keep the
+ *        polygon as it is), and the polygon goes back and forth between two buffers; the points
+ *        and the area come from the same expressions as before, so the areas are the same to the
+ *        bit. Adds to \p sides the sides it clips.
  */
 double areaInRect(const float *a, const float *b, const float *c, double x0, double y0, double x1,
-                  double y1)
+                  double y1, quint64 &sides)
 {
     // Each side adds a corner at most: seven after the four.
-    std::array<std::array<double, 2>, 8> poly{{{a[0], a[1]}, {b[0], b[1]}, {c[0], c[1]}}};
-    std::array<std::array<double, 2>, 8> next{};
+    std::array<std::array<double, 2>, 8> one{{{a[0], a[1]}, {b[0], b[1]}, {c[0], c[1]}}};
+    std::array<std::array<double, 2>, 8> two;
+    std::array<double, 2> *poly = one.data();
+    std::array<double, 2> *next = two.data();
     int n = 3;
     const int axes[4] = {0, 0, 1, 1};
     const double bounds[4] = {x0, x1, y0, y1};
     const double inward[4] = {1.0, -1.0, 1.0, -1.0};
+    double d[8]; // each point's distance inside the side
     for (int side = 0; side < 4; ++side) {
+        const std::size_t axis = std::size_t(axes[side]);
+        bool inside = true;
+        for (int i = 0; i < n; ++i) {
+            d[i] = inward[side] * (poly[i][axis] - bounds[side]);
+            inside = inside && d[i] >= 0.0;
+        }
+        if (inside)
+            continue;
+        ++sides;
         int m = 0;
         for (int i = 0; i < n; ++i) {
-            const std::array<double, 2> &p = poly[std::size_t(i)];
-            const std::array<double, 2> &q = poly[std::size_t((i + 1) % n)];
-            const double dp = inward[side] * (p[std::size_t(axes[side])] - bounds[side]);
-            const double dq = inward[side] * (q[std::size_t(axes[side])] - bounds[side]);
+            const int j = i + 1 == n ? 0 : i + 1;
+            const std::array<double, 2> &p = poly[i];
+            const std::array<double, 2> &q = poly[j];
+            const double dp = d[i];
+            const double dq = d[j];
             if (dp >= 0.0)
-                next[std::size_t(m++)] = p;
+                next[m++] = p;
             if ((dp >= 0.0) != (dq >= 0.0)) {
                 const double t = dp / (dp - dq);
-                next[std::size_t(m++)] = {p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])};
+                next[m++] = {p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])};
             }
         }
-        poly = next;
+        std::swap(poly, next);
         n = m;
         if (n < 3)
             return 0.0;
     }
     double twice = 0.0;
     for (int i = 0; i < n; ++i) {
-        const std::array<double, 2> &p = poly[std::size_t(i)];
-        const std::array<double, 2> &q = poly[std::size_t((i + 1) % n)];
+        const std::array<double, 2> &p = poly[i];
+        const std::array<double, 2> &q = poly[i + 1 == n ? 0 : i + 1];
         twice += p[0] * q[1] - q[0] * p[1];
     }
     return 0.5 * std::abs(twice);
@@ -160,7 +177,8 @@ double areaInRect(const float *a, const float *b, const float *c, double x0, dou
 
 /*!
  * \brief S5c (2026-12-12): \p work(first, last) over the leaves in ranges of 16 across the global
- *        pool; the calling thread works too, so a pool held elsewhere cannot deadlock it.
+ *        pool. The calling thread only waits (Qt 6.9.3: the map is queued, never the future's
+ *        runnable), so a pool held elsewhere delays it until a thread frees (2026-12-20).
  */
 template <typename Work> void forEachLeafRange(std::size_t leaves, const Work &work)
 {
@@ -221,6 +239,48 @@ private:
 };
 
 /*!
+ * \brief Step B (2026-12-20): a far grid's edges, each once a leaf, by their vertex pair: open
+ *        addressing, emptied by the slots it filled, so one serves a task's leaves one after
+ *        another.
+ */
+class LeafEdges
+{
+public:
+    /// True when edge (\p a, \p b), \p a < \p b, was not here (now it is).
+    bool insert(int a, int b)
+    {
+        const quint64 key = (quint64(quint32(a)) << 32) | quint64(quint32(b));
+        quint32 s = slot(key);
+        for (; m_keys[s] != kNone; s = (s + 1) & kMask)
+            if (m_keys[s] == key)
+                return false;
+        m_keys[s] = key;
+        m_used.push_back(s);
+        return true;
+    }
+    /// Half the slots filled: no more are recorded, so a search stays short.
+    [[nodiscard]] bool full() const { return m_used.size() >= kSlots / 2; }
+    void clear()
+    {
+        for (quint32 s : m_used)
+            m_keys[s] = kNone;
+        m_used.clear();
+    }
+
+private:
+    static constexpr quint64 kNone = ~quint64(0);
+    static constexpr int kBits = 14;
+    static constexpr quint32 kSlots = 1u << kBits;
+    static constexpr quint32 kMask = kSlots - 1;
+    static quint32 slot(quint64 key)
+    {
+        return quint32((key * 0x9E3779B97F4A7C15ull) >> (64 - kBits));
+    }
+    std::vector<quint64> m_keys = std::vector<quint64>(kSlots, kNone);
+    std::vector<quint32> m_used;
+};
+
+/*!
  * \brief S4c (2026-12-12, the far level of detail at the bed): each leaf's far grid, the tables'
  *        fifth section (MeshLocatorLeaf::firstGrid, gridTolerance): kFarGrid x kFarGrid nodes over
  *        its box, each the displayed bed under it (the locator's own search) about the leaf's
@@ -235,11 +295,15 @@ private:
  *          (no gap: the grid samples the bed there), the mesh's vertices, and where mesh edges
  *          cross the grid's lines (x, y and x - y integral in grid units) and the box's sides.
  *          Every edge of every triangle that meets the box is clipped to it and the gap taken at
- *          its ends and at each crossing: the bound is exact, not sampled.
+ *          its ends and at each crossing: the bound is exact, not sampled. Step B (2026-12-20):
+ *          each edge once a leaf, from its lower vertex id (either triangle's turn gives the
+ *          same samples), and a neighbor's triangles from its bins over the box; \p binOrigin
+ *          is each leaf's bins' low corner (its run's box's, as the bins were filled).
  */
 void buildFarGrids(MeshLocatorSnapshot &out, const std::vector<std::array<int, 3>> &fan,
                    const std::vector<float> &xy, const std::vector<double> &height,
-                   const std::vector<char> &rim)
+                   const std::vector<char> &rim,
+                   const std::vector<std::array<double, 2>> &binOrigin)
 {
     constexpr int N = MeshLocatorSnapshot::kFarGrid;
     constexpr int Q = N - 1; // grid quads along an edge
@@ -281,6 +345,8 @@ void buildFarGrids(MeshLocatorSnapshot &out, const std::vector<std::array<int, 3
         leaf.meetingCount = quint32(meeting.size());
         out.meetingLeaves.insert(out.meetingLeaves.end(), meeting.cbegin(), meeting.cend());
     }
+    std::atomic<quint64> tested{0};
+    std::atomic<quint64> clips{0};
     // S5c (2026-12-12): a leaf's grid is its own (its nodes, its bound, its slot in the tables);
     // it reads the others' records and boxes only, which no grid changes. The leaves are built
     // across the pool, each exactly as alone: the tables are the serial build's, byte for byte.
@@ -336,6 +402,8 @@ void buildFarGrids(MeshLocatorSnapshot &out, const std::vector<std::array<int, 3
         double over = 0.0;  // the most the grid stands over the bed in the box
         double under = 0.0; // the most it lies under the bed in the box
         const auto edge = [&](int a, int b) {
+            if (a > b) // Step B: either triangle's turn, the same samples
+                std::swap(a, b);
             const double ax = (double(xy[2 * std::size_t(a)]) - x0) / sx;
             const double ay = (double(xy[2 * std::size_t(a) + 1]) - y0) / sy;
             const double dx = (double(xy[2 * std::size_t(b)]) - x0) / sx - ax;
@@ -377,35 +445,72 @@ void buildFarGrids(MeshLocatorSnapshot &out, const std::vector<std::array<int, 3
             crossings(ay, dy);
             crossings(ay - ax, dy - dx);
         };
-        // The meeting leaves' triangles' edges; a neighbor's triangle away from the box adds
-        // nothing.
+        // The meeting leaves' triangles' edges, each once (Step B, 2026-12-20): the leaf's own
+        // triangles all; a neighbor's from its bins over the box, by the formula that filled
+        // them (a triangle meeting the box lies in one of them), each box-tested: a neighbor's
+        // triangle away from the box adds nothing. A triangle in several of the bins is tested
+        // once a bin; the edge set keeps its edges to one clip.
+        thread_local LeafEdges edges;
+        edges.clear();
+        quint64 leafTested = 0;
+        quint64 leafClips = 0;
+        const auto take = [&](const std::array<int, 3> &t) {
+            for (int k = 0; k < 3; ++k) {
+                const int a = t[std::size_t(k)];
+                const int b = t[std::size_t((k + 1) % 3)];
+                // A full set records no more: clipping an edge again only repeats its samples.
+                if (!edges.full() && !edges.insert(std::min(a, b), std::max(a, b)))
+                    continue;
+                ++leafClips;
+                edge(a, b);
+            }
+        };
+        constexpr int B = MeshLocatorSnapshot::kGrid;
         for (quint32 k = 0; k < leaf.meetingCount; ++k) {
             const quint32 m = out.meetingLeaves[leaf.firstMeeting + k];
             const MeshLocatorLeaf &other = out.leaves[m];
-            const bool own = m == quint32(l);
-            for (quint32 r = other.firstTriangle; r < other.firstTriangle + other.triangleCount;
-                 ++r) {
-                const std::array<int, 3> &t = fan[out.leafTables[r]];
-                if (!own) {
-                    double minX = std::numeric_limits<double>::infinity();
-                    double minY = minX;
-                    double maxX = -minX;
-                    double maxY = -minX;
-                    for (int v : t) {
-                        minX = std::min(minX, double(xy[2 * std::size_t(v)]));
-                        maxX = std::max(maxX, double(xy[2 * std::size_t(v)]));
-                        minY = std::min(minY, double(xy[2 * std::size_t(v) + 1]));
-                        maxY = std::max(maxY, double(xy[2 * std::size_t(v) + 1]));
-                    }
-                    if (maxX < x0 || minX > x0 + 2.0 * leaf.halfX || maxY < y0 ||
-                        minY > y0 + 2.0 * leaf.halfY)
-                        continue;
-                }
-                edge(t[0], t[1]);
-                edge(t[1], t[2]);
-                edge(t[2], t[0]);
+            if (m == quint32(l)) {
+                for (quint32 r = other.firstTriangle; r < other.firstTriangle + other.triangleCount;
+                     ++r)
+                    take(fan[out.leafTables[r]]);
+                continue;
             }
+            const double stepX = 2.0 * other.halfX / B;
+            const double stepY = 2.0 * other.halfY / B;
+            const int bx0 = std::clamp(int((x0 - binOrigin[m][0]) / stepX), 0, B - 1);
+            const int bx1 =
+                std::clamp(int((x0 + 2.0 * leaf.halfX - binOrigin[m][0]) / stepX), 0, B - 1);
+            const int by0 = std::clamp(int((y0 - binOrigin[m][1]) / stepY), 0, B - 1);
+            const int by1 =
+                std::clamp(int((y0 + 2.0 * leaf.halfY - binOrigin[m][1]) / stepY), 0, B - 1);
+            for (int by = by0; by <= by1; ++by)
+                for (int bx = bx0; bx <= bx1; ++bx) {
+                    const std::size_t bin =
+                        (std::size_t(other.firstBin) + std::size_t(by * B + bx)) * 2;
+                    for (quint32 c = 0; c < out.bins[bin + 1]; ++c) {
+                        const std::array<int, 3> &t =
+                            fan[out.leafTables[other.firstTriangle +
+                                               out.candidates[out.bins[bin] + c]]];
+                        ++leafTested;
+                        double minX = std::numeric_limits<double>::infinity();
+                        double minY = minX;
+                        double maxX = -minX;
+                        double maxY = -minX;
+                        for (int v : t) {
+                            minX = std::min(minX, double(xy[2 * std::size_t(v)]));
+                            maxX = std::max(maxX, double(xy[2 * std::size_t(v)]));
+                            minY = std::min(minY, double(xy[2 * std::size_t(v) + 1]));
+                            maxY = std::max(maxY, double(xy[2 * std::size_t(v) + 1]));
+                        }
+                        if (maxX < x0 || minX > x0 + 2.0 * leaf.halfX || maxY < y0 ||
+                            minY > y0 + 2.0 * leaf.halfY)
+                            continue;
+                        take(t);
+                    }
+                }
         }
+        tested += leafTested;
+        clips += leafClips;
         // Lowered under the bed everywhere in the box; the box's band reaches down to it.
         const double down = over + kUnder;
         leaf.gridTolerance = under + down;
@@ -432,6 +537,8 @@ void buildFarGrids(MeshLocatorSnapshot &out, const std::vector<std::array<int, 3
         leaf.depthTolerance = tolerance;
         leaf.minHeight = std::min(leaf.minHeight, leaf.slab - leaf.maxHeight - tolerance);
     }
+    out.farGridTested = tested;
+    out.farGridClips = clips;
 }
 
 } // namespace
@@ -442,6 +549,55 @@ std::size_t MeshLocatorSnapshot::gpuBytes() const
            leafTables.size() * sizeof(quint32) + bins.size() * sizeof(quint32) +
            candidates.size() * sizeof(quint16) + leaves.size() * std::size_t(kTexelsPerLeaf) * 16 +
            seamPoints.size() * sizeof(float) + wallFeet.size() * sizeof(float);
+}
+
+std::shared_ptr<const MeshLocatorSnapshot> slimMeshLocator(const MeshLocatorSnapshot &locator)
+{
+    // Field by field: a copy of the whole would first take the tables' memory again.
+    auto slim = std::make_shared<MeshLocatorSnapshot>();
+    slim->revision = locator.revision;
+    slim->geomRevision = locator.geomRevision;
+    slim->cellCount = locator.cellCount;
+    slim->triangles = locator.triangles;
+    slim->originX = locator.originX;
+    slim->originY = locator.originY;
+    slim->anchor = locator.anchor;
+    slim->leaves = locator.leaves;
+    slim->leafGridSize = locator.leafGridSize;
+    slim->leafGridMinX = locator.leafGridMinX;
+    slim->leafGridMinY = locator.leafGridMinY;
+    slim->leafGridStepX = locator.leafGridStepX;
+    slim->leafGridStepY = locator.leafGridStepY;
+    slim->meetingLeaves = locator.meetingLeaves;
+    slim->farGridTested = locator.farGridTested;
+    slim->farGridClips = locator.farGridClips;
+    slim->orderAreas = locator.orderAreas;
+    slim->orderClipSides = locator.orderClipSides;
+    slim->slim = true;
+    slim->slimWalls = locator.hasWalls();
+    return slim;
+}
+
+void sortByMortonKey(std::vector<quint32> &order, const std::vector<quint32> &keys)
+{
+    // Each triangle's key and id in one word, in the order's ascending ids; four stable passes
+    // on the key's bytes, low to high, leave them by key and, among equal keys, by id.
+    std::vector<quint64> values(order.size());
+    for (std::size_t i = 0; i < order.size(); ++i)
+        values[i] = (quint64(keys[order[i]]) << 32) | order[i];
+    std::vector<quint64> other(values.size());
+    for (int shift = 32; shift < 64; shift += 8) {
+        std::array<std::size_t, 257> count{};
+        for (const quint64 v : values)
+            ++count[std::size_t((v >> shift) & 0xffu) + 1];
+        for (std::size_t b = 1; b < count.size(); ++b)
+            count[b] += count[b - 1];
+        for (const quint64 v : values)
+            other[count[std::size_t((v >> shift) & 0xffu)]++] = v;
+        values.swap(other);
+    }
+    for (std::size_t i = 0; i < values.size(); ++i)
+        order[i] = quint32(values[i]);
 }
 
 std::shared_ptr<const MeshLocatorSnapshot>
@@ -552,16 +708,24 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
     const double spanX = std::max(all.width(), 1e-9);
     const double spanY = std::max(all.height(), 1e-9);
     std::vector<quint32> keys(fan.size(), 0);
-    for (quint32 t : order) {
-        double x = 0.0;
-        double y = 0.0;
-        centroid(t, x, y);
-        const double u = std::clamp((x + 0.5 * spanX) / spanX, 0.0, 1.0);
-        const double v = std::clamp((y + 0.5 * spanY) / spanY, 0.0, 1.0);
-        keys[t] = mortonKey(quint32(u * 65535.0), quint32(v * 65535.0));
-    }
-    std::stable_sort(order.begin(), order.end(),
-                     [&](quint32 a, quint32 b) { return keys[a] < keys[b]; });
+    // Morton sort (2026-12-19): the keys across the global pool (the calling thread waits),
+    // a range of the order at a time; each writes only its own triangles' keys.
+    constexpr std::size_t kKeysPerTask = 65536;
+    std::vector<std::pair<std::size_t, std::size_t>> keyRanges;
+    for (std::size_t first = 0; first < order.size(); first += kKeysPerTask)
+        keyRanges.emplace_back(first, std::min(first + kKeysPerTask, order.size()));
+    QtConcurrent::blockingMap(keyRanges, [&](const std::pair<std::size_t, std::size_t> &range) {
+        for (std::size_t i = range.first; i < range.second; ++i) {
+            const quint32 t = order[i];
+            double x = 0.0;
+            double y = 0.0;
+            centroid(t, x, y);
+            const double u = std::clamp((x + 0.5 * spanX) / spanX, 0.0, 1.0);
+            const double v = std::clamp((y + 0.5 * spanY) / spanY, 0.0, 1.0);
+            keys[t] = mortonKey(quint32(u * 65535.0), quint32(v * 65535.0));
+        }
+    });
+    sortByMortonKey(order, keys);
 
     // Leaves (G-D2, 2026-12-16): compact parts of the order, at most kLeafTriangles, their boxes
     // at most kLeafExtent wide. A part over either splits across the longer side of its
@@ -599,7 +763,7 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
             items[i] = {float(x), float(y), quint32(i)};
         }
         // Across threads (2026-12-18): the parts level by level, each level's across the global
-        // pool (the calling thread works too). A part changes only its own items, which only its
+        // pool (the calling thread waits). A part changes only its own items, which only its
         // ancestors changed before it, so the leaves are those of a serial split.
         struct Part {
             std::size_t first = 0;
@@ -848,6 +1012,8 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
     std::vector<quint32> leafCandidates(out->leaves.size(), 0); // the first walk's
     std::vector<quint32> firstCandidate(out->leaves.size(), 0);
     std::vector<quint32> wallWords; // rim walls: the leaves' walls, two words each
+    std::atomic<quint64> orderAreas{0};     // Step A: the bins' order's areas
+    std::atomic<quint64> orderClipSides{0}; // and the sides they clipped
     const auto walkLeaf = [&](std::size_t l, LocalIds &localVertex, LocalIds &localEdge,
                               std::vector<std::vector<quint16>> &binLists, bool write) {
         MeshLocatorLeaf &leaf = out->leaves[l];
@@ -925,6 +1091,8 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
         // triangle soonest; the set is the same.
         if (write) {
             std::vector<std::pair<double, quint16>> byArea;
+            quint64 areas = 0;
+            quint64 sides = 0;
             for (std::size_t b = 0; b < binLists.size(); ++b) {
                 std::vector<quint16> &list = binLists[b];
                 if (list.size() < 2)
@@ -934,15 +1102,19 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
                 byArea.clear();
                 for (const quint16 local : list) {
                     const std::array<int, 3> &t = fan[order[run.first + local]];
-                    byArea.emplace_back(
-                        -areaInRect(&xy[std::size_t(t[0]) * 2], &xy[std::size_t(t[1]) * 2],
-                                    &xy[std::size_t(t[2]) * 2], x0, y0, x0 + stepX, y0 + stepY),
-                        local);
+                    byArea.emplace_back(-areaInRect(&xy[std::size_t(t[0]) * 2],
+                                                    &xy[std::size_t(t[1]) * 2],
+                                                    &xy[std::size_t(t[2]) * 2], x0, y0, x0 + stepX,
+                                                    y0 + stepY, sides),
+                                        local);
                 }
+                areas += list.size();
                 std::sort(byArea.begin(), byArea.end());
                 for (std::size_t k = 0; k < list.size(); ++k)
                     list[k] = byArea[k].second;
             }
+            orderAreas += areas;
+            orderClipSides += sides;
         }
         quint32 candidate = firstCandidate[l];
         for (std::size_t b = 0; b < binLists.size(); ++b) {
@@ -1092,6 +1264,8 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
         out->wallFeet.resize(std::size_t(walls) * 8);
     }
     walkLeaves(true);
+    out->orderAreas = orderAreas;
+    out->orderClipSides = orderClipSides;
     // S4c: the leaves with a cell on the mesh's rim (an edge of theirs no other located triangle
     // has; a quad's diagonal is no mesh edge).
     std::vector<char> rim(out->leaves.size(), 0);
@@ -1157,7 +1331,10 @@ buildMeshLocator(const MeshTopology &topology, const GeoFrame &frame, const Heig
         out->leafGridLeaves.insert(out->leafGridLeaves.end(), list.cbegin(), list.cend());
     }
     // S4c: the far grids, by the leaf grid's search, the tables' fifth section.
-    buildFarGrids(*out, fan, xy, height, rim);
+    std::vector<std::array<double, 2>> binOrigin(out->leaves.size());
+    for (std::size_t l = 0; l < out->leaves.size(); ++l)
+        binOrigin[l] = {runs[leafRun[l]].box.minX, runs[leafRun[l]].box.minY};
+    buildFarGrids(*out, fan, xy, height, rim, binOrigin);
     return out;
 }
 

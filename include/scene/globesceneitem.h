@@ -170,6 +170,18 @@ public:
     void setWaterLook(const WaterLook &look);
     /*! \brief P5.7d: seconds on the ripples' clock. */
     void setWaterTime(double seconds);
+    /*! \brief The aquifer's water table on the water's triangles; null draws none. */
+    void setGroundwaterTable(std::shared_ptr<const WaterLevelsSnapshot> table);
+    /*! \brief How the water table looks (its row's style and opacity). */
+    void setGroundwaterTableLook(const GroundwaterTableLook &look);
+    [[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot> groundwaterTable() const
+    {
+        return m_groundwaterTable;
+    }
+    [[nodiscard]] const GroundwaterTableLook &groundwaterTableLook() const
+    {
+        return m_groundwaterTableLook;
+    }
     /*! \brief P5.8a: the mesh vertex markers (the overlay pass's), or null for none. */
     void setMeshVertices(std::shared_ptr<const MeshVerticesSnapshot> vertices);
     [[nodiscard]] std::shared_ptr<const MeshVerticesSnapshot> meshVertices() const
@@ -235,6 +247,25 @@ public:
     /*! \brief Frames rendered so far. */
     [[nodiscard]] quint64 framesRendered() const { return m_frames; }
 
+    /*!
+     * \struct Uploads
+     * \brief C-6 M2 (2026-12-25): what the passes hold on the GPU after the last rendered frame,
+     *        for the view to drop its whole copies of what is up, or bring them back.
+     */
+    struct Uploads {
+        quint64 locatorWhole = 0;      ///< The locator revision whose tables are whole on the GPU.
+        quint64 locatorHeld = 0;       ///< The revision of the locator the pass was given.
+        bool locatorWantsFull = false; ///< That locator is a slim copy the GPU lacks the tables of.
+        quint64 waterWhole = 0;        ///< The water revision whose vertices are whole on the GPU.
+        quint64 waterHeld = 0;         ///< The revision of the water the pass was given.
+        bool waterWantsFull = false;   ///< That water is a slim copy the GPU lacks the vertices of.
+    };
+    /*! \brief C-6 M2: what the passes held after the last rendered frame. */
+    [[nodiscard]] Uploads uploads() const { return m_uploads; }
+    /*! \brief C-6 M2: for tests (offscreen views render no frames): stands for a frame's report,
+     *         as if rendered: sets uploads() and emits frameRendered(). */
+    void reportUploadsForTests(const Uploads &uploads);
+
 signals:
     /*! \brief A frame was rendered; lastStats() describes it. */
     void frameRendered();
@@ -279,11 +310,14 @@ private:
     std::shared_ptr<const WaterLevelsSnapshot> m_waterLevels;
     WaterLook m_waterLook;
     double m_waterTime = 0.0;
+    std::shared_ptr<const WaterLevelsSnapshot> m_groundwaterTable;
+    GroundwaterTableLook m_groundwaterTableLook;
     std::shared_ptr<const MeshVerticesSnapshot> m_meshVertices; ///< P5.8a.
     std::shared_ptr<const MeshArrowsSnapshot> m_meshArrows;     ///< P5.8b.
     std::shared_ptr<const MeshStreaksSnapshot> m_meshStreaks;   ///< P5.8c.
     std::shared_ptr<const ParticlesSnapshot> m_particles;       ///< Particle Tracer.
     GlobeRenderer::Stats m_stats;
+    Uploads m_uploads; ///< C-6 M2.
     quint64 m_frames = 0;
 };
 

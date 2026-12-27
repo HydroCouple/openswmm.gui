@@ -186,10 +186,10 @@
     "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "a03_plugins_dialog.png": {
-    "reviewedAt": "2026-12-06T15:18:36.680891+00:00",
-    "sha256": "6e6eefc6f4b98163ba9f0c5cb9e343268b1026e4c7588750855dab61c4c672e2",
-    "baseline": "ui-modernization-v7/offscreen-core-site-site_drainage_model",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-27T03:07:45.202986+00:00",
+    "sha256": "eb68810064ba9f218151e6e7d0360f4ae0f33aced55d580044838c15332b320f",
+    "baseline": "plugins-registry-three-tabs/offscreen-core-site-site_drainage_model",
+    "notes": "Recaptured for the Plugins window's Installed, Browse and Updates tabs (registry phases S1 to S5) from a build of swmm6_gui at f741bd258, offscreen, with an isolated home folder so only the bundled extension is listed. Compared side by side with the previously published image, which showed two tabs, and checked against the caption and the appendix text. Shows the Installed tab only. Not a claim of complete workflow or numerical validation."
   },
   "a03_plugins_table.png": {
     "reviewedAt": "2026-12-06T15:18:34.790070+00:00",
@@ -251,35 +251,17 @@
     "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-core-site-site_drainage_model-site_drainage_model",
     "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
-  "19_generate_mesh_sources.png": {
-    "reviewedAt": "2026-12-06T15:18:58.237172+00:00",
-    "sha256": "99effbfb05c776010b9d06bfb4e3050d5a988a52c4bb65035dc756d39b4e98c4",
-    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-workflows-site-site_drainage_model-site_drainage_model",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
-  },
-  "19_generate_mesh_quality.png": {
-    "reviewedAt": "2026-12-06T15:18:58.237172+00:00",
-    "sha256": "ab3652fbc2ba523ed3ec3136fa0d574e4164bbb83419e7a934c0e08e19970987",
-    "baseline": "ui-modernization-v7/live-ui-modernization-v7_live-workflows-site-site_drainage_model-site_drainage_model",
-    "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
-  },
-  "19_generate_mesh_hydraulics.png": {
-    "reviewedAt": "2026-10-01T18:44:47.183744+00:00",
-    "sha256": "3ce50e2a56cf8d83394d9709e4d73c3a1fb7ebb007c3243880320c46f82d6696",
-    "baseline": "workflows-site",
-    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
-  },
   "23_profile_overview.png": {
-    "reviewedAt": "2026-10-01T18:44:47.184313+00:00",
-    "sha256": "a8a6b1c1691f85a90b73a1cde469ab4c7ee1102347475a11bbb6edb3990db52b",
-    "baseline": "workflows-site",
-    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-26T23:57:57.086956+00:00",
+    "sha256": "63d9acddae170d852c5bc1e943432cbff9ce5526d9e5c8141944350eeb23105d",
+    "baseline": "profile-cursor-2026-12-26/native_tag-site_drainage_model-completed-run",
+    "notes": "Inspected full-size native capture against its caption: J3 \u2192 O1 in the floated 1D Profiles dock with HGL and EGL at the first report time; the keyboard node cursor on J3 now starts below the time label and below J3's name tag, so both read in full. Owner chose stopping the cursor at the label and at the node's name tag 2026-12-26. Same image as 23_profile_toolbar_layers.png. Process success is not numerical validation."
   },
   "23_profile_toolbar_layers.png": {
-    "reviewedAt": "2026-10-01T18:44:47.184573+00:00",
-    "sha256": "a8a6b1c1691f85a90b73a1cde469ab4c7ee1102347475a11bbb6edb3990db52b",
-    "baseline": "workflows-site",
-    "notes": "Visually checked against the figure caption. Real application capture; controls and labels visible. Not a claim of complete workflow or numerical validation."
+    "reviewedAt": "2026-12-26T23:57:57.086956+00:00",
+    "sha256": "63d9acddae170d852c5bc1e943432cbff9ce5526d9e5c8141944350eeb23105d",
+    "baseline": "profile-cursor-2026-12-26/native_tag-site_drainage_model-completed-run",
+    "notes": "Inspected full-size native capture against its caption: the profile toolbar (Marker on map and 3D, Save, Saved profiles, Display, Export image); the node cursor starts below the time label and J3's name tag. Owner chose stopping the cursor at the label and at the node's name tag 2026-12-26. Same image as 23_profile_overview.png. Process success is not numerical validation."
   },
   "18_options_dialog.png": {
     "reviewedAt": "2026-12-06T15:18:55.060321+00:00",
@@ -486,10 +468,10 @@
     "notes": "Interface modernization V7 recapture with the refreshed chrome; compared side by side with the previously published image for the same content and state, and checked against the caption. Not a claim of complete workflow or numerical validation."
   },
   "23_profile_sources_tab.png": {
-    "reviewedAt": "2026-10-01T19:00:03.955282+00:00",
-    "sha256": "cb9c01a0002a884e37318073475e8667ede813b9a38c86e2d93a0323e990ed5c",
-    "baseline": "profile-final",
-    "notes": "Inspected full-size native capture against its caption; controls and expected model state visible. Process success is not numerical validation."
+    "reviewedAt": "2026-12-25T04:50:36.318721+00:00",
+    "sha256": "629a7d78635f9c27e8cbdd9986081fd4c4956d19d748b68516cd35fb3f726a83",
+    "baseline": "profile-p5-2026-12-24/native_timelabel2-site_drainage_model-completed-run",
+    "notes": "Inspected full-size native capture against its caption: All properties dialog opened from the Display panel, Sources tab with one source and its style. Owner approved publishing 2026-12-24. Process success is not numerical validation."
   },
   "19_mesh_style_panel.png": {
     "reviewedAt": "2026-10-01T19:00:03.955917+00:00",
@@ -1270,5 +1252,11 @@
     "sha256": "e26c7e9a7d73008c09bfa6ff0848776aa3283bbc407e13a35ab767379f187c8b",
     "baseline": "section-outline-export-issue18-2026-12-17/polygon_section_example",
     "notes": "Recapture for #18: XPOLYGON curve PCOMPOUND in the Curve Editor with Import\u2026 and Export\u2026 at the right end of the tab bar and all eight vertices in the table; compared side by side with the previous figure and checked against the caption. Not a claim of complete workflow or numerical validation."
+  },
+  "23_profile_display_panel.png": {
+    "reviewedAt": "2026-12-26T23:57:57.086956+00:00",
+    "sha256": "0ad185e94bd793513a260b4181e9ae0641d7407d2a13a1d89e9455944c868d3d",
+    "baseline": "profile-cursor-2026-12-26/native_tag-site_drainage_model-completed-run",
+    "notes": "Inspected full-size native capture against its caption: the Display panel beside the J3 \u2192 O1 profile, no row open; the node cursor on J3 starts below the time label and J3's name tag. Owner chose stopping the cursor at the label and at the node's name tag 2026-12-26. Process success is not numerical validation."
   }
 }

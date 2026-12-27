@@ -30,6 +30,7 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <limits>
 
 namespace
@@ -257,8 +258,23 @@ MeshResolutionWidget::MeshResolutionWidget(QWidget *parent) : QWidget(parent)
     maxBreaklines->setSpecialValueText(tr("Automatic from cell budget"));
     alignment->addRow(tr("Maximum breaklines:"), maxBreaklines);
     terrainMode = choice("meshTerrainModeCombo",
-                         {tr("Adaptive elevation error"), tr("Legacy block sizing"), tr("Off")});
+                         {tr("Adaptive elevation error"), tr("Legacy block sizing"), tr("Off"),
+                          tr("Hierarchical (refinable)")});
     f->addRow(tr("Terrain refinement method:"), terrainMode);
+    hierarchyLevels = new QSpinBox(this);
+    hierarchyLevels->setObjectName("meshHierarchyLevelsSpin");
+    hierarchyLevels->setRange(1, 4);
+    hierarchyLevels->setValue(2);
+    hierarchyLevels->setToolTip(
+        tr("Hierarchical: the mesh is first built at the target size, then each cell whose "
+           "elevation error exceeds the tolerance is split into four, level by level, up to "
+           "this many levels. The mesh keeps its refinement tree, so the engine can coarsen "
+           "back where the water is flat."));
+    f->addRow(tr("Largest refinement level:"), hierarchyLevels);
+    m_hierarchyNote = note(
+        f, tr("Hierarchical meshes are all triangles: automatic quads are off for the run, and "
+              "authored quad regions or patches are refused. The finest cell edge is the target "
+              "size over 2 to the power of the level."));
     auto *direct = new QCheckBox(tr("Read full DEM directly without a local copy"), this);
     direct->setObjectName("meshReadTerrainDirectBox");
     f->addRow(direct);
@@ -328,23 +344,30 @@ MeshResolutionWidget::MeshResolutionWidget(QWidget *parent) : QWidget(parent)
     setSettings({});
 }
 
-void MeshResolutionWidget::addSettingsPage(const QString &title, QWidget *content)
+void MeshResolutionWidget::addSettingsPage(const QString &title, QWidget *content, bool scrolls)
 {
     for (int i = 0; i < m_categories->topLevelItemCount(); ++i)
         if (m_categories->topLevelItem(i)->text(0) == title) {
             auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(i));
+            if (!scroll)
+                return;
             auto *layout = qobject_cast<QVBoxLayout *>(scroll->widget()->layout());
             layout->insertWidget(layout->count() - 1, content);
             return;
         }
-    auto *page = new QWidget(this);
-    auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(4, 0, 4, 0);
-    layout->addWidget(content);
-    layout->addStretch();
-    auto *scroll = OpenSWMM::Ui::wrapInScrollArea(page, m_pages);
-    scroll->setAccessibleName(title);
-    m_pages->addWidget(scroll);
+    if (scrolls) {
+        auto *page = new QWidget(this);
+        auto *layout = new QVBoxLayout(page);
+        layout->setContentsMargins(4, 0, 4, 0);
+        layout->addWidget(content);
+        layout->addStretch();
+        auto *scroll = OpenSWMM::Ui::wrapInScrollArea(page, m_pages);
+        scroll->setAccessibleName(title);
+        m_pages->addWidget(scroll);
+    } else {
+        content->setAccessibleName(title);
+        m_pages->addWidget(content);
+    }
     auto *item = new QTreeWidgetItem(m_categories, {title});
     item->setToolTip(0, title);
     updateNavigationWidth();
@@ -380,14 +403,28 @@ bool MeshResolutionWidget::eventFilter(QObject *object, QEvent *event)
     return QWidget::eventFilter(object, event);
 }
 
+void MeshResolutionWidget::removeSettingsPage(const QString &title)
+{
+    for (int i = 0; i < m_categories->topLevelItemCount(); ++i)
+        if (m_categories->topLevelItem(i)->text(0) == title) {
+            QWidget *page = m_pages->widget(i);
+            m_pages->removeWidget(page);
+            delete m_categories->takeTopLevelItem(i);
+            delete page;
+            updateNavigationWidth();
+            return;
+        }
+}
+
 void MeshResolutionWidget::showSettingsPage(QWidget *control)
 {
     for (int i = 0; i < m_pages->count(); ++i) {
-        auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(i));
-        if (!scroll->isAncestorOf(control))
+        QWidget *page = m_pages->widget(i);
+        if (page != control && !page->isAncestorOf(control))
             continue;
         m_categories->setCurrentItem(m_categories->topLevelItem(i));
-        scroll->ensureWidgetVisible(control);
+        if (auto *scroll = qobject_cast<QScrollArea *>(page))
+            scroll->ensureWidgetVisible(control);
         control->setFocus();
         return;
     }
@@ -422,11 +459,15 @@ void MeshResolutionWidget::sync()
     m_refineTerrain->setEnabled(m_hasTerrain);
     alignTerrain->setEnabled(m_hasTerrain);
     terrainMode->setEnabled(m_hasTerrain);
+    const bool hierarchical = m_hasTerrain && terrainMode->currentIndex() == 3;
+    hierarchyLevels->setVisible(terrainMode->currentIndex() == 3);
+    hierarchyLevels->setEnabled(hierarchical);
+    m_hierarchyNote->setVisible(terrainMode->currentIndex() == 3);
     reference->setEnabled(m_hasTerrain);
     findChild<QCheckBox *>("meshReadTerrainDirectBox")
         ->setEnabled(m_hasTerrain && reference->currentIndex() == 1);
     m_referenceNote->setText(
-        !m_hasTerrain ? tr("Select a terrain raster in Sources to use these settings.")
+        !m_hasTerrain ? tr("Select a terrain raster on Area and terrain to use these settings.")
         : reference->currentIndex() == 0
             ? tr("Averaging target: %1%2. The actual pixel averaging scale is reported after generation.")
                   .arg(averagingMode->currentIndex() ? averaging->value() : minimum->value())
@@ -463,6 +504,7 @@ mesh::ResolutionSettings MeshResolutionWidget::settings() const
     r.refineFeatures = refineFeatures->isChecked();
     r.alignTerrain = alignTerrain->isChecked();
     r.terrain = mesh::ResolutionSettings::Terrain(terrainMode->currentIndex());
+    r.hierarchyLevels = hierarchyLevels->value();
     if(r.terrain==mesh::ResolutionSettings::Terrain::Off)r.terrainTolerancePolicy.mode=mesh::TerrainToleranceMode::Constant;
     if(r.terrainTolerancePolicy.mode==mesh::TerrainToleranceMode::Constant) {
         r.terrainTolerancePolicy.minimumTolerance=0;r.terrainTolerancePolicy.maximumTolerance=0;
@@ -505,6 +547,7 @@ void MeshResolutionWidget::setSettings(const mesh::ResolutionSettings &r)
     refineFeatures->setChecked(r.refineFeatures);
     alignTerrain->setChecked(r.alignTerrain);
     terrainMode->setCurrentIndex(int(r.terrain));
+    hierarchyLevels->setValue(std::clamp(r.hierarchyLevels, 1, 4));
     m_refineTerrain->setChecked(r.terrain != mesh::ResolutionSettings::Terrain::Off);
     // Direct reading is retained for old projects in Advanced; it is equivalent
     // to full DEM resolution and never changes the reference values.

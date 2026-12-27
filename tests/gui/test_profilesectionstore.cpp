@@ -8,6 +8,7 @@
  */
 
 #include "project/profilesectionstore.h"
+#include <QTimeZone>
 #include <QtTest>
 class TestProfileSectionStore : public QObject
 {
@@ -137,6 +138,81 @@ private slots:
         auto j = ProfileSection::definitionToJson(d, "/models");
         QVERIFY(!s.restore(QJsonArray{j, j}, "/models", &error));
         QVERIFY(s.definitions().isEmpty());
+    }
+    /**
+     * @brief The store stamps an entry's saved time (UTC) when its content changes, and only
+     * then: re-saving the same content, whatever time it carries, keeps the stamp and signals
+     * nothing; a restored entry keeps the time it was saved with.
+     */
+    void saveStampsTheTimeWhenContentChanges()
+    {
+        ProfileSectionStore store;
+        QSignalSpy edits(&store, &ProfileSectionStore::edited);
+        const QDateTime before = QDateTime::currentDateTimeUtc();
+        auto d = definition();
+        QVERIFY(store.saveDefinition(d));
+        const QDateTime first = store.definitions()[0].savedAt;
+        QVERIFY(first.isValid());
+        QCOMPARE(first.timeSpec(), Qt::UTC);
+        QVERIFY(first >= before.addMSecs(-1) && first <= QDateTime::currentDateTimeUtc());
+
+        d.savedAt = QDateTime(QDate(2001, 1, 1), QTime(0, 0), QTimeZone::UTC);
+        QVERIFY(store.saveDefinition(d));
+        QCOMPARE(store.definitions()[0].savedAt, first);
+        QCOMPARE(edits.count(), 1);
+
+        QTest::qWait(5);
+        d.title = "Revised";
+        QVERIFY(store.saveDefinition(d));
+        QVERIFY(store.definitions()[0].savedAt > first);
+        QCOMPARE(edits.count(), 2);
+
+        QJsonArray payload;
+        QVERIFY(store.serialize({}, payload));
+        ProfileSectionStore restored;
+        QVERIFY(restored.restore(payload, {}));
+        QCOMPARE(restored.definitions()[0].savedAt, store.definitions()[0].savedAt);
+    }
+    /**
+     * @brief Sections and network profiles share one store and its order; definitions(kind)
+     * lists one kind, and a mixed list writes version 1 and 2 entries that restore unchanged.
+     */
+    void definitionsByKindKeepStoreOrder()
+    {
+        ProfileSectionStore store;
+        ProfileSection::Definition network;
+        network.kind = ProfileSection::ProfileKind::Network;
+        network.id = "network-1";
+        network.title = "Trunk A";
+        network.networkLinks = {"C1"};
+        network.networkNodes = {"J1", "O1"};
+        auto second = definition();
+        second.id = "section-b";
+        QVERIFY(store.saveDefinition(definition()));
+        QVERIFY(store.saveDefinition(network));
+        QVERIFY(store.saveDefinition(second));
+        QCOMPARE(store.definitions().size(), 3);
+        const auto sections = store.definitions(ProfileSection::ProfileKind::Section);
+        QCOMPARE(sections.size(), 2);
+        QCOMPARE(sections[0].id, QStringLiteral("section-a"));
+        QCOMPARE(sections[1].id, QStringLiteral("section-b"));
+        const auto networks = store.definitions(ProfileSection::ProfileKind::Network);
+        QCOMPARE(networks.size(), 1);
+        QCOMPARE(networks[0].id, QStringLiteral("network-1"));
+
+        QJsonArray payload;
+        QString error;
+        QVERIFY2(store.serialize({}, payload, &error), qPrintable(error));
+        QCOMPARE(payload.size(), 3);
+        QCOMPARE(payload[0].toObject().value("version").toInt(), 2); // saved time
+        QCOMPARE(payload[1].toObject().value("version").toInt(), 2);
+        QCOMPARE(payload[1].toObject().value("kind").toString(), QStringLiteral("network"));
+        ProfileSectionStore restored;
+        QVERIFY2(restored.restore(payload, {}, &error), qPrintable(error));
+        QJsonArray again;
+        QVERIFY(restored.serialize({}, again, &error));
+        QCOMPARE(again, payload);
+        QCOMPARE(restored.definitions(ProfileSection::ProfileKind::Network).size(), 1);
     }
 };
 QTEST_GUILESS_MAIN(TestProfileSectionStore)

@@ -177,6 +177,11 @@ QString UnitSystem::areaLabel() const
     return isSI() ? QStringLiteral("ha") : QStringLiteral("ac");
 }
 
+QString UnitSystem::surfaceAreaLabel() const
+{
+    return isSI() ? QStringLiteral("m\u00B2") : QStringLiteral("ft\u00B2");
+}
+
 QString UnitSystem::volumeLabel() const
 {
     return isSI() ? QStringLiteral("m\u00B3") : QStringLiteral("ft\u00B3");

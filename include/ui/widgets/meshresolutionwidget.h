@@ -59,8 +59,15 @@ public:
      * @brief Add content to an existing exact-title category or create a new scrollable settings page.
      * @param[in] title Category display text; exact match reuses an existing page.
      * @param[in] content Required widget reparented into the page layout, transferring QWidget ownership to this editor hierarchy.
+     * @param[in] scrolls False makes a new page the content itself, filling the page area, for
+     * a view with its own scrolling (a log); content cannot be added to such a page later.
      */
-    void addSettingsPage(const QString &title, QWidget *content);
+    void addSettingsPage(const QString &title, QWidget *content, bool scrolls = true);
+    /**
+     * @brief Remove a category and delete its page with whatever is still on it.
+     * @param[in] title Exact category text; an unknown title is ignored.
+     */
+    void removeSettingsPage(const QString &title);
     /**
      * @brief Reveal the page containing a control, scroll it into view and focus it.
      * @param[in] control Required descendant control; a control outside all pages is ignored.
@@ -72,7 +79,7 @@ public:
     QComboBox *maximumMode, *featureMode, *toleranceMode, *breaklineMode, *averagingMode,
         *terrainMode, *reference, *minimumBreaklineMode, *sizingMode, *minimumEdgeMode, *cellPlanning, *terrainToleranceScaling, *coarseningOrder;
     QCheckBox *refineFeatures, *alignTerrain;
-    QSpinBox *maxBreaklines, *coarsenPasses;
+    QSpinBox *maxBreaklines, *coarsenPasses, *hierarchyLevels;
     QCheckBox *coarsenEnabled;
     QLabel *report;
 
@@ -92,6 +99,7 @@ private:
     QCheckBox *m_refineTerrain;
     QWidget *m_featureRow;
     QLabel *m_referenceNote;
+    QLabel *m_hierarchyNote;
     QTreeWidget *m_categories = nullptr;
     QDockWidget *m_categoryDock = nullptr;
     QStackedWidget *m_pages;

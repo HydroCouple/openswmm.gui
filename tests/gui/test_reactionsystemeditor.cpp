@@ -19,6 +19,8 @@
  *          5. Per-element initial rows commit; species removal refusal
  *             (still referenced) reports rather than corrupting.
  *          6. Sources opens whole-file editing and preserves the extended sections.
+ *          7. The Expressions switch shows one scope at a time, groundwater laws reach the
+ *             engine from their own table, and a refused law leaves the old system.
  *
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -28,12 +30,18 @@
 #include "ui/dialogs/reactionsystemeditordialog.h"
 #include "ui/widgets/reactionexpressionedit.h"
 
+#include <openswmm/engine/openswmm_2d.h>
 #include <openswmm/engine/openswmm_engine.h>
 
+#include <QAction>
+#include <QClipboard>
 #include <QComboBox>
+#include <QDir>
 #include <QDoubleSpinBox>
+#include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QObject>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -81,6 +89,35 @@ template <typename T> T *child(ReactionSystemEditorDialog &dlg, const char *name
     return dlg.findChild<T *>(QLatin1String(name));
 }
 
+/// The non-blank [REACTION_SUBSURFACE] rows as the engine writes them, words split by one space.
+QStringList groundwaterRows(SWMM_Engine e)
+{
+    QByteArray text(65536, '\0');
+    int need = 0;
+    if (swmm_reactions_serialize(e, text.data(), int(text.size()), &need) != SWMM_OK)
+        return {QStringLiteral("not serialized")};
+    QStringList rows;
+    bool inside = false;
+    for (const QString &line : QString::fromUtf8(text.constData()).split(QLatin1Char('\n'))) {
+        const QString row = line.section(QLatin1Char(';'), 0, 0).simplified();
+        if (row.startsWith(QLatin1Char('[')))
+            inside = row == QLatin1String("[REACTION_SUBSURFACE]");
+        else if (inside && !row.isEmpty())
+            rows << row;
+    }
+    return rows;
+}
+
+/// The texts of the chips beside "Variables you can use".
+QStringList variables(ReactionSystemEditorDialog &dlg)
+{
+    QStringList names;
+    for (const auto *chip : dlg.findChildren<QLabel *>(QStringLiteral("rx_variable")))
+        names << chip->text();
+    names.sort();
+    return names;
+}
+
 } // namespace
 
 class TestReactionSystemEditor : public QObject
@@ -101,6 +138,14 @@ private slots:
     void survivingOverrideRemainsEditable();
     void removingUncommittedRowPreservesOtherOverride();
     void changingOverrideIdentityReplacesOriginal();
+    void scopeSwitchShowsOneScope();
+    void addAndRemovePipeAndTankRows();
+    void groundwaterLawsReachEngine();
+    void groundwaterChoicesFollowTheModel();
+    void refusedGroundwaterLawKeepsTheOldSystem();
+    void pastedGroundwaterRowsAreAdded();
+    void variablesAreTheOnesTheEngineAccepts();
+    void saveIsPrimaryAndEnterAddsTheTypedName();
 };
 
 /**
@@ -560,6 +605,296 @@ void TestReactionSystemEditor::duplicateIdentityDoesNotOverwriteSavedRows()
     QCOMPARE(swmm_reaction_init_elem_get(e, 1, &scope, &element, &species, &value), SWMM_OK);
     QCOMPARE(value, 7.5);
     QVERIFY(dlg.wroteAnyChanges());
+    swmm_engine_destroy(e);
+}
+
+/**
+ * @brief Require the switch to show the laws of one scope only, with that scope's sentence.
+ */
+void TestReactionSystemEditor::scopeSwitchShowsOneScope()
+{
+    SWMM_Engine e = makeEngine();
+    char error[512] = {};
+    QCOMPARE(swmm_reactions_apply_text(e,
+                                       "[REACTION_SPECIES]\nBULK A MG\nBULK B MG\n"
+                                       "[REACTION_PIPES]\nRATE A -0.1*A\n"
+                                       "[REACTION_TANKS]\nRATE B -0.2*B\n"
+                                       "[REACTION_SUBSURFACE]\n* UNSAT A RATE -0.3*A\n",
+                                       error, sizeof(error)),
+             SWMM_OK);
+    ReactionSystemEditorDialog dlg(e, nullptr);
+    auto *table = child<QTableWidget>(dlg, "rx_exprTable");
+    auto *groundwater = child<QTableWidget>(dlg, "rx_groundwaterTable");
+    const auto shown = [table] {
+        QStringList rows;
+        for (int row = 0; row < table->rowCount(); ++row)
+            if (!table->isRowHidden(row))
+                rows << table->item(row, 3)->text();
+        return rows;
+    };
+    QVERIFY(child<QPushButton>(dlg, "rx_scopePipe")->isChecked());
+    QCOMPARE(shown(), QStringList{QStringLiteral("-0.1*A")});
+    QVERIFY(table->isColumnHidden(1)); // the switch already says which scope this is
+    QVERIFY(!table->isHidden());
+    QVERIFY(groundwater->isHidden());
+
+    child<QPushButton>(dlg, "rx_scopeTank")->click();
+    QCOMPARE(shown(), QStringList{QStringLiteral("-0.2*B")});
+
+    child<QPushButton>(dlg, "rx_scopeGroundwater")->click();
+    QVERIFY(table->isHidden());
+    QVERIFY(!groundwater->isHidden());
+    QCOMPARE(child<QLabel>(dlg, "rx_scopeText")->text(),
+             QStringLiteral("Runs in the aquifer under the mesh. Pipe and tank reactions are "
+                            "never used here."));
+    QCOMPARE(groundwater->rowCount(), 1);
+    const QStringList cells{QStringLiteral("A"), QStringLiteral("All cells"),
+                            QStringLiteral("Unsaturated"), QStringLiteral("Rate"),
+                            QStringLiteral("-0.3*A")};
+    for (int column = 0; column < cells.size(); ++column)
+        QCOMPARE(groundwater->item(0, column)->text(), cells[column]);
+    QVERIFY(!dlg.wroteAnyChanges());
+    swmm_engine_destroy(e);
+}
+
+/**
+ * @brief Require Add Row to offer the species without a law in the shown scope, and Remove Rows
+ * to clear the law in that scope only.
+ */
+void TestReactionSystemEditor::addAndRemovePipeAndTankRows()
+{
+    SWMM_Engine e = makeEngine();
+    QCOMPARE(swmm_reaction_species_add(e, "A", 0, "MG", 0, 0), SWMM_OK);
+    QCOMPARE(swmm_reaction_expr_set(e, SWMM_RXN_SCOPE_PIPE, 0, SWMM_RXN_FORM_RATE, "-0.1*A"),
+             SWMM_OK);
+    ReactionSystemEditorDialog dlg(e, nullptr);
+    auto *table = child<QTableWidget>(dlg, "rx_exprTable");
+    auto *add = child<QPushButton>(dlg, "rx_addExpression");
+    QVERIFY(!add->isEnabled()); // the only species already reacts in pipes
+
+    child<QPushButton>(dlg, "rx_scopeTank")->click();
+    QVERIFY(table->isRowHidden(1));
+    QVERIFY(add->isEnabled());
+    QCOMPARE(add->menu()->actions().size(), 1);
+    QCOMPARE(add->menu()->actions().first()->text(), QStringLiteral("A"));
+    add->menu()->actions().first()->trigger();
+    QTRY_VERIFY(!table->isRowHidden(1));
+    QVERIFY(!add->isEnabled());
+    QVERIFY(!dlg.wroteAnyChanges()); // nothing to write before there is an expression
+    table->item(1, 3)->setText(QStringLiteral("-0.2*A"));
+    int form = -1;
+    char expr[256] = {};
+    QCOMPARE(swmm_reaction_expr_get(e, SWMM_RXN_SCOPE_TANK, 0, &form, expr, 256), SWMM_OK);
+    QCOMPARE(form, SWMM_RXN_FORM_RATE);
+    QCOMPARE(QString::fromUtf8(expr), QStringLiteral("-0.2*A"));
+
+    table->selectRow(1);
+    child<QPushButton>(dlg, "rx_removeExpressions")->click();
+    QCOMPARE(swmm_reaction_expr_get(e, SWMM_RXN_SCOPE_TANK, 0, &form, expr, 256), SWMM_OK);
+    QCOMPARE(form, SWMM_RXN_FORM_NONE);
+    QVERIFY(table->isRowHidden(1));
+    QVERIFY(add->isEnabled());
+    QCOMPARE(swmm_reaction_expr_get(e, SWMM_RXN_SCOPE_PIPE, 0, &form, expr, 256), SWMM_OK);
+    QCOMPARE(form, SWMM_RXN_FORM_RATE);
+    swmm_engine_destroy(e);
+}
+
+/**
+ * @brief Require groundwater rows added, edited and removed in the table to reach the engine,
+ * with a row that has no expression yet kept in the table only.
+ */
+void TestReactionSystemEditor::groundwaterLawsReachEngine()
+{
+    SWMM_Engine e = makeEngine();
+    QCOMPARE(swmm_reaction_species_add(e, "A", 0, "MG", 0, 0), SWMM_OK);
+    QCOMPARE(swmm_reaction_species_add(e, "B", 0, "MG", 0, 0), SWMM_OK);
+    ReactionSystemEditorDialog dlg(e, nullptr);
+    child<QPushButton>(dlg, "rx_scopeGroundwater")->click();
+    auto *table = child<QTableWidget>(dlg, "rx_groundwaterTable");
+    auto *add = child<QPushButton>(dlg, "rx_addExpression");
+    QVERIFY(!add->menu());
+
+    add->click();
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(groundwaterRows(e), QStringList());
+    QVERIFY(!dlg.wroteAnyChanges());
+    table->item(0, 4)->setText(QStringLiteral("-0.1*A"));
+    QCOMPARE(groundwaterRows(e), QStringList{QStringLiteral("* UNSAT A RATE -0.1*A")});
+    QVERIFY(dlg.wroteAnyChanges());
+
+    table->item(0, 2)->setText(QStringLiteral("Saturated"));
+    table->item(0, 1)->setText(QStringLiteral("Cell 4"));
+    QCOMPARE(groundwaterRows(e), QStringList{QStringLiteral("CELL 4 SAT A RATE -0.1*A")});
+
+    add->click();
+    table->item(1, 0)->setText(QStringLiteral("B"));
+    table->item(1, 2)->setText(QStringLiteral("Soil layer 2"));
+    QCOMPARE(groundwaterRows(e).size(), 1);
+    table->item(1, 4)->setText(QStringLiteral("0.1*A*GW_SE"));
+    QCOMPARE(groundwaterRows(e), (QStringList{QStringLiteral("CELL 4 SAT A RATE -0.1*A"),
+                                              QStringLiteral("* LAYER 2 B RATE 0.1*A*GW_SE")}));
+
+    // The pipe and tank laws of the same species are not touched.
+    int form = -1;
+    char expr[256] = {};
+    QCOMPARE(swmm_reaction_expr_get(e, SWMM_RXN_SCOPE_PIPE, 0, &form, expr, 256), SWMM_OK);
+    QCOMPARE(form, SWMM_RXN_FORM_NONE);
+
+    // Another tab's edit keeps them, and so does a reload from the File tab's text.
+    auto *tabs = child<QTabWidget>(dlg, "rx_tabs");
+    tabs->setCurrentIndex(tabs->count() - 2);
+    QVERIFY(child<QPlainTextEdit>(dlg, "rx_fileEdit")
+                ->toPlainText()
+                .contains(QStringLiteral("[REACTION_SUBSURFACE]")));
+    tabs->setCurrentIndex(4);
+    QCOMPARE(table->rowCount(), 2);
+
+    table->selectRow(0);
+    child<QPushButton>(dlg, "rx_removeExpressions")->click();
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(groundwaterRows(e), QStringList{QStringLiteral("* LAYER 2 B RATE 0.1*A*GW_SE")});
+    swmm_engine_destroy(e);
+}
+
+/**
+ * @brief Require the cell editors to offer dissolved species, the mesh's tags and the soil parts.
+ */
+void TestReactionSystemEditor::groundwaterChoicesFollowTheModel()
+{
+    const QString mesh =
+        qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QDir::currentPath() + "/tests/gui/data") +
+        "/mini_2d.inp";
+    SWMM_Engine e = swmm_engine_create();
+    QCOMPARE(swmm_engine_open(e, mesh.toUtf8().constData(), nullptr, nullptr, nullptr), SWMM_OK);
+    QCOMPARE(swmm_reaction_species_add(e, "A", 0, "MG", 0, 0), SWMM_OK);
+    QCOMPARE(swmm_reaction_species_add(e, "FILM", 1, "MG", 0, 0), SWMM_OK);
+    QCOMPARE(swmm_2d_set_triangle_tag(e, 1, "Clay channel"), SWMM_OK);
+    ReactionSystemEditorDialog dlg(e, nullptr);
+    child<QPushButton>(dlg, "rx_scopeGroundwater")->click();
+    child<QPushButton>(dlg, "rx_addExpression")->click();
+    auto *table = child<QTableWidget>(dlg, "rx_groundwaterTable");
+    const auto choices = [table](int column) {
+        const QModelIndex index = table->model()->index(0, column);
+        auto *delegate = table->itemDelegateForColumn(column);
+        QWidget *editor = delegate->createEditor(table->viewport(), {}, index);
+        QStringList names;
+        if (auto *combo = qobject_cast<QComboBox *>(editor))
+            for (int i = 0; i < combo->count(); ++i)
+                names << combo->itemText(i);
+        delete editor;
+        return names;
+    };
+    QCOMPARE(choices(0), QStringList{QStringLiteral("A")}); // a wall species cannot react here
+    QCOMPARE(choices(1), (QStringList{QStringLiteral("All cells"), QStringLiteral("Clay channel")}));
+    QCOMPARE(choices(2), (QStringList{QStringLiteral("Unsaturated"), QStringLiteral("Saturated")}));
+    QCOMPARE(choices(3), (QStringList{QStringLiteral("Rate"), QStringLiteral("Equilibrium"),
+                                      QStringLiteral("Formula")}));
+
+    table->item(0, 4)->setText(QStringLiteral("-0.1*A"));
+    table->item(0, 1)->setText(QStringLiteral("Clay channel"));
+    QCOMPARE(groundwaterRows(e),
+             QStringList{QStringLiteral("TAG \"Clay channel\" UNSAT A RATE -0.1*A")});
+
+    // A word the column does not know is refused with a message.
+    table->item(0, 1)->setText(QStringLiteral("Nowhere"));
+    QCOMPARE(table->item(0, 1)->text(), QStringLiteral("Clay channel"));
+    QVERIFY(child<QLabel>(dlg, "rx_status")->text().contains(QStringLiteral("Nowhere")));
+    swmm_engine_destroy(e);
+}
+
+/**
+ * @brief Require a law the engine refuses to leave the old system, the old cell and a message.
+ */
+void TestReactionSystemEditor::refusedGroundwaterLawKeepsTheOldSystem()
+{
+    SWMM_Engine e = makeEngine();
+    char error[512] = {};
+    QCOMPARE(swmm_reactions_apply_text(e,
+                                       "[REACTION_SPECIES]\nBULK A MG\n"
+                                       "[REACTION_SUBSURFACE]\n* UNSAT A RATE -0.3*A\n",
+                                       error, sizeof(error)),
+             SWMM_OK);
+    const QStringList before = groundwaterRows(e);
+    ReactionSystemEditorDialog dlg(e, nullptr);
+    child<QPushButton>(dlg, "rx_scopeGroundwater")->click();
+    auto *table = child<QTableWidget>(dlg, "rx_groundwaterTable");
+    auto *status = child<QLabel>(dlg, "rx_status");
+
+    // HRT belongs to pipes and tanks.
+    table->item(0, 4)->setText(QStringLiteral("-0.3*A*HRT"));
+    QVERIFY(!status->text().isEmpty());
+    QCOMPARE(table->item(0, 4)->text(), QStringLiteral("-0.3*A"));
+    QCOMPARE(groundwaterRows(e), before);
+    QVERIFY(!dlg.wroteAnyChanges());
+
+    table->item(0, 4)->setText(QStringLiteral("-0.4*A*GW_THETA"));
+    QVERIFY(status->text().isEmpty());
+    QCOMPARE(groundwaterRows(e), QStringList{QStringLiteral("* UNSAT A RATE -0.4*A*GW_THETA")});
+    swmm_engine_destroy(e);
+}
+
+/**
+ * @brief Require rows pasted from a spreadsheet to become groundwater laws.
+ */
+void TestReactionSystemEditor::pastedGroundwaterRowsAreAdded()
+{
+    SWMM_Engine e = makeEngine();
+    QCOMPARE(swmm_reaction_species_add(e, "A", 0, "MG", 0, 0), SWMM_OK);
+    ReactionSystemEditorDialog dlg(e, nullptr);
+    auto *tabs = child<QTabWidget>(dlg, "rx_tabs");
+    tabs->setCurrentIndex(4);
+    child<QPushButton>(dlg, "rx_scopeGroundwater")->click();
+    auto *table = child<QTableWidget>(dlg, "rx_groundwaterTable");
+    dlg.show();
+    dlg.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&dlg));
+    table->setFocus();
+    QGuiApplication::clipboard()->setText(
+        QStringLiteral("A\tAll cells\tSaturated\tRate\t-0.1*A\n"
+                       "A\tCell 2\tUnsaturated\tFormula\t2*DT\n"));
+    QTest::keySequence(table, QKeySequence::Paste);
+    QCOMPARE(table->rowCount(), 2);
+    QCOMPARE(groundwaterRows(e), (QStringList{QStringLiteral("* SAT A RATE -0.1*A"),
+                                              QStringLiteral("CELL 2 UNSAT A FORMULA 2*DT")}));
+    dlg.hide();
+    swmm_engine_destroy(e);
+}
+
+/**
+ * @brief Require each scope to list exactly the variables its expressions may name.
+ */
+void TestReactionSystemEditor::variablesAreTheOnesTheEngineAccepts()
+{
+    SWMM_Engine e = makeEngine();
+    QCOMPARE(swmm_reaction_species_add(e, "A", 0, "MG", 0, 0), SWMM_OK);
+    ReactionSystemEditorDialog dlg(e, nullptr);
+    QVERIFY(variables(dlg).contains(QStringLiteral("HRT")));
+    QVERIFY(!variables(dlg).contains(QStringLiteral("GW_THETA")));
+    child<QPushButton>(dlg, "rx_scopeGroundwater")->click();
+    QCOMPARE(variables(dlg),
+             (QStringList{QStringLiteral("DT"), QStringLiteral("GW_DEPTH_M"),
+                          QStringLiteral("GW_POROSITY"), QStringLiteral("GW_SE"),
+                          QStringLiteral("GW_THETA"), QStringLiteral("TEMP")}));
+    swmm_engine_destroy(e);
+}
+
+/**
+ * @brief Require Save to File as the one primary button without taking Enter, which adds the name
+ * being typed instead.
+ */
+void TestReactionSystemEditor::saveIsPrimaryAndEnterAddsTheTypedName()
+{
+    SWMM_Engine e = makeEngine();
+    ReactionSystemEditorDialog dlg(e, nullptr);
+    for (const auto *button : dlg.findChildren<QPushButton *>()) {
+        QCOMPARE(button->property("chromePrimary").toBool(),
+                 button->objectName() == QLatin1String("rx_saveBtn"));
+        QVERIFY(!button->autoDefault() && !button->isDefault());
+    }
+    auto *name = child<QLineEdit>(dlg, "rx_newSpeciesName");
+    name->setText(QStringLiteral("HOCL"));
+    QTest::keyClick(name, Qt::Key_Return);
+    QCOMPARE(swmm_reaction_species_count(e), 1);
     swmm_engine_destroy(e);
 }
 

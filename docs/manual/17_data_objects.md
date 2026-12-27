@@ -357,6 +357,14 @@ editors and selectors. It does not create a live link to the downloaded file.
    count, then **Create and apply**. Changing an option or editing the destination
    model invalidates the preview.
 
+When the project keeps history (it has a first revision), the dialog also offers
+**Apply in a new scenario**, checked, with a scenario name. **Create and apply**
+then creates that scenario at the current revision, switches to it, makes the
+copy there and commits it as one revision ending "Made with Use in model.". The
+model is not reloaded. With uncommitted changes nothing changes and the dialog
+asks you to commit or park them first; clear the option to edit the working copy
+instead.
+
 Stage binding requires a reviewed datum offset in model length units. Rain-gage
 binding requires compatible rainfall units, recording interval and
 intensity/volume/cumulative interpretation; daily-statistic holding is not a

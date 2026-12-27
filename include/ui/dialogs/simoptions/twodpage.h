@@ -7,10 +7,12 @@
  *
  * Simulation Options → 2D Surface Routing.
  *
- * Tabs: Hydrodynamics · Wetting & Drying · Coupling · Processes ·
- * Performance. Five rather than PLAN §2's four: §1.3 reserved "a
+ * Tabs: Hydrodynamics · Adaptive Mesh · Wetting & Drying · Coupling ·
+ * Processes · Wind · Transport. Five rather than PLAN §2's four: §1.3 reserved "a
  * Processes tab after Coupling", and that content (the 2D process switches and
- * the groundwater enables, U1/U5) now exists.
+ * the groundwater enables, U1/U5) now exists. Wind holds the surface wind stress keys.
+ * Transport holds what the mesh carries and how it disperses. Adaptive Mesh holds the AMR keys and the mesh's
+ * refinement tree status (2D AMR options page plan, 2026-12-20).
  *
  * Two tab names depart from §2 because the content moved out from under them:
  * "Rainfall & Output" lost its rainfall to the Processes tab, and "Mesh &
@@ -51,6 +53,8 @@ class QCustomTimespanEdit;
 
 namespace openswmmvis::ui
 {
+
+class Rainfall2DTagModel;
 
 class TwoDPage : public SimOptionsPage
 {
@@ -120,7 +124,15 @@ public:
     [[nodiscard]] QWidget *backendEditor() const;
 
     /*! \brief Tab order, so the dialog can name tabs without magic numbers. */
-    enum Tab { TabHydrodynamics = 0, TabWetDry, TabCoupling, TabProcesses, TabPerformance };
+    enum Tab {
+        TabHydrodynamics = 0,
+        TabAdaptiveMesh,
+        TabWetDry,
+        TabCoupling,
+        TabProcesses,
+        TabWind,
+        TabTransport
+    };
 
     /**
      * @brief Expose the owned tab container for host navigation.
@@ -155,6 +167,24 @@ public:
      * and does not refresh mirrored values or apply engine options.
      */
     void setScheduleHooks(ScheduleHooks hooks);
+    /**
+     * @brief Read HEAT_TRANSPORT for the Adaptive Mesh conflict list from another page's draft.
+     * @param hook Moved callback returning the Heat transport draft; empty reads the model's
+     * option instead. Caller keeps captures live until replacement/page destruction.
+     * Assignment invokes nothing and does not refresh the list.
+     */
+    void setHeatTransportDraftHook(std::function<bool()> hook)
+    {
+        m_heatTransportDraft = std::move(hook);
+    }
+
+    /**
+     * @brief Provide the time series editor the Wind tab's Edit series buttons open.
+     * @param editor Moved callback: opens the editor on the named series (empty starts a new one)
+     * and returns the name to select, empty to keep the choice. Empty callback disables the
+     * buttons. Caller keeps captures live until replacement/page destruction.
+     */
+    void setSeriesEditor(std::function<QString(const QString &)> editor);
 
     /*! \brief TRANSPORT_* state, read by the Models page's matrix. */
     /**
@@ -289,10 +319,44 @@ private:
      * or query/write engine species state.
      */
     void setReportSpeciesText(const QString &text);
+    /**
+     * @brief Read the refinement tree the next run will see and show its status.
+     * Uses the active mesh layer's own topology when it was generated in this session (the
+     * engine model lags it until the project reopens); otherwise the engine's rows and its
+     * closure check. Sets the AMR_MIN_LEVEL range and the Dynamic item's enablement. Does not
+     * change the selected mode or write any option.
+     */
+    void readRefinementTree();
+    /**
+     * @brief List the current drafts and model rows the engine refuses under AMR DYNAMIC.
+     * @return One line per conflict, naming where it is set; empty unless Dynamic is selected.
+     */
+    [[nodiscard]] QStringList amrConflicts() const;
+    /**
+     * @brief Build the Wind tab: source, series, strongest-wind check, drag law and depth ramp.
+     * @return New page parented to the tab container.
+     */
+    QWidget *buildWindTab();
+    /**
+     * @brief Fill a wind series combo with the model's time series and select one.
+     * @param combo Series combo to refill with its signals blocked.
+     * @param name Series to select; one the model does not hold is kept and marked, so an
+     * unedited Apply does not drop it. Empty selects the prompt row.
+     */
+    void fillWindSeries(QComboBox *combo, const QString &name);
+    /**
+     * @brief Find the speed series' highest value and the direction then.
+     * Reads the model's points; the direction follows the engine's rule (shorter arc between
+     * points, end values held). Leaves m_windPeakKnown false when either series has no points.
+     */
+    void updateWindPeak();
+    /** @brief Show the rows, notes and strongest-wind line the wind drafts call for. */
+    void refreshWindTab();
 
     QTabWidget *m_tabs = nullptr;
     QWidget *m_outputPage = nullptr;
     ScheduleHooks m_schedule;
+    std::function<bool()> m_heatTransportDraft; ///< Quality page's Heat transport draft
 
     QDoubleSpinBox *m_maxTimestepSpin = nullptr;
     QGroupBox *m_marcherGroup = nullptr;
@@ -315,6 +379,8 @@ private:
     QSpinBox *m_reconOrder2DSpin = nullptr; ///< RECONSTRUCTION_ORDER
     QComboBox *m_order2SchemeCombo = nullptr; ///< ORDER2_TIME_SCHEME: RK2 | HANCOCK
     QLabel *m_order2SchemeLabel = nullptr;    ///< its label, on the reconstruction-order row
+    QComboBox *m_fluxPrecisionCombo = nullptr; ///< FLUX_PRECISION: DOUBLE | SINGLE
+    QLabel *m_fluxPrecisionLabel = nullptr;    ///< its label, on the momentum-equation row
     QCheckBox *m_advection2DBox = nullptr;
     QLabel *m_advection2DStatusLabel = nullptr;
     QComboBox *m_backend2DCombo = nullptr; ///< BACKEND
@@ -345,6 +411,8 @@ private:
     QComboBox *m_couplingEqualizeCombo = nullptr;
     QCustomTimespanEdit *m_couplingBlowoutEdit = nullptr; ///< 0 = blown lids are never re-capped
     QComboBox *m_rainfall2DModeCombo = nullptr;
+    Rainfall2DTagModel *m_rainfall2DTags = nullptr; ///< staged [2D_RAINFALL] rows
+    QPushButton *m_rainfall2DTagsBtn = nullptr;     ///< opens their editor; names the row count
     QCheckBox *m_report2DBox = nullptr;
     QLineEdit *m_output2DFileEdit = nullptr;
 
@@ -370,6 +438,7 @@ private:
     QPushButton *m_editInfilCellsBtn = nullptr;
     QComboBox *m_evap2DCombo = nullptr; ///< NO | YES | CLIMATE
     QCheckBox *m_transport2DBox[4] = {nullptr, nullptr, nullptr, nullptr};
+    QLineEdit *m_dispersionCoefficient = nullptr; ///< [2D_OPTIONS] DISPERSION (m2/s), 0 = off
 
     // U5 — the Groundwater group: [2D_OPTIONS] GROUNDWATER / GW_ET, plus the
     // Transport summary naming the [GW_*] authoring surface (U4).
@@ -382,6 +451,47 @@ private:
     QComboBox *m_gw2DEtCombo = nullptr;
     QLabel *m_gw2DStatusLabel = nullptr;
     QPushButton *m_gw2DEditBtn = nullptr;
+
+    // Adaptive Mesh tab: [2D_OPTIONS] AMR, AMR_TERRAIN_TOL, AMR_TERRAIN_RATIO, AMR_SURFACE_TOL,
+    // AMR_INTERVAL, AMR_MIN_LEVEL.
+    QWidget *m_amrTab = nullptr;
+    QComboBox *m_amrModeCombo = nullptr;             ///< AMR: OFF | DYNAMIC
+    QDoubleSpinBox *m_amrTerrainTolSpin = nullptr;   ///< AMR_TERRAIN_TOL (m, always)
+    QDoubleSpinBox *m_amrTerrainRatioSpin = nullptr; ///< AMR_TERRAIN_RATIO
+    QDoubleSpinBox *m_amrSurfaceTolSpin = nullptr;   ///< AMR_SURFACE_TOL (m, always)
+    QSpinBox *m_amrIntervalSpin = nullptr;           ///< AMR_INTERVAL (routing steps)
+    QSpinBox *m_amrMinLevelSpin = nullptr;           ///< AMR_MIN_LEVEL (0 .. tree depth)
+    QLabel *m_amrTreeStatusLabel = nullptr;
+    QLabel *m_amrConflictsLabel = nullptr;
+    // Wind tab: [2D_OPTIONS] WIND_*.
+    std::function<QString(const QString &)> m_seriesEditor; ///< opens the time series editor
+    QWidget *m_windTab = nullptr;
+    QLabel *m_windDiffusiveLabel = nullptr;
+    QCheckBox *m_windBox = nullptr;            ///< WIND_STRESS
+    QWidget *m_windSourceArea = nullptr;       ///< everything the box switches on, drag aside
+    QComboBox *m_windSourceCombo = nullptr;    ///< SERIES | PROGRAM (neither series named)
+    QComboBox *m_windSpeedCombo = nullptr;     ///< WIND_SPEED_SERIES
+    QComboBox *m_windUnitsCombo = nullptr;     ///< WIND_SPEED_UNITS
+    QComboBox *m_windDirectionCombo = nullptr; ///< WIND_DIRECTION_SERIES
+    QPushButton *m_windEditBtn[2] = {nullptr, nullptr}; ///< speed, direction
+    QLabel *m_windMissingLabel = nullptr;
+    QWidget *m_windArrow = nullptr; ///< compass beside the strongest-wind text
+    QLabel *m_windPeakLabel = nullptr;
+    QLabel *m_windProgramLabel = nullptr;
+    QGroupBox *m_windDragGroup = nullptr;
+    QComboBox *m_windDragCombo = nullptr; ///< WIND_DRAG: WU1982 | CONSTANT
+    QLineEdit *m_windCdMaxEdit = nullptr; ///< WIND_CD_MAX
+    QLabel *m_windCdMaxNote = nullptr;
+    QLineEdit *m_windCdEdit = nullptr;            ///< WIND_CD
+    QDoubleSpinBox *m_windMinDepthSpin = nullptr; ///< WIND_MIN_DEPTH (m, always)
+    QLineEdit *m_windWaterDensityEdit = nullptr;  ///< WIND_WATER_DENSITY (kg/m3)
+    QLineEdit *m_windAirDensityEdit = nullptr;    ///< WIND_AIR_DENSITY (kg/m3)
+    QLabel *m_windCpuLabel = nullptr;
+    bool m_windPeakKnown = false;
+    double m_windPeakSpeed = 0.0; ///< in WIND_SPEED_UNITS
+    double m_windPeakFrom = 0.0;  ///< degrees clockwise from north, the way it blows from
+    bool m_amrTreeValid = false; ///< rows present, closure is the cells, no quads
+    QString m_amrTreeReason;     ///< why the tree is not valid; empty when valid
 };
 
 } // namespace openswmmvis::ui

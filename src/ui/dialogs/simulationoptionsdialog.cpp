@@ -20,6 +20,8 @@
 #include "ui/dialogs/meshsnowdialog.h"
 #include "ui/dialogs/groundwaterassigndialog.h"
 #include "ui/dialogs/mesh2dgroundwaterdialog.h"
+#include "ui/dialogs/timeserieseditordialog.h"
+#include "timeseries/timeseriesregistry.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "map/mapcanvas.h"
 #endif
@@ -293,7 +295,6 @@ void SimulationOptionsDialog::buildUi()
             openswmmvis::ui::Mesh2DGroundwaterDialog groundwater(
                 m_engine, this, openswmmvis::ui::Mesh2DGroundwaterDialog::Page::Options,
                 m_projectWindow ? m_projectWindow->unitSystem() : nullptr);
-            groundwater.setThermalOptionsOnly(true);
             bool applied = false;
             connect(&groundwater,
                     &openswmmvis::ui::Mesh2DGroundwaterDialog::changesMayHaveBeenApplied, this,
@@ -448,6 +449,15 @@ void SimulationOptionsDialog::buildUi()
             });
             dialog.exec();
         });
+    if (m_layer)
+        m_twoDPage->setSeriesEditor([this](const QString &name) {
+            auto *registry = m_layer ? qobject_cast<openswmmvis::timeseries::TimeseriesRegistry *>(
+                                           m_layer->ensureTimeseriesRegistry())
+                                     : nullptr;
+            openNestedSegment();
+            return openswmmvis::ui::TimeseriesEditorDialog::pickTimeseries(
+                registry, m_session ? m_session->stack() : nullptr, name, this);
+        });
     // Two of the 2D page's steps mirror the project schedule, and its
     // output-size estimate multiplies by the run length — read through the
     // owning page's accessors, never its widgets (PLAN §4.1).
@@ -456,6 +466,8 @@ void SimulationOptionsDialog::buildUi()
         [this] { return m_datesPage->reportStepSeconds(); },
         [this] { return m_datesPage->durationSeconds(); },
     });
+    // The Adaptive Mesh conflict list follows the Quality page's Heat transport draft.
+    m_twoDPage->setHeatTransportDraftHook([this] { return m_qualityPage->heatEnabled(); });
     connect(m_datesPage, &openswmmvis::ui::DatesPage::scheduleChanged, m_twoDPage,
             &openswmmvis::ui::TwoDPage::scheduleChanged);
     // The Models page's transport matrix and the 2D page's TRANSPORT_* boxes

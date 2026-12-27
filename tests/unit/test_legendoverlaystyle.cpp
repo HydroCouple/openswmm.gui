@@ -13,7 +13,9 @@
 
 #include "render/legendoverlaystyle.h"
 
+#include <QFile>
 #include <QGuiApplication>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaEnum>
 #include <QMetaProperty>
@@ -50,15 +52,28 @@ struct QtAppFixture : public ::testing::Test {
 
 } // namespace
 
-// ── Defaults reproduce legacy overlay appearance ────────────────────────
+// ── Defaults are the Card look; Classic is the default before it ────────
 
-TEST_F(QtAppFixture, Defaults_MatchLegacyLegendOverlay)
+TEST_F(QtAppFixture, Defaults_AreTheCardLook)
 {
     LegendOverlayStyle style;
-    EXPECT_EQ(style.padding(), 8);
+    EXPECT_EQ(style.padding(), 14);
     EXPECT_EQ(style.swatchSize(), 14);
-    EXPECT_EQ(style.rowSpacing(), 2);
-    EXPECT_EQ(style.cornerRadius(), 6);
+    EXPECT_EQ(style.rowSpacing(), 5);
+    EXPECT_EQ(style.cornerRadius(), 10);
+    EXPECT_EQ(style.backgroundColor(), QColor(255, 255, 255, 237));
+    EXPECT_EQ(style.rampOrientation(), LegendOverlayStyle::RampOrientation::Horizontal);
+    EXPECT_EQ(style.rampLength(), 240);
+    EXPECT_EQ(style.rampThickness(), 12);
+    EXPECT_EQ(style.rampValueLabels(), LegendOverlayStyle::ValueLabels::Ends);
+    EXPECT_TRUE(style.rampShowTitle());
+    EXPECT_TRUE(style.rampUnitsInTitle());
+    EXPECT_TRUE(style.rampOpenEndText());
+    // Text sizes follow the application font.
+    const double size = QFont().pointSizeF();
+    EXPECT_DOUBLE_EQ(style.rampTitleFont().pointSizeF(), qRound(size * 16 / 13));
+    EXPECT_DOUBLE_EQ(style.layerHeaderFont().pointSizeF(), qRound(size * 12 / 13));
+    EXPECT_DOUBLE_EQ(style.rampValueFont().pointSizeF(), size);
     EXPECT_EQ(style.anchor(), LegendOverlayStyle::Anchor::BottomRight);
     EXPECT_EQ(style.backgroundMode(), LegendOverlayStyle::BackgroundMode::Solid);
     EXPECT_TRUE(style.showFrame());
@@ -186,7 +201,8 @@ TEST_F(QtAppFixture, ResetToDefaults_RestoresAllFields)
     // Reset fires several setters, so changed() arrives multiple times.
     EXPECT_GT(changedSpy.count(), 0);
 
-    EXPECT_EQ(style.padding(), 8);
+    EXPECT_EQ(style.padding(), 14);
+    EXPECT_EQ(style.toJson(), LegendOverlayStyle().toJson());
     EXPECT_EQ(style.swatchSize(), 14);
     EXPECT_FALSE(style.showTitle());
     EXPECT_TRUE(style.title().isEmpty());
@@ -335,6 +351,89 @@ TEST_F(QtAppFixture, OlderFilesKeepTheirLook)
     newer.setItemFont(item);
     read.fromJson(newer.toJson());
     EXPECT_EQ(read.subheadingFont().pointSize(), 9);
+}
+
+namespace
+{
+/** The default legend as the last build before the Card look saved it. */
+QJsonObject savedBeforeCard()
+{
+    QFile file(QStringLiteral(LEGEND_STYLES "/legend_before_card.json"));
+    EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+} // namespace
+
+TEST_F(QtAppFixture, StylesSavedBeforeTheCardLookStayClassic)
+{
+    const QJsonObject old = savedBeforeCard();
+    ASSERT_GT(old.size(), 80);
+    LegendOverlayStyle read;
+    read.fromJson(old);
+    const QJsonObject now = read.toJson();
+    for (auto it = old.constBegin(); it != old.constEnd(); ++it)
+        EXPECT_EQ(now.value(it.key()), it.value()) << qPrintable(it.key());
+    // What it could not say yet is as it was drawn.
+    EXPECT_FALSE(read.rampShowTitle());
+    EXPECT_FALSE(read.rampUnitsInTitle());
+    EXPECT_FALSE(read.rampOpenEndText());
+    EXPECT_EQ(read.rampValueLabels(), LegendOverlayStyle::ValueLabels::Even);
+    EXPECT_EQ(read.rampTitleSpacing(), 2);
+
+    // Color bars took their text from the rows.
+    QJsonObject custom = old;
+    custom[QStringLiteral("itemColor")] = QStringLiteral("#ffaa2200");
+    QFont item;
+    item.setPointSize(17);
+    custom[QStringLiteral("itemFont")] = OpenSWMM::Render::overlayFontToJson(item);
+    LegendOverlayStyle fromPreset; // an older personal default
+    fromPreset.applyPreset(custom);
+    LegendOverlayStyle fromProject;
+    fromProject.fromJson(custom);
+    for (const LegendOverlayStyle *style : {&fromPreset, &fromProject}) {
+        EXPECT_EQ(style->rampTitleColor(), QColor(0xaa, 0x22, 0x00));
+        EXPECT_EQ(style->rampValueColor(), QColor(0xaa, 0x22, 0x00));
+        EXPECT_EQ(style->rampValueFont().pointSize(), 17);
+        EXPECT_EQ(style->rampOrientation(), LegendOverlayStyle::RampOrientation::Vertical);
+        EXPECT_FALSE(style->rampShowTitle());
+        EXPECT_EQ(style->marginBottom(), 8);
+    }
+
+    // A style saved now is read as it is, whatever it lacks.
+    QJsonObject partial{{QStringLiteral("styleVersion"), 2}, {QStringLiteral("columnCount"), 3}};
+    LegendOverlayStyle current;
+    current.fromJson(partial);
+    EXPECT_EQ(current.columnCount(), 3);
+    EXPECT_TRUE(current.rampShowTitle());
+}
+
+TEST_F(QtAppFixture, BuiltinLooksReplaceEachOther)
+{
+    using Look = LegendOverlayStyle::BuiltinLook;
+    LegendOverlayStyle style;
+    style.setTitle(QStringLiteral("Mine"));
+    style.setAnchor(LegendOverlayStyle::Anchor::TopLeft);
+    style.setExplicitWidth(300);
+    const QJsonObject card = style.toJson();
+
+    style.applyPreset(LegendOverlayStyle::builtinPreset(Look::Classic));
+    const QJsonObject old = savedBeforeCard();
+    const QJsonObject classic = style.toJson();
+    for (auto it = old.constBegin(); it != old.constEnd(); ++it) {
+        if (it.key().endsWith(QStringLiteral("Font"))) // this computer's application font
+            EXPECT_EQ(classic.value(it.key()), OpenSWMM::Render::overlayFontToJson(QFont()))
+                << qPrintable(it.key());
+        else if (it.key() != QStringLiteral("title") && it.key() != QStringLiteral("anchor") &&
+                 it.key() != QStringLiteral("explicitWidth"))
+            EXPECT_EQ(classic.value(it.key()), it.value()) << qPrintable(it.key());
+    }
+    // Text, place and size are the user's.
+    EXPECT_EQ(style.title(), QStringLiteral("Mine"));
+    EXPECT_EQ(style.anchor(), LegendOverlayStyle::Anchor::TopLeft);
+    EXPECT_EQ(style.explicitWidth(), 300);
+
+    style.applyPreset(LegendOverlayStyle::builtinPreset(Look::Card));
+    EXPECT_EQ(style.toJson(), card);
 }
 
 TEST_F(QtAppFixture, SettersClampToTheirRanges)
@@ -519,6 +618,7 @@ TEST_F(QtAppFixture, LayerOwnSettingsRoundTrip)
     n.rampSettings.tickCount = 3;
     n.rampSettings.highAtTop = 0;
     n.rampSettings.endCaps = 1;
+    n.rampSettings.valueLabels = 0;
     QFont heading(QStringLiteral("Helvetica"));
     heading.setPointSizeF(13.5);
     heading.setBold(true);

@@ -25,6 +25,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -32,6 +33,7 @@
 #include <QListWidgetItem>
 #include <QLocale>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalBlocker>
@@ -44,19 +46,131 @@
 #include <openswmm/engine/openswmm_gw_transport.h> // U5: [GW_*] row count
 #include <openswmm/engine/openswmm_gw2d.h>
 #include <openswmm/engine/openswmm_infil2d.h> // U1: INFILTRATION AUTO label
+#include <openswmm/engine/openswmm_snow2d.h>  // AMR: mesh snow rows
+#include <openswmm/engine/openswmm_subcatchments.h> // AMR: [2D_FROZEN_GROUND] rows
+#include <openswmm/engine/openswmm_tables.h>        // Wind: the series' points
 
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
 #include "core/preferencesmanager.h"
+#include "layers/swmm2dmeshlayer.h"
 #include "layers/swmmmodellayer.h"
+#include "map/mapcanvas.h"
 #include "swmmvisprojectwindow.h"
+#include "ui/dialogs/mesh2dsectionrowmodel.h"
+#include "ui/dialogs/simoptions/rainfall2dtags.h"
 #include "ui/dialogs/simulationoptionsdialog.h"
+#include "ui/theme/themehelpers.h"
+#include "ui/util/usernotice.h"
 #include "ui/widgets/fractionaltimespan.h"
 
 namespace openswmmvis::ui
 {
+
+namespace
+{
+
+/** @brief A small compass whose arrow points the way the wind pushes the water. */
+class WindArrow final : public QWidget
+{
+public:
+    explicit WindArrow(QWidget *parent) : QWidget(parent) { setFixedSize(46, 46); }
+    /** @param degrees Clockwise from north. */
+    void setToward(double degrees)
+    {
+        m_toward = degrees;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.translate(width() / 2.0, height() / 2.0 + 3.0);
+        p.setPen(palette().color(QPalette::Mid));
+        p.setBrush(palette().color(QPalette::AlternateBase));
+        p.drawEllipse(QPointF(0, 0), 17, 17);
+        QFont small = font();
+        small.setPixelSize(8);
+        p.setFont(small);
+        p.setPen(palette().color(QPalette::WindowText));
+        p.drawText(QRectF(-8, -27, 16, 10), Qt::AlignCenter, TwoDPage::tr("N"));
+        p.rotate(m_toward);
+        // The palette's Highlight is the pale selection fill in the app theme.
+        p.setPen(QPen(ThemeManager::instance()->colors().accentInk, 2.4));
+        p.drawLine(QPointF(0, 12), QPointF(0, -10));
+        p.drawPolyline(QPolygonF({QPointF(-5, -4), QPointF(0, -11), QPointF(5, -4)}));
+    }
+
+private:
+    double m_toward = 0.0;
+};
+
+/** @brief A series picker outlined in the error color while no series is chosen. */
+class SeriesCombo final : public QComboBox
+{
+public:
+    using QComboBox::QComboBox;
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        QComboBox::paintEvent(event);
+        if (!isEnabled() || !currentData().toString().isEmpty())
+            return;
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(ThemeManager::instance()->colors().error);
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
+    }
+};
+
+/** @brief Name the nearest of the 16 compass points. */
+QString compassPoint(double degrees)
+{
+    static const char *const names[16] = {QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "N"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "NNE"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "NE"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "ENE"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "E"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "ESE"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "SE"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "SSE"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "S"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "SSW"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "SW"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "WSW"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "W"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "WNW"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "NW"),
+                                          QT_TRANSLATE_NOOP("openswmmvis::ui::TwoDPage", "NNW")};
+    const int sector = static_cast<int>(std::lround(degrees / 22.5));
+    return TwoDPage::tr(names[((sector % 16) + 16) % 16]);
+}
+
+/** @brief Read a time series' points as the engine holds them; empty when there is none. */
+std::vector<std::pair<double, double>> seriesPoints(SWMM_Engine engine, const QString &name)
+{
+    std::vector<std::pair<double, double>> points;
+    for (int i = 0; engine && !name.isEmpty() && i < swmm_table_count(engine); ++i) {
+        int type = -1, count = 0;
+        const char *id = swmm_table_id(engine, i);
+        if (!id || swmm_table_get_type(engine, i, &type) != SWMM_OK || type != 0 ||
+            name.compare(QString::fromUtf8(id), Qt::CaseInsensitive) != 0)
+            continue;
+        swmm_table_get_point_count(engine, i, &count);
+        points.resize(static_cast<std::size_t>(std::max(0, count)));
+        for (int k = 0; k < count; ++k)
+            swmm_table_get_point(engine, i, k, &points[k].first, &points[k].second);
+        break;
+    }
+    return points;
+}
+
+} // namespace
 
 TwoDPage::TwoDPage(SimOptionsContext &ctx, QWidget *parent) : SimOptionsPage(ctx, parent)
 {
@@ -72,6 +186,13 @@ QString TwoDPage::title() const
 void TwoDPage::setScheduleHooks(ScheduleHooks hooks)
 {
     m_schedule = std::move(hooks);
+}
+
+void TwoDPage::setSeriesEditor(std::function<QString(const QString &)> editor)
+{
+    m_seriesEditor = std::move(editor);
+    for (QPushButton *button : m_windEditBtn)
+        button->setEnabled(bool(m_seriesEditor));
 }
 
 bool TwoDPage::transport2DEnabled(int speciesClass) const
@@ -124,6 +245,8 @@ void TwoDPage::buildUi()
     auto *t2CplLay = new QVBoxLayout(t2Cpl);
     auto *t2Prc = new QWidget(m_tabs);
     auto *t2PrcLay = new QVBoxLayout(t2Prc);
+    auto *t2Trn = new QWidget(m_tabs);
+    auto *t2TrnLay = new QVBoxLayout(t2Trn);
     m_outputPage = new QWidget(this);
     m_outputPage->setObjectName(QStringLiteral("twoDOutputPage"));
     auto *outputLay = new QVBoxLayout(m_outputPage);
@@ -231,7 +354,25 @@ void TwoDPage::buildUi()
            "conservative Godunov/HLLC with the convective term — transcritical "
            "flow, hydraulic jumps and dam breaks; 2–3× the cost. Diffusive "
            "wave: Manning quasi-steady flux, no inertia (Δx²-bound steps)."));
-    marchForm->addRow(tr("Momentum equation:"), m_momentum2DCombo);
+    // FLUX_PRECISION shares the momentum row, as the page must not scroll at 1280x800.
+    m_fluxPrecisionCombo = new QComboBox(m_marcherGroup);
+    m_fluxPrecisionCombo->setObjectName(QStringLiteral("fluxPrecisionCombo"));
+    m_fluxPrecisionCombo->addItem(tr("Double; default"), QStringLiteral("DOUBLE"));
+    m_fluxPrecisionCombo->addItem(tr("Single"), QStringLiteral("SINGLE"));
+    m_fluxPrecisionCombo->setToolTip(
+        tr("Arithmetic of the face fluxes (FLUX_PRECISION), for full shallow-water at order 1 on "
+           "the OpenMP and GPU backends. Single is meant for graphics cards that are slow in "
+           "double precision, such as GeForce, and changes results slightly. Water volumes stay "
+           "in double precision. The CPU solver ignores it."));
+    auto *momentumRow = new QWidget(m_marcherGroup);
+    auto *momentumLay = new QHBoxLayout(momentumRow);
+    momentumLay->setContentsMargins(0, 0, 0, 0);
+    m_fluxPrecisionLabel = new QLabel(tr("Flux precision:"), momentumRow);
+    m_fluxPrecisionLabel->setBuddy(m_fluxPrecisionCombo);
+    momentumLay->addWidget(m_momentum2DCombo, 1);
+    momentumLay->addWidget(m_fluxPrecisionLabel);
+    momentumLay->addWidget(m_fluxPrecisionCombo);
+    marchForm->addRow(tr("Momentum equation:"), momentumRow);
 
     m_reconOrder2DSpin = new QSpinBox(m_marcherGroup);
     m_reconOrder2DSpin->setRange(1, 2);
@@ -412,6 +553,80 @@ void TwoDPage::buildUi()
         "an available GPU and supported surface physics. Pin CPU when a "
         "model measures slower on the accelerator. The OPENSWMM_2D_BACKEND "
         "environment variable overrides this setting when set."));
+
+    // Adaptive Mesh (2D AMR options page plan, 2026-12-20, D1): the AMR keys. The authored mesh
+    // is the finest level; Dynamic runs coarser families of its [2D_REFINEMENT] tree where the
+    // water allows. The engine stops a Dynamic run it cannot carry, so the tab shows the tree
+    // (D2) and lists the settings the engine refuses (D3).
+    m_amrTab = new QWidget(m_tabs);
+    auto *t2AmrLay = new QVBoxLayout(m_amrTab);
+    auto *amrGroup = new QGroupBox(tr("Adaptive mesh"), m_amrTab);
+    auto *amrForm = new QFormLayout(amrGroup);
+    m_amrModeCombo = new QComboBox(amrGroup);
+    m_amrModeCombo->setObjectName(QStringLiteral("amrModeCombo"));
+    m_amrModeCombo->addItem(tr("Off; default"), QStringLiteral("OFF"));
+    m_amrModeCombo->addItem(tr("Dynamic"), QStringLiteral("DYNAMIC"));
+    m_amrModeCombo->setToolTip(
+        tr("Adaptive mesh refinement (AMR). Off runs the mesh as authored. Dynamic joins families "
+           "of cells of the mesh's refinement tree where the water is absent or calm and the "
+           "terrain allows, and splits them back as a front arrives; the authored mesh is the "
+           "finest level. Results are written on the authored cells either way. Dynamic runs on "
+           "the built-in CPU marcher; an accelerator without adaptive support is skipped."));
+    amrForm->addRow(tr("Mode:"), m_amrModeCombo);
+    m_amrTreeStatusLabel = new QLabel(amrGroup);
+    m_amrTreeStatusLabel->setObjectName(QStringLiteral("amrTreeStatusLabel"));
+    m_amrTreeStatusLabel->setWordWrap(true);
+    amrForm->addRow(tr("Refinement tree:"), m_amrTreeStatusLabel);
+    m_amrConflictsLabel = new QLabel(amrGroup);
+    m_amrConflictsLabel->setObjectName(QStringLiteral("amrConflictsLabel"));
+    m_amrConflictsLabel->setWordWrap(true);
+    amrForm->addRow(m_amrConflictsLabel);
+    t2AmrLay->addWidget(amrGroup);
+
+    auto *amrJoinGroup = new QGroupBox(tr("When a family may coarsen"), m_amrTab);
+    auto *amrJoinForm = new QFormLayout(amrJoinGroup);
+    auto amrSpin = [&](QDoubleSpinBox *&spin, const QString &label, const char *suffix,
+                       const QString &tip) {
+        spin = new QDoubleSpinBox(amrJoinGroup);
+        spin->setRange(0.0, 1.0e6);
+        spin->setDecimals(6);
+        spin->setSingleStep(0.001);
+        if (suffix)
+            spin->setSuffix(QLatin1String(suffix));
+        spin->setToolTip(tip);
+        amrJoinForm->addRow(label, spin);
+    };
+    amrSpin(m_amrTerrainTolSpin, tr("Terrain tolerance:"), " m",
+            tr("The bed-height mismatch a coarsened family may hide outright (AMR_TERRAIN_TOL). "
+               "Always meters, whatever the flow units (default 0.05 m)."));
+    amrSpin(m_amrTerrainRatioSpin, tr("Terrain ratio:"), nullptr,
+            tr("The share of a wet family's mean depth the terrain mismatch may also hide "
+               "(AMR_TERRAIN_RATIO, default 0.25)."));
+    amrSpin(m_amrSurfaceTolSpin, tr("Surface tolerance:"), " m",
+            tr("The spread of the children's water surfaces a family may hide, and the surface "
+               "step that splits a coarse cell back (AMR_SURFACE_TOL). Always meters (default "
+               "0.002 m)."));
+    t2AmrLay->addWidget(amrJoinGroup);
+
+    auto *amrScheduleGroup = new QGroupBox(tr("Schedule"), m_amrTab);
+    auto *amrScheduleForm = new QFormLayout(amrScheduleGroup);
+    m_amrIntervalSpin = new QSpinBox(amrScheduleGroup);
+    m_amrIntervalSpin->setRange(1, 1000000);
+    m_amrIntervalSpin->setSuffix(tr(" batches"));
+    m_amrIntervalSpin->setToolTip(
+        tr("Coupling batches (one per routing step) between adapt checks; the "
+           "halo ahead of the front widens with the interval (AMR_INTERVAL, "
+           "default 1)."));
+    amrScheduleForm->addRow(tr("Adapt every:"), m_amrIntervalSpin);
+    m_amrMinLevelSpin = new QSpinBox(amrScheduleGroup);
+    m_amrMinLevelSpin->setRange(0, 0);
+    m_amrMinLevelSpin->setToolTip(
+        tr("The coarsest level a cell may reach (AMR_MIN_LEVEL): 0 is the base of the tree, the "
+           "tree's depth keeps the authored mesh (default 0)."));
+    amrScheduleForm->addRow(tr("Coarsest level:"), m_amrMinLevelSpin);
+    t2AmrLay->addWidget(amrScheduleGroup);
+    connect(m_amrModeCombo, &QComboBox::currentIndexChanged, this, [this] { refreshGates(); });
+    connect(m_order2SchemeCombo, &QComboBox::currentIndexChanged, this, [this] { refreshGates(); });
 
     // Not "Mesh": every knob here is a depth below which the solver stops
     // treating a cell as wet. Nothing in it describes the mesh.
@@ -625,7 +840,8 @@ void TwoDPage::buildUi()
 
     // U1 (2026-09-07) — Processes group: the 2D process enables of E2
     // ([2D_OPTIONS] INFILTRATION / INFIL_STEP / INFIL_DEFAULT_METHOD /
-    // INFIL_DESTINATION, EVAPORATION, TRANSPORT_*) beside RAINFALL_MODE.
+    // INFIL_DESTINATION, EVAPORATION) beside RAINFALL_MODE. TRANSPORT_* and DISPERSION have the
+    // Transport tab: this one is at its height limit (gate noScrollAt1280x800).
     auto *rainfallGroup = new QGroupBox(tr("Processes"), t2Prc);
     auto *rainfallForm = new QFormLayout(rainfallGroup);
 
@@ -642,7 +858,31 @@ void TwoDPage::buildUi()
            "outside the gage hull); Nearest neighbor uses the closest located gage; "
            "System applies one uniform value — the mean "
            "of all gages; None applies no direct rainfall to the mesh."));
-    rainfallForm->addRow(tr("Rainfall mode:"), m_rainfall2DModeCombo);
+    // [2D_RAINFALL]: beside the mode, since the tab must not scroll at 1280x800.
+    m_rainfall2DTags = new Rainfall2DTagModel(this);
+    m_rainfall2DTags->setObjectName(QStringLiteral("rainfall2DTags"));
+    m_rainfall2DTagsBtn = new QPushButton(rainfallGroup);
+    m_rainfall2DTagsBtn->setObjectName(QStringLiteral("rainfall2DTagsBtn"));
+    m_rainfall2DTagsBtn->setAutoDefault(false);
+    m_rainfall2DTagsBtn->setToolTip(
+        tr("[2D_RAINFALL] — give the cells of a region tag their own rain gage and factor. "
+           "Cells of other regions follow the rainfall mode."));
+    const auto nameCount = [this] {
+        const int n = m_rainfall2DTags->rowCount();
+        m_rainfall2DTagsBtn->setText(n > 0 ? tr("By region (%1)…").arg(n) : tr("By region…"));
+    };
+    connect(m_rainfall2DTags, &QAbstractItemModel::modelReset, this, nameCount);
+    connect(m_rainfall2DTags, &QAbstractItemModel::rowsInserted, this, nameCount);
+    connect(m_rainfall2DTags, &QAbstractItemModel::rowsRemoved, this, nameCount);
+    nameCount();
+    connect(m_rainfall2DTagsBtn, &QPushButton::clicked, this,
+            [this] { Rainfall2DTagDialog(m_rainfall2DTags, this).exec(); });
+    auto *rainRow = new QWidget(rainfallGroup);
+    auto *rainLay = new QHBoxLayout(rainRow);
+    rainLay->setContentsMargins(0, 0, 0, 0);
+    rainLay->addWidget(m_rainfall2DModeCombo, 1);
+    rainLay->addWidget(m_rainfall2DTagsBtn);
+    rainfallForm->addRow(tr("Rainfall mode:"), rainRow);
 
     // ── Infiltration ────────────────────────────────────────────────────
     m_infil2DModeCombo = new QComboBox(rainfallGroup);
@@ -789,8 +1029,12 @@ void TwoDPage::buildUi()
             refreshGates();
     });
 
+    t2PrcLay->addWidget(rainfallGroup);
+
     // ── Transport (the 2D column of the Models page matrix) ─────────────
-    auto *trBox = new QWidget(rainfallGroup);
+    auto *transportGroup = new QGroupBox(tr("Transport"), t2Trn);
+    auto *transportForm = new QFormLayout(transportGroup);
+    auto *trBox = new QWidget(transportGroup);
     auto *trLay = new QHBoxLayout(trBox);
     trLay->setContentsMargins(0, 0, 0, 0);
     const char *trLabels[4] = {"Pollutants", "MSX species", "Water age", "Temperature"};
@@ -805,13 +1049,37 @@ void TwoDPage::buildUi()
                "1D side is unaffected.")
                 .arg(QLatin1String(transport2DKey(c))));
         trLay->addWidget(m_transport2DBox[c]);
-        connect(m_transport2DBox[c], &QCheckBox::toggled, this,
-                [this](bool) { emit transportSelectionChanged(); });
+        connect(m_transport2DBox[c], &QCheckBox::toggled, this, [this, c](bool) {
+            emit transportSelectionChanged();
+            if (c == SWMM_TRANSPORT_CLASS_TEMPERATURE)
+                refreshGates(); // an Adaptive Mesh conflict
+        });
     }
     trLay->addStretch();
-    rainfallForm->addRow(tr("Transport on the mesh:"), trBox);
+    transportForm->addRow(tr("Transport on the mesh:"), trBox);
 
-    t2PrcLay->addWidget(rainfallGroup);
+    // [2D_OPTIONS] DISPERSION. Not the [OPTIONS] key of the same name (Quality page, conduits):
+    // this page reads and writes through the extension calls, which resolve the 2D key.
+    m_dispersionCoefficient = new QLineEdit(transportGroup);
+    m_dispersionCoefficient->setObjectName(QStringLiteral("dispersion2DEdit"));
+    m_dispersionCoefficient->setPlaceholderText(tr("0 (off)"));
+    m_dispersionCoefficient->setToolTip(
+        tr("[2D_OPTIONS] DISPERSION — how fast pollutants, reaction species, water age and "
+           "temperature spread between neighboring cells, in addition to being carried by the "
+           "flow. One value for the whole mesh, the same in every direction; 0 turns it off. "
+           "Conduit dispersion is set separately on the Quality page."));
+    transportForm->addRow(tr("Dispersion coefficient (m²/s):"), m_dispersionCoefficient);
+    auto *dispersionNote = new QLabel(
+        tr("Published estimates scale with depth × shear velocity: about 0.15 (straight "
+           "channels) to 0.6 (natural channels) times that product across the flow, and about 6 "
+           "times it along the flow. The mesh already spreads pollutants along the flow, by "
+           "roughly velocity × cell size ÷ 2, so start from the across-flow value and test "
+           "sensitivity."),
+        transportGroup);
+    dispersionNote->setWordWrap(true);
+    transportForm->addRow(QString(), dispersionNote);
+
+    t2TrnLay->addWidget(transportGroup);
 
     // U5 (2026-09-07, rewired the same day once the G1 two-zone kernel
     // landed) — Groundwater group. This page holds the PROCESS ENABLES; the
@@ -1176,20 +1444,326 @@ void TwoDPage::buildUi()
     outputLay->addStretch();
 
     t2HydLay->addStretch();
+    t2AmrLay->addStretch();
     t2MshLay->addStretch();
     t2CplLay->addStretch();
     t2PrcLay->addStretch();
+    t2TrnLay->addStretch();
 
     m_tabs->addTab(t2Hyd, tr("Hydrodynamics"));
+    m_tabs->addTab(m_amrTab, tr("Adaptive Mesh"));
     m_tabs->addTab(t2Msh, tr("Wetting && Drying"));
     m_tabs->addTab(t2Cpl, tr("Coupling"));
     m_tabs->addTab(t2Prc, tr("Processes"));
+    m_tabs->addTab(buildWindTab(), tr("Wind"));
+    m_tabs->addTab(t2Trn, tr("Transport"));
+}
+
+QWidget *TwoDPage::buildWindTab()
+{
+    m_windTab = new QWidget(m_tabs);
+    auto *lay = new QVBoxLayout(m_windTab);
+
+    m_windDiffusiveLabel =
+        new QLabel(tr("Wind needs the full shallow-water or local inertial equation. This model "
+                      "uses diffusive wave, so the run would stop at the start. Change the "
+                      "momentum equation on the Hydrodynamics tab, or turn wind off."),
+                   m_windTab);
+    m_windDiffusiveLabel->setObjectName(QStringLiteral("windDiffusiveLabel"));
+    m_windDiffusiveLabel->setWordWrap(true);
+    m_windDiffusiveLabel->setStyleSheet(
+        QStringLiteral("QLabel { color: %1; border: 1px solid %1; border-radius: 6px; "
+                       "padding: 6px; }")
+            .arg(ThemeManager::instance()->colors().warning.name(QColor::HexRgb)));
+    lay->addWidget(m_windDiffusiveLabel);
+
+    auto *windGroup = new QGroupBox(tr("Wind on the water surface"), m_windTab);
+    auto *windLay = new QVBoxLayout(windGroup);
+    m_windBox = new QCheckBox(tr("Wind pushes the 2D water surface"), windGroup);
+    m_windBox->setObjectName(QStringLiteral("windStressBox"));
+    m_windBox->setToolTip(tr("[2D_OPTIONS] WIND_STRESS. Adds the drag of the wind on the water "
+                             "surface to the 2D momentum."));
+    windLay->addWidget(m_windBox);
+
+    m_windSourceArea = new QWidget(windGroup);
+    auto *form = new QFormLayout(m_windSourceArea);
+    form->setContentsMargins(0, 0, 0, 0);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    windLay->addWidget(m_windSourceArea);
+
+    m_windSourceCombo = new QComboBox(m_windSourceArea);
+    m_windSourceCombo->setObjectName(QStringLiteral("windSourceCombo"));
+    m_windSourceCombo->addItem(tr("Time series (one wind over the whole mesh)"),
+                               QStringLiteral("SERIES"));
+    m_windSourceCombo->addItem(tr("A program, during the run (per cell, through the API)"),
+                               QStringLiteral("PROGRAM"));
+    form->addRow(tr("Wind comes from:"), m_windSourceCombo);
+
+    auto seriesRow = [&](const QString &label, QComboBox *&combo, const char *name, int slot,
+                         const std::function<QWidget *(QWidget *)> &units) {
+        auto *row = new QWidget(m_windSourceArea);
+        auto *rowLay = new QHBoxLayout(row);
+        rowLay->setContentsMargins(0, 0, 0, 0);
+        combo = new SeriesCombo(row);
+        combo->setObjectName(QLatin1String(name));
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        combo->setMinimumContentsLength(18);
+        rowLay->addWidget(combo, 1);
+        rowLay->addWidget(units(row));
+        QPushButton *button = m_windEditBtn[slot] = new QPushButton(tr("Edit series…"), row);
+        button->setObjectName(QLatin1String(name) + QStringLiteral("Edit"));
+        button->setAutoDefault(false);
+        button->setEnabled(false); // until setSeriesEditor()
+        rowLay->addWidget(button);
+        form->addRow(label, row);
+        connect(combo, &QComboBox::currentIndexChanged, this, [this] {
+            updateWindPeak();
+            refreshWindTab();
+        });
+        connect(button, &QPushButton::clicked, this, [this, combo] {
+            const QString picked = m_seriesEditor(combo->currentData().toString());
+            if (!ctx_.engine())
+                return; // the model closed while the editor was open
+            // The editor can add, rename and delete series: refill both lists.
+            const QString speed = m_windSpeedCombo->currentData().toString();
+            const QString direction = m_windDirectionCombo->currentData().toString();
+            const bool isSpeed = combo == m_windSpeedCombo;
+            fillWindSeries(m_windSpeedCombo, isSpeed && !picked.isEmpty() ? picked : speed);
+            fillWindSeries(m_windDirectionCombo,
+                           !isSpeed && !picked.isEmpty() ? picked : direction);
+            updateWindPeak();
+            refreshWindTab();
+        });
+    };
+    seriesRow(tr("Speed at 10 m:"), m_windSpeedCombo, "windSpeedCombo", 0, [this](QWidget *row) {
+        m_windUnitsCombo = new QComboBox(row);
+        m_windUnitsCombo->setObjectName(QStringLiteral("windUnitsCombo"));
+        m_windUnitsCombo->setToolTip(tr("[2D_OPTIONS] WIND_SPEED_UNITS: the units the speed "
+                                        "series is written in."));
+        m_windUnitsCombo->setAccessibleName(tr("Speed units"));
+        m_windUnitsCombo->addItem(tr("m/s"), QStringLiteral("MPS"));
+        m_windUnitsCombo->addItem(tr("knots"), QStringLiteral("KNOTS"));
+        m_windUnitsCombo->addItem(tr("mph"), QStringLiteral("MPH"));
+        m_windUnitsCombo->addItem(tr("ft/s"), QStringLiteral("FPS"));
+        m_windUnitsCombo->addItem(tr("km/h"), QStringLiteral("KPH"));
+        return m_windUnitsCombo;
+    });
+    m_windSpeedCombo->setToolTip(tr("[2D_OPTIONS] WIND_SPEED_SERIES: wind speed 10 m above the "
+                                    "ground."));
+    seriesRow(tr("Direction it blows from:"), m_windDirectionCombo, "windDirectionCombo", 1,
+              [](QWidget *row) { return new QLabel(TwoDPage::tr("degrees"), row); });
+    m_windDirectionCombo->setToolTip(
+        tr("[2D_OPTIONS] WIND_DIRECTION_SERIES: degrees clockwise from map north; 270 blows "
+           "from the west and pushes water east."));
+
+    m_windMissingLabel = new QLabel(tr("Choose a speed series and a direction series, or let a "
+                                       "program set the wind."),
+                                    m_windSourceArea);
+    m_windMissingLabel->setObjectName(QStringLiteral("windMissingLabel"));
+    m_windMissingLabel->setWordWrap(true);
+    m_windMissingLabel->setStyleSheet(theme::errorTextStyle());
+    form->addRow(QString(), m_windMissingLabel);
+
+    auto *peakRow = new QWidget(m_windSourceArea);
+    auto *peakLay = new QHBoxLayout(peakRow);
+    peakLay->setContentsMargins(0, 0, 0, 0);
+    m_windArrow = new WindArrow(peakRow);
+    m_windArrow->setObjectName(QStringLiteral("windArrow"));
+    m_windArrow->setAccessibleName(tr("Arrow showing the way the wind pushes the water"));
+    m_windPeakLabel = new QLabel(peakRow);
+    m_windPeakLabel->setObjectName(QStringLiteral("windPeakLabel"));
+    m_windPeakLabel->setWordWrap(true);
+    m_windPeakLabel->setToolTip(tr("The highest value in the speed series, and the direction at "
+                                   "that time, whether or not the run reaches it."));
+    peakLay->addWidget(m_windArrow);
+    peakLay->addWidget(m_windPeakLabel, 1);
+    form->addRow(tr("Strongest wind:"), peakRow);
+
+    m_windProgramLabel =
+        new QLabel(tr("The surface stays calm until a program sets the wind with "
+                      "swmm_2d_force_wind_bulk() or Python force_wind_bulk(). A run started from "
+                      "this window has no wind. Not available with the dynamic adaptive mesh."),
+                   m_windSourceArea);
+    m_windProgramLabel->setObjectName(QStringLiteral("windProgramLabel"));
+    m_windProgramLabel->setWordWrap(true);
+    form->addRow(QString(), m_windProgramLabel);
+    lay->addWidget(windGroup);
+
+    m_windDragGroup = new QGroupBox(tr("Drag and depth"), m_windTab);
+    m_windDragGroup->setObjectName(QStringLiteral("windDragGroup"));
+    auto *dragForm = new QFormLayout(m_windDragGroup);
+    dragForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    m_windDragCombo = new QComboBox(m_windDragGroup);
+    m_windDragCombo->setObjectName(QStringLiteral("windDragCombo"));
+    m_windDragCombo->addItem(tr("Wu (1982), rises with wind speed; default"),
+                             QStringLiteral("WU1982"));
+    m_windDragCombo->addItem(tr("Constant coefficient"), QStringLiteral("CONSTANT"));
+    m_windDragCombo->setToolTip(tr("[2D_OPTIONS] WIND_DRAG. Wu (1982): coefficient = "
+                                   "(0.8 + 0.065 × speed in m/s) ÷ 1000, up to the largest "
+                                   "coefficient."));
+    dragForm->addRow(tr("Drag law:"), m_windDragCombo);
+
+    // One line of short number fields, each followed by its note.
+    auto numberRow = [this](std::initializer_list<QWidget *> widgets) {
+        auto *row = new QWidget(m_windDragGroup);
+        auto *rowLay = new QHBoxLayout(row);
+        rowLay->setContentsMargins(0, 0, 0, 0);
+        for (QWidget *w : widgets)
+            rowLay->addWidget(w);
+        rowLay->addStretch();
+        return row;
+    };
+    auto number = [this](QLineEdit *&edit, const char *name) {
+        edit = new QLineEdit(m_windDragGroup);
+        edit->setObjectName(QLatin1String(name));
+        edit->setMaximumWidth(100);
+        connect(edit, &QLineEdit::textChanged, this, [this] { refreshWindTab(); });
+        return edit;
+    };
+    m_windCdMaxNote = new QLabel(m_windDragGroup);
+    dragForm->addRow(tr("Largest coefficient:"),
+                     numberRow({number(m_windCdMaxEdit, "windCdMaxEdit"), m_windCdMaxNote}));
+    dragForm->addRow(tr("Drag coefficient:"), numberRow({number(m_windCdEdit, "windCdEdit")}));
+    m_windMinDepthSpin = new QDoubleSpinBox(m_windDragGroup);
+    m_windMinDepthSpin->setObjectName(QStringLiteral("windMinDepthSpin"));
+    m_windMinDepthSpin->setRange(0.0, 100.0);
+    m_windMinDepthSpin->setDecimals(3);
+    m_windMinDepthSpin->setSingleStep(0.01);
+    m_windMinDepthSpin->setSuffix(QStringLiteral(" m"));
+    m_windMinDepthSpin->setToolTip(tr("[2D_OPTIONS] WIND_MIN_DEPTH. Always meters, whatever the "
+                                      "flow units."));
+    dragForm->addRow(
+        tr("Full wind from depth:"),
+        numberRow({m_windMinDepthSpin,
+                   new QLabel(tr("fades out in shallower water, to none at the dry depth"),
+                              m_windDragGroup)}));
+    dragForm->addRow(tr("Density of water:"),
+                     numberRow({number(m_windWaterDensityEdit, "windWaterDensityEdit"),
+                                new QLabel(tr("kg/m³; 1000 for fresh water"), m_windDragGroup),
+                                new QLabel(tr("Air:"), m_windDragGroup),
+                                number(m_windAirDensityEdit, "windAirDensityEdit"),
+                                new QLabel(tr("kg/m³"), m_windDragGroup)}));
+    lay->addWidget(m_windDragGroup);
+
+    m_windCpuLabel =
+        new QLabel(tr("With wind on, the 2D surface runs on the CPU solver."), m_windTab);
+    m_windCpuLabel->setObjectName(QStringLiteral("windCpuLabel"));
+    lay->addWidget(m_windCpuLabel);
+    lay->addStretch();
+
+    connect(m_windBox, &QCheckBox::toggled, this, [this] { refreshWindTab(); });
+    for (QComboBox *combo : {m_windSourceCombo, m_windUnitsCombo, m_windDragCombo})
+        connect(combo, &QComboBox::currentIndexChanged, this, [this] { refreshWindTab(); });
+    return m_windTab;
+}
+
+void TwoDPage::fillWindSeries(QComboBox *combo, const QString &name)
+{
+    QSignalBlocker block(combo);
+    combo->clear();
+    combo->addItem(tr("Choose a time series…"), QString());
+    for (const QString &series : timeSeriesNames(ctx_.engine()))
+        combo->addItem(series, series);
+    int index = name.isEmpty() ? 0 : combo->findData(name, Qt::UserRole, Qt::MatchFixedString);
+    if (index < 0) {
+        combo->addItem(tr("%1 (not in this model)").arg(name), name);
+        index = combo->count() - 1;
+    }
+    combo->setCurrentIndex(index);
+}
+
+void TwoDPage::updateWindPeak()
+{
+    m_windPeakKnown = false;
+    const auto speed = seriesPoints(ctx_.engine(), m_windSpeedCombo->currentData().toString());
+    const auto from = seriesPoints(ctx_.engine(), m_windDirectionCombo->currentData().toString());
+    if (speed.empty() || from.empty())
+        return;
+    const auto peak =
+        *std::max_element(speed.begin(), speed.end(),
+                          [](const auto &a, const auto &b) { return a.second < b.second; });
+    m_windPeakSpeed = std::max(0.0, peak.second);
+    // The engine's rule: end values are held, and the turn between points takes the shorter arc.
+    const auto next = std::lower_bound(from.begin(), from.end(), peak.first,
+                                       [](const auto &p, double x) { return p.first < x; });
+    if (next == from.begin())
+        m_windPeakFrom = from.front().second;
+    else if (next == from.end())
+        m_windPeakFrom = from.back().second;
+    else {
+        const auto &a = *(next - 1), &b = *next;
+        m_windPeakFrom = a.second + (peak.first - a.first) / (b.first - a.first) *
+                                        std::remainder(b.second - a.second, 360.0);
+    }
+    m_windPeakFrom -= 360.0 * std::floor(m_windPeakFrom / 360.0);
+    m_windPeakKnown = true;
+}
+
+void TwoDPage::refreshWindTab()
+{
+    const bool on = m_windBox->isChecked();
+    const bool program = m_windSourceCombo->currentData() == QLatin1String("PROGRAM");
+    const bool constant = m_windDragCombo->currentData() == QLatin1String("CONSTANT");
+    const bool noSpeed = m_windSpeedCombo->currentData().toString().isEmpty();
+    const bool noDirection = m_windDirectionCombo->currentData().toString().isEmpty();
+    m_windDiffusiveLabel->setVisible(on && m_momentum2DCombo->currentData() ==
+                                               QLatin1String("DIFFUSIVE_WAVE"));
+    m_windSourceArea->setEnabled(on);
+    m_windDragGroup->setEnabled(on);
+    m_windCpuLabel->setVisible(on);
+
+    auto *form = qobject_cast<QFormLayout *>(m_windSourceArea->layout());
+    form->setRowVisible(m_windSpeedCombo->parentWidget(), !program);
+    form->setRowVisible(m_windDirectionCombo->parentWidget(), !program);
+    form->setRowVisible(m_windMissingLabel, on && !program && (noSpeed || noDirection));
+    form->setRowVisible(m_windPeakLabel->parentWidget(),
+                        on && !program && !noSpeed && !noDirection);
+    form->setRowVisible(m_windProgramLabel, program);
+
+    auto *dragForm = qobject_cast<QFormLayout *>(m_windDragGroup->layout());
+    dragForm->setRowVisible(m_windCdMaxEdit->parentWidget(), !constant);
+    dragForm->setRowVisible(m_windCdEdit->parentWidget(), constant);
+    bool capOk = false, cdOk = false, airOk = false;
+    const double cap = m_windCdMaxEdit->text().trimmed().toDouble(&capOk);
+    const double cd = m_windCdEdit->text().trimmed().toDouble(&cdOk);
+    const double air = m_windAirDensityEdit->text().trimmed().toDouble(&airOk);
+    m_windCdMaxNote->setText(capOk
+                                 ? tr("Wu's law stops rising here, at about %1 m/s")
+                                       .arg(std::max(0.0, (cap * 1000.0 - 0.8) / 0.065), 0, 'f', 0)
+                                 : QString());
+
+    if (!m_windPeakKnown) {
+        m_windArrow->setVisible(false);
+        m_windPeakLabel->setText(tr("One of these series has no values yet."));
+        return;
+    }
+    // The factors of Options2DHandler.cpp, WIND_SPEED_UNITS.
+    static const QHash<QString, double> factors{{QStringLiteral("MPS"), 1.0},
+                                                {QStringLiteral("KNOTS"), 1852.0 / 3600.0},
+                                                {QStringLiteral("MPH"), 0.44704},
+                                                {QStringLiteral("FPS"), 0.3048},
+                                                {QStringLiteral("KPH"), 1.0 / 3.6}};
+    const double speed =
+        m_windPeakSpeed * factors.value(m_windUnitsCombo->currentData().toString(), 1.0);
+    const double coefficient = constant ? cd : std::min((0.8 + 0.065 * speed) * 1e-3, cap);
+    QString text = tr("%1 m/s from %2° (%3), pushing water %4.")
+                       .arg(speed, 0, 'f', 1)
+                       .arg(std::lround(m_windPeakFrom) % 360)
+                       .arg(compassPoint(m_windPeakFrom), compassPoint(m_windPeakFrom + 180.0));
+    if (airOk && (constant ? cdOk : capOk))
+        text += QLatin1Char(' ') + tr("Coefficient %1, stress %2 N/m².")
+                                       .arg(coefficient, 0, 'f', 5)
+                                       .arg(air * coefficient * speed * speed, 0, 'f', 2);
+    m_windArrow->setVisible(true);
+    static_cast<WindArrow *>(m_windArrow)->setToward(m_windPeakFrom + 180.0);
+    m_windPeakLabel->setText(text);
 }
 
 void TwoDPage::tagWidgets()
 {
     for (int c = 0; c < 4; ++c)
         tagOption(m_transport2DBox[c], transport2DKey(c));
+    tagOption(m_dispersionCoefficient, "DISPERSION");
     tagOption(m_maxTimestepSpin, "MAX_TIMESTEP");
     tagOption(m_dryDepthSpin, "DRY_DEPTH");
     tagOption(m_limiterEpsSpin, "LIMITER_EPSILON");
@@ -1209,6 +1783,7 @@ void TwoDPage::tagWidgets()
     tagOption(m_couplingBlowoutEdit, "COUPLING_BLOWOUT_DURATION");
     tagOption(m_couplingBlowoutEdit->findChild<QTimeEdit *>(), "COUPLING_BLOWOUT_DURATION");
     tagOption(m_rainfall2DModeCombo, "RAINFALL_MODE");
+    tagOption(m_rainfall2DTagsBtn, "2D_RAINFALL");
     tagOption(m_report2DBox, "REPORT_2D");
     tagOption(m_thetaSpin, "THETA");
     tagOption(m_thetaReferenceStepSpin, "THETA_REFERENCE_STEP");
@@ -1227,6 +1802,7 @@ void TwoDPage::tagWidgets()
     tagOption(m_mixingLengthCoefficient, "MIXING_LENGTH_COEFFICIENT");
     tagOption(m_reconOrder2DSpin, "RECONSTRUCTION_ORDER");
     tagOption(m_order2SchemeCombo, "ORDER2_TIME_SCHEME");
+    tagOption(m_fluxPrecisionCombo, "FLUX_PRECISION");
     tagOption(m_advection2DBox, "ADVECTION");
     tagOption(m_backend2DCombo, "BACKEND");
     tagOption(m_couplingAreaAutoBox, "COUPLING_AREA");
@@ -1255,6 +1831,25 @@ void TwoDPage::tagWidgets()
     tagOption(m_gw2DEtCombo, "GW_ET");
     tagOption(m_gwLinkCombo, "LINK_SEEPAGE");
     tagOption(m_gwWilting, "WILTING_SUCTION");
+    tagOption(m_amrModeCombo, "AMR");
+    tagOption(m_amrTerrainTolSpin, "AMR_TERRAIN_TOL");
+    tagOption(m_amrTerrainRatioSpin, "AMR_TERRAIN_RATIO");
+    tagOption(m_amrSurfaceTolSpin, "AMR_SURFACE_TOL");
+    tagOption(m_amrIntervalSpin, "AMR_INTERVAL");
+    tagOption(m_amrMinLevelSpin, "AMR_MIN_LEVEL");
+    tagOption(m_windBox, "WIND_STRESS");
+    // The source decides whether the series are named at all, so it edits both keys.
+    for (const char *key : {"WIND_SPEED_SERIES", "WIND_DIRECTION_SERIES"})
+        tagOption(m_windSourceCombo, key);
+    tagOption(m_windSpeedCombo, "WIND_SPEED_SERIES");
+    tagOption(m_windDirectionCombo, "WIND_DIRECTION_SERIES");
+    tagOption(m_windUnitsCombo, "WIND_SPEED_UNITS");
+    tagOption(m_windDragCombo, "WIND_DRAG");
+    tagOption(m_windCdEdit, "WIND_CD");
+    tagOption(m_windCdMaxEdit, "WIND_CD_MAX");
+    tagOption(m_windMinDepthSpin, "WIND_MIN_DEPTH");
+    tagOption(m_windAirDensityEdit, "WIND_AIR_DENSITY");
+    tagOption(m_windWaterDensityEdit, "WIND_WATER_DENSITY");
 }
 
 int TwoDPage::groundwaterRequested() const
@@ -1265,8 +1860,65 @@ int TwoDPage::groundwaterRequested() const
 
 bool TwoDPage::validate(QString *warn)
 {
-    if (!m_momentumPhysicsGroup->property("engineSupported").toBool()) return true;
+    // Adaptive Mesh (D2, D3): warnings, not refusals. The engine stops such a run at start.
+    if (warn && m_amrModeCombo->property("engineSupported").toBool() &&
+        m_amrModeCombo->currentData() == QLatin1String("DYNAMIC")) {
+        if (!m_amrTreeValid)
+            warn->append(tr("2D Surface Routing › Adaptive Mesh: Dynamic needs a valid refinement "
+                            "tree (%1); the run will stop at start.\n")
+                             .arg(m_amrTreeReason));
+        for (const QString &conflict : amrConflicts())
+            warn->append(tr("2D Surface Routing › Adaptive Mesh: Dynamic does not run with %1.\n")
+                             .arg(conflict));
+    }
     auto fail = [&](const QString &text) { if (warn) *warn = text; return false; };
+    const QString rainfallProblem = m_rainfall2DTags->validateCommit();
+    if (!rainfallProblem.isEmpty())
+        return fail(rainfallProblem);
+    // A warning only: mesh edits reach the engine at the next save.
+    if (const QStringList unused = m_rainfall2DTags->unusedTags(); warn && !unused.isEmpty())
+        warn->append(tr("2D Surface Routing › Processes: no mesh cell has the rainfall region "
+                        "tag(s) %1; the run will stop at start.\n")
+                         .arg(unused.join(QStringLiteral(", "))));
+    if (m_dispersionCoefficient->property("engineSupported").toBool()) {
+        const QString text = m_dispersionCoefficient->text().trimmed();
+        bool number = true;
+        const double d = text.isEmpty() ? 0.0 : text.toDouble(&number);
+        if (!number || !std::isfinite(d) || d < 0)
+            return fail(tr("Enter a finite, nonnegative 2D dispersion coefficient in m²/s."));
+    }
+    if (m_windBox->property("engineSupported").toBool()) {
+        const auto number = [](const QLineEdit *edit, bool zeroOk) {
+            bool ok = false;
+            const double v = edit->text().trimmed().toDouble(&ok);
+            return ok && std::isfinite(v) && (zeroOk ? v >= 0.0 : v > 0.0);
+        };
+        if (!number(m_windCdMaxEdit, true) || !number(m_windCdEdit, true))
+            return fail(tr("Enter a finite, nonnegative wind drag coefficient."));
+        if (!number(m_windWaterDensityEdit, false) || !number(m_windAirDensityEdit, true))
+            return fail(
+                tr("Enter a positive water density and a nonnegative air density in kg/m³."));
+        if (m_windBox->isChecked()) {
+            // Warnings, as for the adaptive mesh: the engine stops such a run at start.
+            if (warn && m_momentum2DCombo->currentData() == QLatin1String("DIFFUSIVE_WAVE"))
+                warn->append(tr("2D Surface Routing › Wind: the diffusive-wave equation takes no "
+                                "wind; the run will stop at start.\n"));
+            if (m_windSourceCombo->currentData() == QLatin1String("SERIES")) {
+                const QStringList series = timeSeriesNames(ctx_.engine());
+                for (const QComboBox *combo : {m_windSpeedCombo, m_windDirectionCombo}) {
+                    const QString name = combo->currentData().toString();
+                    if (name.isEmpty())
+                        return fail(tr("Choose a wind speed series and a direction series, or let "
+                                       "a program set the wind."));
+                    if (warn && !series.contains(name, Qt::CaseInsensitive))
+                        warn->append(tr("2D Surface Routing › Wind: the model has no time series "
+                                        "named %1; the run will stop at start.\n")
+                                         .arg(name));
+                }
+            }
+        }
+    }
+    if (!m_momentumPhysicsGroup->property("engineSupported").toBool()) return true;
     const bool enabled = m_coriolisCombo->currentData() != "OFF" ||
                          m_turbulenceCombo->currentData() != "NONE";
     if (enabled && (m_momentum2DCombo->currentData() != "FULL_SWE" || m_ltsTiersSpin->value() != 1))
@@ -1336,6 +1988,21 @@ void TwoDPage::refreshGates()
     m_order2SchemeCombo->setEnabled(m_order2SchemeCombo->property("engineSupported").toBool() &&
                                     momentum == QLatin1String("FULL_SWE") &&
                                     m_reconOrder2DSpin->value() == 2);
+    m_fluxPrecisionCombo->setEnabled(momentum == QLatin1String("FULL_SWE") &&
+                                     m_reconOrder2DSpin->value() == 1);
+
+    // Adaptive Mesh: list what the engine would refuse; change nothing (D3).
+    if (m_amrConflictsLabel) {
+        const QStringList conflicts = amrConflicts();
+        m_amrConflictsLabel->setVisible(!conflicts.isEmpty());
+        m_amrConflictsLabel->setText(
+            conflicts.isEmpty() ? QString()
+                                : tr("Dynamic does not run with:") + QStringLiteral("\n• ") +
+                                      conflicts.join(QStringLiteral("\n• ")));
+    }
+
+    if (m_windTab)
+        refreshWindTab();
 
     if (!m_gw2DGroup)
         return;
@@ -1398,6 +2065,148 @@ void TwoDPage::refreshGates()
            "Groundwater temperature transport carries heat with exchanged water. "
            "Porous soil heat storage and conduction are separate, opt-in processes: select POROUS_EQUILIBRIUM in Assign Groundwater and enable the required groundwater and heat-temperature transport parents. "
            "Their boundaries, material mixing and thermal resolution are configured under Assign Groundwater → Transport and thermal settings."));
+}
+
+void TwoDPage::readRefinementTree()
+{
+    // The tree the next run sees. A mesh generated in this session lives in its layer, and the
+    // engine model keeps the old topology until the project reopens (swmm2dmeshlayer.h), so
+    // the layer is the source then. Otherwise the engine's rows and its own closure check.
+    // The layer is chosen as Save chooses the mesh it writes: the active one, else a sole one.
+    const SWMM2DMeshLayer *generated = nullptr;
+    if (SWMMVisProjectWindow *pw = ctx_.projectWindow(); pw && pw->canvas()) {
+        SWMM2DMeshLayer *active = nullptr, *sole = nullptr;
+        int count = 0;
+        for (OpenSWMMVisLayer *l : pw->canvas()->layers())
+            if (auto *ml = qobject_cast<SWMM2DMeshLayer *>(l)) {
+                ++count;
+                sole = ml;
+                if (ml->isActiveMesh() && !active)
+                    active = ml;
+            }
+        SWMM2DMeshLayer *chosen = active ? active : (count == 1 ? sole : nullptr);
+        if (chosen && chosen->ownsGeneratedTopology())
+            generated = chosen;
+    }
+    std::vector<int> base, split; // 3 and 4 ints a row
+    int quads = 0, engineValid = 1;
+    char why[512] = {};
+    if (generated) {
+        const mesh::MeshResult &m = generated->mesh();
+        for (const auto &r : m.refineBase)
+            base.insert(base.end(), {r.v1, r.v2, r.v3});
+        for (const auto &r : m.refineSplit)
+            split.insert(split.end(), {r.node, r.m12, r.m23, r.m31});
+        quads = m.quadCount();
+    } else if (SWMM_Engine e = ctx_.engine()) {
+        int nb = 0, ns = 0;
+        if (swmm_2d_refinement_count(e, &nb, &ns) == SWMM_OK && nb > 0) {
+            base.resize(3 * static_cast<std::size_t>(nb));
+            split.resize(4 * static_cast<std::size_t>(ns));
+            if (swmm_2d_refinement_get(e, base.data(), static_cast<int>(base.size()),
+                                       split.empty() ? nullptr : split.data(),
+                                       static_cast<int>(split.size())) != SWMM_OK ||
+                swmm_2d_refinement_check(e, &engineValid, why, sizeof why) != SWMM_OK) {
+                base.clear();
+                split.clear();
+            }
+        }
+        swmm_2d_quad_count(e, &quads);
+    }
+
+    // Base nodes are 0..nb-1; split row i makes nodes nb+4i..nb+4i+3 the children of its node
+    // (RefinementForest.hpp), one level below it. The depth is the deepest level.
+    const int nb = static_cast<int>(base.size() / 3), ns = static_cast<int>(split.size() / 4);
+    std::vector<int> level(static_cast<std::size_t>(nb) + 4 * static_cast<std::size_t>(ns), 0);
+    int depth = 0;
+    bool rowsInOrder = true;
+    for (int i = 0; i < ns && rowsInOrder; ++i) {
+        const int node = split[4 * static_cast<std::size_t>(i)];
+        rowsInOrder = node >= 0 && node < nb + 4 * i;
+        if (!rowsInOrder)
+            break;
+        for (int k = 0; k < 4; ++k)
+            level[static_cast<std::size_t>(nb + 4 * i + k)] = level[node] + 1;
+        depth = std::max(depth, level[node] + 1);
+    }
+
+    const QString remedy = tr("Generate the mesh with the terrain refinement method "
+                              "Hierarchical (refinable) to run Dynamic.");
+    m_amrTreeReason.clear();
+    if (nb == 0)
+        m_amrTreeReason = tr("the mesh has no refinement tree");
+    else if (quads > 0)
+        m_amrTreeReason = tr("the mesh has quadrilateral cells");
+    else if (!rowsInOrder)
+        m_amrTreeReason = tr("a split row names a cell that does not exist yet");
+    else if (!engineValid)
+        m_amrTreeReason = QString::fromUtf8(why).trimmed();
+    m_amrTreeValid = m_amrTreeReason.isEmpty();
+
+    const QString rows = (nb == 1 ? tr("1 base cell") : tr("%1 base cells").arg(nb)) +
+                         QStringLiteral(", ") +
+                         (ns == 1 ? tr("1 split") : tr("%1 splits").arg(ns)) +
+                         QStringLiteral(", ") + tr("depth %1").arg(depth);
+    m_amrTreeStatusLabel->setText(
+        nb == 0 ? tr("None.") + QLatin1Char(' ') + remedy
+        : m_amrTreeValid
+            ? rows + (generated
+                          ? tr(". The engine checks it against the cells when the run starts.")
+                          : QStringLiteral("."))
+            : rows + tr("; not usable: %1.").arg(m_amrTreeReason) + QLatin1Char(' ') + remedy);
+    m_amrMinLevelSpin->setMaximum(depth);
+    if (auto *items = qobject_cast<QStandardItemModel *>(m_amrModeCombo->model()))
+        if (auto *item = items->item(m_amrModeCombo->findData(QStringLiteral("DYNAMIC"))))
+            item->setEnabled(m_amrTreeValid); // D2; a model already saying Dynamic keeps it
+}
+
+QStringList TwoDPage::amrConflicts() const
+{
+    // What the engine refuses under AMR DYNAMIC (SurfaceRouter2D.cpp, initialize and
+    // attachSolver), from the drafts in this dialog and the rows the model holds.
+    QStringList out;
+    if (!m_amrModeCombo || m_amrModeCombo->currentData() != QLatin1String("DYNAMIC"))
+        return out;
+    if (m_reconOrder2DSpin->value() == 2 &&
+        m_order2SchemeCombo->currentData() == QLatin1String("RK2"))
+        out << tr("the two-stage RK2 order-2 time scheme (Hydrodynamics, Reconstruction order)");
+    if (m_momentumPhysicsGroup->property("engineSupported").toBool() &&
+        (m_coriolisCombo->currentData() != QLatin1String("OFF") ||
+         m_turbulenceCombo->currentData() != QLatin1String("NONE")))
+        out << tr("Coriolis or turbulent mixing (Hydrodynamics, Optional momentum physics)");
+    SWMM_Engine e = ctx_.engine();
+    if (!e)
+        return out;
+    auto ext = [e](const char *key) {
+        char buf[80] = {};
+        swmm_options_get_ext(e, key, buf, sizeof buf);
+        return QString::fromUtf8(buf).trimmed();
+    };
+    using SOD = SimulationOptionsDialog;
+    const bool heatTransport =
+        m_heatTransportDraft
+            ? m_heatTransportDraft()
+            : SOD::parseEngineBool(ctx_.option("HEAT_TRANSPORT", QStringLiteral("NO"))) ==
+                  Qt::Checked;
+    if (heatTransport &&
+        (m_transport2DBox[SWMM_TRANSPORT_CLASS_TEMPERATURE]->isChecked() ||
+         ext("HEAT_MODEL").compare(QLatin1String("COUPLED"), Qt::CaseInsensitive) == 0))
+        out << tr("heat transport on the mesh (Quality & Transport, Heat transport; Transport, "
+                  "Temperature)");
+    char configured[80] = {};
+    swmm_gw2d_option_get(e, "CONFIGURED", configured, sizeof configured);
+    if (groundwaterRequested() != 0 && QString::fromUtf8(configured) == QLatin1String("YES"))
+        out << tr("2D groundwater (Processes, Groundwater)");
+    int snowMode = 0;
+    double snowStep = 0.0;
+    swmm_snow2d_get_options(e, &snowMode, &snowStep);
+    if (SOD::parseEngineBool(ctx_.option("IGNORE_SNOWMELT", QStringLiteral("NO"))) != Qt::Checked &&
+        snowMode != 2 && swmm_snow2d_defaults_count(e) + swmm_snow2d_cells_count(e) > 0)
+        out << tr("mesh snow (the mesh's snow assignments)");
+    int frozen = 0;
+    if (swmm_frozen_ground_count(e, 1, &frozen) == SWMM_OK && frozen > 0)
+        out << tr("frozen ground on the mesh ([2D_FROZEN_GROUND] rows)");
+    return out;
 }
 
 unsigned TwoDPage::reportVarsMask() const
@@ -1609,6 +2418,7 @@ void TwoDPage::read()
     selectComboByData(m_cellClosureCombo, getExt("CELL_CLOSURE", t.cellClosure));
     selectComboByData(m_faceReconCombo, getExt("FACE_RECONSTRUCTION", t.faceReconstruction));
     selectComboByData(m_rainfall2DModeCombo, getExt("RAINFALL_MODE", t.rainfallMode));
+    m_rainfall2DTags->load(ctx_.engine());
     m_report2DBox->setChecked(
         SOD::parseEngineBool(getExt("REPORT_2D", t.report2D ? "YES" : "NO")) == Qt::Checked);
 
@@ -1648,6 +2458,13 @@ void TwoDPage::read()
     m_order2SchemeCombo->setVisible(!order2Scheme.isEmpty());
     selectComboByData(m_order2SchemeCombo,
                       order2Scheme.isEmpty() ? QStringLiteral("RK2") : order2Scheme.toUpper());
+    // The same for FLUX_PRECISION.
+    const QString fluxPrecision = getExt("FLUX_PRECISION", QString());
+    m_fluxPrecisionCombo->setProperty("engineSupported", !fluxPrecision.isEmpty());
+    m_fluxPrecisionLabel->setVisible(!fluxPrecision.isEmpty());
+    m_fluxPrecisionCombo->setVisible(!fluxPrecision.isEmpty());
+    selectComboByData(m_fluxPrecisionCombo, fluxPrecision.isEmpty() ? QStringLiteral("DOUBLE")
+                                                                    : fluxPrecision.toUpper());
     const QString coriolis = getExt("CORIOLIS", QString());
     const bool momentumPhysicsSupported = !coriolis.isEmpty() &&
                                          !getExt("TURBULENCE_MODEL", QString()).isEmpty();
@@ -1813,6 +2630,12 @@ void TwoDPage::read()
             Qt::Unchecked);
     }
     emit transportSelectionChanged();
+    // An engine that reports nothing for the key predates it: the editor stays disabled and the
+    // key is not written.
+    const QString dispersion = getExt("DISPERSION", QString());
+    m_dispersionCoefficient->setProperty("engineSupported", !dispersion.isEmpty());
+    m_dispersionCoefficient->setEnabled(!dispersion.isEmpty());
+    m_dispersionCoefficient->setText(dispersion);
 
     // U5 — groundwater process enables. GROUNDWATER reports AS STORED, so
     // AUTO seeds AUTO and an unedited Apply writes nothing.
@@ -1828,6 +2651,47 @@ void TwoDPage::read()
     const bool us = QStringList{"CFS", "GPM", "MGD"}.contains(flow.toUpper());
     m_gwWilting->setSuffix(us ? " ft" : " m");
     m_gwWilting->setValue(QString::fromUtf8(effective).toDouble());
+
+    // Adaptive Mesh. An engine that reports nothing for AMR predates it: the tab is hidden and
+    // no AMR key is written.
+    const QString amrMode = getExt("AMR", QString());
+    m_amrModeCombo->setProperty("engineSupported", !amrMode.isEmpty());
+    m_tabs->setTabVisible(m_tabs->indexOf(m_amrTab), !amrMode.isEmpty());
+    {
+        QSignalBlocker block(m_amrModeCombo);
+        selectComboByData(m_amrModeCombo,
+                          amrMode.isEmpty() ? QStringLiteral("OFF") : amrMode.toUpper());
+    }
+    m_amrTerrainTolSpin->setValue(extDouble("AMR_TERRAIN_TOL", 0.05));
+    m_amrTerrainRatioSpin->setValue(extDouble("AMR_TERRAIN_RATIO", 0.25));
+    m_amrSurfaceTolSpin->setValue(extDouble("AMR_SURFACE_TOL", 0.002));
+    m_amrIntervalSpin->setValue(extInt("AMR_INTERVAL", 1));
+    readRefinementTree();
+    // The tree bounds the level; a saved level beyond it is shown at the bound.
+    m_amrMinLevelSpin->setValue(extInt("AMR_MIN_LEVEL", 0));
+
+    // Wind. An engine that reports nothing for WIND_STRESS predates it: the tab is hidden and no
+    // WIND key is written.
+    const QString wind = getExt("WIND_STRESS", QString());
+    m_windBox->setProperty("engineSupported", !wind.isEmpty());
+    m_tabs->setTabVisible(m_tabs->indexOf(m_windTab), !wind.isEmpty());
+    m_windBox->setChecked(SOD::parseEngineBool(wind) == Qt::Checked);
+    const QString speedSeries = getExt("WIND_SPEED_SERIES", QString());
+    const QString directionSeries = getExt("WIND_DIRECTION_SERIES", QString());
+    selectComboByData(m_windSourceCombo,
+                      m_windBox->isChecked() && speedSeries.isEmpty() && directionSeries.isEmpty()
+                          ? QStringLiteral("PROGRAM")
+                          : QStringLiteral("SERIES"));
+    fillWindSeries(m_windSpeedCombo, speedSeries);
+    fillWindSeries(m_windDirectionCombo, directionSeries);
+    selectComboByData(m_windUnitsCombo, getExt("WIND_SPEED_UNITS", QStringLiteral("MPS")));
+    selectComboByData(m_windDragCombo, getExt("WIND_DRAG", QStringLiteral("WU1982")));
+    m_windCdMaxEdit->setText(getExt("WIND_CD_MAX", QStringLiteral("0.0025")));
+    m_windCdEdit->setText(getExt("WIND_CD", QStringLiteral("0.0013")));
+    m_windMinDepthSpin->setValue(extDouble("WIND_MIN_DEPTH", 0.1));
+    m_windWaterDensityEdit->setText(getExt("WIND_WATER_DENSITY", QStringLiteral("1025")));
+    m_windAirDensityEdit->setText(getExt("WIND_AIR_DENSITY", QStringLiteral("1.225")));
+    updateWindPeak();
     refreshGates();
     ctx_.captureEditors(this);
     // The output controls are hosted outside this widget subtree by FilesPage.
@@ -1883,6 +2747,17 @@ int TwoDPage::write()
     writeIfChanged("COUPLING_CD", QString::number(m_couplingCdSpin->value(), 'g', 17));
     writeIfChanged("COUPLING_SYNC", QString::number(m_couplingSyncSpin->value(), 'g', 17));
     writeIfChanged("RAINFALL_MODE", m_rainfall2DModeCombo->currentData().toString());
+    if (e && m_rainfall2DTags->isDirty()) {
+        const QString refused = m_rainfall2DTags->commit(e);
+        if (refused.isEmpty()) {
+            m_rainfall2DTags->acceptChanges();
+            ctx_.recordWrittenKey("2D_RAINFALL");
+            ++n;
+        } else {
+            notifyUser(this, NoticeSeverity::Error,
+                       tr("Rainfall by region: the engine refused %1.").arg(refused));
+        }
+    }
     writeIfChanged("REPORT_2D", SOD::engineBoolString(m_report2DBox->isChecked()), m_outputPage);
 
     // Explicit-marcher configuration (the only 2D integrator).
@@ -1906,6 +2781,33 @@ int TwoDPage::write()
     writeIfChanged("RECONSTRUCTION_ORDER", QString::number(m_reconOrder2DSpin->value()));
     if (m_order2SchemeCombo->property("engineSupported").toBool())
         writeIfChanged("ORDER2_TIME_SCHEME", m_order2SchemeCombo->currentData().toString());
+    if (m_fluxPrecisionCombo->property("engineSupported").toBool())
+        writeIfChanged("FLUX_PRECISION", m_fluxPrecisionCombo->currentData().toString());
+    if (m_amrModeCombo->property("engineSupported").toBool()) {
+        writeIfChanged("AMR", m_amrModeCombo->currentData().toString());
+        writeIfChanged("AMR_TERRAIN_TOL", QString::number(m_amrTerrainTolSpin->value(), 'g', 17));
+        writeIfChanged("AMR_TERRAIN_RATIO",
+                       QString::number(m_amrTerrainRatioSpin->value(), 'g', 17));
+        writeIfChanged("AMR_SURFACE_TOL", QString::number(m_amrSurfaceTolSpin->value(), 'g', 17));
+        writeIfChanged("AMR_INTERVAL", QString::number(m_amrIntervalSpin->value()));
+        writeIfChanged("AMR_MIN_LEVEL", QString::number(m_amrMinLevelSpin->value()));
+    }
+    if (m_windBox->property("engineSupported").toBool()) {
+        // A program sets the wind when neither series is named.
+        const bool program = m_windSourceCombo->currentData() == QLatin1String("PROGRAM");
+        writeIfChanged("WIND_STRESS", SOD::engineBoolString(m_windBox->isChecked()));
+        writeIfChanged("WIND_SPEED_SERIES",
+                       program ? QString() : m_windSpeedCombo->currentData().toString());
+        writeIfChanged("WIND_DIRECTION_SERIES",
+                       program ? QString() : m_windDirectionCombo->currentData().toString());
+        writeIfChanged("WIND_SPEED_UNITS", m_windUnitsCombo->currentData().toString());
+        writeIfChanged("WIND_DRAG", m_windDragCombo->currentData().toString());
+        writeIfChanged("WIND_CD_MAX", m_windCdMaxEdit->text().trimmed());
+        writeIfChanged("WIND_CD", m_windCdEdit->text().trimmed());
+        writeIfChanged("WIND_MIN_DEPTH", QString::number(m_windMinDepthSpin->value(), 'g', 17));
+        writeIfChanged("WIND_WATER_DENSITY", m_windWaterDensityEdit->text().trimmed());
+        writeIfChanged("WIND_AIR_DENSITY", m_windAirDensityEdit->text().trimmed());
+    }
     if (m_momentumPhysicsGroup->property("engineSupported").toBool()) {
         writeIfChanged("CORIOLIS", m_coriolisCombo->currentData().toString());
         writeIfChanged("CORIOLIS_LATITUDE", m_coriolisLatitude->text().trimmed().isEmpty()
@@ -2035,6 +2937,10 @@ int TwoDPage::write()
     writeIfChanged("EVAPORATION", m_evap2DCombo->currentData().toString());
     for (int c = 0; c < 4; ++c)
         writeIfChanged(transport2DKey(c), SOD::engineBoolString(m_transport2DBox[c]->isChecked()));
+    if (m_dispersionCoefficient->property("engineSupported").toBool())
+        writeIfChanged("DISPERSION", m_dispersionCoefficient->text().trimmed().isEmpty()
+                                         ? QStringLiteral("0")
+                                         : m_dispersionCoefficient->text().trimmed());
 
     // U5 — groundwater process enables. GW_ET writes through the alias into
     // [2D_AQUIFER_OPTIONS], so this and the Mesh 2D aquifer editor set the

@@ -156,6 +156,25 @@ void SceneCameraModel::lookAt(const Vec3d &target, double range, double heading,
     emit changed();
 }
 
+Vec3d SceneCameraModel::aimFor(const Vec3d &target) const
+{
+    if (!isOrthographic())
+        return target;
+    const GeoFrame &f = m_frame ? *m_frame : flatFrame();
+    const double t = tilt() * kDegree;
+    const double turned = heading() - f.gridNorthHeading(this->target());
+    Vec3d aim = target;
+    // Twice: the vertical at the point differs a little from the one at the target.
+    for (int i = 0; i < 2; ++i) {
+        const double h = (f.gridNorthHeading(aim) + turned) * kDegree;
+        const Vec3d along = f.northAt(aim) * std::cos(h) + f.eastAt(aim) * std::sin(h);
+        const Vec3d forward = f.upAt(aim) * -std::cos(t) + along * std::sin(t);
+        // From far outside, so a target below 0 meets the near side of the globe.
+        aim = f.intersectSurface(target - forward * maxRange(), forward).value_or(target);
+    }
+    return aim;
+}
+
 bool SceneCameraModel::setState(const State &s)
 {
     const GeoFrame &f = m_frame ? *m_frame : flatFrame();
@@ -371,11 +390,13 @@ CameraView SceneCameraModel::view() const
     // until the lowest ray on screen starts above the surface, so nothing in view is behind it.
     const double cosTilt = std::max(std::cos(tilt() * kDegree), 0.02);
     const double push = (v.halfHeight + 0.1 * r) / cosTilt;
-    v.eye = m_eye - m_forward * push;
+    const double highest =
+        m_heightField && f.isGlobe() ? std::max(0.0, m_heightField->maxHeight()) / cosTilt : 0.0;
+    v.eye = m_eye - m_forward * (highest + push);
     v.nearPlane = std::max(floorNear, r * 1.0e-3);
     // The farthest surface a parallel ray can meet: over the horizon of the highest ray origin.
     const double top = altitude + push * cosTilt + v.halfHeight;
-    v.farPlane = push + r +
+    v.farPlane = highest + push + r +
                  (f.isGlobe() ? 2.0 * std::sqrt(top * (2.0 * GeoFrame::kSemiMajor + top))
                               : 2.0 * top / cosTilt);
     return v;

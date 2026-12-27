@@ -10,6 +10,7 @@
 
 #include <QtTest/QtTest>
 
+#include <QAction>
 #include <QApplication>
 #include <QDir>
 #include <QFontMetrics>
@@ -19,9 +20,12 @@
 #include <QDoubleSpinBox>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMetaProperty>
+#include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
@@ -29,6 +33,7 @@
 #include <QStyleOptionViewItem>
 #include <QTimer>
 #include <QTabWidget>
+#include <QToolButton>
 #include <QTreeView>
 #include <QMouseEvent>
 #include <QUndoStack>
@@ -378,6 +383,38 @@ public:
     }
 };
 
+/** A renderer whose legend is a pollutant's continuous ramp, as the 2D results layer describes
+ *  one whose range was set by hand. */
+class TracerRenderer : public RampRenderer
+{
+public:
+    QList<LegendSymbolItem> legendSymbolItems() const override
+    {
+        QList<LegendSymbolItem> rows;
+        for (int i = 0; i < 6; ++i) {
+            LegendSymbolItem row;
+            row.label = QStringLiteral("%1 [MG/L]").arg(0.5 + i * 4.9);
+            row.symbol = fill(QColor("#e8893a"));
+            row.classKey = QString::number(i);
+            rows.append(row);
+        }
+        OpenSWMM::Render::LegendRampSpec spec;
+        spec.lo = 0.5;
+        spec.hi = 25;
+        spec.title = QStringLiteral("Tracer");
+        spec.units = QStringLiteral("MG/L");
+        spec.unitsSuffix = QStringLiteral(" [MG/L]");
+        spec.openTop = true;
+        spec.stops = {{0.0, QColor("#ffd24a")}, {0.45, QColor("#e8893a")}, {1.0, QColor("#b00032")}};
+        OpenSWMM::Render::tagLegendRamp(rows, 0, int(rows.size()), spec);
+        return rows;
+    }
+    std::unique_ptr<IFeatureRenderer> clone() const override
+    {
+        return std::make_unique<TracerRenderer>();
+    }
+};
+
 /** A renderer whose rows come from two sublayers (no heading rows) and one SWMM element type,
  *  with a plain row last: "a1", "a2" (sublayer "fill"), "lone" (sublayer "lines"), two
  *  Conduits classes, "plain". */
@@ -444,6 +481,19 @@ class TestLegendOverlay : public QObject
 
     QList<QPair<QString, QImage>> m_images; ///< written once, in cleanupTestCase()
 
+    /** @brief Save a picture of one of the built-in looks, on a map-like background. */
+    static void saveLook(const QString &name, const QImage &legend)
+    {
+        const QString dir = QStringLiteral(LEGEND_CARD_OUTPUT);
+        QDir().mkpath(dir);
+        QImage map(legend.size() + QSize(24, 24), QImage::Format_ARGB32);
+        map.fill(QColor("#aebf93"));
+        QPainter p(&map);
+        p.drawImage(12, 12, legend);
+        p.end();
+        map.save(dir + QLatin1Char('/') + name + QStringLiteral(".png"));
+    }
+
     /** @brief The legend is the measured size, anchored bottom-right 12 px in, with each
      *  row's symbol drawn in its slot. */
     void checkLegacyGeometry(const QString &name, LegendScene &scene, LegendOverlay &legend)
@@ -477,7 +527,13 @@ private slots:
         // Own settings, so a default legend style saved by a developer cannot change results.
         QCoreApplication::setOrganizationName(QStringLiteral("OpenSWMM-test"));
         QCoreApplication::setApplicationName(QStringLiteral("test_legendoverlay"));
-        LegendOverlayStyle::setDefaultPreset({});
+    }
+
+    void init()
+    {
+        // New legends start with the Classic look: the sizes expected here were measured on it.
+        LegendOverlayStyle::setDefaultPreset(
+            LegendOverlayStyle::builtinPreset(LegendOverlayStyle::BuiltinLook::Classic));
     }
 
     void cleanupTestCase()
@@ -912,6 +968,7 @@ private slots:
             [&] { scene.canvas->takeLayer(scene.canvas->layers().indexOf(&depth), false); });
         LegendOverlay legend(scene.canvas.get());
         LegendOverlayStyle *style = legend.style();
+        style->setRampShowTitle(true);
 
         auto entries = openswmmvis::map::LegendContent::buildEntries(scene.canvas.get(), style);
         QCOMPARE(entries[0].label, QStringLiteral("Depth"));
@@ -985,6 +1042,18 @@ private slots:
         QCOMPARE(rows.first().ramp->hi, 100.0);
         QCOMPARE(rows.first().ramp->stops.first().second, QColor(Qt::black));
         QCOMPARE(rows.first().ramp->stops.last().second, QColor(Qt::white));
+        // "and above" only with a range set by hand: nothing is above the data's own maximum.
+        QVERIFY(!rows.first().ramp->openTop);
+        ClassificationScheme byHand = raster.scheme();
+        byHand.setUseCustomRange(true);
+        byHand.setRangeMin(0.0);
+        byHand.setRangeMax(40.0);
+        OpenSWMM::Render::GraduatedRasterRenderer clipped;
+        clipped.setDataRange(0.0, 100.0);
+        clipped.setScheme(byHand);
+        QCOMPARE(clipped.legendSymbolItems().first().ramp->hi, 40.0);
+        QVERIFY(clipped.legendSymbolItems().first().ramp->openTop);
+        QCOMPARE(clipped.colorForValue(90.0, false), clipped.colorForValue(40.0, false));
         ClassificationScheme classes = raster.scheme();
         classes.setMode(ClassificationScheme::ClassMode::Classified);
         raster.setScheme(classes);
@@ -1009,9 +1078,28 @@ private slots:
         rows = fillLayer.legendSymbolItems();
         QVERIFY(rows.size() >= 6);
         QVERIFY(sameRamp(rows));
+        QCOMPARE(rows.first().ramp->title, QStringLiteral("Depth"));
+        QVERIFY(rows.first().ramp->openTop);
         fillStyle->setClassified(true);
         for (const auto &row : fillLayer.legendSymbolItems())
             QCOMPARE(row.rampId, 0);
+
+        // A mesh attribute: its name, and the length unit only for a length.
+        OpenSWMM::Render::MeshFillSublayer mesh(QStringLiteral("mesh.fill"));
+        OpenSWMM::Render::AttributeLegendInputs in;
+        in.hasRange = true;
+        in.hi = 12.0;
+        in.depthUnitLabel = QStringLiteral("ft");
+        const std::pair<const char *, QString> attributes[] = {
+            {"elevation", QStringLiteral("ft")}, {"mannings", QString()}};
+        for (const auto &[key, units] : attributes) {
+            mesh.fillStyle()->setColorByAttributeKey(key);
+            mesh.setLegendInputs(in);
+            rows = mesh.legendSymbolItems();
+            QVERIFY2(sameRamp(rows), key);
+            QCOMPARE(rows.first().ramp->title, OpenSWMM::Render::meshCellAttribute(key)->label);
+            QCOMPARE(rows.first().ramp->units, units);
+        }
     }
 
     /** @brief Legend edits are undo steps on the map's stack: separate edits undo one by one,
@@ -1599,6 +1687,102 @@ private slots:
         }
     }
 
+    /** @brief A new legend has the Card look: a horizontal bar in a white card, its title with
+     *  the units above it, its two end values below it; a screen reader reads the same. The
+     *  dialog's Presets menu switches to Classic and back, each as one undo step. */
+    void cardIsTheDefaultAndClassicIsOneClickAway()
+    {
+        LegendOverlayStyle::setDefaultPreset({});
+        LegendScene scene(QSize(900, 900));
+        GISVectorLayer depth(dataFile(QStringLiteral("legend_points.geojson")));
+        depth.setName(QStringLiteral("2D results"));
+        depth.setRenderer(std::make_unique<TracerRenderer>());
+        scene.canvas->addLayer(&depth, false);
+        const auto release = qScopeGuard(
+            [&] { scene.canvas->takeLayer(scene.canvas->layers().indexOf(&depth), false); });
+        LegendOverlay legend(scene.canvas.get());
+        LegendOverlayStyle *style = legend.style();
+        QUndoStack *stack = scene.canvas->undoStack();
+        const auto bar = [&] {
+            const auto entries =
+                openswmmvis::map::LegendContent::buildEntries(scene.canvas.get(), style);
+            const auto layout = OpenSWMM::Render::LegendLayout::compute(entries, *style);
+            for (const auto &box : layout.boxes)
+                if (!box.barRect.isEmpty())
+                    return box;
+            return OpenSWMM::Render::LegendLayoutResult::Box{};
+        };
+        const auto texts = [&] {
+            QStringList out = bar().lines;
+            for (const auto &[rect, text] : bar().tickLabels)
+                out.append(text);
+            return out;
+        };
+
+        QCOMPARE(texts(), (QStringList{QStringLiteral("Tracer, mg/L"), QStringLiteral("0.5"),
+                                       QStringLiteral("25 and above")}));
+        QCOMPARE(bar().barRect.size(), QSizeF(240, 12));
+        QVERIFY(legend.summaryText().contains(
+            QStringLiteral("2D results: Tracer, mg/L: 0.5 to 25 and above")));
+        const QImage card = drawn(&legend);
+        saveLook(QStringLiteral("card"), card);
+        // The card is white (nearly opaque) and the bar runs from the low to the high color.
+        const QPoint origin = bar().barRect.topLeft().toPoint();
+        QVERIFY(near(card.pixelColor(origin + QPoint(3, 6)), QColor("#ffd24a"), 12));
+        QVERIFY(near(card.pixelColor(origin + QPoint(236, 6)), QColor("#b00032"), 12));
+        QCOMPARE(card.pixelColor(7, 20).alpha(), 237);
+
+        openswmmvis::ui::LegendPropertiesDialog dialog(style, nullptr, scene.canvas.get());
+        auto *menu = dialog.findChild<QToolButton *>(QStringLiteral("presets"))->menu();
+        auto *toCard = dialog.findChild<QAction *>(QStringLiteral("lookCard"));
+        auto *toClassic = dialog.findChild<QAction *>(QStringLiteral("lookClassic"));
+        QVERIFY(menu && toCard && toClassic);
+        emit menu->aboutToShow();
+        QVERIFY(toCard->isChecked() && !toClassic->isChecked());
+        QCoreApplication::processEvents();
+        const QJsonObject start = style->toJson();
+        const int steps = stack->index();
+        toClassic->trigger();
+        QCoreApplication::processEvents();
+        QCOMPARE(stack->index(), steps + 1);
+        QVERIFY(bar().barVertical);
+        QCOMPARE(texts(),
+                 (QStringList{QStringLiteral("0.5 [MG/L]"), QStringLiteral("6.625 [MG/L]"),
+                              QStringLiteral("12.75 [MG/L]"), QStringLiteral("18.88 [MG/L]"),
+                              QStringLiteral("25 [MG/L]")}));
+        saveLook(QStringLiteral("classic"), drawn(&legend));
+        emit menu->aboutToShow();
+        QVERIFY(!toCard->isChecked() && toClassic->isChecked());
+        stack->undo();
+        QCOMPARE(style->toJson(), start);
+        toClassic->trigger();
+        toCard->trigger();
+        QCOMPARE(style->toJson(), start);
+
+        // One layer keeps a vertical bar with evenly spaced values; also after a save and reopen.
+        LegendItemTree tree = style->itemTree();
+        LegendNode &own = tree.ensureLayerNode(LegendOverlayStyle::itemKey(&depth, {}));
+        own.rampSettings.orientation = 0;
+        own.rampSettings.length = 120;
+        own.rampSettings.valueLabels = 1;
+        style->setItemTree(tree);
+        const QJsonObject saved = style->toJson();
+        style->setItemTree({});
+        QVERIFY(!bar().barVertical);
+        style->fromJson(saved);
+        QVERIFY(bar().barVertical);
+        QCOMPARE(bar().tickLabels.size(), 5);
+        QCOMPARE(bar().lines, QStringList{QStringLiteral("Tracer, mg/L")});
+        QCOMPARE(bar().tickLabels.first().second, QStringLiteral("0.5"));
+        saveLook(QStringLiteral("card_one_vertical_layer"), drawn(&legend));
+
+        // Narrower than the bar: the bar gets shorter, nothing is cut off.
+        style->setItemTree({});
+        style->setExplicitWidth(180);
+        QCOMPARE(bar().barRect.width(), 180.0 - 2 * 14);
+        saveLook(QStringLiteral("card_narrow"), drawn(&legend));
+    }
+
     /** @brief The Properties panel shows the legend's settings in groups, and edits there write
      *  the legend. */
     void propertiesPanelGroupsTheLegend()
@@ -1863,6 +2047,8 @@ private slots:
         QCOMPARE(node()->rampSettings.orientation, 1);
         QCOMPARE(node()->rampSettings.length, 180);
         QCOMPARE(node()->rampSettings.endCaps, 0);
+        pick("nodeRampValueLabels", 1);
+        QCOMPARE(node()->rampSettings.valueLabels, 1);
 
         auto *own = dialog.findChild<QCheckBox *>(QStringLiteral("nodeItem.own"));
         auto *size = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("nodeItem.size"));

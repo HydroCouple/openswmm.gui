@@ -15,10 +15,18 @@ plugin identity. The normal enable/disable preference still applies.
 The installers also include SWMMVis Automation, the Python extension, with its own
 Python; the Automation (Python) chapter describes it and where it is installed.
 
-Open **Tools → Plugins…** to see engine I/O plugins, process components and GUI
-extensions. GUI extension rows show version, vendor, license, build compatibility,
-load status and failure details. **Add directory…** adds an existing plugin
-directory; **Open plugin folder** opens the user plugin directory.
+Open **Tools → Plugins…**. The **Installed** tab lists file formats, engine process
+components and SWMMVis extensions, each with where it came from. Extension rows show
+version, vendor, license, load status, and build compatibility or failure details.
+**Add directory…** adds an existing plugin directory; **Open plugin folder** opens the
+user plugin directory.
+
+The **Browse** tab lists the HydroCouple catalogue of components, plugins and assistant
+skills. SWMMVis asks before it requests the catalogue for the first time, and requests
+nothing until you choose **Check now** or **Check daily**; see \ref manual_plugins.
+**Install…** downloads a listing's files from its author's release page, checks them
+against the signed catalogue, and asks before anything is installed. An installed SWMMVis
+extension is loaded the next time SWMMVis starts.
 
 Enable or disable an extension with its checkbox, then restart SWMMVis. The same
 switches are in **Preferences → Extensions → Installed** (see \ref manual_preferences),

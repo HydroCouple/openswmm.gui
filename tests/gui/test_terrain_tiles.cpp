@@ -13,6 +13,14 @@
  *              it further; the stats count the tile and give the texel spacing.
  *            - P4.1: the selection keeps the tiles a terrain raises into view (300 m over a
  *              1,000 m plateau, tilted 60 degrees: a tile under every pixel that sees it).
+ *            - Online terrain (2026-12-19): an online source, served here by a local stand-in
+ *              (heighttileserver.h), gives the same heights as a raster of the same surface; its
+ *              tiles agree along their edges and over the antimeridian; it never asks deeper than
+ *              zoom 12; it has no terrain before the base height's tiles arrive, after a failure
+ *              (and recovers by itself), or where the service has none; another source drops it.
+ *            - Online terrain beyond a raster (2026-12-20): the raster's heights where it has any,
+ *              the service's elsewhere, blended over kApronCells; the raster is there at once and
+ *              never waits; only tiles with gaps ask for anything.
  *            Rasters and images go to tests/output/globe3d/p3/tiles (reviewable).
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
@@ -20,7 +28,9 @@
  * @license   GPL-3.0-or-later
  */
 
+#include "heighttileserver.h"
 #include "map/spatialreferencesystem.h"
+#include "scene/basemaptilesource.h"
 #include "scene/geoframe.h"
 #include "scene/globerenderer.h"
 #include "scene/scenecameramodel.h"
@@ -58,6 +68,7 @@ QString outputDir()
 }
 
 constexpr double kNoData = -9999.0;
+constexpr int kOnlineRetryMs = BasemapTileSource::kRetryAfterMs;
 
 /*! \brief The plane every geographic fixture holds: meters at a longitude and latitude. */
 double plane(double lon, double lat)
@@ -151,6 +162,63 @@ std::shared_ptr<const HeightTile> fetch(TerrainTileSource &source, const TileId 
     return out;
 }
 
+/*! \brief \p server as a terrain source. */
+TerrainSource onlineSource(const HeightTileServer &server)
+{
+    TerrainSource s;
+    s.path = server.address();
+    s.name = QStringLiteral("online");
+    s.online = true;
+    return s;
+}
+
+/*! \brief As fetch(), asking again each time as the view's frames do: an online tile waits for the
+ *         tiles under it, and their arrival brings the next frame. */
+std::shared_ptr<const HeightTile> fetchOnline(TerrainTileSource &source, const TileId &tile)
+{
+    for (int i = 0; i < 400; ++i) {
+        if (auto out = source.heightTile(tile, true))
+            return out;
+        source.endFrame();
+        QTest::qWait(25);
+    }
+    return nullptr;
+}
+
+constexpr double kOffset = 40.0; ///< What the online terrain stands above the raster.
+
+double raisedPlane(double lon, double lat)
+{
+    return plane(lon, lat) + kOffset;
+}
+
+/*! \brief The plane's raster with \p server's terrain beyond it. */
+TerrainSource filledSource(const HeightTileServer &server, bool hole = false)
+{
+    TerrainSource s;
+    s.path =
+        planeRaster(hole ? QStringLiteral("plane_hole.tif") : QStringLiteral("plane.tif"), hole);
+    s.beyond = server.address();
+    return s;
+}
+
+/*! \brief Asks for \p tiles frame by frame, as the view does, until none waits for the service. */
+bool settle(TerrainTileSource &source, const QList<TileId> &tiles)
+{
+    for (int i = 0; i < 400; ++i) {
+        bool done = true;
+        for (const TileId &tile : tiles) {
+            const auto heights = source.heightTile(tile, true);
+            done = done && heights && !heights->waiting;
+        }
+        if (done)
+            return true;
+        source.endFrame();
+        QTest::qWait(25);
+    }
+    return false;
+}
+
 /*! \brief Heights by tile, for the renderer. */
 class FixedHeights : public HeightTileProvider
 {
@@ -171,6 +239,15 @@ public:
         t->minHeight = std::min(height, 0.0f);
         t->maxHeight = std::max(height, 0.0f);
         t->anyValid = true;
+        m_tiles.insert(tile, t);
+    }
+    /*! \brief A flat tile whose gap waits for online terrain. */
+    void gap(const TileId &tile)
+    {
+        auto t = std::make_shared<HeightTile>();
+        t->texels.assign(size_t(HeightTile::kSize * HeightTile::kSize * HeightTile::kChannels),
+                         0.0f);
+        t->waiting = true;
         m_tiles.insert(tile, t);
     }
     std::shared_ptr<const HeightTile> heightTile(const TileId &tile, bool) override
@@ -248,8 +325,10 @@ Device openDevice()
     return device;
 }
 
-/*! \brief Draws frames until the renderer has no uploads pending; returns the last image. */
-QImage drawOffscreen(QRhi &rhi, GlobeRenderer &renderer, const GlobeRenderer::FrameInput &input)
+/*! \brief Draws frames until the renderer has no uploads pending, and for as long as \p again asks
+ *  for another one after that; returns the last image. */
+QImage drawOffscreen(QRhi &rhi, GlobeRenderer &renderer, const GlobeRenderer::FrameInput &input,
+                     const std::function<bool(const QImage &)> &again = {})
 {
     const QSize size = input.view.viewport;
     std::unique_ptr<QRhiTexture> color(
@@ -295,7 +374,7 @@ QImage drawOffscreen(QRhi &rhi, GlobeRenderer &renderer, const GlobeRenderer::Fr
                 .copy();
         if (rhi.isYUpInFramebuffer())
             image = image.flipped(Qt::Vertical);
-        if (!renderer.stats().pending)
+        if (!renderer.stats().pending && !(again && again(image)))
             break;
     }
     renderer.release();
@@ -405,6 +484,24 @@ private slots:
     void brightnessScalesTheSunlitRelief();
     void tintAndOpacity();
     void raisedTilesNearTheEyeAreSelected();
+    void onlineHeightsMatchTheRaster();
+    void onlineHeightsBelowTheSea();
+    void onlineTilesAgreeAlongTheirEdges();
+    void onlineZoomStopsAtTwelve();
+    void onlineBaseHeightComesBeforeTheTerrain();
+    void onlineFailureIsTriedAgain();
+    void onlineWithoutDataIsNoTerrain_data();
+    void onlineWithoutDataIsNoTerrain();
+    void anotherSourceDropsTheOnlineOne();
+    void gapsTakeTheOnlineHeights_data();
+    void gapsTakeTheOnlineHeights();
+    void filledTilesAgreeAlongTheirEdges();
+    void onlyGapsAreDownloaded();
+    void theRasterNeverWaits_data();
+    void theRasterNeverWaits();
+    void whatWaitsLeavesWithTheView();
+    void aModelBeyondTheRasterHasABaseHeight();
+    void aFilledTileIsDrawnInPlace();
 };
 
 void TestTerrainTiles::initTestCase()
@@ -1102,6 +1199,431 @@ void TestTerrainTiles::raisedTilesNearTheEyeAreSelected()
                                          .arg(selection.culledFrustum)));
     }
     QVERIFY(seen > 10);
+}
+
+void TestTerrainTiles::onlineHeightsMatchTheRaster()
+{
+    HeightTileServer server(plane);
+    TerrainTileSource online;
+    online.setSource(onlineSource(server));
+    QVERIFY(waitForProbe(online));
+    TerrainTileSource raster;
+    TerrainSource s;
+    s.path = planeRaster(QStringLiteral("plane.tif"), false);
+    raster.setSource(s);
+    QVERIFY(waitForProbe(raster));
+    const TileId tile = TilePyramid::tileAt(10.5, 50.5, 12);
+    const auto a = fetchOnline(online, tile);
+    const auto b = fetch(raster, tile);
+    QVERIFY(a && b && a->anyValid);
+    QCOMPARE(a->texels.size(), b->texels.size());
+    double worst = 0.0;
+    double worstSlope = 0.0;
+    for (int j = 0; j < HeightTile::kSize; ++j)
+        for (int i = 0; i < HeightTile::kSize; ++i) {
+            double lon = 0.0;
+            double lat = 0.0;
+            vertexLonLat(tile, i, j, lon, lat);
+            QCOMPARE(a->weight(i, j), 1.0f);
+            worst = std::max(worst, std::abs(double(a->height(i, j)) - plane(lon, lat)));
+            worst = std::max(worst, std::abs(double(a->height(i, j) - b->height(i, j))));
+            const size_t k = size_t((j * HeightTile::kSize + i) * HeightTile::kChannels);
+            for (size_t c : {size_t(2), size_t(3)})
+                worstSlope =
+                    std::max(worstSlope, std::abs(double(a->texels[k + c] - b->texels[k + c])));
+        }
+    QVERIFY2(worst < 0.03, qPrintable(QStringLiteral("worst error %1 m").arg(worst)));
+    QVERIFY2(worstSlope < 1e-3, qPrintable(QStringLiteral("worst slope %1").arg(worstSlope)));
+}
+
+void TestTerrainTiles::onlineHeightsBelowTheSea()
+{
+    HeightTileServer server([](double, double) { return -427.5; });
+    TerrainTileSource source;
+    source.setSource(onlineSource(server));
+    QVERIFY(waitForProbe(source));
+    const auto heights = fetchOnline(source, TilePyramid::tileAt(35.5, 31.5, 14));
+    QVERIFY(heights && heights->anyValid);
+    QCOMPARE(heights->height(0, 0), -427.5f);
+    QCOMPARE(heights->height(64, 64), -427.5f);
+    QCOMPARE(heights->minHeight, -427.5f);
+    QCOMPARE(heights->maxHeight, -427.5f);
+}
+
+void TestTerrainTiles::onlineTilesAgreeAlongTheirEdges()
+{
+    HeightTileServer server([](double lon, double lat) {
+        return 900.0 * std::cos(lon * kDegree * 40.0) + 300.0 * std::sin(lat * kDegree * 25.0);
+    });
+    TerrainTileSource source;
+    source.setSource(onlineSource(server));
+    QVERIFY(waitForProbe(source));
+    // Height tiles of zoom 13 read the service's zoom 10, eight to one of its tiles. West to east:
+    // inside one of its tiles, from one to the next, and over the antimeridian.
+    const int across = TilePyramid::tilesAcross(13);
+    for (const int x : {8 * 500 + 3, 8 * 500 + 7, across - 1}) {
+        const auto west = fetchOnline(source, TileId{13, x, 2600});
+        const auto east = fetchOnline(source, TileId{13, (x + 1) % across, 2600});
+        QVERIFY(west && east);
+        for (int j = 0; j < HeightTile::kSize; ++j) {
+            QCOMPARE(west->weight(64, j), 1.0f);
+            QVERIFY2(std::abs(west->height(64, j) - east->height(0, j)) < 1e-3f,
+                     qPrintable(QStringLiteral("column %1, row %2").arg(x).arg(j)));
+        }
+    }
+    // North to south, from one of the service's tiles to the next.
+    const auto north = fetchOnline(source, TileId{13, 4000, 8 * 325 - 1});
+    const auto south = fetchOnline(source, TileId{13, 4000, 8 * 325});
+    QVERIFY(north && south);
+    for (int i = 0; i < HeightTile::kSize; ++i)
+        QVERIFY(std::abs(north->height(i, 64) - south->height(i, 0)) < 1e-3f);
+}
+
+void TestTerrainTiles::onlineZoomStopsAtTwelve()
+{
+    HeightTileServer server(plane);
+    TerrainTileSource source;
+    source.setSource(onlineSource(server));
+    QVERIFY(waitForProbe(source));
+    QCOMPARE(source.maxDataZoom(), 15); // What the view's deepest height tiles are.
+    QVERIFY(server.requests.isEmpty()); // Without a model there is no base height to take.
+    QVERIFY(fetchOnline(source, TilePyramid::tileAt(10.5, 50.5, 15)));
+    QCOMPARE(server.zooms(), QList<int>{12});
+    QVERIFY(fetchOnline(source, TilePyramid::tileAt(10.5, 50.5, 17)));
+    QCOMPARE(server.zooms(), QList<int>{12});
+    QVERIFY(fetchOnline(source, TilePyramid::tileAt(10.5, 50.5, 14)));
+    QVERIFY(fetchOnline(source, TilePyramid::tileAt(10.5, 50.5, 2)));
+    QCOMPARE(server.zooms(), (QList<int>{0, 11, 12}));
+    // One of the service's tiles serves every height tile over it, and is fetched once.
+    const qsizetype before = server.requests.size();
+    const TileId inside{15, 8 * 2161 + 3, 8 * 1380 + 3};
+    QVERIFY(fetchOnline(source, inside));
+    QCOMPARE(server.requests.size(), before + 1);
+    QVERIFY(fetchOnline(source, TileId{15, inside.x + 1, inside.y + 1}));
+    QCOMPARE(server.requests.size(), before + 1);
+}
+
+void TestTerrainTiles::onlineBaseHeightComesBeforeTheTerrain()
+{
+    HeightTileServer server(plane);
+    server.answer = HeightTileServer::Answer::Nothing;
+    TerrainTileSource source;
+    QSignalSpy base(&source, &TerrainTileSource::baseHeightChanged);
+    source.setModelExtent(TileBounds{10.4, 50.4, 10.6, 50.6});
+    source.setSource(onlineSource(server));
+    QTRY_VERIFY_WITH_TIMEOUT(!server.requests.isEmpty(), 5000);
+    QTest::qWait(200);
+    QVERIFY(server.requests.size() <= 4);
+    QVERIFY(!source.probe().ok); // The flat plane stays meanwhile.
+    QCOMPARE(source.maxDataZoom(), -1);
+    QVERIFY(!source.heightTile(TilePyramid::tileAt(10.5, 50.5, 12), true));
+    server.release();
+    QVERIFY(waitForProbe(source));
+    QCOMPARE(base.count(), 1);
+    const double low = source.baseHeight();
+    QVERIFY2(low > plane(10.4, 50.4) && low < plane(10.4, 50.4) + 6.0,
+             qPrintable(QStringLiteral("base height %1").arg(low)));
+    // The base height follows the model's extent.
+    source.setModelExtent(TileBounds{10.8, 50.8, 10.9, 50.9});
+    QTRY_VERIFY_WITH_TIMEOUT(source.baseHeight() > plane(10.8, 50.8), 5000);
+    QVERIFY(source.baseHeight() < plane(10.8, 50.8) + 6.0);
+}
+
+void TestTerrainTiles::onlineFailureIsTriedAgain()
+{
+    HeightTileServer server(plane);
+    server.answer = HeightTileServer::Answer::Unavailable;
+    TerrainTileSource source;
+    source.setModelExtent(TileBounds{10.4, 50.4, 10.6, 50.6});
+    source.setSource(onlineSource(server));
+    QTRY_VERIFY_WITH_TIMEOUT(!server.requests.isEmpty(), 5000);
+    QTest::qWait(1000);
+    QVERIFY(!source.probe().ok);
+    const qsizetype first = server.requests.size();
+    QVERIFY(first <= 4); // It waits before asking again.
+    server.answer = HeightTileServer::Answer::Tile;
+    QTRY_VERIFY_WITH_TIMEOUT(source.probe().ok, 15000); // With no frame drawn meanwhile.
+    QVERIFY(source.baseHeight() > plane(10.4, 50.4));
+}
+
+void TestTerrainTiles::onlineWithoutDataIsNoTerrain_data()
+{
+    QTest::addColumn<int>("answer");
+    QTest::newRow("not found") << int(HeightTileServer::Answer::NotFound);
+    QTest::newRow("not a tile") << int(HeightTileServer::Answer::Garbage);
+}
+
+void TestTerrainTiles::onlineWithoutDataIsNoTerrain()
+{
+    QFETCH(int, answer);
+    HeightTileServer server(plane);
+    server.answer = HeightTileServer::Answer(answer);
+    TerrainTileSource source;
+    QSignalSpy probed(&source, &TerrainTileSource::probed);
+    source.setModelExtent(TileBounds{10.4, 50.4, 10.6, 50.6});
+    source.setSource(onlineSource(server));
+    QTRY_VERIFY_WITH_TIMEOUT(!probed.isEmpty(), 5000);
+    QVERIFY(!source.probe().ok);
+    QCOMPARE(source.maxDataZoom(), -1);
+    // Asking again cannot help: it does not.
+    const qsizetype asked = server.requests.size();
+    QTest::qWait(kOnlineRetryMs + 1500);
+    QCOMPARE(server.requests.size(), asked);
+}
+
+void TestTerrainTiles::anotherSourceDropsTheOnlineOne()
+{
+    HeightTileServer server(plane);
+    server.answer = HeightTileServer::Answer::Nothing;
+    TerrainTileSource source;
+    source.setModelExtent(TileBounds{10.4, 50.4, 10.6, 50.6});
+    source.setSource(onlineSource(server));
+    QTRY_VERIFY_WITH_TIMEOUT(!server.requests.isEmpty(), 5000);
+    // The server reads every request sent so far before the switch: on a busy machine the probe's
+    // four tiles come in one by one, and one read after the switch looked asked after it.
+    const auto *web = source.findChild<BasemapTileSource *>();
+    QVERIFY(web);
+    QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(), qsizetype(web->counters().networkRequests),
+                              5000);
+    source.setSource(TerrainSource{}); // The Ground is something else now.
+    server.release();
+    const qsizetype asked = server.requests.size();
+    QTest::qWait(500);
+    QVERIFY(!source.probe().ok);
+    QCOMPARE(source.baseHeight(), 0.0);
+    QCOMPARE(source.cachedTiles(), 0);
+    QTest::qWait(kOnlineRetryMs + 500);
+    QCOMPARE(server.requests.size(), asked);
+}
+
+void TestTerrainTiles::gapsTakeTheOnlineHeights_data()
+{
+    QTest::addColumn<double>("lon");
+    QTest::addColumn<double>("lat");
+    QTest::newRow("over the raster's edge") << 11.0 << 50.5;
+    QTest::newRow("over a hole in it") << 10.3 << 50.25;
+}
+
+/*! \brief The raster's own heights where it has them, the service's where it has none, and in
+ *  between a slope over kApronCells instead of a cliff. */
+void TestTerrainTiles::gapsTakeTheOnlineHeights()
+{
+    QFETCH(double, lon);
+    QFETCH(double, lat);
+    HeightTileServer server(raisedPlane);
+    TerrainTileSource source;
+    source.setSource(filledSource(server, true));
+    QVERIFY(waitForProbe(source));
+    QCOMPARE(source.maxDataZoom(), 15); // The raster's pixels are coarser than the service's.
+    const TileId tile = TilePyramid::tileAt(lon, lat, 12);
+    QVERIFY(settle(source, {tile}));
+    const auto heights = source.heightTile(tile, false);
+    QVERIFY(heights->anyValid);
+    int own = 0, filled = 0, between = 0;
+    double steepest = 0.0;
+    for (int j = 0; j < HeightTile::kSize; ++j)
+        for (int i = 0; i < HeightTile::kSize; ++i) {
+            double atLon = 0.0, atLat = 0.0;
+            vertexLonLat(tile, i, j, atLon, atLat);
+            QCOMPARE(heights->weight(i, j), 1.0f); // Nothing feathers to the flat plane.
+            const double above = double(heights->height(i, j)) - plane(atLon, atLat);
+            QVERIFY2(above > -0.5 && above < kOffset + 0.5, qPrintable(QString::number(above)));
+            own += std::abs(above) < 0.05;
+            filled += std::abs(above - kOffset) < 0.05;
+            between += above > 1.0 && above < kOffset - 1.0;
+            if (i > 0)
+                steepest = std::max(steepest, std::abs(double(heights->height(i, j) -
+                                                              heights->height(i - 1, j))));
+        }
+    QVERIFY2(own > 300 && filled > 300 && between > 60,
+             qPrintable(QStringLiteral("own %1, filled %2, between %3")
+                            .arg(own)
+                            .arg(filled)
+                            .arg(between)));
+    QVERIFY2(steepest < kOffset / TerrainTileSource::kApronCells + 2.5,
+             qPrintable(QStringLiteral("a step of %1 m").arg(steepest)));
+    QTRY_VERIFY(source.showsOnline() && !source.onlineUnavailable());
+}
+
+void TestTerrainTiles::filledTilesAgreeAlongTheirEdges()
+{
+    HeightTileServer server(raisedPlane);
+    TerrainTileSource source;
+    source.setSource(filledSource(server));
+    QVERIFY(waitForProbe(source));
+    // The raster's east edge, 11 E, runs through both; and the tiles on either side of it.
+    const TileId north = TilePyramid::tileAt(11.0, 50.5, 13);
+    const TileId south{north.z, north.x, north.y + 1};
+    const TileId west{north.z, north.x - 1, north.y};
+    const TileId east{north.z, north.x + 1, north.y};
+    QVERIFY(settle(source, {north, south, west, east}));
+    const auto at = [&](const TileId &tile) { return source.heightTile(tile, false); };
+    for (int k = 0; k < HeightTile::kSize; ++k)
+        for (int c = 0; c < HeightTile::kChannels; ++c) {
+            const auto texel = [c](const HeightTile &t, int i, int j) {
+                return t.texels[size_t((j * HeightTile::kSize + i) * HeightTile::kChannels + c)];
+            };
+            QVERIFY(std::abs(texel(*at(north), k, 64) - texel(*at(south), k, 0)) < 1e-3f);
+            QVERIFY(std::abs(texel(*at(west), 64, k) - texel(*at(north), 0, k)) < 1e-3f);
+            QVERIFY(std::abs(texel(*at(north), 64, k) - texel(*at(east), 0, k)) < 1e-3f);
+        }
+}
+
+/*! \brief Without the tick nothing is asked for; with it, only for tiles that have a gap. */
+void TestTerrainTiles::onlyGapsAreDownloaded()
+{
+    HeightTileServer server(raisedPlane);
+    const TileId inside = TilePyramid::tileAt(10.5, 50.5, 12);
+    const TileId edge = TilePyramid::tileAt(11.0, 50.5, 12);
+    const TileId outside = TilePyramid::tileAt(12.0, 50.5, 12);
+    {
+        TerrainTileSource plain;
+        TerrainSource s = filledSource(server);
+        s.beyond.clear();
+        plain.setSource(s);
+        QVERIFY(waitForProbe(plain));
+        QVERIFY(settle(plain, {inside, edge, outside}));
+        QVERIFY(!plain.heightTile(outside, false)->anyValid);
+        QVERIFY(!plain.showsOnline());
+    }
+    QVERIFY(server.requests.isEmpty());
+    TerrainTileSource source;
+    source.setSource(filledSource(server));
+    QVERIFY(waitForProbe(source));
+    QVERIFY(settle(source, {inside}));
+    QTest::qWait(300);
+    QVERIFY2(server.requests.isEmpty(), qPrintable(server.requests.join(u' ')));
+    QVERIFY(!source.showsOnline()); // Nothing of it is there to credit.
+    QVERIFY(settle(source, {inside, edge, outside}));
+    QVERIFY(!server.requests.isEmpty());
+    QVERIFY(source.heightTile(outside, false)->anyValid);
+}
+
+void TestTerrainTiles::theRasterNeverWaits_data()
+{
+    QTest::addColumn<int>("answer");
+    QTest::newRow("a service that hangs") << int(HeightTileServer::Answer::Nothing);
+    QTest::newRow("a service that is down") << int(HeightTileServer::Answer::Unavailable);
+}
+
+/*! \brief The raster's terrain is there at once, as it is without online terrain; the gaps are
+ *  filled when the service answers, by itself. */
+void TestTerrainTiles::theRasterNeverWaits()
+{
+    QFETCH(int, answer);
+    HeightTileServer server(raisedPlane);
+    server.answer = HeightTileServer::Answer(answer);
+    TerrainTileSource source;
+    source.setSource(filledSource(server));
+    QVERIFY(waitForProbe(source));
+    TerrainTileSource plain;
+    TerrainSource s = filledSource(server);
+    s.beyond.clear();
+    plain.setSource(s);
+    QVERIFY(waitForProbe(plain));
+    const TileId edge = TilePyramid::tileAt(11.0, 50.5, 12);
+    const TileId outside = TilePyramid::tileAt(12.0, 50.5, 12);
+    for (const TileId &tile : {edge, outside}) {
+        const auto now = fetch(source, tile);
+        const auto without = fetch(plain, tile);
+        QVERIFY(now && without);
+        QVERIFY(now->waiting && !without->waiting);
+        QCOMPARE(now->texels, without->texels);
+    }
+    QVERIFY(!source.showsOnline());
+    const bool down = answer == int(HeightTileServer::Answer::Unavailable);
+    if (down) {
+        // Told once it is known, then tried again: the frames come from tileReady().
+        QSignalSpy told(&source, &TerrainTileSource::probed);
+        source.heightTile(edge, true);
+        source.endFrame();
+        QVERIFY(told.wait(kOnlineRetryMs + 3000));
+        QVERIFY(source.onlineUnavailable());
+    } else {
+        QVERIFY(!source.onlineUnavailable()); // Still loading.
+    }
+    connect(&source, &TerrainTileSource::tileReady, &source, [&] {
+        source.heightTile(edge, true);
+        source.endFrame();
+    });
+    server.release();
+    source.heightTile(edge, true);
+    source.endFrame();
+    const auto whole = [&] {
+        const auto heights = source.heightTile(edge, false);
+        return heights && !heights->waiting;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(whole(), 4 * kOnlineRetryMs);
+    QTRY_VERIFY(source.showsOnline() && !source.onlineUnavailable());
+    QCOMPARE(source.heightTile(edge, false)->weight(64, 32), 1.0f);
+}
+
+/*! \brief A gap left waiting at a zoom the view passed through must not lie under the network: the
+ *  deepest tile there decides the ground's height. */
+void TestTerrainTiles::whatWaitsLeavesWithTheView()
+{
+    HeightTileServer server(raisedPlane);
+    server.answer = HeightTileServer::Answer::Nothing;
+    TerrainTileSource source;
+    source.setModelExtent(TileBounds{10.9, 50.4, 11.1, 50.6});
+    source.setSource(filledSource(server));
+    QVERIFY(waitForProbe(source));
+    const TileId deep = TilePyramid::tileAt(11.05, 50.5, 14);
+    const TileId shallow = TilePyramid::tileAt(11.05, 50.5, 11);
+    const TileId inside = TilePyramid::tileAt(10.95, 50.5, 14);
+    QVERIFY(fetch(source, inside));
+    QVERIFY(fetch(source, deep)->waiting);
+    const quint64 before = source.modelRevision();
+    server.release();
+    QVERIFY(settle(source, {shallow})); // The view has moved out.
+    QVERIFY(!source.heightTile(deep, false));
+    QVERIFY(source.heightTile(inside, false)); // What is whole stays.
+    QVERIFY(source.modelRevision() > before);
+}
+
+void TestTerrainTiles::aModelBeyondTheRasterHasABaseHeight()
+{
+    HeightTileServer server(raisedPlane);
+    TerrainTileSource source;
+    source.setModelExtent(TileBounds{12.4, 50.4, 12.6, 50.6}); // The raster ends at 11 E.
+    source.setSource(filledSource(server));
+    QVERIFY(waitForProbe(source));
+    const double low = raisedPlane(12.4, 50.4);
+    QTRY_VERIFY_WITH_TIMEOUT(source.baseHeight() > low, 10000);
+    QVERIFY(source.baseHeight() < low + 6.0);
+    QVERIFY(source.probe().ok && source.probe().bounds.east < 11.01); // Still the raster's.
+}
+
+/*! \brief The renderer replaces a tile that waited once it is whole, without a new source. */
+void TestTerrainTiles::aFilledTileIsDrawnInPlace()
+{
+    if (!m_device.rhi)
+        QSKIP("No device with texture arrays.");
+    const Scene scene = sceneOver(m_globe.get());
+    QVERIFY(scene.mark.z >= 0);
+    MarkedTiles imagery(TilePyramid::kMaxZoom);
+    imagery.mark(scene.mark, QColor(255, 0, 0));
+    const GlobeRenderer::FrameInput input = inputFor(*scene.camera);
+    FixedHeights heights(scene.mark.z);
+    heights.gap(scene.mark);
+    GlobeRenderer renderer;
+    renderer.setImageProvider(&imagery);
+    renderer.setHeightProvider(&heights);
+    int flatTop = -1;
+    const QImage image = drawOffscreen(*m_device.rhi, renderer, input, [&](const QImage &now) {
+        const int top = topRedRow(now);
+        if (flatTop > 0) // Until it stands there and nothing is uploaded again.
+            return top > flatTop - 20 || renderer.stats().uploads > 0;
+        flatTop = top;
+        if (flatTop > 0)
+            heights.plateau(scene.mark, 3000.0f);
+        return true;
+    });
+    image.save(outputDir() + QStringLiteral("/gap_filled.png"));
+    QVERIFY(flatTop > 0);
+    QVERIFY2(topRedRow(image) < flatTop - 20,
+             qPrintable(QStringLiteral("top row %1, was %2").arg(topRedRow(image)).arg(flatTop)));
+    QCOMPARE(renderer.stats().uploads, 0);
 }
 
 QTEST_MAIN(TestTerrainTiles)

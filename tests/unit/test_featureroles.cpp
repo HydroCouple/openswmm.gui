@@ -63,7 +63,7 @@ Schema oldRegionSchema()
 TEST(FeatureRoles, EveryRoleHasFieldsAndGeometryKinds)
 {
     const auto &specs = featureRoleSpecs();
-    ASSERT_EQ(specs.size(), 8);
+    ASSERT_EQ(specs.size(), 9);
     for (const FeatureRoleSpec &s : specs) {
         SCOPED_TRACE(s.token.toStdString());
         EXPECT_FALSE(s.label.isEmpty());
@@ -94,6 +94,7 @@ TEST(FeatureRoles, TokensAreUniqueAndStable)
         {FeatureLayerRole::SwmmDelineation, QStringLiteral("swmm")},
         {FeatureLayerRole::BoundaryCondition, QStringLiteral("bc")},
         {FeatureLayerRole::Corridor, QStringLiteral("corridor")},
+        {FeatureLayerRole::SizeZone, QStringLiteral("size_zone")},
     };
     QSet<QString> seen;
     for (const auto &p : pinned) {
@@ -106,6 +107,7 @@ TEST(FeatureRoles, TokensAreUniqueAndStable)
     // Corridor is appended, so the integers of the old roles did not move.
     EXPECT_EQ(int(FeatureLayerRole::BoundaryCondition), 6);
     EXPECT_EQ(int(FeatureLayerRole::Corridor), 7);
+    EXPECT_EQ(int(FeatureLayerRole::SizeZone), 8);
     // Unknown tokens fall back to General rather than failing a project load.
     EXPECT_EQ(featureLayerRoleFromToken(QStringLiteral("no-such-role")), FeatureLayerRole::General);
 }
@@ -150,8 +152,9 @@ TEST(FeatureRoles, RegionTemplateIsTheTriangleEngineOne)
     ASSERT_TRUE(cells);
     EXPECT_EQ(cells->choiceSource, ChoiceSource::Fixed);
     EXPECT_EQ(cells->defaultValue.toString(), QStringLiteral("auto"));
-    ASSERT_EQ(cells->choices.size(), 2);
+    ASSERT_EQ(cells->choices.size(), 3);
     EXPECT_EQ(cells->choices.at(1).value, QStringLiteral("triangles"));
+    EXPECT_EQ(cells->choices.at(2).value, QStringLiteral("required_quads"));
     EXPECT_EQ(t.field(QStringLiteral("tag"))->choiceSource, ChoiceSource::Suggested);
     for (const char *dead : {"max_area", "min_cell", "quad_mode", "quad_aspect", "quad_angle"})
         EXPECT_FALSE(t.contains(QLatin1String(dead))) << dead;

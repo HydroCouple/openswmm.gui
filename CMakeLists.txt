@@ -85,6 +85,14 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
+# GCC 15.1 and 15.2 merge a*b±c pairs into fused multiply-adds that read the
+# wrong operands (fixed in 15.3): ProfilePlotWidget::zoomBy drew an empty
+# profile on Ubuntu 26.04, whose amd64v3 GCC may use FMA by default. No fused
+# multiply-adds, as in the engine's builds.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    add_compile_options(-ffp-contract=off)
+endif()
+
 # M_PI and friends are not standard C++; MSVC's <cmath> defines them only when
 # _USE_MATH_DEFINES is set before the header is first pulled in. 16 sources and
 # headers under src/mesh, src/ui, src/plot, src/layers, src/render and src/map
@@ -222,6 +230,26 @@ set(
         include/selection/gisselectionbridge.h
         include/selection/selectbylocation.h
         include/selection/selectionops.h
+        # Scenario management: scenarios, revisions and changes of a GeoPackage project.
+        include/history/scenariohistory.h
+        include/history/revisiongraphmodel.h
+        include/history/scenariolistmodel.h
+        include/history/changesetmodel.h
+        include/history/patchdigest.h
+        include/history/exportseriesmodel.h
+        include/history/patchseriesmodel.h
+        include/history/scenarioservice.h
+        include/history/lanecolors.h
+        include/history/journalrecorder.h
+        include/history/engineobjectdescriber.h
+        include/history/patchapplymodel.h
+        include/history/resultdeltamodel.h
+        include/history/updateplanmodel.h
+        include/history/cleanupmodel.h
+        include/history/exportprojectmodel.h
+        include/history/controlactionsmodel.h
+        include/history/combineplanmodel.h
+        include/history/savedview.h
 
         # ── Animation ────────────────────────────────────────────────────────
         include/animation/animationcontroller.h
@@ -337,10 +365,12 @@ set(
         include/render/sublayers/couplednodesublayer.h
         include/render/sublayers/coupledcellsublayer.h
         include/render/sublayers/watersurfacesublayer.h
+        include/render/sublayers/groundwatertablesublayer.h
         include/render/sublayers/surchargesublayer.h
         include/render/sublayers/pipefullnesssublayer.h
         include/render/sublayers/groundwatermarkersublayer.h
         include/layers/groundwatermapmarkers.h
+        include/layers/roofdelivery.h
         # Slice Z.1 — layer-scope Rule + RuleList (Q_OBJECT classes;
         # AUTOMOC needs the headers in this list).
         include/render/rule.h
@@ -419,11 +449,22 @@ set(
         include/ui/dialogs/groundwaterassigndialog.h
         include/project/groundwaterrecipestore.h
         include/assignment/groundwaterassignment.h
+        include/assignment/groundwaterreactionlaws.h
+        include/assignment/groundwaterzones.h
         include/assignment/raingageassignment.h
         include/assignment/meshassignmentsampling.h
         include/assignment/rasterfluxintegration.h
         include/assignment/spatialassignment.h
         include/project/profilesectionstore.h
+        include/project/savedprofiles.h
+        include/plot/propertyjson.h
+        include/project/savedprofilebinding.h
+        include/plot/profilezoom.h
+        include/project/savedprofilesmodel.h
+        include/ui/dialogs/savedprofilesdialog.h
+        include/plot/profileelementmodel.h
+        include/plot/profiledisplayrows.h
+        include/ui/widgets/profiledisplaypanel.h
         include/project/modelannotations.h
         include/plot/profilesectionseries.h
         include/plot/meshprofiletrackswidget.h
@@ -449,9 +490,14 @@ set(
         include/plot/comparisonplotmodel.h
         include/plot/seriesdataexport.h
         include/plot/swmmoutrunlayer.h
+        include/plot/gpkgrunlayer.h
         include/plot/mesh2drunlayer.h
         include/plot/gwnetworkexchangesource.h
         include/results/gwledgermodel.h
+        include/results/sigmacolumnmodel.h
+        include/plot/groundwatersectionstyle.h
+        include/plot/groundwatersectionpainter.h
+        include/plot/meshattributesource.h
         include/results/runspeciescatalog.h
         include/results/meshregionaggregate.h
         include/results/resulttable.h
@@ -479,6 +525,7 @@ set(
         include/feature/featuregeometry.h
         include/feature/featuretypes.h
         include/feature/featureroles.h
+        include/feature/footprints.h
         include/feature/featurestore.h
         include/layers/featurelayer.h
         include/map/featurecommands.h
@@ -545,6 +592,7 @@ set(
         include/scene/surfacekind.h
         include/scene/terraindisplaymodel.h
         include/scene/terraintilesource.h
+        include/scene/losslesswebp.h
         include/scene/sceneoverlaywidget.h
         include/scene/modelmarker.h
         include/scene/sceneviewactions.h
@@ -579,6 +627,7 @@ set(
         include/map/tools/maptoolplotpick.h
         # Capture-node picker: one-shot node pick tool + the session that
         # swaps it in and restores the previous tool.
+        include/map/tools/maptooldrawbox.h
         include/map/tools/maptoolpicknode.h
         include/map/nodepicksession.h
         include/map/tools/maptoolpick2dcells.h
@@ -718,6 +767,7 @@ set(
         include/inlet/inletregistry.h
         include/inlet/inletundocommands.h
         include/ui/models/inletlistmodel.h
+        include/ui/models/meshrecipemodel.h
         include/ui/dialogs/inletpropertybag.h
         include/ui/dialogs/inleteditordialog.h
         include/ui/widgets/inletdrawingview.h
@@ -769,6 +819,7 @@ set(
         include/mesh/boundaryconditioning.h
         include/mesh/terrainsizefield.h
         include/mesh/terrainerrorfield.h
+        include/mesh/meshhierarchicalrefinement.h
         include/mesh/terrainlocalcopy.h
         include/mesh/terrainbreaklines.h
         include/mesh/meshhoverprobe.h
@@ -826,6 +877,12 @@ set(
         include/ui/panels/particletracedock.h
         include/ui/panels/particletracepanel.h
         include/ui/panels/sectionviewpanel.h
+        include/ui/panels/groundwaterchemistrypage.h
+        include/ui/panels/groundwaterfeaturespage.h
+        include/ui/panels/groundwaterpanel.h
+        include/ui/panels/groundwaterundo.h
+        include/ui/panels/groundwaterpanelwidgets.h
+        include/ui/sectionview/aquifercolumnview.h
         include/ui/panels/attributetablepanel.h
         include/ui/panels/layertreepanel.h
         include/ui/panels/layertreecategories.h
@@ -846,6 +903,18 @@ set(
         include/ui/panels/plotpanelview.h
         include/ui/panels/plotdock.h
         include/ui/panels/legenddock.h
+        include/ui/panels/scenariospanel.h
+        include/ui/panels/changestyle.h
+        include/ui/panels/scenariochangespanel.h
+        include/ui/panels/controlactionspanel.h
+        include/ui/panels/changedetailspanel.h
+        include/ui/panels/scenariocomparebar.h
+        include/ui/panels/follownotice.h
+        include/ui/panels/sidebysideview.h
+        include/map/scenariochangesoverlay.h
+        include/ui/panels/resultdeltasbar.h
+        include/map/resultdeltasoverlay.h
+        include/map/controlactionlabel.h
         # Slice Z.18 — always-open layer-styling editor dock.
         include/ui/panels/layerstylingdock.h
         # I2 — an imagery layer's Symbology: where it is draped in 3D.
@@ -963,10 +1032,16 @@ set(
         include/ui/widgets/seriesstyleeditor.h
         include/ui/widgets/perattributethemingwidget.h
         include/ui/widgets/legendoverlay.h
+        include/ui/widgets/maplegendcard.h
         include/ui/widgets/maptoolsoverlay.h
         include/ui/widgets/overlaychrome.h
         include/ui/widgets/viewcontrolsoverlay.h
+        include/ui/widgets/onlineterrainprompt.h
+        include/ui/dialogs/onlineterrainrasterdialog.h
+        include/scene/onlineterrainraster.h
         include/ui/widgets/planlockchip.h
+        include/ui/widgets/groundwaterdisplaypopup.h
+        include/ui/widgets/scalarpickerpopup.h
         include/ui/widgets/terrainpopover.h
         include/ui/widgets/sunpopover.h
         include/ui/widgets/viewreadout.h
@@ -1007,6 +1082,7 @@ set(
         include/ui/widgets/corridorsourceswidget.h
         # Interface modernization V6 — the Welcome tab's page (a view; SWMMVis feeds it).
         include/ui/widgets/welcomepage.h
+        include/ui/widgets/flowlayout.h
 
         # ── Dialogs ──────────────────────────────────────────────────────────
         # Shared confirm → convert → summary flow for node/link type changes.
@@ -1034,6 +1110,8 @@ set(
         include/ui/dialogs/infilassigntoselectiondialog.h
         include/ui/dialogs/meshgenerationdialog.h
         include/ui/dialogs/remap1d2ddialog.h
+        include/ui/dialogs/roofdeliverydialog.h
+        include/ui/dialogs/rooffootprintsdialog.h
         include/ui/dialogs/channelburndialog.h
         include/ui/dialogs/nodecompoundeditdialog.h
         include/ui/dialogs/subcatchcompoundeditdialog.h
@@ -1043,6 +1121,8 @@ set(
         include/ui/dialogs/newprojectdialog.h
         include/ui/dialogs/installedextensionspage.h
         include/ui/dialogs/pluginsdialog.h
+        include/ui/dialogs/registryconsentdialog.h
+        include/ui/dialogs/registryinstalldialog.h
         include/ui/dialogs/preferencesdialog.h
         # Object Defaults preferences page (self-contained widget).
         include/ui/dialogs/objectdefaultspage.h
@@ -1059,6 +1139,7 @@ set(
         include/ui/dialogs/simoptions/performancepage.h
         include/ui/dialogs/simoptions/qualitypage.h
         include/ui/dialogs/simoptions/ardtransportmodels.h
+        include/ui/dialogs/simoptions/rainfall2dtags.h
         include/ui/dialogs/simoptions/spatialpage.h
         include/ui/dialogs/simoptions/titlenotespage.h
         include/ui/dialogs/simoptions/twodpage.h
@@ -1169,6 +1250,7 @@ set(
         # App
         src/swmmvis.cpp
         src/swmmvisactions.cpp
+        src/swmmvishistory.cpp
         src/swmmvisapplication.cpp
         src/swmmvisprojectwindow.cpp
         src/swmmvissplashscreen.cpp
@@ -1199,6 +1281,26 @@ set(
         src/selection/gisselectionbridge.cpp
         src/selection/selectbylocation.cpp
         src/selection/selectionops.cpp
+
+        # Scenario management
+        src/history/scenariohistory.cpp
+        src/history/revisiongraphmodel.cpp
+        src/history/scenariolistmodel.cpp
+        src/history/changesetmodel.cpp
+        src/history/patchdigest.cpp
+        src/history/exportseriesmodel.cpp
+        src/history/patchseriesmodel.cpp
+        src/history/scenarioservice.cpp
+        src/history/journalrecorder.cpp
+        src/history/engineobjectdescriber.cpp
+        src/history/patchapplymodel.cpp
+        src/history/resultdeltamodel.cpp
+        src/history/updateplanmodel.cpp
+        src/history/cleanupmodel.cpp
+        src/history/exportprojectmodel.cpp
+        src/history/controlactionsmodel.cpp
+        src/history/combineplanmodel.cpp
+        src/history/savedview.cpp
 
         # Animation
         src/animation/animationcontroller.cpp
@@ -1328,10 +1430,12 @@ set(
         src/render/sublayers/couplednodesublayer.cpp
         src/render/sublayers/coupledcellsublayer.cpp
         src/render/sublayers/watersurfacesublayer.cpp
+        src/render/sublayers/groundwatertablesublayer.cpp
         src/render/sublayers/surchargesublayer.cpp
         src/render/sublayers/pipefullnesssublayer.cpp
         src/render/sublayers/groundwatermarkersublayer.cpp
         src/layers/groundwatermapmarkers.cpp
+        src/layers/roofdelivery.cpp
 
         # Plot
         src/plot/profilerouter.cpp
@@ -1349,11 +1453,20 @@ set(
         src/ui/dialogs/groundwaterassigndialog.cpp
         src/project/groundwaterrecipestore.cpp
         src/assignment/groundwaterassignment.cpp
+        src/assignment/groundwaterreactionlaws.cpp
+        src/assignment/groundwaterzones.cpp
         src/assignment/raingageassignment.cpp
         src/assignment/meshassignmentsampling.cpp
         src/assignment/rasterfluxintegration.cpp
         src/assignment/spatialassignment.cpp
         src/project/profilesectionstore.cpp
+        src/project/savedprofiles.cpp
+        src/project/savedprofilebinding.cpp
+        src/project/savedprofilesmodel.cpp
+        src/ui/dialogs/savedprofilesdialog.cpp
+        src/plot/profileelementmodel.cpp
+        src/plot/profiledisplayrows.cpp
+        src/ui/widgets/profiledisplaypanel.cpp
         src/project/modelannotations.cpp
         src/plot/profilesectionseries.cpp
         src/io/profilesectionio.cpp
@@ -1380,10 +1493,15 @@ set(
         src/plot/seriesdataexport.cpp
         src/plot/resultdescriptor.cpp
         src/plot/swmmoutrunlayer.cpp
+        src/plot/gpkgrunlayer.cpp
         src/plot/swmmoutrunlayer_codes.cpp
         src/plot/mesh2drunlayer.cpp
         src/plot/gwnetworkexchangesource.cpp
         src/results/gwledgermodel.cpp
+        src/results/sigmacolumnmodel.cpp
+        src/plot/groundwatersectionstyle.cpp
+        src/plot/groundwatersectionpainter.cpp
+        src/plot/meshattributesource.cpp
         src/results/runspeciescatalog.cpp
         src/results/meshregionaggregate.cpp
         src/results/resulttable.cpp
@@ -1404,6 +1522,7 @@ set(
         src/feature/featuregeometry.cpp
         src/feature/featuretypes.cpp
         src/feature/featureroles.cpp
+        src/feature/footprints.cpp
         src/feature/featurestore.cpp
         src/layers/featurelayer.cpp
         src/map/featurecommands.cpp
@@ -1487,6 +1606,8 @@ set(
         src/scene/meshlabels.cpp
         src/scene/terraindisplaymodel.cpp
         src/scene/terraintilesource.cpp
+        src/scene/onlineterrainraster.cpp
+        src/scene/losslesswebp.cpp
         src/scene/sceneoverlaywidget.cpp
         src/scene/modelmarker.cpp
         src/scene/sceneviewactions.cpp
@@ -1519,6 +1640,7 @@ set(
         src/map/tools/maptoolselect.cpp
         src/map/tools/maptoolselectpolygon.cpp
         src/map/tools/maptoolplotpick.cpp
+        src/map/tools/maptooldrawbox.cpp
         src/map/tools/maptoolpicknode.cpp
         src/map/nodepicksession.cpp
         src/map/tools/maptoolpick2dcells.cpp
@@ -1677,6 +1799,7 @@ set(
         src/inlet/inletregistry.cpp
         src/inlet/inletundocommands.cpp
         src/ui/models/inletlistmodel.cpp
+        src/ui/models/meshrecipemodel.cpp
         src/ui/dialogs/inletpropertybag.cpp
         src/ui/dialogs/inleteditordialog.cpp
         src/ui/widgets/inletdrawingview.cpp
@@ -1728,6 +1851,7 @@ set(
         src/mesh/boundaryconditioning.cpp
         src/mesh/terrainsizefield.cpp
         src/mesh/terrainerrorfield.cpp
+        src/mesh/meshhierarchicalrefinement.cpp
         src/mesh/terrainlocalcopy.cpp
         src/mesh/terrainbreaklines.cpp
         src/mesh/meshhoverprobe.cpp
@@ -1746,7 +1870,6 @@ set(
         src/output/tracedata.cpp
         src/output/tracesnapshot.cpp
         src/output/traceanalysisstore.cpp
-        src/output/particletracesolver.cpp
         src/output/particletracerun.cpp
         src/output/particletracefile.cpp
         src/output/particletracereport.cpp
@@ -1761,10 +1884,36 @@ set(
         include/simulation/componentexecution.h
         src/ui/dialogs/componentexecutiondialog.cpp
         include/ui/dialogs/componentexecutiondialog.h
+        src/simulation/composerlaunch.cpp
+        include/simulation/composerlaunch.h
+        src/ui/dialogs/composeropendialog.cpp
+        include/ui/dialogs/composeropendialog.h
         src/simulation/modelcheck.cpp
         include/simulation/modelcheck.h
         src/ui/dialogs/modelcheckdialog.cpp
+        src/ui/dialogs/commitrevisiondialog.cpp
+        src/ui/dialogs/milestonedialog.cpp
+        src/ui/dialogs/switchscenariodialog.cpp
+        src/ui/dialogs/newscenariodialog.cpp
+        src/ui/dialogs/applypatchdialog.cpp
+        src/ui/dialogs/exportpatchdialog.cpp
+        src/ui/dialogs/updatescenariosdialog.cpp
+        src/ui/dialogs/cleanuphistorydialog.cpp
+        src/ui/dialogs/exportprojectdialog.cpp
+        src/ui/dialogs/combineintodialog.cpp
+        src/ui/widgets/patchpreviewview.cpp
         include/ui/dialogs/modelcheckdialog.h
+        include/ui/dialogs/commitrevisiondialog.h
+        include/ui/dialogs/milestonedialog.h
+        include/ui/dialogs/switchscenariodialog.h
+        include/ui/dialogs/newscenariodialog.h
+        include/ui/dialogs/applypatchdialog.h
+        include/ui/dialogs/exportpatchdialog.h
+        include/ui/dialogs/updatescenariosdialog.h
+        include/ui/dialogs/cleanuphistorydialog.h
+        include/ui/dialogs/exportprojectdialog.h
+        include/ui/dialogs/combineintodialog.h
+        include/ui/widgets/patchpreviewview.h
         src/project/modelsnapshot.cpp
         include/project/modelsnapshot.h
         src/simulation/hotstartdocument.cpp
@@ -1787,6 +1936,11 @@ set(
         src/ui/panels/particletracedock.cpp
         src/ui/panels/particletracepanel.cpp
         src/ui/panels/sectionviewpanel.cpp
+        src/ui/panels/groundwaterchemistrypage.cpp
+        src/ui/panels/groundwaterfeaturespage.cpp
+        src/ui/panels/groundwaterpanelwidgets.cpp
+        src/ui/panels/groundwaterpanel.cpp
+        src/ui/sectionview/aquifercolumnview.cpp
 
         # ── Section view (Slice SP) ──────────────────────────────────────────
         src/ui/sectionview/xsectsampler.cpp
@@ -1833,6 +1987,17 @@ set(
         src/ui/panels/plotpanelview.cpp
         src/ui/panels/plotdock.cpp
         src/ui/panels/legenddock.cpp
+        src/ui/panels/scenariospanel.cpp
+        src/ui/panels/scenariochangespanel.cpp
+        src/ui/panels/controlactionspanel.cpp
+        src/ui/panels/changedetailspanel.cpp
+        src/ui/panels/scenariocomparebar.cpp
+        src/ui/panels/follownotice.cpp
+        src/ui/panels/sidebysideview.cpp
+        src/map/scenariochangesoverlay.cpp
+        src/ui/panels/resultdeltasbar.cpp
+        src/map/resultdeltasoverlay.cpp
+        src/map/controlactionlabel.cpp
         # Slice Z.18 — always-open layer-styling editor dock.
         src/ui/panels/layerstylingdock.cpp
         # I2 — an imagery layer's Symbology: where it is draped in 3D.
@@ -1929,6 +2094,8 @@ set(
         src/ui/dialogs/infilassigntoselectiondialog.cpp
         src/ui/dialogs/meshgenerationdialog.cpp
         src/ui/dialogs/remap1d2ddialog.cpp
+        src/ui/dialogs/roofdeliverydialog.cpp
+        src/ui/dialogs/rooffootprintsdialog.cpp
         src/ui/dialogs/channelburndialog.cpp
         src/ui/dialogs/nodecompoundeditdialog.cpp
         src/ui/dialogs/subcatchcompoundeditdialog.cpp
@@ -1938,6 +2105,8 @@ set(
         src/ui/dialogs/newprojectdialog.cpp
         src/ui/dialogs/installedextensionspage.cpp
         src/ui/dialogs/pluginsdialog.cpp
+        src/ui/dialogs/registryconsentdialog.cpp
+        src/ui/dialogs/registryinstalldialog.cpp
         src/ui/dialogs/preferencesdialog.cpp
         # Object Defaults preferences page (self-contained widget).
         src/ui/dialogs/objectdefaultspage.cpp
@@ -1955,6 +2124,7 @@ set(
         src/ui/dialogs/simoptions/performancepage.cpp
         src/ui/dialogs/simoptions/qualitypage.cpp
         src/ui/dialogs/simoptions/ardtransportmodels.cpp
+        src/ui/dialogs/simoptions/rainfall2dtags.cpp
         src/ui/dialogs/simoptions/spatialpage.cpp
         src/ui/dialogs/simoptions/titlenotespage.cpp
         src/ui/dialogs/simoptions/twodpage.cpp
@@ -2077,10 +2247,15 @@ set(
         src/ui/widgets/seriesstyleeditor.cpp
         src/ui/widgets/perattributethemingwidget.cpp
         src/ui/widgets/legendoverlay.cpp
+        src/ui/widgets/maplegendcard.cpp
         src/ui/widgets/maptoolsoverlay.cpp
         src/ui/widgets/overlaychrome.cpp
         src/ui/widgets/viewcontrolsoverlay.cpp
+        src/ui/widgets/onlineterrainprompt.cpp
+        src/ui/dialogs/onlineterrainrasterdialog.cpp
         src/ui/widgets/planlockchip.cpp
+        src/ui/widgets/groundwaterdisplaypopup.cpp
+        src/ui/widgets/scalarpickerpopup.cpp
         src/ui/widgets/terrainpopover.cpp
         src/ui/widgets/sunpopover.cpp
         src/ui/widgets/viewreadout.cpp
@@ -2188,6 +2363,8 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
             src/scene/shaders/depth_copy.frag
             src/scene/shaders/mesh_water.vert
             src/scene/shaders/mesh_water.frag
+            src/scene/shaders/mesh_gwtable.vert
+            src/scene/shaders/mesh_gwtable.frag
             src/scene/shaders/mesh_vertex.vert
             src/scene/shaders/mesh_arrow.vert
             src/scene/shaders/mesh_arrow.frag
@@ -2439,7 +2616,7 @@ endif()
 # Two kinds of example land in the examples dir the launcher scans
 # (ExamplesSeeder::discoverExamples — src/project/examplesseeder.cpp):
 #   - flat top-level .inp files (legacy single-file examples), and
-#   - one SUBDIRECTORY per full example project (.inp + .oswp + data
+#   - one SUBDIRECTORY per full example project (.inp + .oswp or .gpkg + data
 #     sidecars + optional example.json manifest for display name/description).
 # The seeder mirrors this payload into the per-user app-data dir at startup,
 # and the Welcome page always copies an example elsewhere before opening it.
@@ -2451,6 +2628,8 @@ set(_SWMMVIS_EXAMPLE_DIRS
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/bellinge_2d"
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/channel_burn_boundary"
     "${CMAKE_CURRENT_SOURCE_DIR}/examples/rubinato2017"
+    # Built by scripts/build_history_example.py.
+    "${CMAKE_CURRENT_SOURCE_DIR}/examples/site_drainage_scenarios"
 )
 # Curated SWASHES analytical-verification cases (example.json groups them
 # under their own Welcome-page category). Decks are regenerated from the QA

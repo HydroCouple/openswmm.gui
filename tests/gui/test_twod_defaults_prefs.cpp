@@ -126,7 +126,7 @@ void TestTwoDDefaultsPrefs::compiledDefaultsPinTheContract()
     QVERIFY(!d.resolutionSettings().maximumM);
     QVERIFY(!d.resolutionSettings().featureM);
     QVERIFY(!d.resolutionSettings().toleranceM);
-    QCOMPARE(d.meshMinAngleDeg, 33.0);
+    QCOMPARE(d.meshMinAngleDeg, 28.0); // MESH_MIN_ANGLE_CASCADE_FINDINGS_2026-12-21.md
     QVERIFY(d.meshQuadsBetweenBreaklines);
     QCOMPARE(d.meshTrimTurnDeg, 5.0);
     QCOMPARE(d.meshTrimDeviationM, 0.0);

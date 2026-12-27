@@ -17,6 +17,19 @@
  *            - The probe: a source change opens the raster once to learn its extent, its pixel
  *              size (R8: maxDataZoom is the zoom whose texel spacing is closest to it) and the base
  *              height (R6: the raster's minimum over the model's extent, 64 x 64 samples).
+ *            - Online terrain (2026-12-19): an online source (TerrainSource::online) is an XYZ
+ *              service of Terrarium heights in lossless WebP tiles of 512 pixels. A
+ *              BasemapTileSource with one heights layer fetches, retries and caches them; a height
+ *              tile waits for the 1 to 4 under it and is then sampled like a raster. Zoom z reads
+ *              the service's zoom z - 3 (8 tiles of 64 cells across 512 pixels), at most
+ *              kWebMaxZoom. The probe is ok once the base height's tiles are there, so without a
+ *              connection there is no terrain.
+ *            - Online terrain beyond a raster (2026-12-20, TerrainSource::beyond): where the raster
+ *              has no data the tile takes the service's heights (fillGaps()). The raster never
+ *              waits: a tile with a gap is stored as without the service, marked
+ *              HeightTile::waiting, and sampled again once its online tiles are there. Only tiles
+ *              with a gap ask for any, and one that waits stays only while frames ask for it, so
+ *              that none is left under the network at a zoom the view passed through.
  *            - Thread safety: heightTile() and endFrame() may be called from any thread; the rest
  *              on the thread the source lives on.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
@@ -34,7 +47,9 @@
 #include <QHash>
 #include <QMutex>
 #include <QObject>
+#include <QRect>
 #include <QSet>
+#include <QTimer>
 
 #include <atomic>
 #include <deque>
@@ -44,6 +59,8 @@
 
 namespace openswmmvis::scene
 {
+
+class BasemapTileSource;
 
 /*!
  * \class TerrainTileSource
@@ -58,6 +75,32 @@ public:
     static constexpr int kMaxInFlight = 8;            ///< Tiles sampling at once.
     static constexpr int kApronCells = 4;             ///< The feather's width, in texels.
     static constexpr int kBaseSamples = 64;           ///< Base height: samples along each axis.
+    static constexpr int kWebTileSize = 512;          ///< Pixels along an online tile's side.
+    static constexpr int kWebZoomStep = 3;            ///< Online zooms above a height tile's.
+    static constexpr int kWebMaxZoom = 12;            ///< Deepest online zoom, worldwide.
+
+    /*! \brief Online tiles by their id; one without heights is a tile the service lacks. */
+    using WebTiles = QHash<TileId, std::shared_ptr<const TileImage>>;
+
+    // The online ground's own reading of the service, which a saved raster shares
+    // (OnlineTerrainRaster). Thread-safe.
+    /*! \brief An online tile's heights in meters, row by row; empty when \p bytes are not one. */
+    [[nodiscard]] static std::vector<float> webHeights(const QByteArray &bytes);
+    /*! \brief The columns and rows of the online tiles that sampling \p area reads; columns run on
+     *         over the antimeridian, webTileAt() wraps them. */
+    [[nodiscard]] static QRect webTileRect(const TileBounds &area, int zoom);
+    [[nodiscard]] static TileId webTileAt(int column, int row, int zoom);
+    /*! \brief Samples online tiles of \p zoom at lon, lat pairs, between the four pixels around
+     *         each: NaN where one of them has no data. The pixels are the whole world's, so
+     *         neighboring height tiles agree along their edge, over the antimeridian too. */
+    static void sampleWeb(const WebTiles &tiles, int zoom, const std::vector<double> &lon,
+                          const std::vector<double> &lat, QVector<double> &out);
+    /*! \brief How many cells (Chebyshev) each cell of \p z, rows of \p columns, is from the
+     *         nearest one without data, at most kApronCells. */
+    [[nodiscard]] static std::vector<int> cellsFromGap(const QVector<double> &z, int columns);
+    /*! \brief Gives the cells of \p z without data the \p online heights there, and blends into
+     *         them over the kApronCells around a gap. Meters. */
+    static void fillGaps(QVector<double> &z, const QVector<double> &online, int columns);
 
     /*!
      * \struct Probe
@@ -84,6 +127,12 @@ public:
     [[nodiscard]] double baseHeight() const;
     /*! \brief The last probe of the current source; not ok until the probe ran. */
     [[nodiscard]] Probe probe() const;
+
+    /*! \brief Online terrain is in the heights: the source's own, or in a raster's gaps. */
+    [[nodiscard]] bool showsOnline() const;
+    /*! \brief Online terrain is wanted and not there: the service cannot be reached (it is tried
+     *         again, probed() tells) or has no data here. Not while it is loading. */
+    [[nodiscard]] bool onlineUnavailable() const;
 
     std::shared_ptr<const HeightTile> heightTile(const TileId &tile, bool request) override;
     void endFrame() override;
@@ -112,7 +161,8 @@ public:
 signals:
     /*! \brief A requested tile is ready, or the source changed (queued to the source's thread). */
     void tileReady();
-    /*! \brief The probe ran: maxDataZoom() and probe() are current. */
+    /*! \brief The probe ran, online tiles are still missing, or the first came to fill a gap:
+     *         maxDataZoom(), probe(), showsOnline() and onlineUnavailable() are current. */
     void probed();
     /*! \brief The base height was taken over the model's extent. */
     void baseHeightChanged(double height);
@@ -129,7 +179,17 @@ private:
     void startProbe(quint64 revision);
     void runProbe(quint64 revision, const TerrainSource &source,
                   const std::optional<TileBounds> &extent);
-    void sampleTile(const TileId &tile, quint64 revision, const TerrainSource &source);
+    /*! \brief Online, or the model lies beyond the raster: takes the base height once its tiles are
+     *         there, and asks for them until. */
+    void probeWeb();
+    /*! \brief Drops the tiles with gaps that the newest frame did not ask for again. */
+    void dropWaiting(const std::vector<TileId> &asks);
+    void finishProbe(quint64 revision, const Probe &probe, double baseHeight);
+    /*! \brief The online tiles of \p zoom that sampling \p area reads; nothing while one is
+     *         missing, which \p request asks for (m_web->endFrame() sends). */
+    std::optional<WebTiles> webTiles(const TileBounds &area, int zoom, bool request);
+    void sampleTile(const TileId &tile, quint64 revision, const TerrainSource &source,
+                    const WebTiles &web);
     void store(const TileId &tile, quint64 revision, std::shared_ptr<const HeightTile> tile_);
     std::unique_ptr<Sampler> takeSampler(quint64 revision, const TerrainSource &source);
     void giveSampler(std::unique_ptr<Sampler> sampler, quint64 revision);
@@ -151,11 +211,17 @@ private:
     quint64 m_modelRevision = 1; ///< See modelRevision().
     std::optional<TileBounds> m_drapeExtent;              ///< See setDrapeExtent().
     quint64 m_drapeRevision = 1;                          ///< See drapeRevision().
+    bool m_anyWaiting = false; ///< A cached tile's gaps wait for online terrain.
     std::vector<std::unique_ptr<Sampler>> m_idleSamplers; ///< Opened rasters between jobs.
 
     // Owned by the source's thread.
     std::deque<TileId> m_queue; ///< Waiting for a worker, the newest frame's order.
     int m_inFlight = 0;
+    BasemapTileSource *m_web = nullptr; ///< The online tiles; made for the first online source.
+    int m_webFailures = 0;              ///< Its failures before the current source.
+    bool m_webUsed = false;             ///< Its heights fill a gap of the current raster.
+    bool m_webProbing = false;          ///< The base height's online tiles are not all there.
+    QTimer m_webRetry;                  ///< Asks for what is missing again after a failure.
 };
 
 } // namespace openswmmvis::scene

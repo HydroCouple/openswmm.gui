@@ -126,12 +126,12 @@ std::unique_ptr<MeshRenderer> attach(SWMM2DMeshLayer &layer)
 }
 
 // Root child order (SceneNodes): cellsUnder(0), edgeRows(1), edgeWall(2), edgeBc(3..8),
-// cellsOver(9), vertexRows(10), coupledMark(11), ..., cellLabels(18).
+// cellsOver(9), vertexRows(10), coupledMark(11), ..., cellLabels(20).
 constexpr int kCellsUnder = 0;
 constexpr int kEdgeRows = 1;
 constexpr int kCellsOver = 9;
 constexpr int kVertexRows = 10;
-constexpr int kCellLabels = 18;
+constexpr int kCellLabels = 20;
 
 QSGNode *childAt(QSGNode *parent, int index)
 {
@@ -458,7 +458,7 @@ private slots:
         QCOMPARE(childCount(childAt(root.get(), kEdgeRows)), 1);
         QCOMPARE(childCount(childAt(root.get(), kVertexRows)), 1);
         // The fixed passes keep their positions.
-        QCOMPARE(childCount(root.get()), 19);
+        QCOMPARE(childCount(root.get()), 21);
     }
 
     /** @brief The LOD intents come from any visible row: a hidden legacy row does not stop a

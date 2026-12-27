@@ -558,26 +558,27 @@ void TestMeshPick::pickPerf()
             out.append(QPointF(inside(gen), -inside(gen)));
         return out;
     };
-    const auto meanMicros = [](const QElapsedTimer &timer, int count) {
-        return double(timer.nsecsElapsed()) / 1000.0 / double(count);
+    // The fastest of five passes over the same points: another program can only slow a pass.
+    const auto meanMicros = [](const QVector<QPointF> &at, const auto &pick) {
+        qint64 fastest = std::numeric_limits<qint64>::max();
+        for (int pass = 0; pass < 5; ++pass) {
+            QElapsedTimer timer;
+            timer.start();
+            for (const QPointF &p : at)
+                pick(p);
+            fastest = std::min(fastest, timer.nsecsElapsed());
+        }
+        return double(fastest) / 1000.0 / double(at.size());
     };
     qint64 hits = 0;
-    QElapsedTimer timer;
-    const QVector<QPointF> vertexPoints = points(kVertexPicks);
-    timer.start();
-    for (const QPointF &p : vertexPoints)
+    const double vertexMicros = meanMicros(points(kVertexPicks), [&](const QPointF &p) {
         hits += layer.pickVertexAt(p.x(), p.y(), kTolPx, kPxPerUnit) >= 0;
-    const double vertexMicros = meanMicros(timer, kVertexPicks);
-    const QVector<QPointF> cellPoints = points(kCellPicks);
-    timer.start();
-    for (const QPointF &p : cellPoints)
-        hits += layer.pickCellAt(p) >= 0;
-    const double cellMicros = meanMicros(timer, kCellPicks);
-    const QVector<QPointF> edgePoints = points(kEdgePicks);
-    timer.start();
-    for (const QPointF &p : edgePoints)
+    });
+    const double cellMicros = meanMicros(
+        points(kCellPicks), [&](const QPointF &p) { hits += layer.pickCellAt(p) >= 0; });
+    const double edgeMicros = meanMicros(points(kEdgePicks), [&](const QPointF &p) {
         hits += layer.pickEdgeAt(p.x(), p.y(), kTolPx, kPxPerUnit, false) >= 0;
-    const double edgeMicros = meanMicros(timer, kEdgePicks);
+    });
     QVERIFY(hits > 0);
 
     const QJsonObject timing{{QStringLiteral("mesh"), QStringLiteral("240 x 240 grid")},

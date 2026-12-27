@@ -16,8 +16,10 @@
 #include "core/crsreproject.h"
 #include "layers/swmm2dmeshlayer.h"
 #include "core/preferencesmanager.h"
+#include "layers/roofdelivery.h"
 #include "layers/swmmmodellayer.h"
 #include <openswmm/engine/openswmm_infil2d.h>
+#include <openswmm/engine/openswmm_subcatchments.h>
 
 #include "core/unitsystem.h"
 #include "mesh/meshcellgeom.h"
@@ -417,6 +419,9 @@ public:
             const bool attrMode = useRampFill && !fillStyleQ->colorsByElevation();
             const bool catMode = attrMode && fillStyleQ->colorsByCategory();
             const QByteArray attrKey = attrMode ? fillStyleQ->colorByAttributeKey() : QByteArray();
+            // Groundwater cells take their legend's exact colors: opaque and unshaded.
+            const bool plain = attrKey.startsWith("gw.");
+            const int rowAlpha = plain ? 255 : fillAlpha;
             static const QVector<float> kNoAttrValues;
             const QVector<float> &attrVals =
                 attrMode ? m_layer->cellAttributeValues(attrKey) : kNoAttrValues;
@@ -524,7 +529,8 @@ public:
                         ny /= nlen;
                         nz /= nlen;
                     }
-                    const float lit = qBound(kLitMin, nx * kLx + ny * kLy + nz * kLz, 1.0f);
+                    const float lit =
+                        plain ? 1.0f : qBound(kLitMin, nx * kLx + ny * kLy + nz * kLz, 1.0f);
                     cr = qBound(0, int(float(cr) * lit), 255);
                     cg = qBound(0, int(float(cg) * lit), 255);
                     cb = qBound(0, int(float(cb) * lit), 255);
@@ -544,7 +550,7 @@ public:
                     if (!fillColor(t, attrIdx, cr, cg, cb, ca))
                         return;
                     const int fa =
-                        qBound(0, int(fillAlpha * fillOpacity * (ca / 255.0) + 0.5), 255);
+                        qBound(0, int(rowAlpha * fillOpacity * (ca / 255.0) + 0.5), 255);
                     p->setBrush(QColor(cr, cg, cb, fa));
                     const QPointF pts[3] = {t.a, t.b, t.c};
                     p->drawConvexPolygon(pts, 3);
@@ -592,7 +598,7 @@ public:
                                    ca)) // style-driven; same math as LOD pass
                         continue;
                     const int fa =
-                        qBound(0, int(fillAlpha * fillOpacity * (ca / 255.0) + 0.5), 255);
+                        qBound(0, int(rowAlpha * fillOpacity * (ca / 255.0) + 0.5), 255);
 
                     p->setBrush(QColor(cr, cg, cb, fa));
                     const QPointF pts[3] = {t.a, t.b, t.c};
@@ -1086,20 +1092,17 @@ public:
         }
 
         // Direct cell couplings stay visible independently of terrain/vertex LOD.
-        if (const auto *sub = m_layer->coupledCellSublayer(); sub && sub->isVisible()) {
+        for (const auto *sub : {m_layer->coupledCellSublayer(), m_layer->roofCellSublayer()}) {
+            if (!sub || !sub->isVisible())
+                continue;
             const auto *style = sub->coupledStyle();
             QPen outline(withOpacity(style->outlineColor(), sub->opacity()));
             outline.setCosmetic(true);
             outline.setWidthF(style->outlineWidthPx());
             p->setPen(outline);
             p->setBrush(withOpacity(style->fillColor(), sub->opacity()));
-            QSet<int> drawn;
-            for (const auto &row : m_layer->cellCouplings()) {
-                if (row.nodeId.isEmpty() || drawn.contains(row.tri) || row.tri < 0 ||
-                    row.tri >= m_layer->mesh().triangles.size())
-                    continue;
-                drawn.insert(row.tri);
-                const auto &cell = m_layer->mesh().triangles[row.tri];
+            for (const int index : m_layer->highlightedCells(sub)) {
+                const auto &cell = m_layer->mesh().triangles[index];
                 QPolygonF polygon;
                 for (int k = 0; k < cell.vertexCount(); ++k) {
                     const int vertex = cell.vertex(k);
@@ -1277,16 +1280,21 @@ SWMM2DMeshLayer::SWMM2DMeshLayer(mesh::MeshResult result, const QString &sourceP
         new OpenSWMM::Render::CoupledNodeSublayer(QStringLiteral("mesh.coupledNodes"), this);
     m_coupledCellSublayer =
         new OpenSWMM::Render::CoupledCellSublayer(QStringLiteral("mesh.coupledCells"), this);
+    m_roofCellSublayer = new OpenSWMM::Render::CoupledCellSublayer(
+        QStringLiteral("mesh.roofCells"), this, tr("Roof Cells"), tr("Cells receiving roof runoff"));
+    m_roofCellSublayer->coupledStyle()->setFillColor(QColor(33, 102, 172, 65));
+    m_roofCellSublayer->coupledStyle()->setOutlineColor(QColor(33, 102, 172, 235));
     m_gwMarkerSublayer = new OpenSWMM::Render::GroundwaterMarkerSublayer(
         QStringLiteral("mesh.groundwaterMarkers"), this);
     // Paint order (bottom-up): fill → edges → BC ring → vertices → coupled nodes → coupled
-    // cells → groundwater markers. Rows added later go on top of their kind (insertMeshRow()).
+    // cells → roof cells → groundwater markers. Rows added later go on top of their kind (insertMeshRow()).
     m_sublayerOrder = {fillRow,
                        edgeRow,
                        m_meshBcSublayer,
                        vertexRow,
                        m_coupledNodeSublayer,
                        m_coupledCellSublayer,
+                       m_roofCellSublayer,
                        m_gwMarkerSublayer};
 
     // Mesh vertices default ON: the renderers' LOD gates
@@ -1847,6 +1855,7 @@ void SWMM2DMeshLayer::rebuildSceneGeometry()
     ++m_geomRevision;
     invalidateSurfaceOwnership();
     refreshSublayerLegendInputs();
+    refreshRoofCells();
 
     // Notify the graphics item (if any) that its geometry changed.
     if (m_graphicsItem)
@@ -2312,6 +2321,7 @@ void SWMM2DMeshLayer::setActiveMesh(bool active)
     if (m_active == active)
         return;
     m_active = active;
+    refreshRoofCells();
     emit activeMeshChanged(m_active);
     emit repaintRequested();
 }
@@ -2664,6 +2674,13 @@ bool SWMM2DMeshLayer::buildCellAttrEntry(const QByteArray &key, AttrCache &out) 
             if (c.tri >= 0 && !c.nodeId.isEmpty())
                 counts[c.tri] += 1;
         valueOf = [counts](int cell) { return double(counts.value(cell, 0)); };
+    } else if (key == "gw.zone") {
+        out.names = cellAttributeCategoryNames(key); // in zone order
+        valueOf = [this, nan](int cell) {
+            return cell < m_gwZones.zoneOfCell.size() ? double(m_gwZones.zoneOfCell[cell]) : nan;
+        };
+    } else if (key.startsWith("gw.")) {
+        valueOf = [this, key](int cell) { return groundwaterCellValue(cell, key); };
     } else if (mesh::cellParamSpec(key)) {
         out.names = cellAttributeCategoryNames(key); // an enumeration's labels; else empty
         valueOf = [this, key](int cell) { return mesh::cellParamValue(m_mesh, cell, key); };
@@ -2995,6 +3012,12 @@ QStringList SWMM2DMeshLayer::cellAttributeCategoryNames(const QByteArray &key) c
         return cellTagCategories();
     if (key == "Vertices")
         return {tr("Triangle"), tr("Quad")}; // fixed order: 0 = triangle, 1 = quad
+    if (key == "gw.zone") {
+        QStringList names;
+        for (const auto &zone : m_gwZones.zones)
+            names << zone.name;
+        return names;
+    }
     if (!isCollectedCategoryKey(key))
         return {};
     QSet<QString> seen;
@@ -5038,18 +5061,165 @@ void SWMM2DMeshLayer::setInfiltrationModel(::SWMMModelLayer *model)
                 invalidateSurfaceOwnership();
                 m_gwMarkers.clear();
                 ++m_gwMarkerRevision;
+                m_gwRows.clear();
+                m_gwRowOfCell.clear();
+                m_gwZones = {};
+                m_roofsByCell.clear();
+                ++m_attrRevision;
                 emit meshEditsChanged();
             });
             m_ownerEdited = connect(model, &::SWMMModelLayer::modelEdited, this, [this] {
                 refreshInfiltrationOwnership();
                 refreshSurfaceOwnership();
                 refreshGroundwaterMarkers();
+                refreshGroundwaterZones();
+                refreshRoofCells();
             });
         }
     }
     refreshInfiltrationOwnership();
     refreshSurfaceOwnership();
     refreshGroundwaterMarkers();
+    refreshGroundwaterZones();
+    refreshRoofCells();
+}
+
+QVector<int>
+SWMM2DMeshLayer::highlightedCells(const OpenSWMM::Render::CoupledCellSublayer *row) const
+{
+    QSet<int> cells;
+    if (row == m_coupledCellSublayer) {
+        for (const auto &coupling : m_mesh.cellCouplings)
+            if (!coupling.nodeId.isEmpty())
+                cells.insert(coupling.tri);
+    } else if (row == m_roofCellSublayer) {
+        for (auto it = m_roofsByCell.cbegin(); it != m_roofsByCell.cend(); ++it)
+            cells.insert(it.key());
+    }
+    QVector<int> valid;
+    for (const int cell : std::as_const(cells))
+        if (cell >= 0 && cell < m_mesh.triangles.size())
+            valid.append(cell);
+    return valid;
+}
+
+void SWMM2DMeshLayer::refreshRoofCells()
+{
+    const SWMM_Engine engine = m_infiltrationModel ? m_infiltrationModel->engine() : nullptr;
+    // Most model edits move no runoff, and the hole search takes seconds on a large mesh.
+    const size_t key = qHashMulti(1, openswmmvis::roof::fingerprint(engine), m_geomRevision,
+                                  m_active, quintptr(engine));
+    if (key == m_roofKey)
+        return;
+    m_roofKey = key;
+    QMap<int, QStringList> byCell;
+    QHash<QString, QVector<QPointF>> ends;
+    QVector<int> roofs = openswmmvis::roof::cellOutlets(engine).keys();
+    std::sort(roofs.begin(), roofs.end());
+    if (!roofs.isEmpty() && !m_mesh.triangles.isEmpty()) {
+        const auto receiving = openswmmvis::roof::receivingCells(engine, m_mesh, roofs);
+        for (int k = 0; k < roofs.size(); ++k) {
+            const QString name = QString::fromUtf8(swmm_subcatch_id(engine, roofs[k]));
+            for (const auto &row : receiving[k].cells) {
+                if (row.first < 0 || row.first >= m_mesh.triangles.size())
+                    continue;
+                byCell[row.first].append(name);
+                const auto &cell = m_mesh.triangles[row.first];
+                QPointF center;
+                for (int v = 0; v < cell.vertexCount(); ++v)
+                    center += m_mesh.vertices[cell.vertex(v)].xy / cell.vertexCount();
+                double x = center.x(), y = center.y();
+                CRSReproject::transformPointsInPlace(m_transform, &x, &y, 1);
+                if (std::isfinite(x) && std::isfinite(y))
+                    ends[name].append(QPointF(x, -y)); // Y-flip as the scene
+            }
+        }
+    }
+    if (m_infiltrationModel && m_active) // the runoff goes to the active mesh
+        m_infiltrationModel->setRoofOutletEnds(ends);
+    if (byCell == m_roofsByCell)
+        return;
+    m_roofsByCell = byCell;
+    ++m_attrRevision; // the map overlay and the cell table follow
+    emit repaintRequested();
+}
+
+void SWMM2DMeshLayer::refreshGroundwaterZones()
+{
+    using namespace openswmmvis::assignment;
+    const int count = m_mesh.triangles.size();
+    SWMM_Engine engine = m_infiltrationModel ? m_infiltrationModel->engine() : nullptr;
+    AquiferSnapshot snapshot;
+    QVector<int> rowOfCell;
+    if (engine && count && readAquiferSnapshot(engine, &snapshot, nullptr) &&
+        !snapshot.rows.isEmpty()) {
+        int written = 0;
+        QVector<int> owners(count), conflicts(count);
+        rowOfCell.resize(count);
+        // Fewer cells in the engine than here means unsaved mesh edits: no cell can be trusted.
+        if (swmm_infil2d_get_ownership_bulk(engine, owners.data(), rowOfCell.data(),
+                                            conflicts.data(), count, &written) != SWMM_OK ||
+            written != count) {
+            rowOfCell.clear();
+            snapshot.rows.clear();
+        }
+    }
+    if (snapshot.rows == m_gwRows && rowOfCell == m_gwRowOfCell)
+        return;
+    m_gwRows = snapshot.rows;
+    m_gwRowOfCell = rowOfCell;
+    m_gwZones = aquiferZones(m_gwRows, m_gwRowOfCell);
+    ++m_attrRevision; // the gw.* cell attributes follow
+    scheduleLegendInputRefresh();
+    emit repaintRequested();
+}
+
+double SWMM2DMeshLayer::groundwaterCellValue(int cell, const QByteArray &key) const
+{
+    static const QHash<QByteArray, QString> properties{
+        {"gw.Ks", "KS"},           {"gw.zs", "ZS"}, {"gw.thetaS", "THETA_S"},
+        {"gw.thetaR", "THETA_R"}, {"gw.hg0", "HG0"}};
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const int row = m_gwRowOfCell.value(cell, -1);
+    const auto property = properties.constFind(key);
+    if (row < 0 || row >= m_gwRows.size() || property == properties.constEnd())
+        return nan;
+    const double v = openswmmvis::assignment::aquiferValue(m_gwRows[row], *property);
+    return *property == QLatin1String("HG0") ? std::max(v, 0.) : v; // blank starts dry
+}
+
+QLineF SWMM2DMeshLayer::edgeSceneLine(int cell, int edge) const
+{
+    int a = -1, b = -1;
+    if (cell >= 0 && cell < m_mesh.triangles.size())
+        mesh::edgeEndpoints(m_mesh.triangles[cell], edge, a, b);
+    if (a < 0 || b < 0 || a >= m_mesh.vertices.size() || b >= m_mesh.vertices.size())
+        return {};
+    double x[2] = {m_mesh.vertices[a].xy.x(), m_mesh.vertices[b].xy.x()};
+    double y[2] = {m_mesh.vertices[a].xy.y(), m_mesh.vertices[b].xy.y()};
+    CRSReproject::transformPointsInPlace(m_transform, x, y, 2);
+    return std::isfinite(x[0] + y[0] + x[1] + y[1]) ? QLineF(x[0], -y[0], x[1], -y[1]) : QLineF();
+}
+
+QVector<QLineF> SWMM2DMeshLayer::groundwaterZoneOutline(int zone) const
+{
+    QVector<QLineF> lines;
+    const auto &zoneOf = m_gwZones.zoneOfCell;
+    if (zoneOf.size() != m_mesh.triangles.size())
+        return lines;
+    for (int c = 0; c < zoneOf.size(); ++c) {
+        if (zoneOf[c] != zone)
+            continue;
+        const auto &cell = m_mesh.triangles[c];
+        for (int e = 0, n = cell.vertexCount(); e < n; ++e) {
+            const int other = findEdgeNeighbour(c, e).first;
+            if (other >= 0 && zoneOf[other] == zone)
+                continue;
+            if (const QLineF line = edgeSceneLine(c, e); !line.isNull())
+                lines.append(line);
+        }
+    }
+    return lines;
 }
 
 void SWMM2DMeshLayer::refreshGroundwaterMarkers()

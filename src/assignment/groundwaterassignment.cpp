@@ -525,6 +525,63 @@ bool undoAquiferPreview(SWMM_Engine e, const AquiferPreview &p, QString *error)
             "Unable to remove the assignment rows. Stop editing and reload the last saved model.");
     return true;
 }
+double aquiferValue(const AquiferRow &row, const QString &key)
+{
+    return value(row, key);
+}
+void setAquiferValue(AquiferRow &row, const QString &key, double v)
+{
+    assign(row, key, v);
+}
+QString aquiferRowError(const AquiferRow &row)
+{
+    return validate(row);
+}
+bool readAquiferCellTags(SWMM_Engine e, QStringList *tags)
+{
+    return e && tags && readCellTags(e, tags);
+}
+bool replaceAquiferRows(SWMM_Engine e, const QVector<AquiferRow> &from, QVector<AquiferRow> *to,
+                        const QStringList &tagsFrom, const QStringList &tagsTo, QString *error)
+{
+    if (error)
+        error->clear();
+    if (!editable(e))
+        return fail(error, "Groundwater inputs are editable only before a run starts.");
+    for (const auto &r : *to)
+        if (const QString problem = validate(r); !problem.isEmpty())
+            return fail(error, problem);
+    AquiferSnapshot now;
+    if (!readAquiferSnapshot(e, &now, error))
+        return false;
+    QStringList tags;
+    const bool tagged = tagsFrom != tagsTo;
+    if (now.rows != from || (tagged && (!readCellTags(e, &tags) || tags != tagsFrom)))
+        return fail(error, "The aquifer rows or cell tags changed after this edit, so it was "
+                           "refused to keep the newer values.");
+    int same = 0;
+    while (same < from.size() && same < to->size() && from[same] == to->at(same))
+        ++same;
+    const auto install = [&](const QVector<AquiferRow> &rows, const QStringList &a,
+                             const QStringList &b) {
+        int writes = 0;
+        bool ok = removeTail(e, same) && (!tagged || writeCellTags(e, a, b, writes, {}));
+        for (int i = same; ok && i < rows.size(); ++i)
+            ok = writeRow(e, rows[i], i, writes, {});
+        return ok;
+    };
+    if (!install(*to, tagsFrom, tagsTo)) {
+        const bool restored = (!tagged || readCellTags(e, &tags)) && install(from, tags, tagsFrom);
+        return fail(error, restored ? "The engine refused the aquifer rows. The previous values "
+                                      "were restored."
+                                    : "The engine refused the aquifer rows and the previous "
+                                      "values could not be restored. Stop editing and reload the "
+                                      "last saved model.");
+    }
+    if (readAquiferSnapshot(e, &now, nullptr))
+        *to = now.rows;
+    return true;
+}
 
 namespace
 {

@@ -149,7 +149,7 @@ nodes move to a copy.
 |---|---|---|
 | **Name** / **Tag** | Identity and free-form label | `[SUBCATCHMENTS]` / `[TAGS]` |
 | **Rain Gage** | Driving gage (picker over `[RAINGAGES]`) | `[SUBCATCHMENTS]` |
-| **Outlet** | Receiving node *or* receiving subcatchment | `[SUBCATCHMENTS]` |
+| **Outlet** | Receiving node, receiving subcatchment *or* **2D mesh cells** (see \ref manual_roof_cells). A model with an empty outlet cannot be saved | `[SUBCATCHMENTS]` / `[2D_SUBCATCHMENT_CELL_MAP]` |
 | **Area** | Catchment area | `[SUBCATCHMENTS]` |
 | **Width** | Characteristic overland-flow width | `[SUBCATCHMENTS]` |
 | **Slope (%)** | Average surface slope | `[SUBCATCHMENTS]` |

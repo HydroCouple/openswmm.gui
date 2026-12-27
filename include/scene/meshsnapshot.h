@@ -20,6 +20,7 @@
 #define OPENSWMMVIS_SCENE_MESHSNAPSHOT_H
 
 #include "layers/fastsurfacevalues.h" // S3: the values on the GPU
+#include "scene/edgewalk.h"           // EdgeWalk, MeshEdgeIndex, kNoMeshEdge
 #include "scene/networksnapshot.h"    // NetworkMarker
 #include "scene/scenemath.h"
 
@@ -68,8 +69,6 @@ inline constexpr quint32 kMaxMeshCells = (1u << kMeshCellBits) - 1u;
 inline constexpr quint32 kMeshCornerShift = 24;
 /*! \brief Shift of the diagonal mask in MeshVertex::packed. */
 inline constexpr quint32 kMeshDiagonalShift = 26;
-/*! \brief C6b: MeshVertex::edges' value for no edge: a quad's diagonal, a skirt wall. */
-inline constexpr quint32 kNoMeshEdge = 0xffffffffu;
 /*! \brief Phase D: MeshVertex::triangle's value on a skirt wall (no display triangle). */
 inline constexpr quint32 kNoMeshTriangle = 0xffffffffu;
 
@@ -335,6 +334,9 @@ struct WaterSnapshot {
     int vertexCount = 0;        ///< The mesh's vertices: the texels the levels hold.
     quint64 revision = 0;       ///< New for every build.
     quint64 geomRevision = 0;   ///< SWMM2DResultsLayer::geomRevision the geometry came from.
+    /// C-6 M2 (2026-12-25): a copy without the chunks' vertices (slimWaterSnapshot), kept once
+    /// the GPU holds them; never uploaded.
+    bool slim = false;
 };
 
 /*! \brief Texels per row of the water levels texture (RGBA32F). */
@@ -419,6 +421,13 @@ buildWaterSnapshot(const MeshTopology &topology, quint64 geomRevision, const Geo
                    int range = 1 << 18);
 
 /*!
+ * \brief C-6 M2 (2026-12-25): \p water without its vertices, of the same revision: the header
+ *        and each chunk's anchor, up and planar offset, all the frames read once the vertices are
+ *        on the GPU (0.93 GB at 10M quads, held twice otherwise).
+ */
+[[nodiscard]] std::shared_ptr<const WaterSnapshot> slimWaterSnapshot(const WaterSnapshot &water);
+
+/*!
  * \brief P5.7: the water at the layer's current time. GUI thread. Null without cells.
  * \details A cell is wet when its displayed depth is over dryDepth(); its level is its corner-mean
  *          bed plus that depth (identifyCell's water level). A vertex of wet cells takes the mean
@@ -446,6 +455,32 @@ buildWaterLevels(const SWMM2DResultsLayer &layer, const WaterStep &step);
  *        opacity, the row's times the layer's (owner 2026-12-12, as every row). The GUI thread.
  */
 [[nodiscard]] WaterLook buildWaterLook(const SWMM2DResultsLayer &layer);
+
+/*!
+ * \struct GroundwaterTableLook
+ * \brief How the water pass draws the aquifer's water table: the "Groundwater table (3D)" row's
+ *        style and opacity as plain values (the render thread never reads the row).
+ */
+struct GroundwaterTableLook {
+    QColor color{0x0E, 0x7C, 0x66};
+    bool shaded = true;   ///< The sun lights it, else flat.
+    double opacity = 0.0; ///< The row's times the layer's; 0 draws nothing.
+    bool operator==(const GroundwaterTableLook &) const = default;
+};
+
+/*! \brief The "Groundwater table (3D)" row's look; opacity 0 when it is hidden. GUI thread. */
+[[nodiscard]] GroundwaterTableLook buildGroundwaterTableLook(const SWMM2DResultsLayer &layer);
+
+/*! \brief Whether \p layer's results carry a water table (Mesh2_face_gw_table_elev). */
+[[nodiscard]] bool resultsHaveGroundwaterTable(const SWMM2DResultsLayer &layer);
+
+/*!
+ * \brief The water table at the step \p layer shows, in the water's texel layout: each mesh
+ *        vertex's table less its bed (meters) from the mean of its cells' tables, 1 where it has
+ *        one; no velocity. Null without a table. The GUI thread (reads the cached frame).
+ */
+[[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot>
+buildGroundwaterTableLevels(const SWMM2DResultsLayer &layer);
 
 /*!
  * \brief The colors \p layer's visible fill rows give the cells at the layer's current time, in
@@ -578,24 +613,6 @@ enum class MeshGroundGeometry : int { Prism = 0, Locator = 1 };
 buildMeshSnapshot(const SWMM2DResultsLayer &layer, const GeoFrame &frame,
                   const HeightField *relief = nullptr,
                   MeshGroundGeometry geometry = MeshGroundGeometry::Prism);
-
-/*!
- * \struct MeshEdgeIndex
- * \brief Scalability S5a (2026-12-12): a mesh's unique edges by their two vertices, the one
- *        lookup of an edge's wireframe index (MeshTopology::edges' order) for the cells'
- *        snapshot and the locator. Each vertex's row lists the edges it is the lesser end of.
- */
-struct MeshEdgeIndex {
-    std::vector<quint32> start; ///< Per vertex, its row's first entry; vertex count + 1 entries.
-    std::vector<int> ends;      ///< Per entry, the edge's greater vertex.
-    std::vector<quint32> ids;   ///< Per entry, the edge's wireframe index.
-
-    /*! \brief The index of the edge \p a to \p b (either order); kNoMeshEdge when there is none
-     *         (a == b, a vertex out of range, two vertices no edge joins). */
-    [[nodiscard]] quint32 find(int a, int b) const;
-    /*! \brief How many edges it holds. */
-    [[nodiscard]] std::size_t size() const { return ids.size(); }
-};
 
 /*!
  * \brief S5a: the index of \p edges (unique, none from a vertex to itself, every vertex under

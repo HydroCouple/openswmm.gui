@@ -26,7 +26,9 @@
 #define DATAOBJECTREF_H
 
 #include <QMetaType>
+#include <QPair>
 #include <QString>
+#include <QVector>
 
 #include <openswmm/engine/openswmm_callbacks.h>
 
@@ -88,13 +90,17 @@ struct DataObjectRef {
     Kind kind = TimeSeries;
     int typeLock = -1;   ///< Pattern: 0=MONTHLY 1=DAILY 2=HOURLY 3=WEEKEND; -1 = any
     QString currentName; ///< Currently-assigned object id; empty = unassigned
-    /*! CaptureNode only: node index of the inlet junction whose capture node
+    /*! SubcatchOutlet: index of the subcatchment whose outlet this is.
+     *  CaptureNode: node index of the inlet junction whose capture node
      *  is being chosen. Lets a map pick be written through the layer even
      *  after the property grid has closed the cell editor (it does so the
      *  moment the map takes focus). Not part of equality. */
     int hostNodeIdx = -1;
-    enum OutletTarget { Automatic = -1, NodeOutlet = 0, SubcatchmentOutlet = 1 };
+    enum OutletTarget { Automatic = -1, NodeOutlet = 0, SubcatchmentOutlet = 1, CellsOutlet = 2 };
     OutletTarget outletTarget = Automatic; ///< SubcatchOutlet namespace; Automatic preserves legacy node-first input.
+    /*! CellsOutlet only (currentName is "*"): the receiving 2D cells, zero-based, with their share
+     *  of the runoff. Empty means automatic: the cells around the building, found by the engine. */
+    QVector<QPair<int, double>> outletCells;
 
     /**
      * @brief Compare reference identity and every cached display/value field.
@@ -104,7 +110,8 @@ struct DataObjectRef {
     bool operator==(const DataObjectRef &other) const noexcept
     {
         return engine == other.engine && layer == other.layer && kind == other.kind &&
-               typeLock == other.typeLock && currentName == other.currentName && outletTarget == other.outletTarget;
+               typeLock == other.typeLock && currentName == other.currentName && outletTarget == other.outletTarget &&
+               outletCells == other.outletCells;
     }
 };
 

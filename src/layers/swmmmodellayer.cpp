@@ -1573,11 +1573,6 @@ bool SWMMModelLayer::adoptOpenEngine(SWMM_Engine engine, QList<QString> &warning
         if (!layerSRS) {
             auto *prefs = PreferencesManager::instance();
             if (prefs->defaultCrsMode() == QStringLiteral("LocalAuto")) {
-                // Pathless (in-memory new project): there is no .inp to scan,
-                // so derive the map units from the engine's flow units —
-                // the same ft/m rule the synthetic [MAP] UNITS line used.
-                // Keeps the SRS a concrete "Local (ft)"/"Local (m)" so
-                // finishModelLoad never opens the CRS picker for File → New.
                 QString mapUnits;
                 const bool inpText = QFileInfo(m_modelFilePath)
                                          .suffix()
@@ -1597,7 +1592,16 @@ bool SWMMModelLayer::adoptOpenEngine(SWMM_Engine engine, QList<QString> &warning
                     char units[32] = {};
                     if (swmm_spatial_get_map_units(m_engine, units, int(sizeof units)) == SWMM_OK)
                         mapUnits = QString::fromUtf8(units).trimmed().toUpper();
-                } else {
+                }
+                // No [MAP] units to read: a new project with no file yet, or
+                // a model that leaves the section out (a deck that holds only
+                // a 2D mesh, for one). Derive them from the engine's flow
+                // units, the same ft/m rule the synthetic [MAP] UNITS line
+                // used. That keeps the SRS a concrete "Local (ft)"/"Local (m)",
+                // so finishModelLoad never opens the CRS picker for File → New,
+                // and local coordinates are not taken for degrees by the EPSG
+                // preference below (EPSG:4326 by default).
+                if (mapUnits.isEmpty()) {
                     char fu[16] = {};
                     swmm_options_get(m_engine, "FLOW_UNITS", fu, sizeof(fu));
                     const QString flow = QString::fromUtf8(fu).trimmed().toUpper();
@@ -7679,6 +7683,10 @@ bool SWMMModelLayer::rollbackTailSubcatchAdd(const QString &name)
         return false;
 
     m_catchments.removeLast();
+    if (bulkEditActive()) { // endBulkEdit rebuilds the caches once
+        m_bulkDirty = true;
+        return true;
+    }
     compactCatchSceneEntry(idx);
     rebuildCategoryIndex();
     m_needsRebuild = true;
@@ -10479,6 +10487,22 @@ void SWMMModelLayer::rebuildSceneCoords()
         << "[LinkSpatialGrid::rebuild] links=" << m_links.size() << " cols=" << m_linkGrid.cols
         << " rows=" << m_linkGrid.rows << " elapsed_ms=" << gt.elapsed();
 
+    rebuildCatchOutletLines();
+}
+
+void SWMMModelLayer::setRoofOutletEnds(const QHash<QString, QVector<QPointF>> &ends)
+{
+    if (ends == m_roofOutletEnds)
+        return;
+    m_roofOutletEnds = ends;
+    if (m_catchScenePts.size() != m_catchments.size() || m_nodeScenePts.size() != m_nodes.size())
+        return; // The scene is being rebuilt; that draws the new lines.
+    rebuildCatchOutletLines();
+    emit repaintRequested();
+}
+
+void SWMMModelLayer::rebuildCatchOutletLines()
+{
     // Build subcatchment outlet lines: polygon centroid → outlet node or subcatchment.
     // Centroid is used as a practical pole-of-inaccessibility approximation; SWMM
     // subcatchment polygons are typically convex or gently irregular so the centroid
@@ -10519,7 +10543,10 @@ void SWMMModelLayer::rebuildSceneCoords()
         if (swmm_subcatch_get_outlet_subcatch(m_engine, i, &scIdx) == 0 && scIdx >= 0 &&
             scIdx < m_catchments.size() && scIdx != i && !m_catchScenePts[scIdx].isEmpty()) {
             m_catchOutletLines.append({QLineF(centroids[i], centroids[scIdx]), i});
+            continue;
         }
+        for (const QPointF &end : m_roofOutletEnds.value(m_catchments[i].name))
+            m_catchOutletLines.append({QLineF(centroids[i], end), i});
     }
     ++m_geomRevision;
 }
@@ -10689,6 +10716,9 @@ void SWMMModelLayer::refreshSceneCoordsForSubcatch(int catchIdx)
                 }
                 sc /= double(m_catchScenePts[scIdx].size());
                 m_catchOutletLines.append({QLineF(centroid, sc), catchIdx});
+            } else {
+                for (const QPointF &end : m_roofOutletEnds.value(m_catchments[catchIdx].name))
+                    m_catchOutletLines.append({QLineF(centroid, end), catchIdx});
             }
         }
     }

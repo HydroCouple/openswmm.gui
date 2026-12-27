@@ -38,6 +38,7 @@
 #include "render/sublayers/scalarfillsublayer.h"
 #include "render/sublayers/velocityvectorsublayer.h"
 #include "render/sublayers/watersurfacesublayer.h"
+#include "render/sublayers/groundwatertablesublayer.h"
 #include "scene/geoframe.h"
 #include "scene/heightfield.h"
 
@@ -243,90 +244,6 @@ double bedHeight(double z, const HeightField *relief)
 
 /*! \brief C6b: a triangle without edges in the table: a skirt wall. */
 constexpr std::array<quint32, 3> kNoEdges{kNoMeshEdge, kNoMeshEdge, kNoMeshEdge};
-
-/*!
- * \class EdgeWalk
- * \brief Scalability S5a (2026-12-12): files a walk's edges once each, at the index the caller
- *        gives the first writer (2D's wireframe order: SWMM2DMeshLayer's and
- *        SWMM2DResultsLayer's m_sceneEdges, every cell's polygon edges in cell order, the first
- *        writer keeping a shared edge), and indexes them by their lesser vertex
- *        (MeshEdgeIndex). Two passes over the same walk: count() every side, then add() every
- *        side in the same order. Replaces a hash of the edges (a heap node per edge: about 1 s at
- *        10M cells, built four times per first display).
- */
-class EdgeWalk
-{
-public:
-    /*! \brief A walk over vertices 0 to \p vertexCount - 1. */
-    explicit EdgeWalk(int vertexCount) : m_fill(std::size_t(std::max(vertexCount, 0)) + 1, 0) {}
-
-    /*! \brief First pass: a side from \p a to \p b (both in range); none from a vertex to itself. */
-    void count(int a, int b)
-    {
-        if (a != b)
-            ++m_fill[std::size_t(std::min(a, b))];
-    }
-    /*!
-     * \brief Second pass, in the first's order: files the side's edge at \p id when it is new
-     *        (true); false for an edge filed before or a vertex to itself (2D's pushEdge).
-     */
-    bool add(int a, int b, quint32 id)
-    {
-        if (a == b)
-            return false;
-        if (a > b)
-            std::swap(a, b);
-        if (!m_open)
-            open();
-        quint32 &end = m_fill[std::size_t(a)];
-        for (quint32 i = m_row[std::size_t(a)]; i < end; ++i)
-            if (m_ends[i] == b)
-                return false;
-        m_ends[end] = b;
-        m_ids[end] = id;
-        ++end;
-        return true;
-    }
-    /*! \brief The index of the edges filed, its rows packed. */
-    MeshEdgeIndex finish()
-    {
-        if (!m_open)
-            open();
-        MeshEdgeIndex index;
-        const std::size_t vertices = m_row.size() - 1;
-        index.start.resize(vertices + 1);
-        for (std::size_t v = 0; v < vertices; ++v) {
-            index.start[v] = quint32(index.ends.size());
-            index.ends.insert(index.ends.end(), m_ends.begin() + m_row[v],
-                              m_ends.begin() + m_fill[v]);
-            index.ids.insert(index.ids.end(), m_ids.begin() + m_row[v], m_ids.begin() + m_fill[v]);
-        }
-        index.start[vertices] = quint32(index.ends.size());
-        return index;
-    }
-
-private:
-    /*! \brief Rows sized by the first pass's counts, each empty. */
-    void open()
-    {
-        m_row.resize(m_fill.size());
-        quint32 sum = 0;
-        for (std::size_t v = 0; v < m_fill.size(); ++v) {
-            m_row[v] = sum;
-            sum += m_fill[v];
-            m_fill[v] = m_row[v];
-        }
-        m_ends.resize(sum);
-        m_ids.resize(sum);
-        m_open = true;
-    }
-
-    std::vector<quint32> m_fill; ///< Per lesser vertex its sides (first pass), then its row's end.
-    std::vector<quint32> m_row;  ///< Per vertex, its row's first slot.
-    std::vector<int> m_ends;     ///< Per slot, the edge's greater vertex.
-    std::vector<quint32> m_ids;  ///< Per slot, the edge's index.
-    bool m_open = false;
-};
 
 /*!
  * \brief Appends one triangle of \p cell to \p chunk, its corners \p a, \p b, \p c.
@@ -2770,6 +2687,28 @@ buildWaterSnapshot(const MeshTopology &topology, quint64 geomRevision, const Geo
                              relief, srs, range);
 }
 
+std::shared_ptr<const WaterSnapshot> slimWaterSnapshot(const WaterSnapshot &water)
+{
+    auto out = std::make_shared<WaterSnapshot>();
+    out->chunks.reserve(water.chunks.size());
+    for (const WaterChunk &chunk : water.chunks) {
+        WaterChunk slim;
+        slim.anchor = chunk.anchor;
+        slim.up = chunk.up;
+        slim.planar = chunk.planar;
+        out->chunks.push_back(std::move(slim));
+    }
+    out->east = water.east;
+    out->north = water.north;
+    out->metersPerUnit = water.metersPerUnit;
+    out->heightScale = water.heightScale;
+    out->vertexCount = water.vertexCount;
+    out->revision = water.revision;
+    out->geomRevision = water.geomRevision;
+    out->slim = true;
+    return out;
+}
+
 std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsLayer &layer)
 {
     return buildWaterLevels(layer, captureWaterStep(layer));
@@ -2938,6 +2877,94 @@ WaterLook buildWaterLook(const SWMM2DResultsLayer &layer)
     // Owner 2026-12-12: the row's opacity times the layer's own.
     look.opacity = std::clamp<double>(row->opacity(), 0.0, 1.0) * layerFactor(layer);
     return look;
+}
+
+GroundwaterTableLook buildGroundwaterTableLook(const SWMM2DResultsLayer &layer)
+{
+    GroundwaterTableLook look;
+    const OpenSWMM::Render::GroundwaterTableSublayer *row = layer.groundwaterTableSublayer();
+    if (!row || !row->isVisible())
+        return look;
+    look.color = row->tableStyle()->color();
+    look.shaded = row->tableStyle()->shaded();
+    look.opacity = std::clamp<double>(row->opacity(), 0.0, 1.0) * layerFactor(layer);
+    return look;
+}
+
+namespace
+{
+const QString kGroundwaterTable = QStringLiteral("Mesh2_face_gw_table_elev");
+
+/*! \brief The water table's descriptor key in \p layer's results; empty without one. */
+QString groundwaterTableKey(const SWMM2DResultsLayer &layer)
+{
+    const IMesh2DSource *source = layer.source();
+    if (!source)
+        return {};
+    for (const auto &v : source->faceVariables())
+        if (v.dataset == kGroundwaterTable && v.species.isEmpty() && !v.derived)
+            return v.key();
+    return {};
+}
+} // namespace
+
+bool resultsHaveGroundwaterTable(const SWMM2DResultsLayer &layer)
+{
+    return !groundwaterTableKey(layer).isEmpty();
+}
+
+std::shared_ptr<const WaterLevelsSnapshot>
+buildGroundwaterTableLevels(const SWMM2DResultsLayer &layer)
+{
+    const QString key = groundwaterTableKey(layer);
+    if (key.isEmpty())
+        return nullptr;
+    const std::vector<std::array<int, 4>> &cells = layer.cellVertexIndices();
+    const std::vector<double> &bed = layer.vertexBedElevations();
+    const int vertexCount = int(bed.size());
+    const int cellCount = layer.cellCount();
+    if (cellCount <= 0 || vertexCount == 0 || cells.size() != std::size_t(cellCount))
+        return nullptr;
+    const int time = std::max(0, layer.currentTimeIndex());
+    const std::shared_ptr<const openswmmvis::io::Mesh2DScalarFrame> frame =
+        layer.resultFrame(key, time);
+    if (!frame || !frame->error.isEmpty() || frame->values.size() != std::size_t(cellCount) ||
+        frame->status.size() != frame->values.size())
+        return nullptr;
+
+    // Each cell's table at its corners, averaged.
+    std::vector<double> sum(std::size_t(vertexCount), 0.0);
+    std::vector<int> around(std::size_t(vertexCount), 0);
+    for (int c = 0; c < cellCount; ++c) {
+        const float table = frame->values[std::size_t(c)];
+        if (frame->status[std::size_t(c)] != openswmmvis::io::Mesh2DValueStatus::Valid ||
+            !std::isfinite(table))
+            continue;
+        for (int v : cells[std::size_t(c)])
+            if (v >= 0 && v < vertexCount && std::isfinite(bed[std::size_t(v)])) {
+                sum[std::size_t(v)] += table;
+                ++around[std::size_t(v)];
+            }
+    }
+    auto out = std::make_shared<WaterLevelsSnapshot>();
+    const std::size_t rows =
+        (std::size_t(vertexCount) + kWaterLevelsWidth - 1) / std::size_t(kWaterLevelsWidth);
+    out->texels.assign(rows * std::size_t(kWaterLevelsWidth) * 4, 0.0f);
+    for (std::size_t v = 0; v < std::size_t(vertexCount); ++v) {
+        float *texel = &out->texels[v * 4];
+        if (around[v] > 0) {
+            texel[0] = float(sum[v] / around[v] - bed[v]); // below the ground: negative
+            texel[3] = 1.0f;
+        } else {
+            texel[0] = std::numeric_limits<float>::quiet_NaN();
+        }
+    }
+    out->vertexCount = vertexCount;
+    out->time = time;
+    out->frameRevision = layer.frameRevision();
+    out->revision = ++g_revision;
+    out->geomRevision = layer.geomRevision();
+    return out;
 }
 
 namespace
@@ -3357,9 +3384,10 @@ SceneArrows flowVelocityGlyphs(const SWMM2DResultsLayer &results,
         const double dryCut = style.dryDepthCutoff();
         for (int t = 0; t < triangles; ++t) {
             const SWMM2DResultsLayer::SceneTri &tri = results.m_sceneTris[t];
-            if (seen.contains(tri.centroid) && results.sceneTriangleDepth(t) >= dryCut &&
+            const QPointF centroid = tri.centroid();
+            if (seen.contains(centroid) && results.sceneTriangleDepth(t) >= dryCut &&
                 tri.vmag >= skip)
-                glyph(tri.centroid, tri.vx, tri.vy, tri.vmag);
+                glyph(centroid, tri.vx, tri.vy, tri.vmag);
         }
         return out;
     }

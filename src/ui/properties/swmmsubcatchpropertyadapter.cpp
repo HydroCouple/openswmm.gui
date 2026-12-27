@@ -8,6 +8,7 @@
  */
 
 #include "ui/properties/swmmsubcatchpropertyadapter.h"
+#include "layers/roofdelivery.h"
 #include "ui/subcatchloadingfields.h"
 #include "ui/frozengroundfields.h"
 #include "core/displaynumber.h"
@@ -403,27 +404,13 @@ void SWMMSubcatchPropertyAdapter::setRainGageRef(const DataObjectRef &r)
 // --- Outlet (combined node / subcatchment target) --------------------------
 DataObjectRef SWMMSubcatchPropertyAdapter::outletRef() const
 {
+    const int i = idx();
+    if (i >= 0)
+        return openswmmvis::roof::readOutlet(m_engine, m_layer, i);
     DataObjectRef r;
     r.engine = m_engine;
     r.layer = m_layer;
     r.kind = DataObjectRef::SubcatchOutlet;
-    const int i = idx();
-    if (i >= 0) {
-        // Cascade outlet (subcatchment) takes precedence: get_outlet_subcatch
-        // returns -1 when the subcatch drains to a node instead.
-        int sc = -1;
-        if (swmm_subcatch_get_outlet_subcatch(m_engine, i, &sc) == SWMM_OK && sc >= 0) {
-            r.outletTarget = DataObjectRef::SubcatchmentOutlet;
-            if (const char *id = swmm_subcatch_id(m_engine, sc))
-                r.currentName = QString::fromUtf8(id);
-        } else {
-            r.outletTarget = DataObjectRef::NodeOutlet;
-            int nd = -1;
-            if (swmm_subcatch_get_outlet(m_engine, i, &nd) == SWMM_OK && nd >= 0)
-                if (const char *id = swmm_node_id(m_engine, nd))
-                    r.currentName = QString::fromUtf8(id);
-        }
-    }
     return r;
 }
 
@@ -434,21 +421,8 @@ void SWMMSubcatchPropertyAdapter::setOutletRef(const DataObjectRef &r)
         return;
     if (routeField("Outlet", QVariant::fromValue(r)))
         return;
-    const QByteArray nm = r.currentName.toUtf8();
-    // Nodes take precedence on a name collision. set_outlet and
-    // set_outlet_subcatch are mutually exclusive in the engine.
-    const int nd = swmm_node_index(m_engine, nm.constData());
-    if (nd >= 0 && r.outletTarget != DataObjectRef::SubcatchmentOutlet) {
-        if (swmm_subcatch_set_outlet(m_engine, i, nd) == SWMM_OK)
-            emit changed();
-        return;
-    }
-    if (r.outletTarget == DataObjectRef::NodeOutlet) return;
-    const int sc = swmm_subcatch_index(m_engine, nm.constData());
-    if (sc >= 0 && sc != i) {
-        if (swmm_subcatch_set_outlet_subcatch(m_engine, i, sc) == SWMM_OK)
-            emit changed();
-    }
+    if (openswmmvis::roof::writeOutlet(m_engine, i, r))
+        emit changed();
 }
 
 // --- Infiltration model + parameters ---------------------------------------

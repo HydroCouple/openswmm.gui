@@ -409,7 +409,8 @@ private slots:
             return false;
         };
         runner.start();
-        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 120000);
+        // The run takes about 100 s alone on an M-series Mac, and 151 s beside three other tests.
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 600000);
         QVERIFY2(finished[0][1].toBool(), qPrintable(finished[0][3].toString()));
         QVERIFY2(!live.nodes.isEmpty(), "A live progress tick must expose recorded LID states");
         results.refreshLive();
@@ -588,8 +589,10 @@ private slots:
         QCoreApplication::processEvents();
         auto *toolbar = dialog.findChild<QToolBar *>("profileToolbar");
         QVERIFY(toolbar);
-        QVERIFY(toolbar->actions().indexOf(hgl) < toolbar->actions().indexOf(egl));
-        QVERIFY(toolbar->actions().indexOf(egl) < toolbar->actions().indexOf(flood));
+        // The switches left the toolbar for the Display panel's rows (P4); the named actions
+        // stay, so each switch's state is still saved with the dialog.
+        for (const QAction *action : {hgl, egl, flood})
+            QVERIFY(!toolbar->actions().contains(const_cast<QAction *>(action)));
         QVERIFY(dialog.grab().save(stem + "-dialog.png"));
 
         // Reading a profile on a worker must not share the map's file

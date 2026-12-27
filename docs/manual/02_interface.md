@@ -180,7 +180,7 @@ results; check it to bring it back. The choice persists under
 | Tab | Groups (left to right) |
 |---|---|
 | **Home** | **Project** (New; Open; Save; stacks: Save As, Export Map; Copy View) · **Navigate** (Select; Pan; Zoom In; Zoom Out; Full Extent; Zoom to Selection; Identify; Measure) · **Selection** (By Location; Search; stacks: Invert, Upstream; Downstream) · **Import** (stacks: SWMM Output, 2D Results; 2D Mesh, Vector Data; Raster Data, Delimited; Web Layers, WFS; Basemap) · **Run** (Execute; stacks: Pause, Cancel; Simulation Status) |
-| **View** | **Renderer** (2D Canvas; 3D Scene) · **3D Display** (**Exaggeration** spin; **Ground** picker: one row per terrain of the project (Terrain: *name*; choosing it also makes it the active terrain), 2D mesh bed, Flat plane (lowest model elevation); **Ground opacity** slider: how much the ground hides what lies under it (at 100 % the network below the ground is hidden; the default 40 % shows it through at 60 %); **Network** picker: On the ground, At invert elevations, At invert elevations, ground see-through; **2D mesh** picker: On the ground (the cells, edges and vertices painted on the ground), At its bed elevations (the mesh at its own bed; where the bed differs from the terrain the difference shows); the Layers panel's order counts between the 2D mesh and the imagery layers (basemaps, WMTS/WMS, rasters, drawn GIS layers): a layer above the mesh paints over its cells in 3D at its layer opacity, one below it shows under them. A choice that cannot apply is grayed, with the reason in its tooltip; a change of the ground's kind resets Network and 2D mesh to that ground's usual placements (a terrain: both on the ground; the mesh bed: the network on the ground; the flat plane: the network at its inverts), and the first terrain added to a project becomes its ground; stack: World Basemap, Surface Color) · **3D View** (Perspective; Orthographic; Plan; stacks: Lock Plan, North Up; View Controls) · **Lighting** (Sun and Lighting); the 3D view is described in \ref manual_3d_view · **Window** (Panels ▾ — every dock toggle; stacks: Layer Styling, Styles; Welcome) |
+| **View** | **Renderer** (2D Canvas; 3D Scene) · **3D Display** (**Exaggeration** spin; **Ground** picker: one row per terrain of the project (Terrain: *name*; choosing it also makes it the active terrain), 2D mesh bed, Online terrain (Mapterhorn), Flat plane (lowest model elevation); **Beyond the terrain** check box **Online terrain**: worldwide terrain where the project's has no data; **Ground opacity** slider: how much the ground hides what lies under it (at 100 % the network below the ground is hidden; the default 40 % shows it through at 60 %); **Network** picker: On the ground, At invert elevations, At invert elevations, ground see-through; **2D mesh** picker: On the ground (the cells, edges and vertices painted on the ground), At its bed elevations (the mesh at its own bed; where the bed differs from the terrain the difference shows); the Layers panel's order counts between the 2D mesh and the imagery layers (basemaps, WMTS/WMS, rasters, drawn GIS layers): a layer above the mesh paints over its cells in 3D at its layer opacity, one below it shows under them. A choice that cannot apply is grayed, with the reason in its tooltip; a change of the ground's kind resets Network and 2D mesh to that ground's usual placements (a terrain: both on the ground; the mesh bed: the network on the ground; the flat plane: the network at its inverts), and the first terrain added to a project becomes its ground; stack: World Basemap, Surface Color) · **3D View** (Perspective; Orthographic; Plan; stacks: Lock Plan, North Up; View Controls) · **Lighting** (Sun and Lighting); the 3D view is described in \ref manual_3d_view · **Window** (Panels ▾ — every dock toggle; stacks: Layer Styling, Styles; Welcome) |
 | **Model** | **Edit** (Edit Network) · **Nodes** (stacks: Junction, Outfall; Storage, Flow Divider; Virtual Junction, Inlet Junction; LID Node) · **Links** (stacks: Conduit, Pump; Orifice, Weir; Outlet) · **Catchment** (stacks: Subcatchment, Rain Gage; Assign Rain Gages, Snowpack; Unit Hydrograph; **Climate ▾** split button over Temperature, Wind, Snow, Evaporation, Solar Radiation and Frozen Ground) · **2D Mesh** (Generate Mesh) · **Simulation** (Simulation Options) |
 | **Data** | **Data Objects** (stacks: Time Series, Curve; Pattern, Transect; Street, Inlet; Aquifer, LID Control; Control Rule) · **Processes** (stacks: Pollutant, Land Use; Reactions, Initial Quality; Water Age, Heat) · **Setup** (Import Features; stacks: User Flags, Project CRS; Text Layers) |
 | **Terrain** *(contextual)* | **Active Terrain** · **Vertical Units** · **Invert Offsets** · **Profile** · **Terrain Display** (Ground opacity, the View tab's slider; Hillshade; Elevation Tint) |
@@ -199,11 +199,11 @@ results; check it to bring it back. The choice persists under
 
 | Tab | Appears when |
 |---|---|
-| **Terrain** | The active project's canvas holds at least one raster layer |
+| **Terrain** | The active project's canvas holds at least one raster layer, its map has a real-world coordinate system (so **Online terrain (Mapterhorn)** can be the first DEM), or its 3D ground is online terrain |
 | **Mesh 2D** | The active project's canvas holds a 2D mesh layer or a 2D results layer |
 
 A small dot beside the label marks a contextual tab. Both are hidden again as
-soon as the last qualifying layer is removed, and they follow the active project
+soon as what brought them goes, and they follow the active project
 tab. The playback strip follows the same rule for results layers.
 
 GUI extensions can add their own named ribbon tabs and command groups. An
@@ -252,7 +252,7 @@ is selected. Pick a process to show its commands:
 |---|---|
 | **Surface Flow** | Edit boundary conditions in **Properties** or the **Attribute Table**; no process command group is shown |
 | **Infiltration** | **Infiltration to Selection…** for the selected cells · **Review Ownership…** |
-| **Groundwater** | **Assign Groundwater…** · **Aquifer Properties…** · **State…** · **Edge Boundaries…** · **Node Beds…** |
+| **Groundwater** | **Groundwater Panel** · **Assign Spatial Values** · **Model Settings** · **State** |
 | **Surface Quality** | **Surface Quality…** · **Assign Surface Quality…** |
 | **Snow** | **Assign Snow…** |
 | **Heat** | **Heat Properties from Raster…** |
@@ -265,7 +265,8 @@ Shown on the **Terrain** tab.
 
 | Group | Controls | What it does |
 |---|---|---|
-| **Active Terrain** | **DEM** raster picker | Chooses the DEM used for Z sampling and invert estimation |
+| **Active Terrain** | **DEM** raster picker | Chooses the DEM used for Z sampling and invert estimation. **Online terrain (Mapterhorn)**, last in the list, downloads the model's area and uses it, see \ref manual_save_online_terrain |
+| | **Save Online Terrain** | Downloads worldwide terrain of an area as a raster of the project, see \ref manual_save_online_terrain |
 | **Vertical Units** | **Units** combo (m / ft); conversion label; **×** factor spin box | `ModelZ = DEM_Z × factor` — auto-detected from the raster CRS and the project flow units; override when the detection is wrong |
 | **Invert Offsets** | **Node Δ** and **Link Δ** spin boxes with unit labels, one above the other | `InvertElev = DEM_Z × factor + Δ`, signed, in model vertical units |
 | **Profile** | **Terrain Profile** | Traces a terrain profile — see \ref manual_profile_plots |
@@ -365,6 +366,7 @@ See \ref manual_selection and \ref manual_map_editing.
 | **Set Project CRS…** | Chooses or changes the project's coordinate reference system | \ref manual_crs |
 | **Mesh ▸** | Every Mesh 2D tab command, in tab order: **Process ▸** (the six processes, checkable); Auto-couple, Remap 1D↔2D and Burn Channels…; the selection tools, Clear Selection and Edit in Table; Assign Infiltration to Selection… and Review Ownership…; Assign Groundwater… and the groundwater pages; Surface Quality…, Assign Surface Quality…, Assign snow… and Heat Properties from Raster…; From Raster…, From Shapefile… and Mesh Profile. Burn Channels… and the three Assign commands are also at the top of the Model menu | \ref manual_2d_mesh |
 | **Terrain Profile** | Traces a terrain profile | \ref manual_profile_plots |
+| **Save Online Terrain as Raster…** | Downloads worldwide terrain of an area as a raster, for rough 2D meshes | \ref manual_save_online_terrain |
 
 **Model → Data Objects ▸** — every entry opens that category's editor in *browse*
 mode: nothing is created automatically; use the editor's own **Add**/**New**
@@ -505,6 +507,7 @@ panel open. Hide a panel with its toggle in **View → Panels**, which has no de
 | **Message Logs** | `Ctrl+7` | Timestamped Information / Warning / Error messages from the GUI and the engine; auto-scrolled to the newest row | \ref manual_running |
 | **Layer Styling** | `Ctrl+8` | The always-open variant of the Symbology tab; edits apply live to the canvas and follow the layer selected in **Layers** | \ref manual_styling |
 | **Section View** | `Ctrl+9` | The cross-section drawing for the selected link or transect | \ref manual_object_browser |
+| **Groundwater** | | The aquifer under the 2D mesh: zones colored on the map, a soil column you can drag, wells and boundaries, and chemistry for each zone | \ref manual_2d_mesh |
 | **Features** | `Ctrl+0` | Editable GIS layers; fields; feature attributes; vertex coordinates and elevation sources | \ref manual_feature_layers |
 | **Time Series** | | Time-series plot tabs; hiding the panel retains the plots | \ref manual_time_series_plots |
 | **1D Profiles** | | Network profile plot tabs | \ref manual_profile_plots |

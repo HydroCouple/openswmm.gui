@@ -22,6 +22,7 @@
 
 #include "selection/selectionmanager.h"
 
+#include <QList>
 #include <QSet>
 
 class SWMMModelLayer;
@@ -95,6 +96,19 @@ struct TraceResult {
  * @details Uses model topology direction, not simulated flow reversal, and never changes canonical selection.
  */
 TraceResult trace(SWMMModelLayer *model, const QSet<SWMMObjectRef> &seeds, bool upstream);
+
+/*!
+ * \brief \p refs in the order they were picked, for the model layer's ordered selection.
+ *
+ * The bus holds a set, but the layer's selection is ordered and Plot Profile
+ * starts at its first node. Refs already selected on \p model keep their place
+ * in its order; the others follow. Picks arrive one at a time in practice: the
+ * Object Browser pushes {J3}, then {J3, O1}.
+ * @param[in] model Borrowed layer whose typed selection gives the order; null leaves every ref in set order.
+ * @param[in] refs Next selection; each ref is returned once, whatever its kind.
+ * @return The refs, ordered. Never touches the layer or a SelectionManager.
+ */
+QList<SWMMObjectRef> inPickOrder(const SWMMModelLayer *model, const QSet<SWMMObjectRef> &refs);
 
 } // namespace SelectionOps
 

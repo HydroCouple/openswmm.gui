@@ -10,6 +10,8 @@
 #include <QtTest>
 #include <QImage>
 #include <QSignalSpy>
+#include <QWheelEvent>
+#include <cmath>
 #include <QAccessible>
 #include "plot/meshprofileplotwidget.h"
 #include "plot/meshprofileplotoptions.h"
@@ -226,6 +228,105 @@ private slots:
         QCOMPARE(cursor.count(), 1);
         QVERIFY2(std::abs(cursor.first().at(0).toDouble() - 50.0) < 0.5,
                  qPrintable(QString::number(cursor.first().at(0).toDouble())));
+    }
+    /**
+     * @brief Two scalar tracks share a taller pane (each row grows), and keep 72 px rows with a
+     * scrolling pane below that: a click on the second track's Remove button finds it where the
+     * shared height puts it.
+     */
+    void tracksShareTheirPaneHeight()
+    {
+        auto section = drySection();
+        for (const char *id : {"first", "second"}) {
+            auto series = groundwater();
+            series.definition.id = id;
+            series.definition.role = SeriesRole::Scalar;
+            section.series.append(series);
+        }
+        MeshProfileTracksWidget tracks;
+        tracks.setSection(section);
+        QCOMPARE(tracks.minimumHeight(), 4 + 2 * 72 + 6);
+        QCOMPARE(tracks.sizeHint().height(), tracks.minimumHeight());
+        QSignalSpy removed(&tracks, &MeshProfileTracksWidget::removeRequested);
+        // 500 px: each row is (500 - 4 - 6) / 2 = 245 px; the second header starts at 249.
+        tracks.resize(800, 500);
+        QTest::mouseClick(&tracks, Qt::LeftButton, {}, QPoint(800 - 16 - 30, 4 + 245 + 8));
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(removed.first().at(0).toString(), QStringLiteral("second"));
+        // At its minimum the rows are 72 px again.
+        tracks.resize(800, tracks.minimumHeight());
+        QTest::mouseClick(&tracks, Qt::LeftButton, {}, QPoint(800 - 16 - 30, 4 + 72 + 8));
+        QCOMPARE(removed.count(), 2);
+        QCOMPARE(removed.last().at(0).toString(), QStringLiteral("second"));
+    }
+    /**
+     * @brief The wheel over the tracks zooms the chainage range about the pointer and asks for it
+     * (the dialog applies it to the elevation plot); the tracks follow at once.
+     */
+    void wheelOverTracksRequestsAZoomedRange()
+    {
+        MeshProfileTracksWidget tracks;
+        tracks.resize(900, 200);
+        tracks.setViewRange(QRectF(0.0, 0.0, 100.0, 1.0));
+        tracks.setLeftMargin(64);
+        tracks.setRightMargin(16);
+        QSignalSpy requested(&tracks, &MeshProfileTracksWidget::viewRangeRequested);
+        // 820 px of box; a quarter of the way is chainage 25. One notch in: span x 0.85.
+        const QPointF at(64 + 820 * 0.25, 60);
+        QWheelEvent wheel(at, tracks.mapToGlobal(at), QPoint(), QPoint(0, 120), Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&tracks, &wheel);
+        QCOMPARE(requested.count(), 1);
+        QVERIFY(std::abs(requested.first().at(0).toDouble() - 3.75) < 1e-9);
+        QVERIFY(std::abs(requested.first().at(1).toDouble() - 88.75) < 1e-9);
+        QSignalSpy cursor(&tracks, &MeshProfileTracksWidget::cursorChainageChanged);
+        QTest::mouseClick(&tracks, Qt::LeftButton, {}, QPoint(64 + 410, 60));
+        QCOMPARE(cursor.count(), 1);
+        QVERIFY(std::abs(cursor.first().at(0).toDouble() - 46.25) < 0.1);
+    }
+    /**
+     * @brief A middle-button drag pans the tracks' chainage range, as on the elevation plot, and
+     * asks for each step; a left click still only places the cursor.
+     */
+    void middleDragPansTheTracks()
+    {
+        MeshProfileTracksWidget tracks;
+        tracks.resize(900, 200);
+        tracks.setViewRange(QRectF(0.0, 0.0, 100.0, 1.0));
+        tracks.setLeftMargin(64);
+        tracks.setRightMargin(16);
+        tracks.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&tracks));
+        QSignalSpy requested(&tracks, &MeshProfileTracksWidget::viewRangeRequested);
+        QTest::mousePress(&tracks, Qt::MiddleButton, {}, QPoint(400, 60));
+        QTest::mouseMove(&tracks, QPoint(400 + 82, 60)); // 82 px = 10 % of the box
+        QTest::mouseRelease(&tracks, Qt::MiddleButton, {}, QPoint(400 + 82, 60));
+        QVERIFY(requested.count() >= 1);
+        QVERIFY(std::abs(requested.last().at(0).toDouble() + 10.0) < 1e-9);
+        QVERIFY(std::abs(requested.last().at(1).toDouble() - 90.0) < 1e-9);
+        const int before = requested.count();
+        QTest::mouseClick(&tracks, Qt::LeftButton, {}, QPoint(400, 60));
+        QCOMPARE(requested.count(), before);
+    }
+    /**
+     * @brief The elevation plot takes a chainage range alone (the tracks' zoom and pan), keeping
+     * its elevation range, and refuses an empty or nonfinite one.
+     */
+    void elevationPlotTakesAChainageRange()
+    {
+        MeshProfilePlotWidget elevation;
+        elevation.resize(700, 300);
+        elevation.setProfile(drySection());
+        const QRectF before = elevation.visibleDataRange();
+        QVERIFY(elevation.setVisibleXRange(2.0, 6.0));
+        const QRectF after = elevation.visibleDataRange();
+        QCOMPARE(after.left(), 2.0);
+        QCOMPARE(after.right(), 6.0);
+        QCOMPARE(after.top(), before.top());
+        QCOMPARE(after.bottom(), before.bottom());
+        QVERIFY(!elevation.setVisibleXRange(6.0, 2.0));
+        QVERIFY(!elevation.setVisibleXRange(std::nan(""), 2.0));
+        QCOMPARE(elevation.visibleDataRange(), after);
     }
     /**
      * @brief Verify groundwater above dry terrain extends visible range and paints independently
@@ -446,6 +547,130 @@ private slots:
         section.series[0].definition.visible = false;
         tracks.setSection(section);
         QCOMPARE(magentaPixels(tracks), 0);
+    }
+
+    /**
+     * @brief P3: what the plot draws under the pointer names the Display panel's row. Down the
+     * middle of a flooded section, top to bottom: maximum level, maximum fill, water surface,
+     * depth fill, ground line, soil.
+     */
+    void elementAtNamesWhatIsDrawnUnderThePointer()
+    {
+        Section section;
+        section.hasResults = true;
+        for (double chain : {0., 5., 10.}) {
+            Sample sample;
+            sample.chainage = chain;
+            sample.ground = 10;
+            sample.depthNow = 1.0;
+            sample.maxDepth = 2.0;
+            sample.scenePt = QPointF(chain, 0);
+            section.samples.append(sample);
+        }
+        MeshProfilePlotOptions options;
+        options.setLegendVisible(false);
+        MeshProfilePlotWidget plot;
+        plot.setOptions(&options);
+        plot.setProfile(section);
+        plot.resize(600, 400);
+        plot.grab(); // lays out the axes
+        const int x = plot.width() / 2;
+        QStringList seen;
+        for (int y = 0; y < plot.height(); ++y) {
+            const QString id = plot.elementAt(QPointF(x, y));
+            if (!id.isEmpty() && (seen.isEmpty() || seen.last() != id))
+                seen << id;
+        }
+        QCOMPARE(seen, QStringList({"max", "maxfill", "surface", "depth", "ground", "soil"}));
+        // Hidden elements are not found; the marker is found along its line.
+        options.setShowMaxEnvelopeFill(false);
+        options.setShowMaxEnvelopeLine(false);
+        options.setShowDepthFill(false);
+        seen.clear();
+        for (int y = 0; y < plot.height(); ++y) {
+            const QString id = plot.elementAt(QPointF(x, y));
+            if (!id.isEmpty() && (seen.isEmpty() || seen.last() != id))
+                seen << id;
+        }
+        QCOMPARE(seen, QStringList({"surface", "ground", "soil"}));
+        QVERIFY(plot.elementAt(QPointF(x, plot.height() / 3)) != QLatin1String("marker"));
+        plot.setCursorChainage(5);
+        plot.grab();
+        int markerX = -1;
+        for (int px = 0; px < plot.width() && markerX < 0; ++px)
+            if (plot.elementAt(QPointF(px, plot.height() / 3)) == QLatin1String("marker"))
+                markerX = px;
+        QVERIFY(markerX > 0);
+        QCOMPARE(plot.elementAt(QPointF(markerX + 2, plot.height() * 2 / 3)), QString("marker"));
+        QVERIFY(plot.elementAt(QPointF(2, 2)).isEmpty()); // outside the plot area
+    }
+
+    /** @brief P3: a click names its element; a drag (moving the marker) does not. */
+    void clickEmitsElementClicked()
+    {
+        Section section;
+        section.hasResults = true;
+        for (double chain : {0., 5., 10.}) {
+            Sample sample;
+            sample.chainage = chain;
+            sample.ground = 10;
+            sample.depthNow = 1.0;
+            sample.maxDepth = 1.0;
+            sample.scenePt = QPointF(chain, 0);
+            section.samples.append(sample);
+        }
+        MeshProfilePlotOptions options;
+        options.setLegendVisible(false);
+        MeshProfilePlotWidget plot;
+        plot.setOptions(&options);
+        plot.setProfile(section);
+        plot.resize(600, 400);
+        plot.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&plot));
+        const int x = plot.width() / 3;
+        int soilY = -1;
+        for (int y = plot.height() - 1; y >= 0 && soilY < 0; --y)
+            if (plot.elementAt(QPointF(x, y)) == QLatin1String("soil"))
+                soilY = y;
+        QVERIFY(soilY > 0);
+        QSignalSpy clicked(&plot, &MeshProfilePlotWidget::elementClicked);
+        QSignalSpy cursor(&plot, &MeshProfilePlotWidget::cursorChainageChanged);
+        QTest::mouseClick(&plot, Qt::LeftButton, Qt::NoModifier, QPoint(x, soilY));
+        QCOMPARE(clicked.count(), 1);
+        QCOMPARE(clicked.first().at(0).toString(), QString("soil"));
+        QVERIFY(!cursor.isEmpty()); // the marker still moves to the click
+        clicked.clear();
+        QTest::mousePress(&plot, Qt::LeftButton, Qt::NoModifier, QPoint(x + 60, soilY));
+        QMouseEvent move(QEvent::MouseMove, QPointF(x + 120, soilY), plot.mapToGlobal(QPointF(x + 120, soilY)),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&plot, &move);
+        QTest::mouseRelease(&plot, Qt::LeftButton, Qt::NoModifier, QPoint(x + 120, soilY));
+        QCOMPARE(clicked.count(), 0);
+    }
+
+    /** @brief P3: a click on a scalar track names its series. */
+    void trackClickNamesItsSeries()
+    {
+        Section section = drySection();
+        SampledSeries velocity = groundwater();
+        velocity.definition.id = "velocity";
+        velocity.definition.role = SeriesRole::Scalar;
+        SampledSeries depth = groundwater();
+        depth.definition.id = "depth";
+        depth.definition.role = SeriesRole::Scalar;
+        section.series = {velocity, depth};
+        MeshProfileTracksWidget tracks;
+        tracks.setSection(section);
+        tracks.resize(600, tracks.sizeHint().height());
+        tracks.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&tracks));
+        QCOMPARE(tracks.seriesAt(QPointF(300, tracks.height() / 4)), QString("velocity"));
+        QCOMPARE(tracks.seriesAt(QPointF(300, tracks.height() * 3 / 4)), QString("depth"));
+        QSignalSpy clicked(&tracks, &MeshProfileTracksWidget::trackClicked);
+        QTest::mouseClick(&tracks, Qt::LeftButton, Qt::NoModifier,
+                          QPoint(300, tracks.height() * 3 / 4));
+        QCOMPARE(clicked.count(), 1);
+        QCOMPARE(clicked.first().at(0).toString(), QString("depth"));
     }
 };
 QTEST_MAIN(TestMeshProfileCombined)

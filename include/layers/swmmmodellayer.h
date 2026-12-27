@@ -3141,6 +3141,10 @@ public:
      */
     [[nodiscard]] MapCanvas *editCanvas() const;
 
+    /*! Where the outlet lines of subcatchments that deliver to 2D cells end: per subcatchment name,
+     *  the scene points of its receiving cells. Set by the mesh layer, which knows the cells. */
+    void setRoofOutletEnds(const QHash<QString, QVector<QPointF>> &ends);
+
     /*!
      * \brief Bind the owning project's flow-units object.
      * @param[in] units Borrowed project-local UnitSystem; QPointer clears on deletion.
@@ -4472,6 +4476,10 @@ signals:
      */
     void modelEdited();
 
+    /*! The user asked to deliver the runoff of these subcatchments to 2D mesh cells. The project
+     *  window opens the delivery dialog, which needs the mesh and the shared selection. */
+    void roofDeliveryRequested(const QStringList &names);
+
 private:
     // X4 — decode a kind-qualified legend class key ("<kindKey><sep><inner>")
     // back to its Category + inner class key. Returns false when the key
@@ -4922,6 +4930,9 @@ private:
     QVector<QVector<QPointF>> m_catchScenePts;
     QVector<QRectF> m_catchSceneBBoxes;
     QVector<QPointF> m_gageScenePts;
+    /*! Rebuild every subcatchment's outlet lines from the engine's outlets. */
+    void rebuildCatchOutletLines();
+    QHash<QString, QVector<QPointF>> m_roofOutletEnds; ///< See setRoofOutletEnds().
     QVector<OutletLine> m_catchOutletLines; ///< PIA → outlet, built in rebuildSceneCoords.
 
     // Phase A.3 — flat-array link scene-coords. Replaces the previous

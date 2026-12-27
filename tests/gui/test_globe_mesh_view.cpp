@@ -79,6 +79,7 @@
 #include "render/sublayers/resultvectorsublayer.h"
 #include "render/sublayers/scalarfillsublayer.h"
 #include "render/sublayers/watersurfacesublayer.h"
+#include "render/sublayers/groundwatertablesublayer.h"
 #include "render/sublayerstyle.h"
 #include "scene/basemaptilesource.h"
 #include "scene/geoframe.h"
@@ -100,6 +101,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <hdf5.h>
 #include <cpl_conv.h>
 #include <gdal_priv.h>
 #include <ogr_spatialref.h>
@@ -110,6 +112,7 @@
 #include <QMetaProperty>
 #include <QMouseEvent>
 #include <QPersistentModelIndex>
+#include <QPromise>
 #include <QRegularExpression>
 #include <QSGFlatColorMaterial>
 #include <QSGGeometryNode>
@@ -129,6 +132,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -149,6 +153,61 @@ QString fixture(const QString &name)
 {
     return QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
         .filePath(QStringLiteral("globe3d_mesh/") + name);
+}
+
+/*! \brief The fixture with an aquifer's water table added: half a metre under each cell's bed,
+ *         rising 0.1 m a report. Written to tests/output/globe3d/p5/groundwater_table. */
+QString fixtureWithWaterTable()
+{
+    const QString dir = QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT "/groundwater_table");
+    QDir().mkpath(dir);
+    const QString path = dir + QStringLiteral("/mesh2d_water_table.2d.h5");
+    QFile::remove(path);
+    if (!QFile::copy(fixture(QStringLiteral("mesh2d.2d.h5")), path))
+        return {};
+    QFile(path).setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup |
+                               QFile::ReadOther);
+    const hid_t file = H5Fopen(path.toUtf8().constData(), H5F_ACC_RDWR, H5P_DEFAULT);
+    if (file < 0)
+        return {};
+    const auto cleanup = qScopeGuard([&] { H5Fclose(file); });
+    std::vector<double> bed(kCells, 0.0);
+    {
+        const hid_t z = H5Dopen2(file, "Mesh2_face_z", H5P_DEFAULT);
+        if (z < 0 || H5Dread(z, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, bed.data()) < 0)
+            return {};
+        H5Dclose(z);
+    }
+    hsize_t reports = 0;
+    {
+        const hid_t time = H5Dopen2(file, "time", H5P_DEFAULT);
+        const hid_t space = H5Dget_space(time);
+        H5Sget_simple_extent_dims(space, &reports, nullptr);
+        H5Sclose(space);
+        H5Dclose(time);
+    }
+    if (reports == 0)
+        return {};
+    std::vector<double> table(std::size_t(reports) * kCells);
+    for (hsize_t t = 0; t < reports; ++t)
+        for (int c = 0; c < kCells; ++c)
+            table[std::size_t(t) * kCells + c] = bed[c] - 0.5 + 0.1 * double(t);
+    const hsize_t dims[2] = {reports, hsize_t(kCells)};
+    const hid_t space = H5Screate_simple(2, dims, nullptr);
+    const hid_t data = H5Dcreate2(file, "Mesh2_face_gw_table_elev", H5T_NATIVE_DOUBLE, space,
+                                  H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    H5Dwrite(data, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, table.data());
+    const hid_t text = H5Tcopy(H5T_C_S1);
+    H5Tset_size(text, 2);
+    const hid_t scalar = H5Screate(H5S_SCALAR);
+    const hid_t units = H5Acreate2(data, "units", text, scalar, H5P_DEFAULT, H5P_DEFAULT);
+    H5Awrite(units, text, "m");
+    H5Aclose(units);
+    H5Sclose(scalar);
+    H5Tclose(text);
+    H5Dclose(data);
+    H5Sclose(space);
+    return path;
 }
 
 /*! \brief Owner 2026-12-10: the imagery never holds a terrain mask for the mesh: at its bed the
@@ -192,13 +251,17 @@ struct Harness {
     /*! \brief Adds the results file as the app does (SI project: no coordinate scaling); S4:
      *         \p fastAsync in the fast regime off the GUI thread from its first frame, as the
      *         app's layers run (setAsyncSurface) and a small fixture does for the tests. */
-    bool addResults(bool fastAsync = false)
+    bool addResults(bool fastAsync = false, bool asyncOpen = false,
+                    const std::function<void(SWMM2DResultsLayer *)> &beforeSource = {})
     {
-        return addResultsFile(fixture(QStringLiteral("mesh2d.2d.h5")), kCells, fastAsync);
+        return addResultsFile(fixture(QStringLiteral("mesh2d.2d.h5")), kCells, fastAsync, asyncOpen,
+                              beforeSource);
     }
 
     /*! \brief Adds the 2D results file \p path of \p cells cells as the app does. */
-    bool addResultsFile(const QString &path, int cells, bool fastAsync = false)
+    bool addResultsFile(const QString &path, int cells, bool fastAsync = false,
+                        bool asyncOpen = false,
+                        const std::function<void(SWMM2DResultsLayer *)> &beforeSource = {})
     {
         auto source = std::make_unique<HDF5Mesh2DSource>();
         if (!source->open(path))
@@ -209,6 +272,12 @@ struct Harness {
             results->setFastSurfaceCellsForTests(100);
             results->setAsyncSurface(true);
         }
+        if (asyncOpen) { // as the application opens a saved run in a window showing the 3D view
+            results->setAsyncOpen(true);
+            results->setTopologyHandOver(true);
+        }
+        if (beforeSource)
+            beforeSource(results);
         results->setSource(std::move(source));
         if (window->modelLayer() && window->modelLayer()->srs())
             results->setSRS(new SpatialReferenceSystem(*window->modelLayer()->srs(), results),
@@ -962,6 +1031,10 @@ QString allowedMeshReason(const QString &layerKind, const QString &rowId, const 
             "the results layer's vertex row has no mesh attributes (2D draws it uniform)");
     if (style == QLatin1String("IsolineStyle"))
         return QStringLiteral("P5.6 isolines (Phase D, pending)");
+    if (style == QLatin1String("GroundwaterTableStyle"))
+        return QStringLiteral("the matrix's results carry no water table, so the row draws "
+                              "nothing (theGroundwaterTableRowDrawsTheTableIn3D checks its style "
+                              "with one)");
     if (style == QLatin1String("WaterSurfaceStyle") && name == QLatin1String("animate"))
         return QStringLiteral("the water clock (animateRunsTheWaterClock)");
     if (style == QLatin1String("ResultVectorStyle") && name == QLatin1String("streaks"))
@@ -1281,6 +1354,13 @@ private slots:
     void aNewSourceMidBuildDropsTheOldCells();
     void aCanvasCrsChangeMidBuildDropsTheOldFrame();
     void aGeometryChangeWaitsForTheViewsRead();
+    // D5-O1 (2026-12-23): a saved run's geometry from the topology its worker handed over
+    void aSavedRunsGeometryIsBuiltFromItsHandedOverTopology();
+    void aSourceReplacedBeforeItsAdoptionShowsTheNewCells();
+    void aPlacementChangedBeforeTheAdoptionIsTheOneShown();
+    void aViewPassWhileTheLayerBuildsKeepsTheHandedOverGeometry();
+    void aStaleHandOverIsNeverShownForTheNextSource();
+    void aHandedOverGeometryWaitsForTheLayersFirstFrame();
     // Scalability S5 (2026-12-12): the locator started beside its geometry, not after it
     void theLocatorComesWithItsGeometry();
     void aLocatorStillBuildingIsTheOnePending();
@@ -1334,6 +1414,9 @@ private slots:
     void hidingAndShowingKeepsTheGeometry();
     void aBurstOfTilesRebuildsOnlyTheBands();
     void onGroundMeshHasALocator();
+    // C-6 M2 (2026-12-25): once the GPU holds the tables the view keeps a slim locator
+    void theViewKeepsASlimLocatorOnceItIsUp();
+    void theViewKeepsASlimWaterOnceItIsUp(); // C-6 M2 (2026-12-25)
     void aBurstOfTilesRebuildsTheBandsAlone();
     // Scalability S2 (B3, 2026-12-11): the locator is built off the GUI thread
     void theLocatorBuildsOffTheGuiThread();
@@ -1356,10 +1439,14 @@ private slots:
     // Phase E (2026-12-09), mesh side: the style matrix of the 2D rows
     void everyMeshRowPropertyReachesThe3DView_data();
     void everyMeshRowPropertyReachesThe3DView();
+    // The aquifer's water table as a surface in the 3D view (2026-12-21 profile/groundwater mock)
+    void theGroundwaterTableRowIsListedOnlyWithATable();
+    void theGroundwaterTableRowDrawsTheTableIn3D();
 };
 
 void TestGlobeMeshView::initTestCase()
 {
+    QVERIFY(QDir().mkpath(QStringLiteral(SWMMVIS_GLOBE_TEST_OUTPUT))); // the terrain files go there
     QCoreApplication::setOrganizationName(QStringLiteral("OpenSWMMGlobeMeshViewTests"));
     QCoreApplication::setApplicationName(QStringLiteral("GlobeMeshView"));
     QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -1496,6 +1583,263 @@ void TestGlobeMeshView::theFirstDisplayLogsItsPhases()
                      log.matching(levelsLine).back().captured(1).toInt() == 1,
                  qPrintable(QStringLiteral("no levels line for step 1: ") +
                             log.lines().join(QLatin1String(" | "))));
+}
+
+void TestGlobeMeshView::aSavedRunsGeometryIsBuiltFromItsHandedOverTopology()
+{
+    // D5-O1 (2026-12-23): the view starts a saved run's 3D geometry and locator from the topology
+    // the layer's worker hands over before its adoption, not from a read of the adopted layer;
+    // what it shows is what that read builds.
+    std::shared_ptr<const MeshSnapshot> handedMesh;
+    std::shared_ptr<const MeshLocatorSnapshot> handedLocator;
+    {
+        Harness h;
+        QVERIFY(h.open());
+        quint64 readsAtAdoption = 0;
+        bool adopted = false;
+        QVERIFY(h.addResults(false, true, [&](SWMM2DResultsLayer *layer) {
+            connect(layer, &SWMM2DResultsLayer::sourceChanged, layer, [&] {
+                adopted = true;
+                readsAtAdoption = h.globe->meshTopologyBuilds();
+            });
+        }));
+        QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
+        QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the mesh at its bed");
+        QVERIFY(adopted);
+        QVERIFY2(h.globe->meshGeometryFromHandOver(),
+                 "the geometry was built from a read of the layer");
+        QCOMPARE(h.globe->meshTopologyBuilds(), readsAtAdoption); // none after the adoption
+        handedMesh = h.globe->mesh();
+        handedLocator = h.globe->meshLocator();
+    }
+    // The same run opened as before (the scene built inside setSource, the topology read).
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the mesh at its bed");
+    QVERIFY(!h.globe->meshGeometryFromHandOver());
+    const MeshSnapshot &mesh = *h.globe->mesh();
+    QCOMPARE(handedMesh->cellCount, mesh.cellCount);
+    QVERIFY(handedMesh->edgeSlopes == mesh.edgeSlopes);
+    const MeshLocatorSnapshot &locator = *h.globe->meshLocator();
+    QCOMPARE(handedLocator->originX, locator.originX);
+    QCOMPARE(handedLocator->originY, locator.originY);
+    QVERIFY(handedLocator->leafVertexXY == locator.leafVertexXY);
+    QVERIFY(handedLocator->seamPoints == locator.seamPoints);
+    QVERIFY(handedLocator->triangleWords == locator.triangleWords);
+    QVERIFY(handedLocator->bins == locator.bins);
+    QVERIFY(handedLocator->candidates == locator.candidates);
+    QVERIFY(handedLocator->leafTables == locator.leafTables);
+    QCOMPARE(handedLocator->leaves.size(), locator.leaves.size());
+    QCOMPARE(handedLocator->gpuBytes(), locator.gpuBytes());
+}
+
+void TestGlobeMeshView::aSourceReplacedBeforeItsAdoptionShowsTheNewCells()
+{
+    // D5-O1 (2026-12-23): a geometry started from a handed-over topology whose source is replaced
+    // before the adoption is dropped; the view shows the new source's cells, and closes cleanly
+    // with the dropped job's work done.
+    const QString regional =
+        QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+            .filePath(QStringLiteral("globe3d_mesh_regional/mesh2d.2d.h5"));
+    {
+        Harness h;
+        QVERIFY(h.open());
+        bool replaced = false;
+        QVERIFY(h.addResultsFile(regional, kCells, false, true, [&](SWMM2DResultsLayer *layer) {
+            connect(layer, &SWMM2DResultsLayer::topologyHandedOver, layer, [&, layer] {
+                if (replaced)
+                    return;
+                replaced = true;
+                // Queued: after the view's own slot has started the geometry from the hand-over.
+                QTimer::singleShot(0, layer, [layer] {
+                    auto next = std::make_unique<HDF5Mesh2DSource>();
+                    if (next->open(fixture(QStringLiteral("mesh2d.2d.h5"))))
+                        layer->setSource(std::move(next));
+                });
+            });
+        }));
+        QVERIFY(replaced);
+        QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->cellCount == kCells,
+                     "the view does not show the new source's cells");
+        QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the new cells");
+        QCOMPARE(h.globe->meshLocator()->geomRevision, h.results->geomRevision());
+    } // the window closes: the dropped job is waited for
+}
+
+void TestGlobeMeshView::aPlacementChangedBeforeTheAdoptionIsTheOneShown()
+{
+    // D5-O1 (2026-12-23): the exaggeration changed between the hand-over and the adoption: the
+    // geometry started from the hand-over is for the older placement and is not shown; the one
+    // shown is the latest placement's.
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    const double exaggeration = display->display().exaggeration;
+    bool changed = false;
+    QVERIFY(h.addResults(false, true, [&](SWMM2DResultsLayer *layer) {
+        // After the view's own slot: the view connects to the layer first, when it is added.
+        connect(h.canvas, &MapCanvas::layerAdded, layer, [&, layer](OpenSWMMVisLayer *added) {
+            if (added != layer)
+                return;
+            connect(layer, &SWMM2DResultsLayer::topologyHandedOver, layer, [&] {
+                if (changed)
+                    return;
+                changed = true;
+                display->setExaggeration(exaggeration + 2.0); // before the adoption (queued)
+            });
+        });
+    }));
+    QVERIFY(changed);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
+    const auto fresh = buildMeshSnapshot(meshTopology(*h.results), *h.globe->frame(),
+                                         &h.globe->heightField(), MeshGroundGeometry::Locator);
+    QVERIFY(fresh);
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->meanHeight == fresh->meanHeight,
+                 "the geometry shown is the older placement's");
+    QVERIFY2(!h.globe->meshGeometryFromHandOver(),
+             "the geometry built for the older placement was adopted");
+}
+
+void TestGlobeMeshView::aViewPassWhileTheLayerBuildsKeepsTheHandedOverGeometry()
+{
+    // D5-O1 (2026-12-23): between the hand-over and the adoption the view's passes see the
+    // still-empty layer, with its own placement (no bed yet: the plane's kind). They leave the
+    // geometry started from the hand-over, which the adoption then shows (such a pass dropped
+    // it once, whenever it came after the hand-over).
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QPromise<void> gate;
+    gate.start();
+    const auto release = qScopeGuard([&] {
+        if (!gate.future().isFinished())
+            gate.finish();
+    });
+    bool passed = false;
+    quint64 readsAtAdoption = 0;
+    QVERIFY(h.addResults(false, true, [&](SWMM2DResultsLayer *layer) {
+        layer->holdSceneBuildAtHandOverForTests(gate.future());
+        connect(layer, &SWMM2DResultsLayer::sourceChanged, layer,
+                [&] { readsAtAdoption = h.globe->meshTopologyBuilds(); });
+        // After the view's own slot: the view connects to the layer first, when it is added.
+        connect(h.canvas, &MapCanvas::layerAdded, layer, [&, layer](OpenSWMMVisLayer *added) {
+            if (added != layer)
+                return;
+            connect(layer, &SWMM2DResultsLayer::topologyHandedOver, layer, [&] {
+                display->setSurfaceColor(QColor(10, 20, 30)); // a view pass; the mesh's
+                                                              // placement unchanged
+                QTest::qWait(200); // it runs while the build waits at its hand-over point
+                passed = true;
+                gate.finish();
+            });
+        });
+    }));
+    QVERIFY(passed);
+    QVERIFY2(h.waitForMesh(), "the view built no mesh for the 2D results layer");
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the mesh at its bed");
+    QVERIFY2(h.globe->meshGeometryFromHandOver(),
+             "a pass while the layer built dropped the handed-over geometry");
+    QCOMPARE(h.globe->meshTopologyBuilds(), readsAtAdoption); // none after the adoption
+}
+
+void TestGlobeMeshView::aStaleHandOverIsNeverShownForTheNextSource()
+{
+    // D5-O1 (2026-12-23): a source replaced after its hand-over and before its adoption leaves
+    // the geometry started from it unwanted. Cleared for the new source, the layer reaches the
+    // revision the old build had reserved; a view pass then (the new source hands nothing over,
+    // and its build waits) must not show the old cells. With the plane as the Ground, the
+    // empty layer and the old build have one placement (both beds lie above the network's
+    // datum), so only the launch tells them apart. The plane is chosen once the layer is added:
+    // the document's first mesh moves the Ground from the plane to its bed.
+    const QString regional =
+        QDir(qEnvironmentVariable("SWMMVIS_GUI_TEST_DATA", QStringLiteral(".")))
+            .filePath(QStringLiteral("globe3d_mesh_regional/mesh2d.2d.h5"));
+    Harness h;
+    QVERIFY(h.open());
+    TerrainDisplayModel *display = h.window->terrainDisplay();
+    QPromise<void> gate;
+    gate.start();
+    const auto release = qScopeGuard([&] {
+        if (!gate.future().isFinished())
+            gate.finish();
+    });
+    bool replaced = false;
+    bool planeAtHandOver = false;
+    bool oldCellsShown = false;
+    QVERIFY(h.addResultsFile(regional, kCells, false, true, [&](SWMM2DResultsLayer *layer) {
+        // After the view's own slot: the view connects to the layer first, when it is added.
+        connect(h.canvas, &MapCanvas::layerAdded, layer, [&, layer](OpenSWMMVisLayer *added) {
+            if (added != layer)
+                return;
+            display->setHeightSource(HeightSource::ReferencePlane); // after the window's
+            connect(layer, &SWMM2DResultsLayer::topologyHandedOver, layer, [&, layer] {
+                if (replaced)
+                    return;
+                replaced = true;
+                planeAtHandOver = display->display().heightSource == HeightSource::ReferencePlane;
+                layer->setTopologyHandOver(false);
+                layer->holdSceneBuildAtHandOverForTests(gate.future());
+                auto next = std::make_unique<HDF5Mesh2DSource>();
+                if (next->open(fixture(QStringLiteral("mesh2d.2d.h5"))))
+                    layer->setSource(std::move(next));        // before the old build's adoption
+                QTest::qWait(500);                            // the old cells' geometry lands
+                display->setSurfaceColor(QColor(10, 20, 30)); // a view pass
+                QTest::qWait(200);
+                // The layer holds no cells yet: any shown are the old source's.
+                oldCellsShown = h.globe->mesh() && h.globe->mesh()->cellCount > 0;
+                gate.finish();
+            });
+        });
+    }));
+    QVERIFY(replaced);
+    QVERIFY2(planeAtHandOver, "the Ground was not the plane at the hand-over");
+    QVERIFY2(!oldCellsShown, "the old source's cells were shown for the new one");
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->cellCount == kCells,
+                 "the view does not show the new source's cells");
+    QTRY_VERIFY2(h.globe->meshLocator(), "no locator for the new cells");
+    QCOMPARE(h.globe->meshLocator()->geomRevision, h.results->geomRevision());
+}
+
+void TestGlobeMeshView::aHandedOverGeometryWaitsForTheLayersFirstFrame()
+{
+    // D5-O1 (A/B 2026-12-23): the geometry started from the handed-over topology is shown with
+    // the layer's first frame, not in the layer's adoption pass, where the cells' fields and
+    // water would be built from no values on the GUI thread (0.25-1.3 s at 10M cells). The
+    // layer's first frame is held, so its adoption comes first.
+    Harness h;
+    QVERIFY(h.open());
+    QPromise<void> gate;
+    gate.start();
+    const auto release = qScopeGuard([&] {
+        if (!gate.future().isFinished())
+            gate.finish();
+    });
+    QVERIFY(h.addResults(true, true, [&](SWMM2DResultsLayer *layer) {
+        // as the app: frames fitted off the GUI thread, a large mesh's fast surface
+        layer->holdSurfaceFitsForTests(gate.future());
+    }));
+    // Adopted, its first frame asked for and held.
+    QVERIFY(h.results->requestedTimeIndex() >= 0);
+    QCOMPARE(h.results->currentTimeIndex(), -1);
+    QVERIFY2(
+        !QTest::qWaitFor([&] { return h.globe->mesh() && h.globe->mesh()->cellCount > 0; }, 1000),
+        "the cells were shown before the layer's first frame");
+    QCOMPARE(h.results->currentTimeIndex(), -1); // still held
+    const quint64 builds = h.globe->meshGeometryBuilds();
+    const quint64 reads = h.globe->meshTopologyBuilds();
+    gate.finish();
+    // (waitForMesh() would take the empty layer's 0-cell mesh.)
+    QTRY_VERIFY2(h.globe->mesh() && h.globe->mesh()->cellCount == kCells,
+                 "the view shows no cells once the layer shows its first frame");
+    QTRY_VERIFY2(h.globe->meshLocator() &&
+                     h.globe->meshLocator()->geomRevision == h.results->geomRevision(),
+                 "no locator for the cells");
+    QVERIFY(h.results->currentTimeIndex() >= 0);
+    QVERIFY2(h.globe->meshGeometryFromHandOver(), "the handed-over geometry was not the one shown");
+    QCOMPARE(h.globe->meshGeometryBuilds(), builds); // none started after the frame
+    QCOMPARE(h.globe->meshTopologyBuilds(), reads);  // no topology read
 }
 
 void TestGlobeMeshView::aPlacementChangedMidBuildIsTheOneShown()
@@ -4640,6 +4984,9 @@ void TestGlobeMeshView::everyRowTogglesThe3DView()
                  },
                  5000),
              "no vertex markers near the mesh");
+    // The first row's state is read next: a streak that arrived after it would never match.
+    QVERIFY2(QTest::qWaitFor([&] { return h.globe->meshStreaks() != nullptr; }, 10000),
+             "no flow streaks on the mesh");
     LayerTreePanel tree;
     tree.setCanvas(h.canvas);
     const QStringList failures = toggleEveryRow(
@@ -5261,6 +5608,141 @@ void TestGlobeMeshView::theBandsBuildOffTheGuiThread()
     QVERIFY(bandsHold(*h.globe, kGround));
 }
 
+void TestGlobeMeshView::theViewKeepsASlimLocatorOnceItIsUp()
+{
+    // C-6 M2 (2026-12-25): the 3D view held the locator's tables after the GPU had them (0.95 GB
+    // at 10M quads; on Apple silicon the GPU's copy is in the same memory). Once the scene item
+    // reports a revision whole on the GPU, the view keeps a slim copy of it (no tables) and
+    // every copy of the whole one goes. A report that the pass holds that slim copy without its
+    // tables (a device reset) brings the whole locator back: one build. Offscreen views render
+    // no frames: the item's seam stands for a frame's report.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY2(passesUntil([&] { return h.globe->meshLocator() != nullptr; }, 10000), "no locator");
+    std::weak_ptr<const MeshLocatorSnapshot> whole = h.globe->meshLocator();
+    const quint64 revision = h.globe->meshLocator()->revision;
+    const quint64 builds = h.globe->meshLocatorBuilds();
+    QVERIFY(!h.globe->meshLocator()->slim);
+    GlobeSceneItem *item = h.globe->sceneItem();
+
+    // A report of another revision: nothing changes.
+    GlobeSceneItem::Uploads stale;
+    stale.locatorWhole = revision + 1;
+    stale.locatorHeld = revision + 1;
+    item->reportUploadsForTests(stale);
+    QTest::qWait(50);
+    QVERIFY2(!h.globe->meshLocator()->slim, "a report of another revision slimmed the locator");
+
+    // Whole on the GPU: a slim copy of the same revision, the item's too; the whole one is gone.
+    GlobeSceneItem::Uploads up;
+    up.locatorWhole = revision;
+    up.locatorHeld = revision;
+    item->reportUploadsForTests(up);
+    QTRY_VERIFY2(h.globe->meshLocator() && h.globe->meshLocator()->slim,
+                 "the view kept the whole locator");
+    QCOMPARE(h.globe->meshLocator()->revision, revision);
+    QVERIFY(item->meshLocator() == h.globe->meshLocator());
+    QVERIFY2(whole.expired(), "a copy of the whole locator is still held");
+    QCOMPARE(h.globe->meshLocatorBuilds(), builds);
+
+    // A reset report of another revision: the slim copy stays.
+    GlobeSceneItem::Uploads other;
+    other.locatorHeld = revision + 1;
+    other.locatorWantsFull = true;
+    item->reportUploadsForTests(other);
+    QTest::qWait(50);
+    QVERIFY2(h.globe->meshLocator() && h.globe->meshLocator()->slim,
+             "a reset report of another revision dropped the slim locator");
+    QCOMPARE(h.globe->meshLocatorBuilds(), builds);
+
+    // The pass lost its tables (a device reset): the whole locator comes back, one build.
+    GlobeSceneItem::Uploads lost;
+    lost.locatorHeld = revision;
+    lost.locatorWantsFull = true;
+    item->reportUploadsForTests(lost);
+    QTRY_VERIFY2(h.globe->meshLocator() && !h.globe->meshLocator()->slim,
+                 "the whole locator did not come back");
+    QCOMPARE(h.globe->meshLocatorBuilds(), builds + 1);
+    QVERIFY(h.globe->meshLocator()->revision != revision);
+    QTRY_VERIFY(item->meshLocator() == h.globe->meshLocator());
+}
+
+void TestGlobeMeshView::theViewKeepsASlimWaterOnceItIsUp()
+{
+    // C-6 M2 (2026-12-25): the 3D view held the water's vertices after the GPU had them (0.93 GB
+    // at 10M quads; on Apple silicon the GPU's copy is in the same memory). Once the scene item
+    // reports a revision whole on the GPU, the view keeps a slim copy of it (no vertices) and
+    // every copy of the whole one goes. A report that the pass holds that slim copy without its
+    // vertices (a device reset) brings the whole water back: one build, on a worker. Offscreen
+    // views render no frames: the item's seam stands for a frame's report.
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResults());
+    QVERIFY(h.waitForMesh());
+    QVERIFY2(h.waitForWater(), "the view published no water");
+    QTRY_VERIFY(!h.globe->waterPending());
+    std::weak_ptr<const WaterSnapshot> whole = h.globe->water();
+    const quint64 revision = h.globe->water()->revision;
+    const quint64 jobBuilds = h.globe->waterJobBuilds();
+    const quint64 guiBuilds = h.globe->waterGuiBuilds();
+    QVERIFY(!h.globe->water()->slim);
+    GlobeSceneItem *item = h.globe->sceneItem();
+
+    // A report of another revision: nothing changes.
+    GlobeSceneItem::Uploads stale;
+    stale.waterWhole = revision + 1;
+    stale.waterHeld = revision + 1;
+    item->reportUploadsForTests(stale);
+    QTest::qWait(50);
+    QVERIFY2(!h.globe->water()->slim, "a report of another revision slimmed the water");
+
+    // Whole on the GPU: a slim copy of the same revision, the item's too; the whole one is gone.
+    GlobeSceneItem::Uploads up;
+    up.waterWhole = revision;
+    up.waterHeld = revision;
+    item->reportUploadsForTests(up);
+    QTRY_VERIFY2(h.globe->water() && h.globe->water()->slim, "the view kept the whole water");
+    QCOMPARE(h.globe->water()->revision, revision);
+    QVERIFY(item->water() == h.globe->water());
+    QVERIFY2(whole.expired(), "a copy of the whole water is still held");
+
+    // A reset report of another revision: the slim copy stays.
+    GlobeSceneItem::Uploads other;
+    other.waterHeld = revision + 1;
+    other.waterWantsFull = true;
+    item->reportUploadsForTests(other);
+    QTest::qWait(50);
+    QVERIFY2(h.globe->water() && h.globe->water()->slim,
+             "a reset report of another revision dropped the slim water");
+    QCOMPARE(h.globe->waterJobBuilds(), jobBuilds);
+
+    // The pass lost its vertices (a device reset): the whole water comes back from one build on
+    // a worker; reported again while it builds, no second one starts.
+    GlobeSceneItem::Uploads lost;
+    lost.waterHeld = revision;
+    lost.waterWantsFull = true;
+    item->reportUploadsForTests(lost);
+    item->reportUploadsForTests(lost);
+    QTRY_VERIFY2(h.globe->water() && !h.globe->water()->slim, "the whole water did not come back");
+    QCOMPARE(h.globe->waterJobBuilds(), jobBuilds + 1);
+    QCOMPARE(h.globe->waterGuiBuilds(), guiBuilds);
+    QVERIFY(h.globe->water()->revision != revision);
+    QTRY_VERIFY(item->water() == h.globe->water());
+    QVERIFY(sameWater(*h.globe->water(),
+                      *buildWaterSnapshot(*h.results, *h.globe->frame(), &h.globe->heightField())));
+
+    // Up again: the copy that came back from the worker goes as well.
+    std::weak_ptr<const WaterSnapshot> rebuilt = h.globe->water();
+    GlobeSceneItem::Uploads upAgain;
+    upAgain.waterWhole = h.globe->water()->revision;
+    upAgain.waterHeld = upAgain.waterWhole;
+    item->reportUploadsForTests(upAgain);
+    QTRY_VERIFY2(h.globe->water() && h.globe->water()->slim, "the view kept the rebuilt water");
+    QVERIFY2(rebuilt.expired(), "a copy of the rebuilt water is still held");
+}
+
 void TestGlobeMeshView::onGroundMeshHasALocator()
 {
     // Scalability S2 (2026-12-11): on the ground (the bed as the ground, or a terrain) the cells
@@ -5789,6 +6271,27 @@ void TestGlobeMeshView::terrainBandsLandingAtTheBedAreDropped()
     QTRY_VERIFY2_WITH_TIMEOUT(bandsHold(*h.globe, kGround), "the bands never held the terrain",
                               15000);
     QTRY_VERIFY(!h.globe->meshBandsPending() && !h.globe->meshLocatorPending());
+    // 2026-12-21: the terrain's last tiles re-place the mesh kDrapeSettleMs after they land
+    // (GlobeView::onDrapeSettled) and build the bands again; a settle once the pool is held below
+    // builds the bed's own bands before the check that the terrain's are kept (a race: 9 of 44
+    // contended runs). So the drape first stands still for a second, the bands take its last
+    // revision, and that build is done.
+    TerrainTileSource *terrain = h.globe->terrain();
+    quint64 drape = terrain->drapeRevision();
+    QElapsedTimer still;
+    still.start();
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     if (terrain->drapeRevision() != drape) {
+                         drape = terrain->drapeRevision();
+                         still.restart();
+                     }
+                     return still.elapsed() >= 1000;
+                 },
+                 15000),
+             "the terrain's tiles kept landing under the mesh");
+    QVERIFY(QMetaObject::invokeMethod(h.globe, "invalidateMeshBands", Qt::DirectConnection));
+    QTRY_VERIFY(!h.globe->meshBandsPending() && !h.globe->meshLocatorPending());
     const auto locator = h.globe->meshLocator();
 
     QThreadPool *pool = QThreadPool::globalInstance();
@@ -5867,4 +6370,117 @@ void TestGlobeMeshView::terrainBandsLandingAtTheBedAreDropped()
     QVERIFY(h.globe->sceneItem()->meshLocatorBands() == bands);
 }
 
+void TestGlobeMeshView::theGroundwaterTableRowIsListedOnlyWithATable()
+{
+    // The row is in the layer's list either way (saved, restored); the tree and the style panel
+    // show it only for results that carry a water table.
+    Harness plain;
+    QVERIFY(plain.open());
+    QVERIFY(plain.addResults());
+    auto *row = plain.results->groundwaterTableSublayer();
+    QVERIFY(row);
+    QVERIFY(plain.results->sublayers().contains(row));
+    QVERIFY(!plain.results->sublayerListed(row));
+    QVERIFY(!resultsHaveGroundwaterTable(*plain.results));
+
+    const QString path = fixtureWithWaterTable();
+    QVERIFY2(!path.isEmpty(), "could not write the water-table fixture");
+    Harness with;
+    QVERIFY(with.open());
+    QVERIFY(with.addResultsFile(path, kCells));
+    QVERIFY(with.results->sublayerListed(with.results->groundwaterTableSublayer()));
+    QVERIFY(resultsHaveGroundwaterTable(*with.results));
+}
+
+void TestGlobeMeshView::theGroundwaterTableRowDrawsTheTableIn3D()
+{
+    const QString path = fixtureWithWaterTable();
+    QVERIFY2(!path.isEmpty(), "could not write the water-table fixture");
+    Harness h;
+    QVERIFY(h.open());
+    QVERIFY(h.addResultsFile(path, kCells));
+    QVERIFY(h.addMeshLayer());
+    QVERIFY(h.waitForMesh());
+    QVERIFY(h.waitForWater());
+    QVERIFY(h.showTime(kWetTime));
+    auto *row = h.results->groundwaterTableSublayer();
+    auto *water = h.results->waterSurfaceSublayer();
+    QVERIFY(row && water && row->tableStyle());
+    GlobeSceneItem *item = h.globe->sceneItem();
+    QVERIFY(item);
+
+    // Shown by default: one level a vertex, on the water's own triangles, the table less the bed
+    // (half a metre under the bed, 0.1 m higher a report).
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     const auto table = item->groundwaterTable();
+                     return table && item->water() &&
+                            table->vertexCount == item->water()->vertexCount;
+                 },
+                 5000),
+             "the view never published the water table");
+    {
+        const auto table = item->groundwaterTable();
+        int flagged = 0;
+        double low = 1e9, high = -1e9;
+        for (int v = 0; v < table->vertexCount; ++v) {
+            const float *texel = &table->texels[std::size_t(v) * 4];
+            if (texel[3] != 1.0f)
+                continue;
+            ++flagged;
+            low = std::min(low, double(texel[0]));
+            high = std::max(high, double(texel[0]));
+        }
+        QCOMPARE(flagged, table->vertexCount);
+        // Cell values averaged onto the vertices, less each vertex's own bed: within the few
+        // millimetres between a cell's bed and its corners' (well under a report's 0.1 m).
+        const double expected = -0.5 + 0.1 * kWetTime;
+        QVERIFY2(std::abs(low - expected) < 0.05 && std::abs(high - expected) < 0.05,
+                 qPrintable(QStringLiteral("table less bed %1..%2, expected %3")
+                                .arg(low).arg(high).arg(expected)));
+    }
+    QVERIFY(item->groundwaterTableLook().opacity > 0.0);
+    QCOMPARE(item->groundwaterTableLook().color, row->tableStyle()->color());
+
+    // Its style reaches the view.
+    row->tableStyle()->setColor(QColor(0xC0, 0x30, 0x30));
+    QVERIFY(QTest::qWaitFor(
+        [&] { return item->groundwaterTableLook().color == QColor(0xC0, 0x30, 0x30); }, 3000));
+    const bool shaded = row->tableStyle()->shaded();
+    row->tableStyle()->setShaded(!shaded);
+    QVERIFY(QTest::qWaitFor([&] { return item->groundwaterTableLook().shaded == !shaded; }, 3000));
+    row->setOpacity(0.4);
+    QVERIFY(QTest::qWaitFor(
+        [&] { return std::abs(item->groundwaterTableLook().opacity - 0.4) < 1e-6; }, 3000));
+
+    // A later report: the table rises with it.
+    QVERIFY(h.showTime(kWetTime - 1));
+    QVERIFY(QTest::qWaitFor(
+        [&] {
+            const auto table = item->groundwaterTable();
+            return table && std::abs(table->texels[0] - float(-0.5 + 0.1 * (kWetTime - 1))) < 0.05;
+        },
+        3000));
+
+    // The table alone: the water's triangles stay for it; the water draws nothing.
+    water->setVisible(false);
+    QVERIFY2(QTest::qWaitFor(
+                 [&] {
+                     return item->water() && item->groundwaterTable() &&
+                            item->waterLook().opacity == 0.0;
+                 },
+                 3000),
+             "hiding the water dropped the table's triangles");
+
+    // Hidden too: neither is drawn and the triangles go.
+    row->setVisible(false);
+    QVERIFY(QTest::qWaitFor(
+        [&] {
+            return !item->groundwaterTable() && item->groundwaterTableLook().opacity == 0.0 &&
+                   !item->water();
+        },
+        3000));
+}
+
 #include "test_globe_mesh_view.moc"
+

@@ -12,6 +12,7 @@
 #include "render/legendoverlaystyle.h"
 #include "render/symbollayer.h"
 
+#include <QCoreApplication>
 #include <QFontMetrics>
 #include <QHash>
 #include <QTextLayout>
@@ -108,6 +109,34 @@ QStringList wrapText(const QString &text, const QFont &font, int width, const QS
 namespace
 {
 
+/** @brief Units as they read in a bar's name; engine and result files write "MG/L", and "1" for
+ *  no unit. */
+QString tidyUnits(const QString &units)
+{
+    static const QHash<QString, QString> tidy = {{QStringLiteral("MG/L"), QStringLiteral("mg/L")},
+                                                 {QStringLiteral("UG/L"), QStringLiteral("µg/L")},
+                                                 {QStringLiteral("1"), QString()}};
+    return tidy.value(units, units);
+}
+
+/** @brief wrapText() for a bar's name, with the units at its end kept in one piece. */
+QStringList wrapBarName(const LegendEntry &e, const QFont &font, int width,
+                        const QString &wrapString)
+{
+    const QString units = e.ramp ? tidyUnits(e.ramp->units) : QString();
+    if (units.isEmpty() || !e.label.endsWith(units))
+        return LegendLayout::wrapText(e.label, font, width, wrapString);
+    constexpr QChar wordJoiner(0x2060), noBreakSpace(0x00A0);
+    QString joined = units;
+    joined.replace(QLatin1Char('/'), QStringLiteral("/") + wordJoiner)
+        .replace(QLatin1Char(' '), noBreakSpace);
+    QStringList lines = LegendLayout::wrapText(e.label.chopped(units.size()) + joined, font, width,
+                                               wrapString);
+    for (QString &line : lines)
+        line.remove(wordJoiner).replace(noBreakSpace, QLatin1Char(' '));
+    return lines;
+}
+
 Qt::Alignment toQt(Style::TextAlignment a)
 {
     switch (a) {
@@ -156,7 +185,7 @@ struct RampParams {
     bool vertical = true;
     int length = 0;
     int thickness = 0;
-    int tickCount = 2;
+    int tickCount = 2; ///< values written; 2 = the bar's ends
     bool highAtTop = true;
     bool endCaps = true;
 };
@@ -169,7 +198,9 @@ RampParams rampParams(const LegendEntry &e, const Style &style)
                                    : o.orientation == 0;
     r.length = o.length > 0 ? o.length : style.rampLength();
     r.thickness = o.thickness > 0 ? o.thickness : style.rampThickness();
-    r.tickCount = std::max(2, o.tickCount > 0 ? o.tickCount : style.rampTickCount());
+    const bool even = o.valueLabels < 0 ? style.rampValueLabels() == Style::ValueLabels::Even
+                                        : o.valueLabels == 1;
+    r.tickCount = even ? std::max(2, o.tickCount > 0 ? o.tickCount : style.rampTickCount()) : 2;
     r.highAtTop = o.highAtTop < 0 ? style.rampHighAtTop() : o.highAtTop == 1;
     r.endCaps = o.endCaps < 0 ? style.rampShowEndCaps() : o.endCaps == 1;
     return r;
@@ -178,32 +209,92 @@ RampParams rampParams(const LegendEntry &e, const Style &style)
 /** Size and parts of a color bar line, before placement. */
 struct RampGeom {
     RampParams params;   ///< the bar's settings
-    int titleH = 0;      ///< text above the bar plus a 2 px gap; 0 without text
+    int titleH = 0;      ///< text above the bar plus the space below it; 0 without text
+    int barWidth = 0;    ///< the bar, its caps and its values
     int width = 0;       ///< whole line, text included
     int height = 0;      ///< whole line, text included
     int padStart = 0;    ///< space before the bar's start (top or left)
     QStringList labels;  ///< value texts, low to high
     QVector<int> labelW; ///< their widths
+    QVector<qreal> labelT; ///< where they are along the bar, 0 (low) to 1 (high)
+    QVector<int> labelX; ///< horizontal bars: their left edges, from the bar's left end
     int tickLen = 0;
     int capLow = 0;
     int capHigh = 0;
 };
 
-RampGeom rampGeometry(const LegendRampSpec &spec, const RampParams &rp, const Style &style,
-                      const QFontMetrics &fm, int titleLines, int titleW, int lineSpacing)
+/** Place a horizontal bar's values: the first starts at the bar's left end, the last ends at its
+ *  right end, the others are centered under their position. When they would touch, only every
+ *  2nd, 3rd, … stays (always both ends); a bar too short for both ends lets the last one stick
+ *  out on the right. */
+void placeHorizontalValues(RampGeom &g, int gap)
 {
+    const int last = int(g.labels.size()) - 1;
+    const int len = g.params.length;
+    QVector<int> x(last + 1);
+    for (int i = 1; i < last; ++i)
+        x[i] = qRound(len * g.labelT[i] - g.labelW[i] / 2.0);
+    x[last] = len - g.labelW[last];
+    const auto touch = [&](int step) {
+        for (int i = step; i <= last; i += step)
+            if (x[i] < x[i - step] + g.labelW[i - step] + gap)
+                return true;
+        return false;
+    };
+    int step = 1;
+    while (step < last && (last % step != 0 || touch(step)))
+        ++step;
+    x[last] = std::max(x[last], g.labelW.first() + gap);
+    RampGeom kept = g;
+    kept.labels.clear();
+    kept.labelW.clear();
+    kept.labelT.clear();
+    for (int i = 0; i <= last; i += step) {
+        kept.labels.append(g.labels[i]);
+        kept.labelW.append(g.labelW[i]);
+        kept.labelT.append(g.labelT[i]);
+        kept.labelX.append(x[i]);
+    }
+    g = kept;
+}
+
+/** @brief Whether a color bar's values use the layer's own number format (the legend's is Auto). */
+bool usesLayerNumbers(const LegendRampSpec &spec, const Style &style)
+{
+    return spec.numbers && style.rampNumberFormat() == Style::NumberFormat::Auto;
+}
+
+/** The font of a color bar's values: its layer's own, else the legend's. */
+QFont rampValueFont(const LegendEntry &e, const Style &style)
+{
+    return e.font.value_or(style.rampValueFont());
+}
+
+RampGeom rampGeometry(const LegendEntry &e, const RampParams &rp, const Style &style,
+                      int titleHeight, int titleW)
+{
+    const LegendRampSpec &spec = *e.ramp;
+    const QFontMetrics fm(rampValueFont(e, style));
+    // Units are written once: in the name above the bar, or after each value.
+    const bool unitsInTitle =
+        style.rampUnitsInTitle() && !e.label.isEmpty() && !spec.units.isEmpty();
+    const QString unitsSuffix = unitsInTitle ? QString() : spec.unitsSuffix;
     RampGeom g;
     g.params = rp;
     const int n = rp.tickCount;
     for (int i = 0; i < n; ++i) {
+        g.labelT.append(qreal(i) / (n - 1));
         const double v = spec.lo + (spec.hi - spec.lo) * i / (n - 1);
         // Auto: the layer's own number format when it has one (its suffix replaces the
         // producer's units when set).
-        if (spec.numbers && style.rampNumberFormat() == Style::NumberFormat::Auto)
+        if (usesLayerNumbers(spec, style))
             g.labels.append(spec.numbers->formatLabel(v) +
-                            (spec.numbers->suffix.isEmpty() ? spec.unitsSuffix : QString()));
+                            (spec.numbers->suffix.isEmpty() ? unitsSuffix : QString()));
         else
-            g.labels.append(style.formatRampValue(v) + spec.unitsSuffix);
+            g.labels.append(style.formatRampValue(v) + unitsSuffix);
+        if (i == n - 1 && spec.openTop && style.rampOpenEndText())
+            g.labels.last() =
+                QCoreApplication::translate("LegendLayout", "%1 and above").arg(g.labels.last());
         g.labelW.append(fm.horizontalAdvance(g.labels.last()));
     }
     const int widest = *std::max_element(g.labelW.cbegin(), g.labelW.cend());
@@ -211,7 +302,7 @@ RampGeom rampGeometry(const LegendRampSpec &spec, const RampParams &rp, const St
     const int cap = qRound(rp.thickness * 0.8);
     g.capLow = rp.endCaps && spec.belowColor.isValid() ? cap : 0;
     g.capHigh = rp.endCaps && spec.aboveColor.isValid() ? cap : 0;
-    g.titleH = titleLines > 0 ? textHeight(fm, titleLines, lineSpacing) + 2 : 0;
+    g.titleH = titleHeight > 0 ? titleHeight + style.rampTitleSpacing() : 0;
     const int len = rp.length;
     const int thick = rp.thickness;
     if (rp.vertical) {
@@ -220,14 +311,15 @@ RampGeom rampGeometry(const LegendRampSpec &spec, const RampParams &rp, const St
         const int capBottom = highTop ? g.capLow : g.capHigh;
         g.padStart = std::max(capTop, fm.height() / 2);
         const int padEnd = std::max(capBottom, fm.height() - fm.height() / 2);
-        g.width = std::max(titleW, thick + g.tickLen + style.rampLabelSpacing() + widest);
+        g.barWidth = thick + g.tickLen + style.rampLabelSpacing() + widest;
         g.height = g.titleH + g.padStart + len + padEnd;
     } else {
-        g.padStart = std::max(g.capLow, g.labelW.first() / 2);
-        const int padEnd = std::max(g.capHigh, g.labelW.last() - g.labelW.last() / 2);
-        g.width = std::max(titleW, g.padStart + len + padEnd);
+        placeHorizontalValues(g, fm.averageCharWidth());
+        g.padStart = g.capLow;
+        g.barWidth = g.padStart + std::max(len + g.capHigh, g.labelX.last() + g.labelW.last());
         g.height = g.titleH + thick + g.tickLen + style.rampLabelSpacing() + fm.height();
     }
+    g.width = std::max(titleW, g.barWidth);
     return g;
 }
 
@@ -246,7 +338,7 @@ void placeRamp(LegendLayoutResult::Box &box, const RampGeom &g, const Style &sty
         const qreal y0 = origin.y() + g.padStart;
         box.barRect = QRectF(x, y0, thick, len);
         for (int i = 0; i < n; ++i) {
-            const qreal t = qreal(i) / (n - 1);
+            const qreal t = g.labelT[i];
             const qreal y = box.barHighAtTop ? y0 + len * (1 - t) : y0 + len * t;
             if (g.tickLen > 0)
                 box.tickMarks.append(QLineF(x + thick, y, x + thick + g.tickLen, y));
@@ -268,11 +360,11 @@ void placeRamp(LegendLayoutResult::Box &box, const RampGeom &g, const Style &sty
         const qreal y = origin.y();
         box.barRect = QRectF(x0, y, len, thick);
         for (int i = 0; i < n; ++i) {
-            const qreal x = x0 + len * qreal(i) / (n - 1);
+            const qreal x = x0 + len * g.labelT[i];
             if (g.tickLen > 0)
                 box.tickMarks.append(QLineF(x, y + thick, x, y + thick + g.tickLen));
             box.tickLabels.append(
-                {QRectF(x - g.labelW[i] / 2.0, y + thick + g.tickLen + style.rampLabelSpacing(),
+                {QRectF(x0 + g.labelX[i], y + thick + g.tickLen + style.rampLabelSpacing(),
                         g.labelW[i] + 1, fh),
                  g.labels[i]});
         }
@@ -305,6 +397,10 @@ LegendLayoutResult run(const QList<LegendEntry> &entries, const Style &style, in
         return out;
 
     const bool wrap = style.labelOverflow() == Style::LabelOverflow::Wrap;
+    // A long name above a bar always goes on to the next line, so its units are never cut off.
+    const auto wraps = [&](const LegendEntry &e) {
+        return wrap || (e.kind == Kind::RampBar && style.rampShowTitle());
+    };
     const int maxLabel = style.maxLabelWidth();
     const int gap = style.symbolLabelSpacing();
     const int lineSpacing = style.lineSpacing();
@@ -352,7 +448,7 @@ LegendLayoutResult run(const QList<LegendEntry> &entries, const Style &style, in
         case Kind::Symbol:
         case Kind::RampBar:
         case Kind::Text:
-            mi.font = style.itemFont();
+            mi.font = e.kind == Kind::RampBar ? style.rampTitleFont() : style.itemFont();
             mi.align = toQt(style.itemAlignment());
             mi.indent = style.itemIndent();
             mi.gapAfter = style.rowSpacing();
@@ -379,15 +475,22 @@ LegendLayoutResult run(const QList<LegendEntry> &entries, const Style &style, in
         Measure &mi = m[i];
         const QFontMetrics fm(mi.font);
         const QString &label = entries[i].label;
+        // A color bar's name may be as wide as its bar.
+        int limit = maxLabel;
+        if (entries[i].kind == Kind::RampBar)
+            if (const RampParams rp = rampParams(entries[i], style); !rp.vertical)
+                limit = std::max(limit, rp.length);
         const int width =
-            fixedWidth > 0 ? textSpace(mi, subWidth(colFixed, gridColumns(entries[i]))) : maxLabel;
-        if (wrap) {
-            mi.lines = wrapText(label, mi.font, width, style.wrapString());
+            fixedWidth > 0 ? textSpace(mi, subWidth(colFixed, gridColumns(entries[i]))) : limit;
+        if (wraps(entries[i])) {
+            mi.lines = entries[i].kind == Kind::RampBar
+                           ? wrapBarName(entries[i], mi.font, width, style.wrapString())
+                           : wrapText(label, mi.font, width, style.wrapString());
             for (const QString &line : std::as_const(mi.lines))
                 mi.naturalTextW = std::max(mi.naturalTextW, fm.horizontalAdvance(line));
         } else {
             mi.lines = {label}; // shortened when placed, to the space it gets
-            mi.naturalTextW = std::min(fm.horizontalAdvance(label), maxLabel);
+            mi.naturalTextW = std::min(fm.horizontalAdvance(label), limit);
         }
         mi.height = std::max(mi.minHeight, textHeight(fm, int(mi.lines.size()), lineSpacing));
     }
@@ -400,8 +503,17 @@ LegendLayoutResult run(const QList<LegendEntry> &entries, const Style &style, in
         Measure &mi = m[i];
         if (e.label.isEmpty())
             mi.lines.clear();
-        const RampGeom g = rampGeometry(*e.ramp, rampParams(e, style), style, QFontMetrics(mi.font),
-                                        int(mi.lines.size()), mi.naturalTextW, lineSpacing);
+        const int titleHeight = mi.lines.isEmpty() ? 0
+                                                   : textHeight(QFontMetrics(mi.font),
+                                                                int(mi.lines.size()), lineSpacing);
+        RampParams rp = rampParams(e, style);
+        RampGeom g = rampGeometry(e, rp, style, titleHeight, mi.naturalTextW);
+        // A legend made narrower than a horizontal bar shortens the bar.
+        if (const int space = textSpace(mi, colFixed);
+            fixedWidth > 0 && !rp.vertical && g.barWidth > space) {
+            rp.length = std::max(40, rp.length - (g.barWidth - space));
+            g = rampGeometry(e, rp, style, titleHeight, mi.naturalTextW);
+        }
         mi.height = g.height;
         mi.naturalTextW = g.width;
         ramps.insert(i, g);
@@ -623,14 +735,15 @@ LegendLayoutResult run(const QList<LegendEntry> &entries, const Style &style, in
                                   ? QRectF(x0, y, cellW, h + after)
                                   : QRectF(hitLeft[c], y, hitRight[c] - hitLeft[c], h + after);
                 box.lines =
-                    wrap ? mi.lines
+                    wraps(entries[i]) ? mi.lines
                          : QStringList{fitLine(QFontMetrics(mi.font), entries[i].label, textW)};
                 if (const auto it = ramps.constFind(i); it != ramps.constEnd()) {
                     // The text goes above the bar; the bar fills the rest of the line.
-                    box.textRect = QRectF(textX, y, textW, std::max(0, it->titleH - 2));
+                    box.textRect = QRectF(textX, y, textW,
+                                          std::max(0, it->titleH - style.rampTitleSpacing()));
                     if (it->titleH == 0)
                         box.lines.clear();
-                    placeRamp(box, *it, style, QFontMetrics(mi.font),
+                    placeRamp(box, *it, style, QFontMetrics(rampValueFont(entries[i], style)),
                               QPointF(x0 + mi.indent, y + it->titleH));
                 }
                 out.boxes.append(box);
@@ -651,6 +764,18 @@ LegendLayoutResult run(const QList<LegendEntry> &entries, const Style &style, in
 }
 
 } // namespace
+
+QString rampTitle(const LegendRampSpec &spec, const LegendOverlayStyle &style)
+{
+    if (!style.rampShowTitle() || spec.title.isEmpty())
+        return {};
+    const QString units = tidyUnits(spec.units);
+    if (!style.rampUnitsInTitle() || units.isEmpty() ||
+        (usesLayerNumbers(spec, style) && !spec.numbers->suffix.isEmpty()))
+        return spec.title;
+    return QCoreApplication::translate("LegendLayout", "%1, %2", "color bar name, units")
+        .arg(spec.title, units);
+}
 
 LegendLayoutResult compute(const QList<LegendEntry> &entries, const LegendOverlayStyle &style,
                            int boxWidth)

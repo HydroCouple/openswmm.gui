@@ -66,6 +66,7 @@
 #include <QStackedWidget>
 #include "plugins/extensionmanager.h"
 #include "plugins/extensionpreferences.h"
+#include "plugins/registryservice.h"
 #include "ui/dialogs/installedextensionspage.h"
 #include <QVBoxLayout>
 
@@ -135,10 +136,41 @@ void PreferencesDialog::buildUi()
     // Keep the offline preference visible even when no extension is currently enabled.
     auto *extensionNetwork = new QWidget(this);
     auto *networkLayout = new QVBoxLayout(extensionNetwork);
-    auto *offline = new QCheckBox(tr("Work offline — disable extension network requests"), extensionNetwork);
+    auto *offline = new QCheckBox(
+        tr("Work offline — no catalogue checks and no extension network requests"), extensionNetwork);
     offline->setObjectName(QStringLiteral("extensionNetworkOffline"));
     offline->setChecked(QSettings().value(QStringLiteral("extensions/network/offline"), false).toBool());
     networkLayout->addWidget(offline);
+    // The plugin catalogue (Tools → Plugins → Browse): when it may be requested, and from where.
+    {
+        using openswmmvis::RegistryService;
+        auto *registry = RegistryService::instance();
+        auto *catalogue = new QGroupBox(tr("Plugin catalogue"), extensionNetwork);
+        auto *form = new QFormLayout(catalogue);
+        auto *policy = new QComboBox(catalogue);
+        policy->setObjectName(QStringLiteral("registryCheckPolicy"));
+        policy->addItem(tr("Ask before checking"), int(RegistryService::CheckPolicy::Ask));
+        policy->addItem(tr("Check at most once a day"), int(RegistryService::CheckPolicy::Daily));
+        policy->addItem(tr("Never check"), int(RegistryService::CheckPolicy::Never));
+        policy->setCurrentIndex(policy->findData(int(registry->checkPolicy())));
+        form->addRow(tr("Check"), policy);
+        auto *address = new QLineEdit(catalogue);
+        address->setObjectName(QStringLiteral("registryIndexUrl"));
+        address->setPlaceholderText(RegistryService::defaultIndexUrl());
+        address->setClearButtonEnabled(true);
+        if (registry->indexUrl() != RegistryService::defaultIndexUrl())
+            address->setText(registry->indexUrl());
+        form->addRow(tr("Catalogue address"), address);
+        auto *note = new QLabel(
+            tr("A check is one request for a public file. It carries no account and no "
+               "identifier, and nothing about you, your computer or your models. An organization "
+               "can enter the address of its own copy, so SWMMVis never leaves its network. "
+               "Leave the address empty to use the one HydroCouple publishes."),
+            catalogue);
+        note->setWordWrap(true);
+        form->addRow(note);
+        networkLayout->addWidget(catalogue);
+    }
     networkLayout->addStretch();
     // The EXTENSIONS section header: a row that cannot be chosen, styled as a caption. Its
     // empty page keeps each row's index equal to its page's index.
@@ -1518,6 +1550,26 @@ QWidget *PreferencesDialog::build3DViewPage()
     lf->addRow(tr("Sun brightness"), m_sunBrightnessSpin);
     outer->addWidget(lighting);
 
+    auto *ground = new QGroupBox(tr("Ground"), page);
+    auto *gf = new QFormLayout(ground);
+    m_onlineTerrainCombo = new QComboBox(ground);
+    m_onlineTerrainCombo->setObjectName(QStringLiteral("onlineTerrain"));
+    using OnlineTerrain = PreferencesManager::OnlineTerrain;
+    m_onlineTerrainCombo->addItem(tr("Ask"), int(OnlineTerrain::Ask));
+    m_onlineTerrainCombo->addItem(tr("Always"), int(OnlineTerrain::Always));
+    m_onlineTerrainCombo->addItem(tr("Never"), int(OnlineTerrain::Never));
+    m_onlineTerrainCombo->setToolTip(
+        tr("Whether the 3D view shows online terrain for a project that has no terrain and no 2D "
+           "mesh. You can also choose it for one project in the View tab's Ground list."));
+    gf->addRow(tr("Online terrain when a project has none"), m_onlineTerrainCombo);
+    auto *groundNote =
+        new QLabel(tr("Online terrain is downloaded from Mapterhorn (mapterhorn.com), which "
+                      "receives the area you view and your IP address, never your model."),
+                   ground);
+    groundNote->setWordWrap(true);
+    gf->addRow(groundNote);
+    outer->addWidget(ground);
+
     outer->addWidget(group);
     outer->addStretch(1);
     return page;
@@ -1999,6 +2051,7 @@ void PreferencesDialog::readFromManager()
     m_dragThresholdPxSpin->setValue(p->dragThresholdPx());
     m_clearOnMissBox->setChecked(p->clearSelectionOnMiss());
     m_lockPlanWhileEditingBox->setChecked(p->lockPlanWhileEditing());
+    m_onlineTerrainCombo->setCurrentIndex(m_onlineTerrainCombo->findData(int(p->onlineTerrain())));
     m_sunAzimuthSpin->setValue(p->sunAzimuth());
     m_sunAltitudeSpin->setValue(p->sunAltitude());
     m_shadingStrengthSpin->setValue(int(std::lround(p->shadingStrength() * 100.0)));
@@ -2276,6 +2329,8 @@ void PreferencesDialog::writeToManager()
     p->setDragThresholdPx(m_dragThresholdPxSpin->value());
     p->setClearSelectionOnMiss(m_clearOnMissBox->isChecked());
     p->setLockPlanWhileEditing(m_lockPlanWhileEditingBox->isChecked());
+    p->setOnlineTerrain(
+        PreferencesManager::OnlineTerrain(m_onlineTerrainCombo->currentData().toInt()));
     p->setSunAzimuth(m_sunAzimuthSpin->value());
     p->setSunAltitude(m_sunAltitudeSpin->value());
     p->setShadingStrength(m_shadingStrengthSpin->value() / 100.0);
@@ -2459,6 +2514,18 @@ void PreferencesDialog::writeToManager()
     savePrefix(m_prefixSubcatchment, QStringLiteral("subcatchment"));
     if (auto *offline = findChild<QCheckBox *>(QStringLiteral("extensionNetworkOffline")))
         QSettings().setValue(QStringLiteral("extensions/network/offline"), offline->isChecked());
+    if (auto *policy = findChild<QComboBox *>(QStringLiteral("registryCheckPolicy"))) {
+        using openswmmvis::RegistryService;
+        // Written only when changed, so opening Preferences does not answer the first-use
+        // question in the Plugins window on the user's behalf. A choice made here is an answer.
+        const auto chosen = RegistryService::CheckPolicy(policy->currentData().toInt());
+        if (chosen != RegistryService::instance()->checkPolicy()) {
+            RegistryService::instance()->setCheckPolicy(chosen);
+            RegistryService::instance()->setAsked(true);
+        }
+    }
+    if (auto *address = findChild<QLineEdit *>(QStringLiteral("registryIndexUrl")))
+        openswmmvis::RegistryService::instance()->setIndexUrl(address->text());
     m_installedExtensions->apply();
 }
 
@@ -2491,6 +2558,10 @@ void PreferencesDialog::onResetToDefaults()
 {
     if (auto *offline = findChild<QCheckBox *>(QStringLiteral("extensionNetworkOffline")))
         offline->setChecked(false);
+    if (auto *policy = findChild<QComboBox *>(QStringLiteral("registryCheckPolicy")))
+        policy->setCurrentIndex(0);
+    if (auto *address = findChild<QLineEdit *>(QStringLiteral("registryIndexUrl")))
+        address->clear();
     m_projectOpenDirectoryEdit->clear();
     // Defaults mirror the `k…` constants in preferencesmanager.cpp — not
     // shared via a header because the dialog also wants to show them as
@@ -2530,6 +2601,7 @@ void PreferencesDialog::onResetToDefaults()
     m_dragThresholdPxSpin->setValue(8);
     m_clearOnMissBox->setChecked(true);
     m_lockPlanWhileEditingBox->setChecked(false);
+    m_onlineTerrainCombo->setCurrentIndex(0); // Ask
     m_sunAzimuthSpin->setValue(315.0);
     m_sunAltitudeSpin->setValue(45.0);
     m_shadingStrengthSpin->setValue(65);

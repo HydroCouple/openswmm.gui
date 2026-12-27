@@ -46,7 +46,9 @@
 #include <QStyledItemDelegate>
 #include <QStatusBar>
 #include <QStyleFactory>
+#include <QToolBar>
 #include <QStyleOptionButton>
+#include <QStyleOptionComboBox>
 #include <QStyleOptionToolButton>
 #include <QTabBar>
 #include <QTimeZone>
@@ -192,6 +194,7 @@ private slots:
     void errorFieldShowsTheErrorWithoutABox();
     void statusBarIsAnInkBar();
     void statusBarFieldShowsTheBar();
+    void statusBarChipsShowTheirText();
     void dialogStatusBarsKeepTheDialogSurface();
     void popupsAndViewsAreStyled();
     void rowColorsFromTheModelSurviveTheSheet();
@@ -202,6 +205,7 @@ private slots:
     void readOnlyDateCellsShowOneDate();
     void primaryPropertyFillsTheButton();
     void ribbonMenuFacesShowTheChevronUnderTheLabel();
+    void toolbarSplitButtonsShowNoDarkMenuSegment();
     void autoSizedColumnsFitTheirSemiboldHeaders();
     void dockTitleButtonsAndTabsAreVisible();
     void checkAndRadioIndicatorsAreWhole();
@@ -447,6 +451,61 @@ void TestChromeStyle::statusBarFieldShowsTheBar()
             QVERIFY2(edge.alpha() == 0 || edge.rgb() == c.barSurface.rgb(),
                      qPrintable(edge.name(QColor::HexArgb)));
         }
+    }
+}
+
+/** @brief Phase 2 finding 5b: a capture of the status bar without ChromeStyle showed its Engine and
+ *  Flow units chips as empty boxes in the light scheme. Under ChromeStyle, as the app runs, a chip
+ *  shows the ink bar through its fill (the spec's white at 9 %) and its text stands off that fill,
+ *  in both schemes. */
+void TestChromeStyle::statusBarChipsShowTheirText()
+{
+    using namespace openswmmvis::ui;
+    const QString output = QStringLiteral(DOCK_CHROME_TEST_OUTPUT);
+    QVERIFY(QDir().mkpath(output));
+    qApp->setStyle(new ChromeStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
+    auto *theme = ThemeManager::instance();
+    theme->setContrastPreference(ThemeManager::Preference::Off);
+    for (const ThemeManager::Mode mode : {ThemeManager::Mode::Light, ThemeManager::Mode::Dark}) {
+        theme->setMode(mode);
+        theme->apply();
+        const ThemeColors &c = theme->colors();
+        const QString scheme = QLatin1String(mode == ThemeManager::Mode::Light ? "light" : "dark");
+        QWidget window;
+        auto *layout = new QVBoxLayout(&window);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto *bar = new QStatusBar(&window);
+        layout->addWidget(bar);
+        auto *combo = new QComboBox(bar);
+        combo->setProperty("chromeChip", true);
+        combo->addItem(QStringLiteral("CFS"));
+        combo->setFocusPolicy(Qt::NoFocus); // no focus ring over the fill being read
+        bar->addPermanentWidget(combo);
+        window.resize(300, 40);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const QImage image =
+            window.grab(QRect(combo->mapTo(&window, QPoint()), combo->size())).toImage();
+        QVERIFY(image.save(
+            QDir(output).filePath(QStringLiteral("status_bar_chip_%1.png").arg(scheme))));
+        const qreal dpr = image.devicePixelRatio();
+        const QColor fill = image.pixelColor(QPoint(3, combo->height() / 2) * dpr);
+        QVERIFY2(qAbs(qGray(fill.rgb()) - qGray(c.barSurface.rgb())) < 40,
+                 qPrintable(QStringLiteral("%1: chip fill %2 on bar %3")
+                                .arg(scheme, fill.name(), c.barSurface.name())));
+        // Text pixels in the field, the arrow left out.
+        QStyleOptionComboBox option;
+        option.initFrom(combo);
+        option.frame = combo->hasFrame();
+        option.subControls = QStyle::SC_All;
+        const QRect field = combo->style()->subControlRect(QStyle::CC_ComboBox, &option,
+                                                           QStyle::SC_ComboBoxEditField, combo);
+        const QRect pixels(field.topLeft() * dpr, field.size() * dpr);
+        int ink = 0;
+        for (int y = pixels.top(); y <= pixels.bottom(); ++y)
+            for (int x = pixels.left(); x <= pixels.right(); ++x)
+                ink += qAbs(qGray(image.pixel(x, y)) - qGray(fill.rgb())) > 60 ? 1 : 0;
+        QVERIFY2(ink > 20, qPrintable(QStringLiteral("%1: %2 text pixels").arg(scheme).arg(ink)));
     }
 }
 
@@ -971,6 +1030,49 @@ void TestChromeStyle::autoSizedColumnsFitTheirSemiboldHeaders()
  *  V2b rule gives it, and every dock tab has a line around it, rounded on top, as the tabs of the
  *  toolbox's own tab widget (Tools / History) have. Grabs and measurements go to the evidence
  *  folder. */
+/*! The profile toolbars' Save ▾ is a split button outside the ribbon. With no menu-button
+ *  rule its menu segment came out as a dark block in the manual's profile captures. Built
+ *  as the profile dialogs build it: a toolbar action with an icon and a menu. The block
+ *  shows only on a native display; under the offscreen platform this passes either way. */
+void TestChromeStyle::toolbarSplitButtonsShowNoDarkMenuSegment()
+{
+    qApp->setStyle(new ChromeStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
+    qApp->setStyleSheet(chromeStyleSheet(openswmmvis::ui::lightColors(), false));
+    QPixmap pixmap(16, 16);
+    pixmap.fill(Qt::gray);
+    QToolBar bar;
+    QAction *saveAction = bar.addAction(QIcon(pixmap), QStringLiteral("Save"));
+    auto *menu = new QMenu(&bar);
+    menu->addAction(QStringLiteral("Revert to saved"));
+    saveAction->setMenu(menu);
+    auto *save = qobject_cast<QToolButton *>(bar.widgetForAction(saveAction));
+    QVERIFY(save);
+    save->setPopupMode(QToolButton::MenuButtonPopup);
+    save->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    bar.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&bar));
+    save->clearFocus();
+
+    // Rendered as the manual's capture does: twice the scale, onto a transparent page.
+    QPixmap page(save->size() * 2);
+    page.setDevicePixelRatio(2.0);
+    page.fill(Qt::transparent);
+    save->render(&page, QPoint(), QRegion(), QWidget::DrawWindowBackground | QWidget::DrawChildren);
+    const QImage image = page.toImage();
+    // The menu segment is the button's right end; only its thin chevron may be dark.
+    const int segment =
+        2 * qMax(8, save->style()->pixelMetric(QStyle::PM_MenuButtonIndicator, nullptr, save));
+    int dark = 0;
+    int all = 0;
+    for (int y = 4; y < image.height() - 4; ++y)
+        for (int x = image.width() - segment; x < image.width() - 2; ++x, ++all) {
+            const QColor color = image.pixelColor(x, y);
+            dark += color.alpha() > 128 && color.lightness() < 90 ? 1 : 0;
+        }
+    QVERIFY2(all > 0 && dark * 3 < all,
+             qPrintable(QStringLiteral("%1 of %2 menu-segment pixels are dark").arg(dark).arg(all)));
+}
+
 void TestChromeStyle::dockTitleButtonsAndTabsAreVisible()
 {
     const QString output = QStringLiteral(DOCK_CHROME_TEST_OUTPUT);

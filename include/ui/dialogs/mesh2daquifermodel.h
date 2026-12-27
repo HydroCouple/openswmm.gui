@@ -93,6 +93,10 @@ public:
      * closureCodeAt().
      */
     [[nodiscard]] static QStringList closureTokens();
+    /** @brief What the windows call soilTokens(), in the same order. */
+    [[nodiscard]] static QStringList soilNames();
+    /** @brief What the windows call closureTokens(), in the same order. */
+    [[nodiscard]] static QStringList closureNames();
     /**
      * @brief Map a closure combo index to its engine enum.
      * @param[in] index One, two or three selects CLOSED_FORM, ENSLAVED or SIGMA.

@@ -313,6 +313,26 @@ private slots:
         QCOMPARE(tagged.front().ramp->lo, 0.0);
         QCOMPARE(tagged.front().ramp->hi, 10.0);
         QCOMPARE(tagged.front().ramp->unitsSuffix, QStringLiteral(" [mg/L]"));
+        // The bar's title: the variable's name and its units.
+        QCOMPARE(tagged.front().ramp->title, QStringLiteral("Groundwater chloride"));
+        QCOMPARE(tagged.front().ramp->units, QStringLiteral("mg/L"));
+        // On the surface a pollutant's own name says it all; other variables keep their label.
+        const auto titleOf = [&](const QString &dataset, const QString &species) {
+            auto surface = frame();
+            surface.descriptor.dataset = dataset;
+            surface.descriptor.species = species;
+            surface.descriptor.label = QStringLiteral("Surface — %1 — long name").arg(species);
+            surface.descriptor.domain = Mesh2DResultVariable::Domain::Surface;
+            bind(s, surface);
+            return s.legendSymbolItems(surface).front().ramp->title;
+        };
+        const QString concentration = QStringLiteral("Mesh2_face_species_conc");
+        QCOMPARE(titleOf(concentration, "TRACER"), QStringLiteral("TRACER"));
+        QCOMPARE(titleOf(concentration, "__WATER_AGE__"), QStringLiteral("Water age"));
+        QCOMPARE(titleOf(concentration, "__TEMPERATURE__"), QStringLiteral("Temperature"));
+        QCOMPARE(titleOf("Mesh2_face_buildup", "TRACER"),
+                 QStringLiteral("Surface — TRACER — long name"));
+        bind(s, f);
         QVERIFY(tagged.front().ramp->numbers.has_value());
         // Classified: class rows, no ramp.
         s.fillStyle()->setClassified(true);

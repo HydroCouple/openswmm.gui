@@ -123,6 +123,10 @@ public:
                     modelDirectory.filePath(modelDirectory.relativeFilePath(entry.stagedPath)),
                     entry.finalPath);
                 text.replace(entry.stagedPath, entry.finalPath);
+                // A bad row's error names its file as the .inp does, without a
+                // directory when the file sits beside the model.
+                text.replace(QFileInfo(entry.stagedPath).fileName(),
+                             QFileInfo(entry.finalPath).fileName());
             }
             return text;
         };

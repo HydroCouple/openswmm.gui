@@ -765,7 +765,10 @@ void MeshAttributeTableModel::rebuildColumns()
                             tr("Number of 1D nodes directly mapped to this cell."))
                       << ro(QStringLiteral("coupledNodes"), tr("Coupled 1D nodes"), UnitKind::None,
                             tr("Direct cell mappings from [2D_TRIANGLE_NODE_MAP]. Vertex couplings "
-                               "are displayed separately by Coupled Nodes."));
+                               "are displayed separately by Coupled Nodes."))
+                      << ro(QStringLiteral("roofs"), tr("Roof runoff from"), UnitKind::None,
+                            tr("Subcatchments whose runoff lands on this cell "
+                               "([2D_SUBCATCHMENT_CELL_MAP])."));
         m_firstCellParamCol = int(m_columnSpecs.size());
         // One column per registry entry, so a new per-cell parameter shows up
         // here the moment it is added to mesh::cellParamSpecs().
@@ -784,7 +787,8 @@ void MeshAttributeTableModel::rebuildColumns()
         m_columnSpecs << ro("corners", tr("Corner vertex IDs"))
                       << ro("ownerSource", tr("Ownership source"))
                       << ro("infilOrigin", tr("Infiltration assignment"))
-                      << ro("infilDestination", tr("Infiltration destination"));
+                      << ro("infilDestination", tr("Infiltration destination"))
+                      << ro("gw.zone", tr("Groundwater zone"));
         break;
     }
 }
@@ -1229,6 +1233,10 @@ QVariant MeshAttributeTableModel::data(const QModelIndex &index, int role) const
             const auto nodes = m_cellCoupledNodes.value(row);
             return nodes.isEmpty() ? tr("None") : nodes.join(QStringLiteral(", "));
         }
+        if (spec.key == QLatin1String("roofs")) {
+            const QStringList roofs = m_layer->roofsByCell().value(row);
+            return roofs.isEmpty() ? tr("None") : roofs.join(QStringLiteral(", "));
+        }
         if (spec.key == QLatin1String("Index"))
             return row;
         if (spec.key == QLatin1String("Vertices"))
@@ -1271,9 +1279,18 @@ QVariant MeshAttributeTableModel::data(const QModelIndex &index, int role) const
         // Per-cell parameter: unset reads back as the registry default, which
         // is what the engine would use; engine-pending keys have no value.
         const QByteArray key = spec.key.toUtf8();
+        if (key == "gw.zone") {
+            const auto &zones = m_layer->groundwaterZones();
+            const int zone = zones.zoneOfCell.value(row, -1);
+            return zone >= 0 ? zones.zones[zone].name : missing(tr("No aquifer rows."));
+        }
         const mesh::CellParamSpec *cs = mesh::cellParamSpec(key);
         if (!cs)
             return {};
+        if (key.startsWith("gw.")) {
+            const double v = m_layer->groundwaterCellValue(row, key);
+            return std::isfinite(v) ? v : missing(cs->tooltip);
+        }
         const bool diagnostic =
             key == "infil.owner" || key == "infil.conflict" || key.startsWith("surface.");
         if (!cs->enabled && !diagnostic)

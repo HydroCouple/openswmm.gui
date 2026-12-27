@@ -2,10 +2,11 @@
 
 /**
  * @file      test_particletracefile.cpp
- * @brief     Particle tracer sidecar file and job on a synthetic 2D results file.
+ * @brief     Particle tracer sidecar file, job and report on a synthetic 2D results file,
+ *            through the engine's particle tracking API.
  *
  * The fixture mimics the engine's Default2DOutputPlugin layout for the datasets
- * the tracer reads (mesh, time, depth, edge flux, Manning's n). Everything is
+ * the tracker reads (mesh, time, depth, edge flux, Manning's n). Everything is
  * written under PARTICLE_TRACE_GUI_TEST_OUTPUT so a reviewer can open it.
  *
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
@@ -13,7 +14,6 @@
  * @license   GPL-3.0-or-later
  */
 
-#include "io/mesh2dh5reader.h"
 #include "output/particletracefile.h"
 #include "output/particletracejob.h"
 #include "output/particletracereport.h"
@@ -46,24 +46,6 @@ particletrace_fixture::Fixture writeResults(const QString &name, int nx, int ny,
     return particletrace_fixture::writeResults(outputDir(), name, nx, ny, u, frames, stepSeconds,
                                                withEdgeFlux);
 }
-
-bool buildMesh(const QString &resultsPath, TracerMesh &mesh, QString *error)
-{
-    openswmmvis::io::Mesh2DH5Reader reader;
-    if (!reader.open(resultsPath)) {
-        *error = reader.lastError();
-        return false;
-    }
-    std::vector<double> vx, vy, vz;
-    std::vector<std::array<int, 4>> cells;
-    std::vector<std::array<int, 3>> triangles;
-    if (!reader.readMeshGeometry(vx, vy, vz) || !reader.readCells(cells) ||
-        !reader.readTriangles(triangles)) {
-        *error = reader.lastError();
-        return false;
-    }
-    return TracerMesh::build(vx, vy, cells, triangles, reader.triangleFaceMap(), mesh, error);
-}
 } // namespace
 
 class ParticleTraceFileTest : public QObject
@@ -78,225 +60,202 @@ private slots:
             dir.remove(entry);
     }
 
-    /** Frames written through the writer come back bit-identical through the reader. */
-    void writerAndReaderRoundTrip()
+    /** A job's trace comes back through the reader and the report: header, frames,
+     *  concentration, balance, exits, arrivals, totals and ranges. */
+    void jobOutputReadsBackThroughTheReaderAndReport()
     {
-        const auto fixture = writeResults("roundtrip_results.h5", 6, 3, {.5, 0}, 2, 60);
-        TracerMesh mesh;
-        QString error;
-        QVERIFY2(buildMesh(fixture.path, mesh, &error), qPrintable(error));
-        QCOMPARE(mesh.cellCount, 18);
-        QCOMPARE(mesh.triangleCount(), 36);
-        QVERIFY(mesh.manningN.empty());
-
-        TracerSettings settings;
-        settings.decayRate = .002;
-        settings.dispersion.source = DispersionSource::Elder;
-        settings.dispersion.fischerWidth = 12.5;
-        settings.seed = 42;
-        ReleaseSchedule schedule;
-        schedule.mode = ReleaseMode::Constant;
-        schedule.rate = .25;
-        schedule.duration = 120;
+        // 6 x 3 unit cells, uniform 0.17 m/s east, 4 frames 10 s apart, no dispersion: four
+        // particles released at x = 1 sit at x = 2.7 at frame 1 and x = 4.4 at frame 2, enter
+        // the east column (x >= 5) at t = 23.5 s and leave through the east boundary at
+        // t = 29.4 s, before frame 3. Arrivals are timed to the end of the tracker step they
+        // happen in, so a 1 s step cap puts them at 24 s.
+        const auto fixture = writeResults("roundtrip_results.h5", 6, 3, {.17, 0}, 4, 10);
+        ParticleTraceRequest request;
+        request.resultsPath = fixture.path;
+        request.outputPath = QDir(outputDir()).filePath("roundtrip_trace.h5");
+        request.settings.dispersion.fischerWidth = 12.5;
+        request.settings.limits.courant = .2;
+        request.settings.maxStep = 1;
+        request.settings.seed = 42;
+        request.schedule.mass = .6;
+        request.schedule.particleCount = 4;
         ReleaseSource source;
         source.kind = ReleaseSource::Kind::Segment;
         source.points[0] = {1, .5};
         source.points[1] = {1, 2.5};
         source.sourceId = 3;
-        ArrivalTarget target{"outlet", {5, 11, 17}};
-        TraceFileHeader header;
-        header.resultsPath = fixture.path;
-        header.resultsSize = QFileInfo(fixture.path).size();
-        header.resultsFrames = 2;
-        header.cellCount = mesh.cellCount;
-        header.crs = "EPSG:32632";
-        header.timeOriginDays = fixture.days[0];
-        header.extent = QRectF(0, 0, 6, 3);
-        header.settings = toJson(settings);
-        header.schedule = toJson(schedule);
-        header.sources.append(toJson(source));
-        header.targets.append(toJson(target));
-
-        const QString path = QDir(outputDir()).filePath("roundtrip_trace.h5");
-        ParticleTraceWriter writer;
-        QVERIFY2(writer.create(path, header, &error), qPrintable(error));
-        std::vector<TracerParticle> particles(4);
-        for (int i = 0; i < 4; ++i) {
-            auto &p = particles[size_t(i)];
-            p.id = quint32(i);
-            p.source = 3;
-            p.state = i == 3   ? ParticleState::Pending
-                      : i == 2 ? ParticleState::Stranded
-                               : ParticleState::Active;
-            p.position = {1.25 + i * .1, .75 + i * .2};
-            p.triangle = mesh.locate(p.position);
-            p.age = 10. * i;
-            p.mass = .1 * (i + 1);
-            p.speed = .5f * i;
-            p.depth = 1.f;
-        }
-        TracerOutputFrame frame;
-        frame.particles = &particles;
-        frame.resultFrame = 0;
-        frame.time = 0;
-        frame.concentration.assign(size_t(mesh.cellCount), 0.f);
-        frame.concentration[0] = 1.5f;
-        frame.balance[Released] = .6;
-        frame.balance[ActiveMass] = .3;
-        frame.balance[StrandedMass] = .3;
-        QVERIFY2(writer.appendFrame(frame, mesh, fixture.days[0], &error), qPrintable(error));
-        particles[3].state = ParticleState::Active;
-        particles[0].state = ParticleState::ExitedBoundary;
-        frame.resultFrame = 1;
-        frame.time = 60;
-        frame.concentration[0] = 0;
-        frame.concentration[7] = 2.5f;
-        QVERIFY2(writer.appendFrame(frame, mesh, fixture.days[1], &error), qPrintable(error));
-        TracerRunResult result;
-        result.balance = frame.balance;
-        result.boundaryExits[{11, 2}] = .1;
-        result.boundaryExits[{35, 0}] = .05;
-        result.couplingExits[4] = .2;
-        result.firstArrival = {{10.f, NAN, 20.f, NAN}};
-        result.arrivalMass = {{.1f, NAN, .25f, NAN}};
-        result.unplaced = 2;
-        result.heldWarnings = 5;
-        result.released[3] = {3, .6};
-        result.released[5] = {1, .25};
-        QVERIFY2(writer.finish(result, {target}, &error), qPrintable(error));
+        request.sources = {source};
+        request.targets = {{"outlet", {5, 11, 17}}};
+        std::atomic_bool cancel{false};
+        const auto reply = runParticleTrace(request, cancel);
+        QVERIFY2(reply.error.isEmpty(), qPrintable(reply.error));
+        QVERIFY(!reply.cancelled);
+        QCOMPARE(reply.outputPath, request.outputPath);
+        QCOMPARE(reply.result.outputFrames, 4);
+        QCOMPARE(reply.result.unplaced, 0);
+        QCOMPARE(reply.result.heldWarnings, 0);
+        QVERIFY(std::abs(reply.result.balance[Released] - .6) < 1e-9);
+        QVERIFY(std::abs(reply.result.balance[ExitedBoundaryMass] - .6) < 1e-9);
+        QCOMPARE(reply.result.released.at(3).first, 4);
+        QVERIFY(reply.result.couplingExits.empty());
+        double exited = 0;
+        for (const auto &[edge, mass] : reply.result.boundaryExits)
+            exited += mass;
+        QVERIFY(std::abs(exited - .6) < 1e-9);
 
         ParticleTraceReader reader;
-        QVERIFY2(reader.open(path, &error), qPrintable(error));
-        QCOMPARE(reader.frameCount(), 2);
-        QCOMPARE(reader.resultFrames(), (std::vector<int>{0, 1}));
+        QString error;
+        QVERIFY2(reader.open(request.outputPath, &error), qPrintable(error));
+        QVERIFY(reader.isOpen());
+        QCOMPARE(reader.path(), request.outputPath);
+        QCOMPARE(reader.frameCount(), 4);
+        QCOMPARE(reader.resultFrames(), (std::vector<int>{0, 1, 2, 3}));
         QCOMPARE(reader.timesDays(), fixture.days);
         const auto &h = reader.header();
-        QCOMPARE(h.resultsPath, fixture.path);
-        QCOMPARE(h.crs, QString("EPSG:32632"));
+        QCOMPARE(h.formatVersion, 1);
+        QCOMPARE(h.resultsPath, QFileInfo(fixture.path).absoluteFilePath());
+        QCOMPARE(h.resultsSize, QFileInfo(fixture.path).size());
+        QCOMPARE(h.resultsFrames, 4);
         QCOMPARE(h.cellCount, 18);
+        QVERIFY(h.crs.isEmpty()); // the fixture stores none
+        QCOMPARE(h.metresPerModelUnit, 1.);
+        QCOMPARE(h.timeOriginDays, fixture.days[0]);
         QCOMPARE(h.extent, QRectF(0, 0, 6, 3));
+        QCOMPARE(h.unplaced, 0);
+        QCOMPARE(h.heldWarnings, 0);
+        QCOMPARE(reply.header.extent, h.extent);
+        QCOMPARE(reply.header.released, h.released);
         const auto settingsBack = settingsFromJson(h.settings);
-        QCOMPARE(settingsBack.decayRate, .002);
-        QCOMPARE(int(settingsBack.dispersion.source), int(DispersionSource::Elder));
         QCOMPARE(settingsBack.dispersion.fischerWidth, 12.5);
+        QCOMPARE(settingsBack.limits.courant, .2);
+        QCOMPARE(settingsBack.maxStep, 1.);
         QCOMPARE(settingsBack.seed, quint64(42));
+        QCOMPARE(int(settingsBack.dispersion.source), int(DispersionSource::Constant));
         const auto scheduleBack = scheduleFromJson(h.schedule);
-        QCOMPARE(int(scheduleBack.mode), int(ReleaseMode::Constant));
-        QCOMPARE(scheduleBack.rate, .25);
+        QCOMPARE(int(scheduleBack.mode), int(ReleaseMode::Pulse));
+        QCOMPARE(scheduleBack.mass, .6);
+        QCOMPARE(scheduleBack.particleCount, 4);
+        QCOMPARE(h.sources.size(), 1);
         const auto sourceBack = sourceFromJson(h.sources[0].toObject());
         QCOMPARE(int(sourceBack.kind), int(ReleaseSource::Kind::Segment));
+        QCOMPARE(sourceBack.points[0], QPointF(1, .5));
         QCOMPARE(sourceBack.points[1], QPointF(1, 2.5));
         QCOMPARE(sourceBack.sourceId, 3);
         QCOMPARE(reader.targetNames(), QStringList{"outlet"});
         QCOMPARE(targetFromJson(h.targets[0].toObject()).cells, (std::vector<int>{5, 11, 17}));
+        QCOMPARE(h.released.size(), 1);
+        QCOMPARE(h.released[0].toObject().value("source_id").toInt(), 3);
+        QCOMPARE(h.released[0].toObject().value("particles").toInt(), 4);
+        QVERIFY(std::abs(h.released[0].toObject().value("mass").toDouble() - .6) < 1e-9);
 
         ParticleFrameData data;
         QVERIFY2(reader.readFrame(0, data, &error), qPrintable(error));
-        QCOMPARE(data.size(), 3); // the pending particle is not stored
+        QCOMPARE(data.size(), 0); // frame 0 is published before the release
         QCOMPARE(data.resultFrame, 0);
-        QCOMPARE(data.timeDays, fixture.days[0]);
-        for (int i = 0; i < 3; ++i) {
-            QCOMPARE(data.id[size_t(i)], quint32(i));
+        QVERIFY2(reader.readFrame(1, data, &error), qPrintable(error));
+        QCOMPARE(data.size(), 4);
+        QCOMPARE(data.resultFrame, 1);
+        QCOMPARE(data.timeDays, fixture.days[1]);
+        for (int i = 0; i < 4; ++i) {
             QCOMPARE(data.source[size_t(i)], quint16(3));
-            QCOMPARE(data.state[size_t(i)],
-                     quint8(particles[size_t(i)].state == ParticleState::Stranded
-                                ? ParticleState::Stranded
-                                : ParticleState::Active));
-            QCOMPARE(data.cell[size_t(i)],
-                     mesh.triangleCell[size_t(particles[size_t(i)].triangle)]);
-            QCOMPARE(data.x[size_t(i)], 1.25 + i * .1);
-            QCOMPARE(data.y[size_t(i)], .75 + i * .2);
-            QCOMPARE(data.age[size_t(i)], float(10. * i));
-            QCOMPARE(data.mass[size_t(i)], float(.1 * (i + 1)));
-            QCOMPARE(data.speed[size_t(i)], .5f * i);
+            QCOMPARE(data.state[size_t(i)], quint8(ParticleState::Active));
+            QVERIFY2(std::abs(data.x[size_t(i)] - 2.7) < 1e-6,
+                     qPrintable(QString::number(data.x[size_t(i)])));
+            QVERIFY(data.y[size_t(i)] > .5 && data.y[size_t(i)] < 2.5);
+            QCOMPARE(data.cell[size_t(i)], 2 + 6 * int(data.y[size_t(i)]));
+            QCOMPARE(data.age[size_t(i)], 10.f);
+            QVERIFY(std::abs(data.mass[size_t(i)] - .15f) < 1e-6f);
+            QVERIFY(std::abs(data.speed[size_t(i)] - .17f) < 1e-4f);
             QCOMPARE(data.depth[size_t(i)], 1.f);
         }
-        QVERIFY2(reader.readFrame(1, data, &error), qPrintable(error));
-        QCOMPARE(data.size(), 3); // 0 exited, 3 became active
-        QCOMPARE(data.id, (std::vector<quint32>{1, 2, 3}));
+        QVERIFY2(reader.readFrame(2, data, &error), qPrintable(error));
+        QCOMPARE(data.size(), 4);
+        for (double x : data.x)
+            QVERIFY2(std::abs(x - 4.4) < 1e-6, qPrintable(QString::number(x)));
+        QVERIFY2(reader.readFrame(3, data, &error), qPrintable(error));
+        QCOMPARE(data.size(), 0); // all left through the east boundary at t = 29.4 s
+        QVERIFY(!reader.readFrame(4, data));
+
         std::vector<float> concentration;
         QVERIFY(reader.readConcentration(1, concentration, &error));
         QCOMPARE(int(concentration.size()), 18);
-        QCOMPARE(concentration[7], 2.5f);
-        QCOMPARE(concentration[0], 0.f);
+        double total = 0;
+        for (float c : concentration)
+            total += c; // 0.15 per particle in 1 m3 of water each
+        QVERIFY2(std::abs(total - .6) < 1e-5, qPrintable(QString::number(total)));
         std::vector<double> balance;
         QStringList terms;
         QVERIFY(reader.readBalance(balance, terms, &error));
         QCOMPARE(terms.size(), BalanceTermCount);
         QCOMPARE(terms[Released], QString("released"));
-        QCOMPARE(int(balance.size()), 2 * BalanceTermCount);
-        QCOMPARE(balance[size_t(BalanceTermCount + Released)], .6);
+        QCOMPARE(int(balance.size()), 4 * BalanceTermCount);
+        QCOMPARE(balance[Released], 0.);
+        QVERIFY(std::abs(balance[BalanceTermCount + Released] - .6) < 1e-9);
+        QVERIFY(std::abs(balance[BalanceTermCount + ActiveMass] - .6) < 1e-9);
+        QVERIFY(std::abs(balance[3 * BalanceTermCount + ExitedBoundaryMass] - .6) < 1e-9);
         std::vector<int> triangle, edge, cell;
         std::vector<double> mass;
         QVERIFY(reader.readBoundaryExits(triangle, edge, mass, &error));
-        QCOMPARE(triangle, (std::vector<int>{11, 35}));
-        QCOMPARE(edge, (std::vector<int>{2, 0}));
-        QCOMPARE(mass, (std::vector<double>{.1, .05}));
+        QCOMPARE(triangle.size(), mass.size());
+        QCOMPARE(edge.size(), mass.size());
+        QVERIFY(!mass.empty());
+        total = 0;
+        for (double m : mass)
+            total += m;
+        QVERIFY(std::abs(total - .6) < 1e-9);
         QVERIFY(reader.readCouplingExits(cell, mass, &error));
-        QCOMPARE(cell, (std::vector<int>{4}));
-        QCOMPARE(mass, (std::vector<double>{.2}));
+        QVERIFY(cell.empty());
+        QVERIFY(mass.empty());
         std::vector<float> arrivals;
         QVERIFY(reader.readArrivals(0, arrivals, &error));
         QCOMPARE(int(arrivals.size()), 4);
-        QCOMPARE(arrivals[0], 10.f);
-        QVERIFY(std::isnan(arrivals[1]));
+        for (float t : arrivals) // (5 - 1) / 0.17 = 23.5 s, at the end of that 1 s step
+            QVERIFY2(t > 23.9 && t < 24.1, qPrintable(QString::number(t)));
         QVERIFY(!reader.readArrivals(1, arrivals));
         std::vector<float> arrivalMass;
         QVERIFY(reader.readArrivalMass(0, arrivalMass, &error));
         QCOMPARE(int(arrivalMass.size()), 4);
-        QCOMPARE(arrivalMass[2], .25f);
-        QVERIFY(std::isnan(arrivalMass[1]));
+        for (float m : arrivalMass)
+            QVERIFY(std::abs(m - .15f) < 1e-6f);
         QVERIFY(!reader.readArrivalMass(1, arrivalMass));
-        QCOMPARE(h.unplaced, 2);
-        QCOMPARE(h.heldWarnings, 5);
-        QCOMPARE(reader.ranges().at("age"), std::make_pair(0.f, 30.f));
-        QCOMPARE(reader.ranges().at("mass"), std::make_pair(.1f, .4f));
-        // Over every cell of every frame, the dry and the empty ones included.
-        QCOMPARE(reader.ranges().at("concentration"), std::make_pair(0.f, 2.5f));
-        // What each release source placed over the run, by source id.
-        QCOMPARE(h.released,
-                 (QJsonArray{QJsonObject{{"source_id", 3}, {"particles", 3}, {"mass", .6}},
-                             QJsonObject{{"source_id", 5}, {"particles", 1}, {"mass", .25}}}));
+        QCOMPARE(reader.ranges().at("age"), std::make_pair(10.f, 20.f));
+        QVERIFY(std::abs(reader.ranges().at("mass").first - .15f) < 1e-6f);
+        QVERIFY(std::abs(reader.ranges().at("mass").second - .15f) < 1e-6f);
+        QCOMPARE(reader.ranges().at("depth"), std::make_pair(1.f, 1.f));
+        // Over every cell of every frame, the empty ones included.
+        QCOMPARE(reader.ranges().at("concentration").first, 0.f);
+        QVERIFY(reader.ranges().at("concentration").second > 0.f);
 
-        // The report: the stored balance at every frame, what each source placed, the arrivals
+        // The report: the stored balance at every frame, what the source placed, the arrivals
         // timed from each particle's release.
         ParticleTraceReport report;
         QVERIFY2(buildParticleTraceReport(reader, report, &error), qPrintable(error));
         QCOMPARE(report.timesDays, fixture.days);
-        QCOMPARE(int(report.balance.size()), 2);
-        for (int f = 0; f < 2; ++f) {
-            for (int term = 0; term < BalanceTermCount; ++term)
-                QCOMPARE(report.balance[size_t(f)][size_t(term)],
-                         balance[size_t(f * BalanceTermCount + term)]);
-            QVERIFY(std::abs(report.closure(f)) < 1e-12);
-        }
-        QCOMPARE(int(report.sources.size()), 2);
+        QCOMPARE(int(report.balance.size()), 4);
+        for (int f = 0; f < 4; ++f)
+            QVERIFY(std::abs(report.closure(f)) < 1e-9);
+        QCOMPARE(int(report.sources.size()), 1);
         QCOMPARE(report.sources[0].sourceId, 3);
         QCOMPARE(int(report.sources[0].kind), int(ReleaseSource::Kind::Segment));
-        QCOMPARE(report.sources[0].particles, 3);
-        QCOMPARE(report.sources[0].mass, .6);
-        QCOMPARE(report.sources[1].sourceId, 5);
-        QCOMPARE(report.sources[1].particles, 1);
+        QCOMPARE(report.sources[0].particles, 4);
+        QVERIFY(std::abs(report.sources[0].mass - .6) < 1e-9);
         QCOMPARE(report.releasedParticles, 4);
         QCOMPARE(int(report.arrivals.size()), 1);
         const auto &arrival = report.arrivals.front();
         QCOMPARE(arrival.name, QString("outlet"));
         QCOMPARE(arrival.cells, 3);
-        QCOMPARE(arrival.particles, 2);
-        QCOMPARE(arrival.share, .5);
-        QVERIFY(std::abs(arrival.mass - .35) < 1e-6);
-        const double first = (10 - scheduleBack.releaseTime(0)) / 3600.;
-        const double last = (20 - scheduleBack.releaseTime(2)) / 3600.;
-        QVERIFY(std::abs(arrival.firstHours - first) < 1e-9);
-        QVERIFY(std::abs(arrival.lastHours - last) < 1e-9);
-        QVERIFY(std::abs(arrival.medianHours - (first + last) / 2) < 1e-9);
-        QVERIFY(std::abs(arrival.meanHours - (first + last) / 2) < 1e-9);
-        QCOMPARE(report.unplaced, 2);
-        QCOMPARE(report.heldWarnings, 5);
+        QCOMPARE(arrival.particles, 4);
+        QCOMPARE(arrival.share, 1.);
+        QVERIFY(std::abs(arrival.mass - .6) < 1e-6);
+        QVERIFY(arrival.firstHours > 23.9 / 3600. && arrival.lastHours < 24.1 / 3600.);
+        QCOMPARE(report.unplaced, 0);
+        QCOMPARE(report.heldWarnings, 0);
 
         // A trace written before the totals, the arrival mass and the warnings were stored opens
         // without them; its report says so.
         reader.close();
+        QVERIFY(!reader.isOpen());
+        const QString path = request.outputPath;
         const hid_t file = H5Fopen(QFile::encodeName(path).constData(), H5F_ACC_RDWR, H5P_DEFAULT);
         QVERIFY(file >= 0);
         QVERIFY(H5Adelete(file, "released_json") >= 0);
@@ -308,16 +267,25 @@ private slots:
         QVERIFY2(older.open(path, &error), qPrintable(error));
         QVERIFY(older.header().released.isEmpty());
         QCOMPARE(older.header().unplaced, -1);
-        QCOMPARE(older.frameCount(), 2);
+        QCOMPARE(older.header().heldWarnings, -1);
+        QCOMPARE(older.frameCount(), 4);
+        QVERIFY(older.readArrivals(0, arrivals, &error));
+        QVERIFY(!older.readArrivalMass(0, arrivalMass));
         ParticleTraceReport olderReport;
         QVERIFY2(buildParticleTraceReport(older, olderReport, &error), qPrintable(error));
         QCOMPARE(int(olderReport.sources.size()), 1);
         QCOMPARE(olderReport.sources[0].particles, -1);
         QCOMPARE(olderReport.releasedParticles, scheduleBack.particleCount);
-        QCOMPARE(olderReport.arrivals.front().particles, 2);
+        QCOMPARE(olderReport.arrivals.front().particles, 4);
         QCOMPARE(olderReport.arrivals.front().mass, -1.);
         QCOMPARE(olderReport.unplaced, -1);
         QCOMPARE(olderReport.heldWarnings, -1);
+
+        // A results file is not a trace.
+        ParticleTraceReader wrong;
+        QVERIFY(!wrong.open(fixture.path, &error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!wrong.isOpen());
     }
 
     /** The job reads a results file, tracks, and writes a trace beside it. */

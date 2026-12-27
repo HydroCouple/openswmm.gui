@@ -30,6 +30,7 @@
 #include "sdk/IProcessNetworkSettings.hpp"
 #include "sdk/IModelFiles.hpp"
 #include "sdk/IStatusBarItems.hpp"
+#include "sdk/IScenarioService.hpp"
 #include "sdk/IModelInstance.hpp"
 #include "sdk/IProject.hpp"
 #include <QHash>
@@ -95,6 +96,14 @@ struct ExtensionUiBridge {
         attachResults; ///< Attach a saved results file to an exact model generation's map.
     std::function<bool(const QString &, QString *)>
         openModelFile; ///< Open a model or project file as File > Open does.
+    std::function<OpenSWMM::Sdk::ScenarioState(const QUuid &)>
+        scenarioState; ///< Copy an open model's scenario state.
+    std::function<bool(const QUuid &, const QString &, const QString &,
+                       std::function<void(const OpenSWMM::Sdk::ScenarioResult &)>, QString *)>
+        createScenario; ///< Start a scenario where a Ready model's working copy is; make it current.
+    std::function<bool(const QUuid &, const QString &,
+                       std::function<void(const OpenSWMM::Sdk::ScenarioResult &)>, QString *)>
+        commitScenario; ///< Save a Ready model and commit it with a whole message.
     std::function<QList<QVariantMap>(OpenSWMM::Sdk::IModelInstance *, const QString &)>
         plotVariables; ///< Active-result descriptor catalog.
     std::function<bool(OpenSWMM::Sdk::IModelInstance *, const QString &, const QString &,
@@ -144,10 +153,11 @@ class GuiExtensionHost final : public QObject,
                                public OpenSWMM::Sdk::IResultsAttachment,
                                public OpenSWMM::Sdk::IProcessNetworkSettings,
                                public OpenSWMM::Sdk::IModelFiles,
-                               public OpenSWMM::Sdk::IStatusBarItems
+                               public OpenSWMM::Sdk::IStatusBarItems,
+                               public OpenSWMM::Sdk::IScenarioService
 {
     Q_OBJECT
-    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IRunParticipants OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings OpenSWMM::Sdk::IModelFiles OpenSWMM::Sdk::IStatusBarItems)
+    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IRunParticipants OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings OpenSWMM::Sdk::IModelFiles OpenSWMM::Sdk::IStatusBarItems OpenSWMM::Sdk::IScenarioService)
 public:
     /** @brief Construct one extension's namespaced implementation of host services.
      * @param[in] id Validated extension identity.
@@ -257,6 +267,18 @@ public:
                         QString *error = nullptr) override;
     /** @copydoc OpenSWMM::Sdk::IModelFiles::openModelFile */
     bool openModelFile(const QString &path, QString *error = nullptr) override;
+    /** @copydoc OpenSWMM::Sdk::IScenarioService::scenarioState */
+    OpenSWMM::Sdk::ScenarioState scenarioState(const QUuid &sessionId) const override;
+    /** @copydoc OpenSWMM::Sdk::IScenarioService::createScenario */
+    bool createScenario(const QUuid &sessionId, quint64 loadGeneration, const QString &name,
+                        const QString &description, QObject *context,
+                        std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done,
+                        QString *error = nullptr) override;
+    /** @copydoc OpenSWMM::Sdk::IScenarioService::commit */
+    bool commit(const QUuid &sessionId, quint64 loadGeneration, const QString &summary,
+                const QString &details, const QString &tool, QObject *context,
+                std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done,
+                QString *error = nullptr) override;
     /** @copydoc OpenSWMM::Sdk::IStatusBarItems::setStatusBarItem */
     bool setStatusBarItem(const QString &id, const QString &text,
                           const QString &toolTip = {}) override;
@@ -526,6 +548,9 @@ protected:
 
 private:
     struct Job;
+    /** @brief Check a scenario call's target: the GUI thread, a Ready and current generation
+     * that is not saving. @param[out] error Refusal text. @return True when it may go on. */
+    bool readyForScenarios(const QUuid &sessionId, quint64 loadGeneration, QString *error) const;
     /** @brief GUI-thread state for one owned shared-progress operation. */
     struct ProgressOperation {
         QPointer<QObject> context; ///< Required owner lifetime, never dereferenced off-thread.

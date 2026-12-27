@@ -73,6 +73,12 @@ public:
     QList<GuiExtensionRecord> records() const { return mRecords; }
     /** @brief Resolve app, user-data and additional extension directories. @return Search paths in precedence order. */
     QStringList directories() const;
+    /// Where extensions installed from the plugin catalogue are kept. Their libraries are
+    /// listed only from receipts, and loaded only while each still has its receipt's SHA-256.
+    void setComponentStore(const class ComponentStore *store) { mStore = store; }
+    /// Why a library must not be installed as a SWMMVis extension, or nothing if it may.
+    /// Reads the metadata embedded in the file; does not load it.
+    QString installProblem(const QString &path) const;
     /** @brief Persist an existing canonical directory and rescan metadata.
      * @param[in] path Local directory; nonexistent paths are ignored.
      * @note Rescanning never loads a newly discovered native library during this session. */
@@ -102,9 +108,13 @@ private:
     struct Loaded;
     OpenSWMM::Sdk::CompatibilityManifest mManifest;
     QSettings *mSettings;
+    const class ComponentStore *mStore = nullptr; ///< Borrowed; may be none.
     QList<GuiExtensionRecord> mRecords;
     std::vector<std::unique_ptr<Loaded>> mLoaded;
     QHash<QString, QString> mFailures, mWarnings;
+    /// For a library in the component store: its size and time when it was last hashed, and
+    /// what the check said, so that a rescan in the same session does not hash it again.
+    QHash<QString, QPair<QString, QString>> mVouched;
     bool mStarted = false, mSafeMode = false;
 };
 }

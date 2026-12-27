@@ -19,6 +19,8 @@
 #include "map/spatialreferencesystem.h"
 
 #include <QDir>
+#include <QGuiApplication>
+#include <QScreen>
 #include <cpl_error.h>
 #include <QTest>
 
@@ -61,6 +63,7 @@ private slots:
     void renderOnlyChangeFramesDataInNewCrs();
     void basemapOnlyKeepsLookingAtTheSamePlace();
     void changeToLocalCrsAsksGdalForNoTransform();
+    void localCrsInFeetMeasuresInMetres();
 };
 
 /** @brief Verify changing only canvas CRS refits projected data within the same undo transaction and restores framing through undo/redo. */
@@ -147,6 +150,29 @@ void TestCrsChangeView::changeToLocalCrsAsksGdalForNoTransform()
     CPLPopErrorHandler();
     QVERIFY(canvas.canvasSRS() && canvas.canvasSRS()->isLocal());
     QCOMPARE(gdalErrors, 0);
+}
+
+/** @brief Verify a model's local CRS in feet measures ground distance in meters: a foot per pixel
+ *  is 0.3048 m per pixel (the scale bar and the 1:N scale read the same ground span), so feet are
+ *  not labeled as meters, and a 1:N scale set on the canvas frames the feet per pixel it says. */
+void TestCrsChangeView::localCrsInFeetMeasuresInMetres()
+{
+    MapCanvas canvas;
+    canvas.resize(800, 600);
+    canvas.setCanvasSRS(SpatialReferenceSystem::localFromMapUnits(QStringLiteral("FEET")), true);
+    canvas.setExtent(MapExtent(0.0, 0.0, 800.0, 600.0), false);
+    const double feetPerPixel = canvas.extent().width() / canvas.width();
+    // As scaleDenominator() reads the DPI of a canvas in no window: the primary screen's.
+    const double metresPerScreenPixel =
+        0.0254 / QGuiApplication::primaryScreen()->logicalDotsPerInchX();
+    const double expected = feetPerPixel * 0.3048006096012192 / metresPerScreenPixel;
+    QVERIFY2(
+        qAbs(canvas.scaleDenominator() / expected - 1.0) < 1e-9,
+        qPrintable(
+            QStringLiteral("1:%1, expected 1:%2").arg(canvas.scaleDenominator()).arg(expected)));
+
+    canvas.setScaleDenominator(2.0 * canvas.scaleDenominator());
+    QVERIFY(qAbs(canvas.extent().width() / canvas.width() - 2.0 * feetPerPixel) < 1e-9);
 }
 
 QTEST_MAIN(TestCrsChangeView)

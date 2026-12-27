@@ -1947,7 +1947,7 @@ void OpenSWMMVisMapToolSelect::showContextMenu(const QPoint &pixel)
         }
         MapExtent zoom(x0, y0, x1, y1);
         if (zoom.isValid())
-            m_canvas->setExtent(zoom);
+            m_canvas->zoomToObject(combined, zoom);
     } else if (picked == actDelete && hitLayer) {
         // Select only the right-clicked object then delegate to the
         // shared delete handler (which confirms and builds the command).

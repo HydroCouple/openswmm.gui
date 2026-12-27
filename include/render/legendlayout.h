@@ -97,6 +97,13 @@ namespace LegendLayout
 [[nodiscard]] LegendLayoutResult compute(const QList<LegendEntry> &entries,
                                          const LegendOverlayStyle &style, int boxWidth = 0);
 
+/** @brief What a color bar is called: its name, then its units when the style writes them there
+ *  ("Tracer, mg/L"). Units the layer's own number format adds stay on the values instead.
+ * @param spec Color ramp.
+ * @param style Legend style.
+ * @return The name; empty when the style shows none or the layer gives none. */
+[[nodiscard]] QString rampTitle(const LegendRampSpec &spec, const LegendOverlayStyle &style);
+
 /** @brief Space a symbol needs in the legend.
  *
  * The slot is at least the symbol width and height (the line's own, else the style's, else the

@@ -535,7 +535,8 @@ SelectByLocationResult SelectByLocationEngine::run(const SelectByLocationSnapsho
     QVector<QRectF> boxes;
     boxes.reserve(snap.targets.size());
     for (const Shape &t : snap.targets)
-        boxes.append(finite(t.bbox) ? t.bbox.adjusted(-eps, -eps, eps, eps) : QRectF());
+        boxes.append(finite(t.bbox) ? t.bbox.adjusted(-eps, -eps, eps, eps)
+                                    : QRectF(0.0, 0.0, -1.0, -1.0)); // negative: the grid skips it
     MeshSpatialGrid grid;
     grid.rebuild(boxes);
     QVector<int> everyTarget;

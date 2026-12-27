@@ -181,10 +181,9 @@ void StatsSummaryPanel::setModel(ComparisonPlotModel *model)
         disconnect(m_model, nullptr, this, nullptr);
     m_model = model;
     if (m_model) {
-        connect(m_model, &ComparisonPlotModel::seriesAdded, this, &StatsSummaryPanel::refresh);
-        connect(m_model, &ComparisonPlotModel::seriesRemoved, this, &StatsSummaryPanel::refresh);
+        // Not seriesAdded, seriesRemoved or runSourceRemoved: rowsChanged follows each of them,
+        // and every refresh rebuilds every tab.
         connect(m_model, &ComparisonPlotModel::runSourceAdded, this, &StatsSummaryPanel::refresh);
-        connect(m_model, &ComparisonPlotModel::runSourceRemoved, this, &StatsSummaryPanel::refresh);
         connect(m_model, &ComparisonPlotModel::rowsChanged, this, &StatsSummaryPanel::refresh);
         connect(m_model, &ComparisonPlotModel::baselineChanged, this, &StatsSummaryPanel::refresh);
     }
@@ -207,7 +206,14 @@ void StatsSummaryPanel::refresh()
 
 void StatsSummaryPanel::rebuildTabs()
 {
-    m_tabs->clear();
+    // QTabWidget::clear() only takes the pages out; the old tables would stay as hidden children
+    // until the panel closes (issue #28). deleteLater, as a header menu of one may be open.
+    while (m_tabs->count() > 0) {
+        QWidget *page = m_tabs->widget(0);
+        m_tabs->removeTab(0);
+        page->setParent(nullptr); // out of the tabs now: each page switch walks the tabs' children
+        page->deleteLater();
+    }
     if (!m_model)
         return;
     const auto &rows = m_model->rows();

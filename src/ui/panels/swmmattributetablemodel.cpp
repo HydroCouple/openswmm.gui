@@ -19,6 +19,7 @@
 #include <QDir>
 
 #include "core/unitsystem.h"
+#include "layers/roofdelivery.h"
 #include "layers/gwsourcesummary.h"  // G5 — node Groundwater Sources cell
 #include "layers/swmmresultslayer.h" // dynamics columns' output source
 #include "render/sublayers/feature/featuresublayer.h"      // R4: the row's attribute
@@ -4512,23 +4513,11 @@ QVariant SWMMAttributeTableModel::data(const QModelIndex &index, int role) const
                     if (const char *id = swmm_gage_id(eng, g))
                         dref.currentName = QString::fromUtf8(id);
             } else {
-                dref.kind = DataObjectRef::SubcatchOutlet;
-                int sc = -1;
-                if (swmm_subcatch_get_outlet_subcatch(eng, sIdx, &sc) == SWMM_OK && sc >= 0) {
-                    dref.outletTarget = DataObjectRef::SubcatchmentOutlet;
-                    if (const char *id = swmm_subcatch_id(eng, sc))
-                        dref.currentName = QString::fromUtf8(id);
-                } else {
-                    dref.outletTarget = DataObjectRef::NodeOutlet;
-                    int nd = -1;
-                    if (swmm_subcatch_get_outlet(eng, sIdx, &nd) == SWMM_OK && nd >= 0)
-                        if (const char *id = swmm_node_id(eng, nd))
-                            dref.currentName = QString::fromUtf8(id);
-                }
+                dref = openswmmvis::roof::readOutlet(eng, m_layer, sIdx);
             }
             if (role == Qt::EditRole) return QVariant::fromValue(dref);
             if (dref.kind == DataObjectRef::SubcatchOutlet && !dref.currentName.isEmpty())
-                return (dref.outletTarget == DataObjectRef::SubcatchmentOutlet ? tr("Subcatchment: %1") : tr("Node: %1")).arg(dref.currentName);
+                return openswmmvis::roof::outletLabel(dref);
             return openswmmvis::optionalAttributeName(dref.currentName);
         }
 
@@ -5299,6 +5288,15 @@ bool runoffReferenceValid(SWMM_Engine engine, const DataObjectRef &ref, const QS
     if (ref.kind == DataObjectRef::Snowpack) return swmm_snowpack_index(engine, name.constData()) >= 0;
     if (ref.kind == DataObjectRef::Aquifer) return swmm_aquifer_index(engine, name.constData()) >= 0;
     if (ref.kind != DataObjectRef::SubcatchOutlet) return true;
+    if (ref.outletTarget == DataObjectRef::CellsOutlet) {
+        // The engine checks the cells against its mesh when they are written.
+        double sum = 0;
+        for (const auto &row : ref.outletCells) {
+            if (row.first < 0 || !(row.second > 0)) return false;
+            sum += row.second;
+        }
+        return ref.outletCells.isEmpty() || std::abs(sum - 1) <= 1e-6;
+    }
     if (swmm_node_index(engine, name.constData()) >= 0 && swmm_subcatch_index(engine, name.constData()) >= 0) return false;
     if (ref.outletTarget != DataObjectRef::SubcatchmentOutlet && swmm_node_index(engine, name.constData()) >= 0) return true;
     if (ref.outletTarget == DataObjectRef::NodeOutlet) return false;
@@ -5347,7 +5345,9 @@ QVariant scalarComparable(const QVariant &value)
 {
     if (value.userType() == qMetaTypeId<DataObjectRef>()) {
         const auto ref = value.value<DataObjectRef>();
-        return QVariantList{int(ref.kind), ref.currentName, int(ref.outletTarget)};
+        QVariantList cells;
+        for (const auto &row : ref.outletCells) cells << row.first << row.second;
+        return QVariantList{int(ref.kind), ref.currentName, int(ref.outletTarget), cells};
     }
     return value;
 }
@@ -6457,21 +6457,9 @@ bool SWMMAttributeTableModel::commitValueDirect(const QModelIndex &index, const 
             const int sIdx = swmm_subcatch_index(eng, name.toUtf8().constData());
             if (sIdx < 0)
                 return false;
-            if (dref.currentName.isEmpty()) {
-                if (swmm_subcatch_set_outlet_subcatch(eng, sIdx, -1) != SWMM_OK) return false;
-                rc = swmm_subcatch_set_outlet(eng, sIdx, -1);
-            } else {
-                const QByteArray nm = dref.currentName.toUtf8();
-                const int nd = swmm_node_index(eng, nm.constData());
-                if (nd >= 0 && dref.outletTarget != DataObjectRef::SubcatchmentOutlet) {
-                    rc = swmm_subcatch_set_outlet(eng, sIdx, nd);
-                } else {
-                    const int sc = swmm_subcatch_index(eng, nm.constData());
-                    if (dref.outletTarget == DataObjectRef::NodeOutlet || sc < 0 || sc == sIdx)
-                        return false;
-                    rc = swmm_subcatch_set_outlet_subcatch(eng, sIdx, sc);
-                }
-            }
+            if (!openswmmvis::roof::writeOutlet(eng, sIdx, dref))
+                return false;
+            rc = SWMM_OK;
         } else {
             return false;
         }

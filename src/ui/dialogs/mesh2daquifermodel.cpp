@@ -96,6 +96,16 @@ QStringList Mesh2DAquiferModel::closureTokens()
             QStringLiteral("SIGMA")};
 }
 
+QStringList Mesh2DAquiferModel::soilNames()
+{
+    return {tr("Russo"), tr("Gardner"), tr("Brooks-Corey"), tr("van Genuchten")};
+}
+
+QStringList Mesh2DAquiferModel::closureNames()
+{
+    return {tr("Automatic"), tr("Closed form"), tr("Enslaved"), tr("Soil layers")};
+}
+
 int Mesh2DAquiferModel::closureCodeAt(int index)
 {
     switch (index) {
@@ -159,18 +169,19 @@ QVariant Mesh2DAquiferModel::data(const QModelIndex &index, int role) const
                       "recharge.");
         case ColAlpha:
             return tr("Sorptive number, in 1/%1. With the column thickness "
-                      "it forms αL, the group the AUTO closure reads: below "
+                      "it forms αL, the group Automatic reads: below "
                       "1 the column is enslaved to the table, above 5 it "
                       "needs the σ column.")
                 .arg(m_lengthLabel);
         case ColClosure:
-            return tr("AUTO picks per cell from αL. CLOSED_FORM carries one "
-                      "bulk unsaturated store; ENSLAVED drops it entirely; "
-                      "SIGMA integrates a real column and is the one to "
-                      "trust when the answer matters.");
+            return tr("Automatic picks per cell from αL. Closed form carries one "
+                      "bulk unsaturated store; Enslaved drops it entirely; "
+                      "Soil layers integrates a real column and is the one to "
+                      "trust when the answer matters. Blank follows Groundwater "
+                      "Model Settings.");
         case ColHg0:
-            return tr("Initial saturated thickness above the aquifer base, "
-                      "in %1. Blank uses the model default.")
+            return tr("Height of the water table above the aquifer base at the start "
+                      "of the run, in %1. Blank starts the column dry.")
                 .arg(m_lengthLabel);
         case ColCLoss:
             return tr("Deep percolation out of the model at full "
@@ -221,15 +232,14 @@ QVariant Mesh2DAquiferModel::data(const QModelIndex &index, int role) const
     case ColSoil:
         if (role == Qt::EditRole)
             return r.soilSet ? r.soil : -1;
-        return r.soilSet ? soilTokens().value(r.soil) : tr("(model default)");
+        return r.soilSet ? soilNames().value(r.soil) : QString(); // blank: the model's
     case ColClosure:
         if (role == Qt::EditRole)
             return r.closureSet ? closureIndexOf(r.closure) : -1;
-        return r.closureSet ? closureTokens().value(closureIndexOf(r.closure))
-                            : tr("(model default)");
+        return r.closureSet ? closureNames().value(closureIndexOf(r.closure)) : QString();
     case ColHg0:
         if (r.hg0 < 0.0)
-            return role == Qt::EditRole ? QVariant() : QVariant(tr("(default)"));
+            return role == Qt::EditRole ? QVariant() : QVariant(tr("Dry"));
         return r.hg0;
     case ColCLoss:
         return r.cLoss;
@@ -370,25 +380,25 @@ QVariant Mesh2DAquiferModel::headerData(int section, Qt::Orientation orientation
         return section + 1;
     switch (section) {
     case ColScope:
-        return tr("Apply to");
+        return tr("Applies to");
     case ColTarget:
         return tr("Tag / Cell");
     case ColKs:
         return tr("Ks (%1)").arg(m_rateLabel);
     case ColZs:
-        return tr("zs (%1)").arg(m_lengthLabel);
+        return tr("Thickness (%1)").arg(m_lengthLabel);
     case ColThetaS:
-        return tr("Porosity θs");
+        return tr("Porosity");
     case ColThetaR:
-        return tr("Residual θr");
+        return tr("Residual");
     case ColAlpha:
         return tr("α (1/%1)").arg(m_lengthLabel);
     case ColSoil:
         return tr("Soil law");
     case ColClosure:
-        return tr("Closure");
+        return tr("Unsaturated zone");
     case ColHg0:
-        return tr("Initial hg (%1)").arg(m_lengthLabel);
+        return tr("Water table (%1)").arg(m_lengthLabel);
     case ColCLoss:
         return tr("Deep loss (%1)").arg(m_rateLabel);
     default:

@@ -264,6 +264,18 @@ class TestMapToolsOverlay : public QObject
 
     /** @brief Click @p tool's face on the current ribbon tab; without one, trigger it, as a
      *  shortcut or the command palette does. @return Whether a ribbon face was clicked. */
+    /** @brief Widens the window until Home > Navigate is open, not folded: at 1600 px its eight
+     *  faces (2026-12-17) fold, and the ribbon faces these tests click are in its menu.
+     *  @return The size to give back. */
+    QSize wideEnoughForNavigate()
+    {
+        const QSize size = m_win->size();
+        m_win->resize(1920, size.height());
+        QCoreApplication::processEvents();
+        QTest::qWait(60); // the compactor solves on a zero timer
+        return size;
+    }
+
     bool chooseOutsideTheWheel(QAction *tool)
     {
         // Right after a tab change the ribbon lays its groups out on the next pass.
@@ -999,10 +1011,12 @@ private slots:
     void wheelAndRibbonShowTheSameTool()
     {
         openswmmvis::ui::setMotionReduced(true);
-        auto restore = qScopeGuard([this] {
+        const QSize size = wideEnoughForNavigate();
+        auto restore = qScopeGuard([this, size] {
             openswmmvis::ui::setMotionReduced(false);
             action("actionSelect")->trigger();
             m_controller->setCurrentTab(QStringLiteral("home"));
+            m_win->resize(size);
         });
 
         // The Features tools need a layer in an edit session.
@@ -1093,9 +1107,9 @@ private slots:
         }
         QVERIFY2(failures.isEmpty(),
                  qPrintable(QStringLiteral("\n  ") + failures.join(QStringLiteral("\n  "))));
-        // Only the wheel-only tools have no ribbon face.
-        QVERIFY2(withoutRibbonFace ==
-                     (QStringList{"actionPan", "actionSelectByPolygon", "actionSelect"}),
+        // Only the wheel-only tool has no ribbon face: Select and Pan are on Home > Navigate
+        // (2026-12-17).
+        QVERIFY2(withoutRibbonFace == QStringList{"actionSelectByPolygon"},
                  qPrintable(withoutRibbonFace.join(QStringLiteral(", "))));
     }
 
@@ -1154,14 +1168,16 @@ private slots:
      *  zoom in, it does not allow clicking select again"). */
     void zoomInThenSelectOverThe3DView()
     {
+        const QSize size = wideEnoughForNavigate();
         QVERIFY(showTab(QStringLiteral("home")));
         QAction *select = action("actionSelect");
         QAction *zoomIn = action("actionZoomIn");
         select->trigger();
         m_project->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Scene3D);
-        const auto restore = qScopeGuard([this] {
+        const auto restore = qScopeGuard([this, size] {
             m_project->setMapRenderer(SWMMVisProjectWindow::MapRenderer::Canvas2D);
             action("actionSelect")->trigger();
+            m_win->resize(size);
         });
         MapCanvas *canvas = m_project->canvas();
         auto *globe = canvas->findChild<openswmmvis::scene::GlobeView *>();

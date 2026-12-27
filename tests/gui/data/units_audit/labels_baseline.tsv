@@ -3,13 +3,17 @@ adhoc-pair	include/map/mapcanvas.h	QString m_terrainUnit;            // "ft" or 
 adhoc-pair	include/plot/comparisonplotmodel.h	QString unitsLabel; ///< e.g. "ft", "m/s".
 adhoc-pair	include/plot/pollutantload.h	QString massUnits; ///< "kg", "lb" or "count"
 adhoc-pair	include/render/sublayers/attributecoloredstyle.h	QString depthUnitLabel;  ///< "m" / "ft" for length-valued attributes' titles.
+adhoc-pair	include/ui/dialogs/meshgenerationdialog.h	QString m_sizePreviewUnit;           ///< Its length unit, "m" or "ft".
 adhoc-pair	include/ui/dialogs/rainfallvisualizationdialog.h	QString rainUnitLabel_() const; ///< "in" or "mm" from FLOW_UNITS system.
 adhoc-pair	include/ui/sectionview/sectionmodelbuilders.h	QString lengthLabel = QStringLiteral("m"); //!< "ft" or "m".
 adhoc-pair	include/ui/subcatchloadingfields.h	const auto area = metric ? QStringLiteral("ha") : QStringLiteral("ac");
 adhoc-pair	include/ui/subcatchloadingfields.h	const auto mass = metric ? QStringLiteral("kg") : QStringLiteral("lb");
 adhoc-pair	src/layers/wcslayer.cpp	if (u == "m" || u == "meter" || u == "metre" || u == "meters" || u == "ft" || u == "foot" ||
+adhoc-pair	src/plot/meshattributesource.cpp	: input.kind == 1 ? (si ? QStringLiteral("mm/hr") : QStringLiteral("in/hr"))
+adhoc-pair	src/plot/meshattributesource.cpp	v.units = input.kind == 0   ? (si ? QStringLiteral("m") : QStringLiteral("ft"))
 adhoc-pair	src/plot/pollutantload.cpp	static const char *names[] = {"CFS", "GPM", "MGD", "CMS", "LPS", "MLD"};
 adhoc-pair	src/plot/pollutantload.cpp	u.massUnits = si ? QStringLiteral("kg") : QStringLiteral("lb");
+adhoc-pair	src/plot/profileplotwidget.cpp	const QString length = feet ? QStringLiteral("ft") : QStringLiteral("m");
 adhoc-pair	src/plot/resultdescriptor.cpp	static const char *const flows[] = {"CFS", "GPM", "MGD", "CMS", "LPS", "MLD"};
 adhoc-pair	src/plugins/extensionmodelaccess.cpp	result.depthUnit = system == 1 ? QStringLiteral("mm") : QStringLiteral("in");
 adhoc-pair	src/plugins/extensionresultsevents.cpp	return metric ? QStringLiteral("m") : QStringLiteral("ft");
@@ -36,8 +40,10 @@ adhoc-pair	src/ui/dialogs/meshgenerationdialog.cpp	.arg(in.verticalUnitToSI == 1
 adhoc-pair	src/ui/dialogs/meshgenerationdialog.cpp	const QString len = us->lengthLabel(); // "ft" or "m"
 adhoc-pair	src/ui/dialogs/meshgenerationdialog.cpp	constraintPreview.verticalUnit = in.verticalUnitToSI == 1 ? QStringLiteral("m") : QStringLiteral("ft");
 adhoc-pair	src/ui/dialogs/meshgenerationdialog.cpp	in.verticalUnitToSI == 1 ? QStringLiteral("m") : QStringLiteral("ft");
+adhoc-pair	src/ui/dialogs/meshgenerationdialog.cpp	m_sizePreviewUnit = inputs.meshLinearUnitToSI < 0.5 ? QStringLiteral("ft") : QStringLiteral("m");
 adhoc-pair	src/ui/dialogs/meshprofileplotdialog.cpp	qAbs(toMap - swmmunits::kMToFt) < 1e-5 ? QStringLiteral("ft") : QStringLiteral("m");
 adhoc-pair	src/ui/dialogs/preferencesdialog.cpp	QStringLiteral("MGD"), QStringLiteral("CMS"),
+adhoc-pair	src/ui/dialogs/profileplotdialog.cpp	model.setElevationUnits(units >= 3 ? QStringLiteral("m") : QStringLiteral("ft"));
 adhoc-pair	src/ui/dialogs/rainfallvisualizationdialog.cpp	return isSI ? tr("mm") : tr("in");
 adhoc-pair	src/ui/dialogs/simoptions/qualitypage.cpp	m_ardSpacingUnits->setText(si ? QStringLiteral("m") : QStringLiteral("ft"));
 adhoc-pair	src/ui/dialogs/statisticsdashboarddialog.cpp	const QString depth = u == U::US ? QStringLiteral("in") : QStringLiteral("mm");
@@ -48,6 +54,11 @@ adhoc-pair	src/ui/panels/dataobjectattributetablemodel.cpp	case UnitKind::Length
 adhoc-pair	src/ui/panels/dataobjectattributetablemodel.cpp	case UnitKind::Rate: return si ? "mm/hr" : "in/hr";
 adhoc-pair	src/ui/panels/dataobjectattributetablemodel.cpp	case UnitKind::Velocity: return si ? "m/s" : "ft/s";
 adhoc-pair	src/ui/panels/groundwaterexchangetablemodel.cpp	.arg(flow < 3 ? "ft" : "m"),
+adhoc-pair	src/ui/panels/groundwaterfeaturespage.cpp	const QString rate = si ? QStringLiteral("mm/hr") : QStringLiteral("in/hr");
+adhoc-pair	src/ui/panels/groundwaterfeaturespage.cpp	field(Model::ColArea, tr("Area (%1, 0 = cell area)").arg(si ? "m²" : "ft²"),
+adhoc-pair	src/ui/panels/groundwaterfeaturespage.cpp	model->setUnitLabels(length, si ? QStringLiteral("mm/hr") : QStringLiteral("in/hr"),
+adhoc-pair	src/ui/panels/groundwaterfeaturespage.cpp	si ? QStringLiteral("m²") : QStringLiteral("ft²"));
+adhoc-pair	src/ui/panels/groundwaterpanel.cpp	return length == "m" ? QStringLiteral("mm/hr") : QStringLiteral("in/hr");
 adhoc-pair	src/ui/panels/usagetablemodel.cpp	.arg(flow < 3 ? "ft" : "m")
 adhoc-pair	src/ui/properties/swmmaquiferpropertyadapter.cpp	const QString D = (u && u->isSI()) ? QStringLiteral("mm") : QStringLiteral("in");
 adhoc-pair	src/ui/properties/swmmaquiferpropertyadapter.cpp	const QString R = (u && u->isSI()) ? QStringLiteral("mm/hr") : QStringLiteral("in/hr");

@@ -28,6 +28,7 @@
 #include <QToolBar>
 
 class QAction;
+class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
@@ -66,6 +67,9 @@ public:
     /*! \brief The Ground: one row per terrain of the document ("Terrain: <name>"), then the 2D
      *  mesh bed and the flat plane. A row's kind (HeightSource) is its item data. */
     [[nodiscard]] QComboBox *surfaceCombo() const { return m_surfaceCombo; }
+    /*! \brief Owner 2026-12-20: online terrain where a Ground of Terrain has no data; ticking it is
+     *  the yes to download for this project. */
+    [[nodiscard]] QCheckBox *onlineBeyondCheck() const { return m_beyondCheck; }
     /*! \brief Owner 2026-12-12: the ground opacity, 0-100: how much the ground hides what lies
      *  under it (the network below it draws at 1 - it). The Terrain tab's slider edits the same
      *  value. */
@@ -87,6 +91,7 @@ private:
     /*! \brief Lists the Ground's rows from the model and grays what cannot apply; called with
      *  m_syncingDisplay set. */
     void rebuildGroundRows();
+    void syncOnlineBeyond();
 
     RibbonGroup *m_groupRenderer = nullptr;
     RibbonGroup *m_groupDisplay = nullptr;
@@ -95,6 +100,7 @@ private:
     RibbonGroup *m_groupWindow = nullptr;
     QDoubleSpinBox *m_exaggerationSpin = nullptr;
     QComboBox *m_surfaceCombo = nullptr;
+    QCheckBox *m_beyondCheck = nullptr;
     QSlider *m_opacitySlider = nullptr;
     QLabel *m_opacityValue = nullptr;
     QComboBox *m_networkCombo = nullptr;

@@ -18,6 +18,230 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **Wind on the 2D surface.** *Simulation Options → 2D Surface Routing* has a **Wind** tab. Wind comes
+  from a speed and a direction time series, or from a program during the run. The tab shows the
+  strongest wind in the series with the way it pushes the water, and sets the drag law, the depth
+  where the wind fades out and the densities. It is hidden when the engine does not have
+  `WIND_STRESS`.
+- **Plugins window: Installed and Browse.** **Tools → Plugins…** now has two tabs. **Installed**
+  lists file formats, engine process components and SWMMVis extensions, each with where it came
+  from. **Browse** lists the HydroCouple catalogue of components, plugins and assistant skills,
+  read-only: this version does not install from it. SWMMVis asks before the first catalogue
+  request and makes none until you choose **Check now** or **Check daily**; **Preferences →
+  Network** has the setting, a **Catalogue address** for an organization's own copy, and **Work
+  offline**, which stops it. Privacy statement updated to version 1.2.
+- **Install a plugin from the catalogue.** **Install…** on the **Browse** tab downloads a
+  listing's files from its author's release page on GitHub, and nowhere else. The download is
+  refused unless the catalogue's signature was checked, the file has the size and SHA-256 the
+  catalogue lists, the archive unpacks without leaving its folder, and the package is the listed
+  identifier, version and kinds. SWMMVis shows what the package holds and asks before anything is
+  installed; a **Community** listing asks twice. Plugins are kept per user with a receipt that
+  lists every file's SHA-256, and an extension's library is loaded at the next start only while
+  it still matches its receipt. **Remove** deletes an installed plugin. **Work offline** stops
+  every download. Privacy statement updated.
+- **Installed components reach the engine and Composer.** At start, SWMMVis adds the folders of
+  installed model components, adapters and workflows to the hosted engine's component search
+  path, and the folders of installed compute backends to its backend search path. A version is
+  handed over only while its folder holds exactly the files of its receipt, unchanged; otherwise
+  the message log names the file. New **Analysis → Open in Composer…** writes a composition from
+  the saved model, by the code that builds a component run, to `compositions/<name>/` beside the
+  model and opens HydroCoupleComposer's window on it with the installed components in its
+  palette. Reading a composition back is not in this version, and an engine file-format plugin
+  from the catalogue is not yet connected to `[PLUGINS]`.
+- **Plugin updates and revoked versions.** **Tools → Plugins…** gains an **Updates** tab. It
+  lists every installed plugin of which the catalogue lists another version; **Review update…**
+  runs the same checks and questions as a first install, and the new version then takes the place
+  of the old one. Nothing is updated by itself. A version the registry has revoked is switched off
+  when a signed catalogue names it and at every start, before anything is loaded: its files are
+  moved aside, it is named with the day and the reason in the message log and on the **Updates**
+  tab, and it is not offered for installation again. **Browse** counts what is new, what can be
+  updated and what was revoked.
+- **Plugin catalogue: signature, replay and fit.** A copy of SWMMVis that carries the registry's
+  public key keeps a catalogue only when `index.json.sig`, an Ed25519 signature published beside
+  it, holds for that key; a kept copy changed on disk is not loaded. SWMMVis carries the
+  HydroCouple Registry's key, so a catalogue the registry did not sign is refused; a copy built
+  without the key says the signature is not checked. A catalogue older than the one kept is refused
+  even after the kept copy is deleted. **Browse** now says whether a listing has a file for this
+  computer, in **Status** and under **This computer**.
+- **Check margin for independent groundwater steps.** Groundwater Model Settings, **Time stepping**:
+  how long a cell may wait for a check after its accuracy limit asks for one (`GW_CHECK_MARGIN`).
+  Automatic is the surface Max time step; a smaller margin is usually faster. Hidden with an engine
+  that does not have the option.
+- **The time integration of the finite-volume solver follows the spatial order (2026-12-24).**
+  Simulation Options, Hydraulics: choosing second order selects RK2 and choosing first order
+  selects Euler, as the engine does by default. An integrator picked by hand, or named in the
+  model, is kept until the order is changed.
+- **Scenario Manager.** A project saved as a GeoPackage (`.gpkg`) keeps its history. The **Scenario
+  Manager** tab commits revisions, starts and switches scenarios, names milestones, compares two
+  revisions on the map and in a table, combines scenarios, updates them from Baseline, and exports
+  and applies patch files. The **Scenarios** pane lists scenarios, revisions and runs. **Result
+  deltas** colors the map by the change from a baseline run, **Plot vs baseline** plots the selected
+  objects against it, and **Control actions** lists what rules and API calls set during a run.
+  **Clean up** frees the space old revisions and runs take. These commands are disabled for `.inp`
+  models, which open, save and run as before. The Welcome tab has an example with scenarios.
+- **Export project.** **File, Export project** writes a copy of a GeoPackage project with the
+  input files it stores, to send or archive as one file. The dialog lists any file it cannot include.
+- **The Linux packages run on any 64-bit x86 processor.** They are built on Ubuntu 24.04. The newer
+  build machine's compiler and libraries needed AVX2 and FMA and a newer glibc.
+- **The macOS packages state the lowest macOS they run on: 14 (2026-12-24).** Nothing set a
+  deployment target, so every binary was stamped with the build runner's own macOS version and
+  the package would not open on anything older. The build workflow now builds SWMMVis, the
+  engine, the plug-ins and every vcpkg dependency for macOS 14.0 (`MACOS_MINIMUM`, and the
+  triplets in `packaging/macos/vcpkg-triplets`), and a new step,
+  `scripts/check_macos_minimum.py`, reads the stamp of every executable and library in the
+  package and fails on one that needs anything newer. 14 is what the bundled NumPy needs.
+  The optional Metal worker is the exception: its LLVM needs macOS 15.
+- **Roofs can drain straight onto the 2D mesh.** A subcatchment's **Outlet** can now be **2D mesh
+  cells**: the cells around its building, found by the run, or cells you choose with their shares.
+  Set it in the properties, the attribute table or **Deliver Roof Runoff to Cells…** for many roofs
+  at once, each as one Undo step. The map draws lines to the receiving cells and the mesh has a
+  **Roof Cells** row. **Create Roof Subcatchments from Buildings…** makes one subcatchment per
+  building polygon, and the mesh panel's **Building (hole)** use leaves buildings out of the mesh.
+  Needs an engine with `swmm_2d_hole_cells`.
+- **A new mesh is not saved while a roof drains to cells chosen on the old one.** The rows kept
+  their old cell numbers, so the runoff could land on the wrong cells. Set those roofs to
+  **Automatic**; their cells can be chosen again once the new mesh is saved. Roof rows stored in a
+  separate mesh file now follow edits; the file's old rows used to come back at the next open. Needs
+  MeshKit 0.4.2, which `cmake/FetchMeshKit.cmake` now pins.
+- **A model with a subcatchment that has no outlet is no longer saved.** The file could not be
+  opened again. The message names the subcatchments.
+- **Rainfall by region of the 2D mesh (HydroCouple/openswmm.engine#411).** Simulation Options, 2D
+  Surface Routing, Processes: **By region…** beside **Rainfall mode** gives the cells of a region
+  tag their own rain gage and factor (`[2D_RAINFALL]`). Other cells follow the rainfall mode. The
+  edit is one Undo step. Needs an engine with `swmm_2d_rainfall_tags_set`.
+- **The Windows and Linux packages carry the engine's CUDA plugin (2026-12-21).** The build
+  workflow installs the CUDA Toolkit's compiler on the Windows and Linux legs (CUDA 13.5; no GPU is
+  needed to compile), builds the engine's `openswmm_gpu_cuda` plugin beside its OpenMP one, and the
+  existing bundling rules put it and its CUDA runtime library in the installer, the archive and
+  the AppImage. The plugin is compiled only and no workflow runs it; it loads on a machine with
+  an NVIDIA driver and is skipped elsewhere. The AppImage step keeps the driver's `libcuda.so.1`
+  out of the bundle. Needs an engine with `OPENSWMM_GPU_EXTRA_PLUGIN_DIR`; an older `engine_ref`
+  is packaged without the plugin.
+- **Particle tracking runs in the engine (2026-12-21).** The 2D particle tracer (mesh flux
+  reconstruction, random walk, sidecar writer) now lives in `openswmm.engine` as a post-processor
+  with a C API (`openswmm_particle_tracking.h`), also bound in the engine's Python and WASM
+  packages. **Particle Tracking** keeps its dialogs, panel, layer, report and project settings;
+  `runParticleTrace` drives a `SWMM_ParticleTracker` and `ParticleTraceReader` reads the same
+  `.ptrace-<n>.h5` sidecars through `swmm_ptrace_*`, so existing traces open unchanged. The GUI
+  needs an engine with that header (build gate sentinel `swmm_ptrack_run`); the tracer's numerical
+  tests moved to the engine (`tests/unit/output/test_particle_tracker.cpp`).
+- **Builds against MeshKit 0.4.1 (2026-12-21).** `cmake/FetchMeshKit.cmake` pins the MeshKit
+  0.4.1 release (formerly 0.3.3): 0.4.0's size zones, slope match, shape passes and river cell shape,
+  which the meshing panel needs, plus 0.4.1's documentation fixes.
+- **A meshing panel beside the map (2026-12-20).** **Generate Mesh** opens a docked panel instead of
+  a dialog, so the map stays usable while a mesh is set up. Its eight pages follow the order a mesh
+  is set up (**Area and terrain**, **Cell sizes**, **Rivers and channels**, **Terrain fit**, **Pipes
+  and nodes**, **Cell values**, **Run log**, **Constraint preview**), each with its everyday settings
+  first and the rest under **Advanced**; the manual's chapter 19 maps every old control to its new
+  place. One **Layers that shape the mesh** table replaces the boundary, point, line, region and
+  corridor pickers: each layer is a mesh area, size zone (no cell touching it larger than its
+  size), region, break line, river or channel, or fixed point, and **Draw size zone on map** draws
+  one without leaving the panel. **Preview sizes** colours the map by the largest cell the size
+  rules allow and estimates the cell count (within about 45% on three example models at a minimum
+  angle up to 28°). On **Terrain fit**, **Slope match** keeps vertices whose removal would tilt a
+  cell away from the terrain's slope, and **Shape passes** (Cell sizes → Advanced) move free
+  vertices toward equilateral triangles; slope match is off by default. Saved meshing settings load
+  into the new table unchanged. Needs MeshKit 0.4.0.
+- **New meshes default to a 28° minimum angle and 3 shape passes (2026-12-21).** At the former 33°,
+  with near-equilateral seeding on, refinement re-meshed open ground several times finer than the
+  cell sizes asked: 2.6 to 28 times the cells on the example models, and the river quad strips of
+  the channel example were dropped. At 28° the mesh follows the cell sizes, and the shape passes
+  win back part of the shape without adding cells. Saved projects and saved preferences keep their
+  angle; settings saved before shape passes existed load with them off.
+- **Longer river cells, and roughness per river (2026-12-21).** On **Rivers and channels**, each
+  corridor has a **Cell shape**: cells this many times as long as they are wide, 3 for a new
+  corridor and up to 5, so the rows of quads follow the channel; bank pairs shorten cells at bends.
+  A corridor can also have its own **Manning's n**, and **Fit channel cells to the terrain** off
+  keeps its cells as laid out where the ground is rough instead of stopping generation. **Conduit
+  strip cell shape** (Rivers and channels → Advanced, default 2) does the same for conduit strips.
+  Saved corridors keep their along spacing and give the same mesh. Needs MeshKit 0.4.0.
+- **An Adaptive Mesh tab for 2D runs (2026-12-20).** *Simulation Options* › *2D Surface Routing*
+  gains an **Adaptive Mesh** tab for `[2D_OPTIONS] AMR` and its five settings (terrain tolerance and
+  ratio, surface tolerance, adapt interval, coarsest level). The tab shows the mesh's refinement
+  tree and offers **Dynamic** only for a mesh generated with the **Hierarchical (refinable)**
+  method. It lists the settings the engine refuses under Dynamic (two-stage RK2, Coriolis or
+  turbulence, heat transport on the mesh, 2D groundwater, mesh snow, frozen ground), and **OK**
+  warns before applying them. A channel burn now drops the mesh's refinement tree and says so,
+  since the burned cells no longer match it.
+- **The refinement level of an adaptive 2D run (2026-12-20).** The 2D results of a run with
+  `[2D_OPTIONS] AMR DYNAMIC` list a **Surface — Refinement level (derived)** field: at each report,
+  the tree level of the run cell that holds each mesh cell (0 for a base triangle of the
+  hierarchical mesh; a cell the run keeps as authored shows its own level). Add it from the
+  styling dialog's field list. Results without the engine's `Mesh2_face_level` dataset list nothing
+  new.
+- **Online terrain in the 3D view (2026-12-19).** A project with no terrain and no 2D mesh can show
+  real relief instead of a flat plane, from Mapterhorn, a free worldwide elevation service that is
+  updated regularly. The 3D view asks first, and nothing is downloaded without a yes. **Show** turns
+  it on for this and later projects, **Not now** asks again at the next start, and either can be
+  changed at any time in the View tab's **Ground** list (**Online terrain (Mapterhorn)**) or in
+  Preferences, **3D View** page (**Ask**, **Always**, **Never**). It is shown as the ground only:
+  assigned elevations, 2D meshes and profiles use the project's own terrains, and the first terrain
+  or 2D mesh added takes its place. The view and exported pictures credit the source, the About
+  dialog lists its terms, and the privacy statement says what the service receives. SWMMVis reads
+  the tiles itself, so there is no new dependency.
+- **Online terrain for rough 2D meshes (2026-12-19).** **Save Online Terrain as Raster…** (Model
+  menu and Terrain tab) downloads the worldwide terrain of the model's area, or of what the map
+  shows, and adds it to the project as a GeoTIFF that the mesher samples like any other. Three
+  levels of detail (10 to 19 m cells worldwide, finer where the service has it) and one value to add
+  to the heights for the model's datum. If any tile is missing, nothing is written. The Terrain tab
+  now also appears while the 3D ground is online terrain.
+- **Online terrain beyond the project's own (2026-12-20).** With a terrain of the project as the 3D
+  ground, the View tab's **Beyond the terrain** check box shows online terrain where that raster has
+  no data, outside it and in its holes, blended over the raster's last cells. It is off until
+  checked, saved with the project, and shown only. **Save Online Terrain as Raster…** can also save
+  **A box drawn on the map**, dragged on the 2D map or the 3D view, and can fill the gaps of the
+  project's terrain, so that one raster covers the whole mesh.
+- **Terrain profiles of online terrain (2026-12-21).** A terrain profile traced with no terrain
+  raster, on a map with a real-world coordinate system, plots Mapterhorn's heights along the line
+  instead of asking for a DEM. The area around the line is downloaded when the tracing ends and is
+  held in memory while the profile is open; nothing is written to disk or added to the map. It
+  follows the online terrain preference: at once with *Always* or an online Ground, after a
+  question with *Ask*, and not at all with *Never*.
+- **Fixed: a crash when the main window was destroyed with a plot tab open (2026-12-21).** A tab
+  closed with its project waits to be deleted; the plot dock no longer listens for its end, which
+  could come after the dock's own.
+- **Mapterhorn as the DEM (2026-12-20).** The Terrain tab's DEM list ends with **Online terrain
+  (Mapterhorn)**. Picking it downloads the model and a margin beside the model and makes that the
+  active terrain, listed as **Mapterhorn**, so inverts, Z, profiles, imports and meshes use it.
+  Picking it again downloads it afresh in place of the earlier one. The Terrain tab now shows for
+  any map with a real-world coordinate system, so a project with no raster can start there.
+- **The active terrain comes back (2026-12-20).** A project with more than one raster opened with
+  whichever of them loaded first as its terrain, and a vertical unit set by hand was replaced by
+  the one detected from the raster. It now opens with the terrain and the unit it was saved with,
+  and the Terrain tab shows both.
+- **Rasters that declare their vertical unit (2026-12-19).** A raster whose band says its heights are
+  in meters or feet is read that way. Until now the unit was guessed from the map's coordinate
+  system, so heights in meters on a State Plane map in feet were taken for feet. Layer information
+  also shows a raster's own description and credit.
+- **3D pictures without the buttons (2026-12-19).** Export Map, Copy and Print of the 3D view no
+  longer include the compass, the view buttons and the plan-lock chip. The scale bar and the
+  credits stay.
+- **A Groundwater panel beside the map (2026-12-19).** The 2D aquifer is edited in a dock instead
+  of the 2D Groundwater window. **Zones** colors the cells by zone or by a property, outlines the
+  chosen zone, follows the map selection both ways, and has a soil column whose water table and
+  base can be dragged. **New Zone** works from the selected cells. **Features** places wells, edge
+  boundaries, node beds and conduit links from the map, where each shows as a marker that opens it,
+  and draws which way the water goes. **Chemistry** sets starting values,
+  sorption, decay, dispersivities and, for the first time outside the reaction file, groundwater
+  reaction laws (`[REACTION_SUBSURFACE]`) for each zone. Edits apply at once with undo. What the old
+  window held is now in **Groundwater Model Settings**, **Groundwater Tables** and **Groundwater
+  State**. The Reaction System editor's **Expressions** tab has a switch for **Pipes and 2D
+  surface**, **Tanks** and **Groundwater**, and edits the groundwater laws in a table as well.
+  Reaction text now follows a change between the light and dark themes while it is open.
+- **Dispersion on the 2D surface is set in Simulation Options (2026-12-19).** The 2D Surface
+  Routing page gains a **Transport** tab with the **Transport on the mesh** boxes, moved from
+  Processes, and a new **Dispersion coefficient (m²/s)** (`[2D_OPTIONS] DISPERSION`, 0 is off).
+  Before, it could be set only in the `.inp` or through the engine API. The conduit dispersion
+  settings on the Quality page are unchanged.
+- **A hierarchical terrain refinement method for the 2D mesher (2026-12-19).** Mesh
+  generation's **Terrain refinement method** gains **Hierarchical (refinable)**: the mesher builds
+  the base mesh at the target cell size, then splits the cells whose terrain error exceeds the
+  elevation tolerance level by level, up to the **Largest refinement level** (1 to 4), through the
+  engine's own refinement forest (2:1 balance, green closure); every new midpoint takes the
+  composite terrain elevation, and the Averaged DEM reference is averaged at the finest cell size
+  by default. The mesh is written with its refinement tree (`[2D_REFINEMENT]`, MeshKit 0.3.3) so
+  the engine can coarsen it later; a base mesh with quads is refused and automatic quads are off
+  for the run. The summary names the cells the level cap left above the tolerance.
 - **Changing the flow units now offers to convert the model's values (2026-12-16).** The
   status-bar Flow units choice used to change the option only, so a CMS model switched to CFS kept
   a 0.6 "ft" pipe, a 2 "ac" subcatchment and a 10 "in/hr" rain series while its inverts and lengths
@@ -164,6 +388,16 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Fixed
 
+- **A model with no `[MAP]` section opens in local coordinates.** A model file that names no
+  coordinate system and has no `[MAP]` section (one that holds only a 2D mesh, for example) was
+  taken for latitude and longitude: the mesh was drawn in the wrong place and the log filled with
+  projection errors. It now opens as Local (m) or Local (ft), from its flow units. When the model
+  has no node coordinates the map zooms to the 2D mesh once it loads, and a project file saved
+  while the fault was present no longer restores the wrong coordinate system or view.
+- **Select by Location no longer crashes on Intel and AMD computers** when the targets are nodes
+  spread over more than about 2 km (2,100 map units).
+- **Zooming a profile on Linux keeps the profile in view.** GCC 15.2, which builds the Linux
+  package, produced wrong arithmetic for it; SWMMVis is now built without fused multiply-adds.
 - **The 3D view's surcharge cones follow the profile plot.** A cone stands on a node only while
   its head is at or over its rim plus its surcharge depth (the profile plot's flooding glyph), for
   any node but an outfall and under any routing. They followed the engine's surcharge statistic,

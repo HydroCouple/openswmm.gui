@@ -2656,7 +2656,7 @@ void AttributeTablePanel::onZoomToSelectedClicked()
     }
     const MapExtent zoom(x0, y0, x1, y1);
     if (zoom.isValid())
-        m_canvas->setExtent(zoom);
+        m_canvas->zoomToObject(obj, zoom);
 }
 
 // ---------------------------------------------------------------------------
@@ -3261,6 +3261,16 @@ void AttributeTablePanel::onContextMenuRequested(const QPoint &pos)
         }
     } else if (metaId == qMetaTypeId<DataObjectRef>()) {
         addedEditAction = addDataObjectReferenceAction(menu, m_view, proxyIdx);
+    }
+    if (m_model->category() == SWMMModelLayer::CatSubcatchments && sourceIdx.isValid()) {
+        const auto rows = selectedSourceRows();
+        QStringList names;
+        for (int row : rows.contains(sourceIdx.row()) ? rows : QList<int>{sourceIdx.row()})
+            names << m_model->objectNameAt(row);
+        auto *deliver = menu.addAction(tr("Deliver runoff to 2D mesh cells…"));
+        connect(deliver, &QAction::triggered, m_layer,
+                [layer = m_layer, names] { emit layer->roofDeliveryRequested(names); });
+        addedEditAction = true;
     }
 
     if (addedEditAction)

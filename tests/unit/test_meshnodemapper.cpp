@@ -356,3 +356,32 @@ TEST(MeshRemapPlan, RebuildPreviewEqualsMapperOutput)
         EXPECT_EQ(p.mapped.cellMatches[i].nodeId, r.cellMatches[i].nodeId);
     }
 }
+
+// C-5 (2026-12-24): a cell with an out-of-range vertex index stays out of the cell grid, so the grid covers
+// the mesh alone and a node still finds its cell. Before, the cell's empty box sat at (0, 0): the grid of
+// a mesh at x 500,000 m reached the origin.
+TEST(MeshNodeMapper, InvalidCellKeepsTheCellGridOnTheMesh)
+{
+    mesh::MeshResult m = makeSquareMesh();
+    for (mesh::MeshVertex &v : m.vertices)
+        v.xy += QPointF(500000.0, 6100000.0);
+    mesh::MeshTriangle bad;
+    bad.v0 = 0;
+    bad.v1 = 1;
+    bad.v2 = 99; // out of range
+    m.triangles.append(bad);
+
+    const mesh::NodeMapIndex ix = mesh::buildNodeMapIndex(m);
+    ASSERT_FALSE(ix.cellGrid.isEmpty());
+    EXPECT_GE(ix.cellGrid.extent.left(), 500000.0);
+    EXPECT_GE(ix.cellGrid.extent.top(), 6100000.0);
+    EXPECT_LE(ix.cellGrid.extent.right(), 500001.0);
+    EXPECT_LE(ix.cellGrid.extent.bottom(), 6100001.0);
+
+    const QVector<QPair<QString, QPointF>> nodes = {
+        {QStringLiteral("J1"), QPointF(500000.25, 6100000.25)}, // inside cell 0
+    };
+    const auto r = mesh::mapNodesToMesh(m, nodes);
+    ASSERT_EQ(r.cellMatches.size(), 1);
+    EXPECT_TRUE(r.unmatched.isEmpty());
+}

@@ -1138,6 +1138,8 @@ private slots:
     void meshTopologyIsTheWireframe();
     // Scalability S5a (2026-12-12): one edge index, built with the topology
     void theTopologyFindsEveryEdgeByItsEnds();
+    // 3D 10M open (2026-12-22): the edge walk the 2D wireframe shares
+    void theEdgeWalkKeepsTheFirstWriterOfEachEdge();
     // Scalability S5b (2026-12-12): the bare geometry built on a worker
     void aWorkerBuildsTheSameBareGeometry();
     void vertexMarksCarryTheRowsLook();
@@ -4976,15 +4978,15 @@ void TestSceneMesh::edgesIndexTheWireframe()
     QVERIFY(results);
     // 6 east-west, 6 north-south, 4 diagonals, the quad's 3 own edges.
     QCOMPARE(results->edgeSlopes.size(), std::size_t(19));
-    QCOMPARE(layer.m_sceneEdges.size(), 19);
-    QVERIFY(layer.m_maxEdgeSlope > 0.0f);
+    QCOMPARE(layer.sceneEdges().size(), 19);
+    QVERIFY(layer.maxEdgeSlope() > 0.0f);
     for (int e = 0; e < 19; ++e)
         QVERIFY2(qAbs(results->edgeSlopes[std::size_t(e)] -
-                      layer.m_sceneEdges[e].slope / layer.m_maxEdgeSlope) < 1e-4,
+                      layer.sceneEdges()[e].slope / layer.maxEdgeSlope()) < 1e-4,
                  qPrintable(QStringLiteral("edge %1: %2, 2D %3")
                                 .arg(e)
                                 .arg(results->edgeSlopes[std::size_t(e)])
-                                .arg(layer.m_sceneEdges[e].slope / layer.m_maxEdgeSlope)));
+                                .arg(layer.sceneEdges()[e].slope / layer.maxEdgeSlope())));
     // Cell 0 is {0, 1, 4}: its edges file first as (0, 1) east-west, (1, 4) north-south, (4, 0)
     // the diagonal; corner k names the edge opposite it.
     const double steepest = 1.5 / std::hypot(10.0, 10.0); // the diagonal's slope
@@ -5542,10 +5544,10 @@ void TestSceneMesh::flowVelocityGlyphsFollowTheirStyle()
     QCOMPARE(int(layer.m_sceneTris.size()), 10);
     drawn = arrowsOf(*arrows);
     for (const SWMM2DResultsLayer::SceneTri &tri : layer.m_sceneTris)
-        QVERIFY2(eastGlyphAt(frame, drawn, tri.centroid, logLength),
+        QVERIFY2(eastGlyphAt(frame, drawn, tri.centroid(), logLength),
                  qPrintable(QStringLiteral("no glyph from the centroid (%1, %2) m")
-                                .arg(tri.centroid.x() - kX0)
-                                .arg(-tri.centroid.y() - kY0)));
+                                .arg(tri.centroid().x() - kX0)
+                                .arg(-tri.centroid().y() - kY0)));
     style->setDryDepthCutoff(2.0); // deeper than the water (1 m)
     arrows = buildMeshArrows(layer, whole, frame, nullptr);
     QVERIFY(arrows);
@@ -5589,11 +5591,11 @@ void TestSceneMesh::meshTopologyIsTheWireframe()
     QVERIFY(results.cellTriangle0 == layer.cellTriRange());
     QCOMPARE(results.cellCount, layer.cellCount());
     QCOMPARE(results.geomRevision, layer.geomRevision());
-    QCOMPARE(int(results.edges.size()), layer.m_sceneEdges.size());
-    for (int e = 0; e < layer.m_sceneEdges.size(); ++e) {
+    const auto &edges = layer.sceneEdges();
+    QCOMPARE(int(results.edges.size()), edges.size());
+    for (int e = 0; e < edges.size(); ++e) {
         const std::array<int, 2> &edge = results.edges[std::size_t(e)];
-        QVERIFY2(sameEnds(results.scene[edge[0]], results.scene[edge[1]], layer.m_sceneEdges[e].a,
-                          layer.m_sceneEdges[e].b),
+        QVERIFY2(sameEnds(results.scene[edge[0]], results.scene[edge[1]], edges[e].a, edges[e].b),
                  qPrintable(QStringLiteral("results edge %1").arg(e)));
     }
     const auto resultsSnapshot = buildMeshSnapshot(layer, frame, nullptr);
@@ -5683,6 +5685,31 @@ void TestSceneMesh::theTopologyFindsEveryEdgeByItsEnds()
     if (QTest::currentTestFailed())
         return;
     check(meshTopology(meshLayer, 0.5), "mesh");
+}
+
+void TestSceneMesh::theEdgeWalkKeepsTheFirstWriterOfEachEdge()
+{
+    // 3D 10M open (2026-12-22): the 2D results layer files its
+    // wireframe with the 3D view's walk (scene/edgewalk.h) instead
+    // of a hash of the edges, 3.75 s of a 10M scene build. The
+    // walk files a side when its edge is new, either direction,
+    // and refuses a vertex to itself; the index it finishes finds
+    // each edge at the id its first writer gave.
+    using Side = std::array<int, 2>;
+    const std::vector<Side> sides{{0, 1}, {1, 2}, {2, 0}, {2, 1}, {1, 3}, {3, 2}, {0, 0}, {3, 1}};
+    const std::vector<bool> filed{true, true, true, false, true, true, false, false};
+    EdgeWalk walk(4);
+    for (const Side &s : sides)
+        walk.count(s[0], s[1]);
+    for (std::size_t i = 0; i < sides.size(); ++i)
+        QCOMPARE(walk.add(sides[i][0], sides[i][1], quint32(i)), bool(filed[i]));
+    const MeshEdgeIndex index = walk.finish();
+    QCOMPARE(index.size(), std::size_t(5));
+    QCOMPARE(index.find(2, 1), quint32(1)); // first writer, either way
+    QCOMPARE(index.find(1, 3), quint32(4));
+    QCOMPARE(index.find(3, 1), quint32(4));
+    QCOMPARE(index.find(0, 2), quint32(2));
+    QCOMPARE(index.find(0, 3), kNoMeshEdge);
 }
 
 void TestSceneMesh::aWorkerBuildsTheSameBareGeometry()

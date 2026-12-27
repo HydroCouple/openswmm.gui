@@ -543,6 +543,15 @@ private slots:
             mApp->attachResultsFile(sessionId, generation, artifacts.surfaceOutputPath, &error),
             twoD);
         QCOMPARE(mProject->canvas()->layers().size(), layers);
+        // A saved run's 2D scene is built off the GUI thread: Loading until the layer adopts it.
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                for (const auto &state : viewResults())
+                    if (state.layerSessionId == twoD)
+                        return state.availability != ResultAvailability::Loading;
+                return false;
+            },
+            20000));
         ResultsViewState state1D, state2D;
         for (const auto &state : viewResults()) {
             if (state.layerSessionId == oneD)
@@ -728,6 +737,25 @@ private slots:
                                            {"workerFramesDuringPlayback", readsDuring}};
         QCOMPARE(mismatches, 0);
         QVERIFY(readsDuring > 0);
+    }
+
+    /** @brief C-8 (2026-12-24): a finished 2D run
+     *  opens its results on their peak with one scan
+     *  of the frames; the layer does not scan every
+     *  frame again for its per-cell peaks. */
+    void aFinishedRunScansItsFramesOnce()
+    {
+        QVERIFY(openModel(fixtureCopy(SDK_RESULTS_2D_FIXTURE_PATH, "model.inp")));
+        RunArtifacts artifacts;
+        QVERIFY(run(true, &artifacts));
+        SWMM2DResultsLayer *layer = nullptr;
+        for (auto *candidate : mProject->canvas()->layers())
+            if (auto *twoD = qobject_cast<SWMM2DResultsLayer *>(candidate))
+                layer = twoD;
+        QVERIFY(layer && layer->source() && !layer->source()->isLive());
+        QVERIFY(layer->source()->timeCount() > 2);
+        QVERIFY(layer->maxDepth() > 0.0);       // tuned to the run's peak
+        QCOMPARE(layer->cellMaxFramesDone_, 0); // no per-cell scan
     }
 
     /** @brief Unknown files, keys, objects and periods are refused with a reason. */

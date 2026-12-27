@@ -1,6 +1,7 @@
 /**
  * @file coupledcellsublayer.h
- * @brief Cell footprints carrying explicit [2D_TRIANGLE_NODE_MAP] couplings.
+ * @brief Highlighted cell footprints: cells coupled to 1D nodes ([2D_TRIANGLE_NODE_MAP]), and
+ *        cells that receive roof runoff ([2D_SUBCATCHMENT_CELL_MAP]).
  * @license GPL-3.0-or-later
  */
 #ifndef OPENSWMM_RENDER_SUBLAYERS_COUPLEDCELLSUBLAYER_H
@@ -42,10 +43,12 @@ class CoupledCellSublayer : public ISublayer
 {
     Q_OBJECT
 public:
-    explicit CoupledCellSublayer(QString id, QObject *parent = nullptr);
+    /*! The Coupled Cells row by default; @p name and @p legend label another set of cells. */
+    explicit CoupledCellSublayer(QString id, QObject *parent = nullptr, QString name = {},
+                                 QString legend = {});
     Kind kind() const override { return FillKind; }
     QString id() const override { return m_id; }
-    QString displayName() const override { return tr("Coupled Cells"); }
+    QString displayName() const override { return m_name; }
     bool isVisible() const override { return m_visible; }
     void setVisible(bool visible) override;
     qreal opacity() const override { return m_opacity; }
@@ -61,6 +64,8 @@ public:
 
 private:
     QString m_id;
+    QString m_name;
+    QString m_legend;
     bool m_visible = true;
     qreal m_opacity = 1.0;
     CoupledCellStyle *m_style;

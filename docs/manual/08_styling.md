@@ -401,16 +401,17 @@ branch's box shows or hides all its rows and is partly checked when only some
 are shown. Right-clicking a sublayer row offers **Edit
 Style…**, which opens the Layer Properties dialog focused on that sublayer's tab.
 
-**The on-canvas legend** is a translucent, draggable box painted over the map.
+**The on-canvas legend** is a nearly opaque, draggable card painted over the map.
 **View → Show Legend** toggles it. Drag it to move it, drag an edge or corner to
 resize it, and use the mouse wheel to scroll its rows when it is taller than the
-map. Right-clicking it opens:
+map. In the 3D view it stays clear of the view controls until you drag it; then
+it stays where you put it. Right-clicking it opens:
 
 | Item | What it does |
 |------|--------------|
 | **Change color…** | On a legend class row — recolors that class. |
 | **Hide in legend** | Leaves the clicked row, layer heading, group or text line out of the legend (the map is unchanged). Hiding a sub-heading hides the rows under it; hiding a color bar hides the bar. |
-| **Rename in legend…** | Changes the clicked line's text in the legend only; an empty name restores the original. |
+| **Rename in legend…** | Changes the clicked line's text in the legend only; an empty name restores the original. For a color bar's title, the new text replaces both the name and the units. |
 | **Start new column here** | Starts a new legend column at the clicked line. |
 | **Hide layer "…"** | Hides the layer the clicked row belongs to. |
 | **Move layer up** / **Move layer down** | Reorders that layer in the stack. |
@@ -433,27 +434,39 @@ every built-in default. The tabs:
 
 | Tab | Settings |
 |-----|----------|
-| **Items** | **Follow the map** (layers in map order, new layers added). Clear it to choose the order, add groups and text lines, and keep new map layers out until **Add layers…** lists them. The tree shows every layer, its sublayers and their rows (arranged as in the Legend dock), groups and text lines; a check box shows or hides the item in the legend (the map still draws it) and double-clicking renames it. Clearing a sub-heading (such as **Depth (m)** or **Conduits — Flow**) also leaves out the rows under it, and clearing any row of a color bar leaves out the bar; those rows show grayed out. **Up**/**Down** reorder, **Into group**/**Out of group** move a layer, group or text line into the group above it or out of its group, **Add group** and **Add text** add after the selection, and **Remove** takes an item out (a group's contents stay). The selected item's settings are on tabs. **General**: its name in the legend, its heading (group heading, sub-heading or hidden), **Start a new column here**, **Rows side by side** (a layer's rows in several sub-columns), how its color ramps are shown, and its symbol width and height. **Numbers**: the layer's own number format — decimal places or significant figures and how many, dropping trailing zeros, a thousands separator, text before the values, units after them and the text between a range's two ends. It is the layer's style setting, so the Layer Style dialog and the Legend dock show the same numbers, and it applies to every color scheme of the layer (each element type of a SWMM model, every 2D result). **Color bar**: the layer's own bar direction, length, thickness, number of values, high or low value at the top, and out-of-range caps. **Text**: the layer's (or group's) own heading font and color, and the layer's own font and color for its rows and color bar values. **Counts**: the layer's own choice of feature counts and of only the rows seen in the map view. Each layer setting left at **As the legend** follows the legend's tabs. Turning **Follow the map** back on keeps each item's settings but drops the order, groups and text lines. |
+| **Items** | **Follow the map** (layers in map order, new layers added). Clear it to choose the order, add groups and text lines, and keep new map layers out until **Add layers…** lists them. The tree shows every layer, its sublayers and their rows (arranged as in the Legend dock), groups and text lines; a check box shows or hides the item in the legend (the map still draws it) and double-clicking renames it. Clearing a sub-heading (such as **Depth (m)** or **Conduits — Flow**) also leaves out the rows under it, and clearing any row of a color bar leaves out the bar; those rows show grayed out. **Up**/**Down** reorder, **Into group**/**Out of group** move a layer, group or text line into the group above it or out of its group, **Add group** and **Add text** add after the selection, and **Remove** takes an item out (a group's contents stay). The selected item's settings are on tabs. **General**: its name in the legend, its heading (group heading, sub-heading or hidden), **Start a new column here**, **Rows side by side** (a layer's rows in several sub-columns), how its color ramps are shown, and its symbol width and height. **Numbers**: the layer's own number format — decimal places or significant figures and how many, dropping trailing zeros, a thousands separator, text before the values, units after them and the text between a range's two ends. It is the layer's style setting, so the Layer Style dialog and the Legend dock show the same numbers, and it applies to every color scheme of the layer (each element type of a SWMM model, every 2D result). **Color bar**: the layer's own bar direction, value labels (at the two ends or evenly spaced), length, thickness, number of evenly spaced values, high or low value at the top, and out-of-range caps. **Text**: the layer's (or group's) own heading font and color, and the layer's own font and color for its rows and color bar values. **Counts**: the layer's own choice of feature counts and of only the rows seen in the map view. Each layer setting left at **As the legend** follows the legend's tabs. Turning **Follow the map** back on keeps each item's settings but drops the order, groups and text lines. |
 | **Layout** | The title and its text; the number of columns, equal column widths, whether a layer's rows may continue in the next column, the space between columns and lines between them; long labels shortened with "…" or wrapped onto more lines (at the widest label, and optionally at a chosen text such as `\|`); a fixed width and height or **Fit to content**; **Only items with features in the map view** and **Feature counts after the labels** (vector layers; other layers list all their rows). |
-| **Fonts** | Font, size, bold, italic, color and alignment of the title, group headings, sub-headings and items. |
-| **Symbols** | The swatch size and symbol width and height; symbols as on the map (the space grows) or fitted to the width and height; the smallest and largest symbol drawn; symbols left or right of their labels and the space between; line samples straight, zigzag or S-curve; fill samples as rectangles, rounded rectangles or ellipses, outlined in a darker shade of the fill or a chosen color. **Color ramps**: continuous fields as a color bar or as swatches, the bar's direction, length and thickness, how many values it shows, high values at the top or bottom, the number format and decimals, its outline and tick marks, end caps in the below- and above-range colors, and the space to its values. |
+| **Fonts** | Font, size, bold, italic, color and alignment of the title, group headings, sub-headings and items; font and color of the color bars' titles and values. |
+| **Symbols** | The swatch size and symbol width and height; symbols as on the map (the space grows) or fitted to the width and height; the smallest and largest symbol drawn; symbols left or right of their labels and the space between; line samples straight, zigzag or S-curve; fill samples as rectangles, rounded rectangles or ellipses, outlined in a darker shade of the fill or a chosen color. **Color ramps**: continuous fields as a color bar or as swatches, the bar's direction, length and thickness; its values at the two ends or evenly spaced, and how many; **Say "and above" at the top value**; the title above the bar and the space below it; the units in the title or after each value; high values at the top or bottom, the number format and decimals, its outline and tick marks, end caps in the below- and above-range colors, and the space to its values. |
 | **Spacing** | Margins inside the box (left, top, right, bottom); space below the title, above groups, below group headings, above sub-headings, below rows and between wrapped lines; indents of group headings (and each group level), sub-headings and rows. |
 | **Box** | The anchor (a corner, a side's middle, or where dragged) and its gaps to the map's sides and top and bottom; opacity; the frame (shown, color, width, solid, dashed, dotted or dash-dot, corner radius); the background (none, solid or a gradient); and a drop shadow (color and offset). The date/time box has the same box settings. |
 
-**Presets** saves the legend's look to a `.oswlegend` file and loads one — the
+**Presets** starts with the two built-in looks. **Card (horizontal bars)**, the
+look of a new legend, draws each color bar lying down in a white card, with its
+name and units above it and its lowest and highest value below its ends.
+**Classic (vertical bars)** is the look of earlier versions: a standing bar with
+evenly spaced values that each carry the units. Either is a starting point for
+your own changes, and one `Ctrl+Z` undoes the switch.
+
+**Presets** also saves the legend's look to a `.oswlegend` file and loads one — the
 look only: the title text, the items, the position and a fixed size stay as they
 are. **Use as default for new legends** makes the current look the starting point
 of every new legend; **Restore built-in default for new legends** undoes that.
 
 Continuous color fields (a pseudo-color or graduated raster, the 2D depth and
-result fills) are drawn as a color bar with value ticks by default. While the
+result fills) are drawn as a color bar by default. The bar's title is the
+result's name and units, such as *Tracer, mg/L*, on two lines when it is long; a
+raster's bar has no title of its own, as the layer heading names it. The highest value reads, for example,
+*25 and above* when the layer's range was set by hand and higher values take the
+top color. Evenly spaced values that would touch each other are thinned out. A
+legend narrower than a horizontal bar shortens the bar. While the
 **Symbols** tab's number format is **Auto**, a bar writes its values in its
 layer's number format.
 
 Clicking the legend on the map shows the same settings in the Properties panel,
 grouped as on the tabs, and edits made in either place, or by dragging the
-legend, show in both. A legend saved by an earlier version looks the same when it
-is opened, except that its color ramps are drawn as bars.
+legend, show in both. A legend saved by an earlier version keeps its Classic look
+when it is opened; choose **Presets → Card (horizontal bars)** to change it.
 
 \figtodo{08_legend_dock_and_overlay.png, The Legend dock beside the draggable on-canvas legend}
 

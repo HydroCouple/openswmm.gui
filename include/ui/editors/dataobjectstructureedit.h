@@ -175,6 +175,8 @@ inline QString dataObjectUses(void *engine, int (*analyze)(SWMM_Engine, int, SWM
             return QCoreApplication::translate(ctx, "%n pollutant(s)", nullptr, n);
         case SWMM_REF_LANDUSE:
             return QCoreApplication::translate(ctx, "%n land use(s)", nullptr, n);
+        case SWMM_REF_RAINFALL_2D:
+            return QCoreApplication::translate(ctx, "%n 2D rainfall region(s)", nullptr, n);
         case SWMM_REF_CONTROL_RULE:
             return QCoreApplication::translate(ctx, "%n control rule(s)", nullptr, n);
         default: return QString(); // counted under "other"

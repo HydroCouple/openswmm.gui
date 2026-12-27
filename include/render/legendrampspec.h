@@ -37,9 +37,11 @@ struct LegendRampSpec {
     double lo = qQNaN();  ///< Value at position 0.
     double hi = qQNaN();  ///< Value at position 1.
     QString unitsSuffix;  ///< Text after each value, e.g. " m"; may be empty.
-    QString title;        ///< Text above the bar, e.g. the field name; may be empty.
+    QString title;        ///< Name of what the bar shows, e.g. "Tracer"; may be empty.
+    QString units;        ///< Units alone, for the bar's title, e.g. "mg/L"; may be empty.
     QColor belowColor;    ///< Color below @c lo; invalid = none.
     QColor aboveColor;    ///< Color above @c hi; invalid = none.
+    bool openTop = false; ///< The user set the range and higher values take the top color.
     /// The layer's number format, when it has one: the bar's tick labels follow it while the
     /// legend's number format is Auto (its suffix, when set, replaces @c unitsSuffix).
     std::optional<NumberLabelFormat> numbers;
