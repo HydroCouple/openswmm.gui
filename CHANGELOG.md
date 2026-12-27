@@ -18,6 +18,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **A listing's compiled files are compared with the engine.** A registry listing can name the
+  engine interface a part was built against and, for each file, the C++ toolchain. SWMMVis
+  compares both with the compatibility key of its own engine: **Browse** says when a listing
+  was built for another engine, and **Install** takes the file built with the engine's
+  toolchain. An engine that publishes no compatibility key leaves such a listing marked as
+  checked at installation, as before.
 - **Installed file-format plugins reach the engine.** At start, SWMMVis adds the folders of
   installed engine file-format plugins to `OPENSWMM_PLUGIN_PATH`, after any folder already
   named there. An engine that has a plugin search path then lists such a plugin with its own:

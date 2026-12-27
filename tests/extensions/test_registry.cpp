@@ -102,6 +102,8 @@ private slots:
     void aReplayedOlderSignedCatalogueIsNotKept();
     void aKeptCopyChangedOnDiskIsNotLoaded();
     void fitSaysWhetherAListingHasAFileForAComputer();
+    void aCompiledFileFitsOnlyAnEngineBuiltWithItsToolchain();
+    void theHostCarriesTheEnginesCompatibilityKey();
     void modelShowsTheFitOfWhatIsNotInstalled();
     void revokedVersionsAreRead();
     void theBuiltInKeyIsTheRegistrys();
@@ -1001,6 +1003,89 @@ void TestRegistry::aKeptCopyChangedOnDiskIsNotLoaded()
     QVERIFY(!service.hasCatalog());
     QVERIFY(!service.verified());
     QCOMPARE(c.network.requests.size(), 2);
+}
+
+void TestRegistry::aCompiledFileFitsOnlyAnEngineBuiltWithItsToolchain()
+{
+    using openswmmvis::RegistryFit;
+    using openswmmvis::RegistryHost;
+    using Verdict = RegistryFit::Verdict;
+    const auto id = QStringLiteral("org.example.swmmvis.contours");
+    const auto libcxx = QStringLiteral("macos-arm64-64-itanium-libc++1");
+    // Every file of the test extension says which toolchain it was built with.
+    const auto built = [&](const QJsonValue &toolchain) {
+        return RegistryCatalog::parse(altered([&](QJsonObject &root) {
+            const auto listings = root.value(QLatin1String("components")).toArray();
+            for (int position = 0; position < listings.size(); ++position) {
+                if (listings.at(position).toObject().value(QLatin1String("id")).toString() != id)
+                    continue;
+                alterListing(root, position, [&](QJsonObject &listing) {
+                    alterManifest(listing, [&](QJsonObject &manifest) {
+                        auto parts = manifest.value(QLatin1String("parts")).toArray();
+                        auto part = parts.at(0).toObject();
+                        auto files = part.value(QLatin1String("artifacts")).toArray();
+                        for (int i = 0; i < files.size(); ++i) {
+                            auto file = files.at(i).toObject();
+                            file.insert(QLatin1String("toolchain"), toolchain);
+                            files.replace(i, file);
+                        }
+                        part.insert(QLatin1String("artifacts"), files);
+                        parts.replace(0, part);
+                        manifest.insert(QLatin1String("parts"), parts);
+                    });
+                });
+            }
+        }));
+    };
+    const auto catalog = built(libcxx);
+    QVERIFY(catalog.has_value());
+    const auto *contours = catalog->find(id);
+    QVERIFY(contours != nullptr);
+    QCOMPARE(contours->parts.first().artifacts.first().toolchain, libcxx);
+
+    RegistryHost mac{QStringLiteral("macos"), QStringLiteral("arm64"), {}};
+    // An engine that does not say what it was built with: the file is offered, as unchecked.
+    QCOMPARE(RegistryFit::of(*contours, mac).verdict, Verdict::Unchecked);
+    QVERIFY(RegistryFit::of(*contours, mac).offersAFile());
+    mac.toolchain = libcxx;
+    QCOMPARE(RegistryFit::of(*contours, mac).verdict, Verdict::Fits);
+    mac.toolchain = QStringLiteral("macos-arm64-64-itanium-libstdc++6");
+    QCOMPARE(RegistryFit::of(*contours, mac).verdict, Verdict::OtherBuild);
+    QVERIFY(!RegistryFit::of(*contours, mac).offersAFile());
+    // The other system comes first: a file for no system of this computer is not about toolchains.
+    RegistryHost armLinux{QStringLiteral("linux"), QStringLiteral("arm64"), {}};
+    armLinux.toolchain = libcxx;
+    QCOMPARE(RegistryFit::of(*contours, armLinux).verdict, Verdict::OtherProcessor);
+
+    // A file that names no toolchain is for any, as before.
+    const auto plain = RegistryCatalog::parse(fixture());
+    QVERIFY(plain.has_value());
+    QCOMPARE(RegistryFit::of(*plain->find(id), mac).verdict, Verdict::Fits);
+    // A toolchain that is not text is not read as "none".
+    QVERIFY(!built(7).has_value());
+}
+
+void TestRegistry::theHostCarriesTheEnginesCompatibilityKey()
+{
+    using openswmmvis::RegistryHost;
+    const auto api = QStringLiteral("openswmm-engine-compat/1:") + QString(64, QLatin1Char('a'));
+    const auto toolchain = QStringLiteral("macos-arm64-64-itanium-libc++1");
+    QVERIFY(RegistryHost::current().compatibility.isEmpty() && RegistryHost::current().toolchain.isEmpty());
+
+    RegistryHost::setEngineCompatibilityKey(api + QLatin1Char(':') + toolchain);
+    auto host = RegistryHost::current();
+    QCOMPARE(host.compatibility.value(QStringLiteral("engineApi")), api);
+    QCOMPARE(host.compatibility.size(), 1);
+    QCOMPARE(host.toolchain, toolchain);
+
+    // Anything but the engine's compatibility key gives nothing to compare with.
+    const QStringList others{QStringLiteral("openswmm-engine-abi/1:abc:def"), api, QString(api + QLatin1Char(':')),
+                             QStringLiteral("openswmm-engine-compat/1"), QString()};
+    for (const auto &other : others) {
+        RegistryHost::setEngineCompatibilityKey(other);
+        host = RegistryHost::current();
+        QVERIFY2(host.compatibility.isEmpty() && host.toolchain.isEmpty(), qPrintable(other));
+    }
 }
 
 void TestRegistry::fitSaysWhetherAListingHasAFileForAComputer()

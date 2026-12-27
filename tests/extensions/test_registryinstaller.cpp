@@ -270,6 +270,7 @@ private slots:
     void aSkillInstallsThroughARedirectToTheReleaseHost();
     void anExtensionInstallsWithItsReceipt();
     void aPartInstalledWithPipIsLeftOutAndSaidSo();
+    void theFileBuiltWithTheEnginesToolchainIsTheOneInstalled();
     void aRedirectElsewhereIsRefused_data();
     void aRedirectElsewhereIsRefused();
     void aFileOfAnotherSizeIsRefused_data();
@@ -475,6 +476,53 @@ void TestRegistryInstaller::anExtensionInstallsWithItsReceipt()
     QCOMPARE(installed.first().tier, QStringLiteral("verified"));
     QCOMPARE(installed.first().files.size(), 3);
     QVERIFY(b.store.isInstalled(kExtension, QStringLiteral("2.1.0")));
+}
+
+void TestRegistryInstaller::theFileBuiltWithTheEnginesToolchainIsTheOneInstalled()
+{
+    const auto libcxx = QStringLiteral("macos-arm64-64-itanium-libc++1");
+    // The extension offers two files for this system. The first was built with another
+    // toolchain, and its address answers nothing here.
+    const auto offer = [&](Bench &b) {
+        b.publish(kExtension, extensionZip());
+        const auto other = b.urlFor(kExtension, 7);
+        b.edit(kExtension, [&](QJsonObject &manifest) {
+            auto parts = manifest.value(QStringLiteral("parts")).toArray();
+            auto part = parts.at(0).toObject();
+            auto mine = part.value(QStringLiteral("artifacts")).toArray().at(0).toObject();
+            mine.insert(QStringLiteral("platform"), QStringLiteral("macos"));
+            mine.insert(QStringLiteral("arch"), QStringLiteral("arm64"));
+            auto theirs = mine;
+            mine.insert(QStringLiteral("toolchain"), libcxx);
+            theirs.insert(QStringLiteral("toolchain"), QStringLiteral("macos-arm64-64-itanium-libstdc++6"));
+            theirs.insert(QStringLiteral("url"), other);
+            part.insert(QStringLiteral("artifacts"), QJsonArray{theirs, mine});
+            parts[0] = part;
+            manifest.insert(QStringLiteral("parts"), parts);
+        });
+        return other;
+    };
+    openswmmvis::RegistryHost host{QStringLiteral("macos"), QStringLiteral("arm64"), {}};
+
+    Bench b(QStringLiteral("toolchain_choice"));
+    const auto other = offer(b);
+    host.toolchain = libcxx;
+    b.installer.setHost(host);
+    QVERIFY2(b.install(kExtension), qPrintable(b.installer.message()));
+    QCOMPARE(b.requestsFor(other), 0);
+    QCOMPARE(b.requestsFor(b.urlFor(kExtension)), 1);
+
+    // An engine built with a third toolchain: no file is for it, and none is asked for.
+    Bench c(QStringLiteral("toolchain_none"));
+    const auto unasked = offer(c);
+    host.toolchain = QStringLiteral("macos-arm64-64-itanium-other");
+    c.installer.setHost(host);
+    QVERIFY(c.check());
+    QVERIFY(!c.run(kExtension));
+    QVERIFY2(c.installer.message().contains(QStringLiteral("another version of the engine")),
+             qPrintable(c.installer.message()));
+    QCOMPARE(c.requestsFor(unasked) + c.requestsFor(c.urlFor(kExtension)), 0);
+    QVERIFY(c.store.installed().isEmpty());
 }
 
 void TestRegistryInstaller::aPartInstalledWithPipIsLeftOutAndSaidSo()

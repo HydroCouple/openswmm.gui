@@ -26,6 +26,9 @@ struct RegistryArtifact {
     QString url;      ///< HTTPS address on the author's release host.
     QString sha256;   ///< 64 lower-case hexadecimal digits.
     qint64 size = 0;  ///< Bytes.
+    /// For a compiled file: the C++ toolchain it was built with, as the toolchain piece of the
+    /// engine's compatibility key names it. Empty when the file names none.
+    QString toolchain;
 };
 
 /** @brief One part of a component; each part attaches in exactly one way. */
@@ -68,9 +71,26 @@ struct RegistryHost {
     /// Compatibility keys this copy of SWMMVis can vouch for, such as its engine's. A key a
     /// listing names that is absent here cannot be compared before installation.
     QHash<QString, QString> compatibility;
+    /// The C++ toolchain of the engine SWMMVis runs, as the toolchain piece of the engine's
+    /// compatibility key. Empty when the engine does not say; a file that names a toolchain
+    /// cannot then be compared before installation.
+    QString toolchain;
 
-    /** @brief The computer SWMMVis is running on, with no compatibility keys. */
+    /**
+     * @brief The computer SWMMVis is running on.
+     *
+     * It carries the engine's compatibility key, as `engineApi` and `toolchain`, once
+     * setEngineCompatibilityKey() has been given one.
+     */
     static RegistryHost current();
+
+    /**
+     * @brief Tell every later current() the compatibility key of the engine SWMMVis runs.
+     * @param key `openswmm-engine-compat/<n>:<api hash>:<toolchain>`, as
+     *     `swmm_engine_compatibility_key()` returns it. Anything else, or an empty text, leaves
+     *     current() without a key to compare with.
+     */
+    static void setEngineCompatibilityKey(const QString &key);
 };
 
 /** @brief Whether a listing has a file for a given computer. */

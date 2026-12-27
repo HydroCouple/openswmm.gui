@@ -85,6 +85,13 @@ press **Check now** on the tab, which downloads the catalogue once.
   other listing with a file to install says whether it has one for this
   computer: **Fits this computer**, or that it has no file for this operating
   system or processor. The detail pane repeats it under **This computer**.
+- A compiled file works only with an engine that has the same programming
+  interface and was built with the same C++ toolchain. A listing can name
+  both, and SWMMVis compares them with its own engine's compatibility key. A
+  file built for another engine is not offered, and the listing says **Built
+  for another version of the engine or of SWMMVis**. With an engine that does
+  not publish a compatibility key, the listing says **Has a file for this
+  computer; checked further at installation**.
 - The line above the list says which catalogue is kept and when it was last
   checked. A catalogue older than the one already kept is refused, so an old
   copy cannot be put back in its place.

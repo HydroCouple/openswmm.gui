@@ -171,6 +171,10 @@ void SWMMVis::initializeExtensions()
 #ifdef OPENSWMM_ENGINE_ABI_TAG
     manager->setEngineRuntimeAbiTag(QString::fromUtf8(swmm_engine_abi_tag()));
 #endif
+#ifdef OPENSWMM_ENGINE_COMPATIBILITY_KEY
+    // What a listing's compiled files are compared with before one is offered for installation.
+    openswmmvis::RegistryHost::setEngineCompatibilityKey(QString::fromUtf8(swmm_engine_compatibility_key()));
+#endif
     const bool safe = QCoreApplication::arguments().contains("--no-extensions") ||
                       QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier);
     // Before anything is loaded: what an update replaced is deleted, and what the registry has

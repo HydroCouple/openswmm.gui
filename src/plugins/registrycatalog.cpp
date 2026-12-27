@@ -71,6 +71,10 @@ QString readPart(const QJsonObject &object, const QSet<QString> &kinds, Registry
             !sha.match(artifact.sha256).hasMatch() || size < 1 || size != std::floor(size))
             return tr("a file lacks a platform, a secure address, a SHA-256 or a size");
         artifact.size = static_cast<qint64>(size);
+        const auto toolchain = file.value(QLatin1String("toolchain"));
+        if (!toolchain.isUndefined() && !toolchain.isString())
+            return tr("a file's toolchain is not text");
+        artifact.toolchain = toolchain.toString();
         part.artifacts.append(artifact);
     }
     const auto install = object.value(QLatin1String("install")).toObject();
@@ -105,9 +109,32 @@ QString systemName(const QString &platform)
 }
 }
 
+namespace
+{
+/// The compatibility key of the engine SWMMVis runs, as setEngineCompatibilityKey() got it.
+QString &engineCompatibilityKey()
+{
+    static QString key;
+    return key;
+}
+}
+
+void RegistryHost::setEngineCompatibilityKey(const QString &key)
+{
+    engineCompatibilityKey() = key;
+}
+
 RegistryHost RegistryHost::current()
 {
     RegistryHost host;
+    // The key is its API piece, a colon, and its toolchain piece, which holds no colon.
+    const auto &key = engineCompatibilityKey();
+    const auto split = key.lastIndexOf(QLatin1Char(':'));
+    if (key.startsWith(QLatin1String("openswmm-engine-compat/")) && split > key.indexOf(QLatin1Char(':')) &&
+        split + 1 < key.size()) {
+        host.compatibility.insert(QStringLiteral("engineApi"), key.left(split));
+        host.toolchain = key.mid(split + 1);
+    }
 #if defined(Q_OS_MACOS)
     host.platform = QStringLiteral("macos");
 #elif defined(Q_OS_WIN)
@@ -132,18 +159,28 @@ RegistryFit RegistryFit::of(const RegistryComponent &component, const RegistryHo
         if (!part.artifacts.isEmpty()) {
             bool system = false;
             bool processor = false;
+            bool toolchain = false; // A file that names this engine's toolchain, or none.
+            bool unknown = false;   // A file whose toolchain cannot be compared here.
             for (const auto &file : part.artifacts) {
                 if (file.platform != host.platform && file.platform != QLatin1String("any"))
                     continue;
                 system = true;
-                processor = processor || file.arch.isEmpty() || file.arch == host.arch;
+                if (!file.arch.isEmpty() && file.arch != host.arch)
+                    continue;
+                processor = true;
+                if (file.toolchain.isEmpty() || file.toolchain == host.toolchain)
+                    toolchain = true;
+                else if (host.toolchain.isEmpty())
+                    unknown = true;
             }
             verdict = !system ? Verdict::OtherSystem
-                      : !processor ? Verdict::OtherProcessor : Verdict::Fits;
+                      : !processor ? Verdict::OtherProcessor
+                      : toolchain ? Verdict::Fits
+                      : unknown ? Verdict::Unchecked : Verdict::OtherBuild;
         } else if (!part.installMethod.isEmpty()) {
             verdict = Verdict::Fits;
         }
-        if (verdict == Verdict::Fits) {
+        if (verdict == Verdict::Fits || verdict == Verdict::Unchecked) {
             for (auto it = part.compatibility.begin(); it != part.compatibility.end(); ++it) {
                 const auto known = host.compatibility.constFind(it.key());
                 if (known == host.compatibility.constEnd())
