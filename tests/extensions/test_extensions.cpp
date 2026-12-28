@@ -12,6 +12,9 @@
 #include "plugins/extensionpreferences.h"
 #include "plugins/extensionattributes.h"
 #include "plugins/extensionstateregistry.h"
+#include "plugins/extensionnetwork.h"
+#include "ai/aiconnections.h"
+#include "../ai/standinserver.h"
 #include "sdk/ITimeSeriesLayers.hpp"
 #include "sdk/IPreviewLayers.hpp"
 #include "sdk/IProcessNetworkSettings.hpp"
@@ -130,6 +133,8 @@ private slots:
         plugin.sdkApiVersion = "1.14";
         QVERIFY(ExtensionManager::compatibilityError(expected, plugin, false).isEmpty());
         plugin.sdkApiVersion = "1.15";
+        QVERIFY(ExtensionManager::compatibilityError(expected, plugin, false).isEmpty());
+        plugin.sdkApiVersion = "1.16";
         QVERIFY(ExtensionManager::compatibilityError(expected, plugin, false)
                     .contains("sdkApiVersion"));
         auto olderHost = expected;
@@ -160,6 +165,120 @@ private slots:
         QVERIFY(warning.contains("engineAbiTag"));
         QVERIFY(
             ExtensionManager::compatibilityError(expected, plugin, true).contains("engineAbiTag"));
+    }
+    /** @brief AI connections (SDK 1.15): an extension names a connection and never gets its key; a
+     *  request ends with its context and its extension. */
+    void aiConnectionsKeepTheKey()
+    {
+        const QString key = "made-up-key-0123456789";
+        StandInServer server;
+        QFile file(QStringLiteral(SDK_AI_DATA_DIRECTORY "/responses_text.sse"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        server.answer = file.readAll();
+        ExtensionNetwork policy(settings.get());
+        AiConnections connections(&policy, settings.get(),
+                                  std::make_unique<SessionCredentialStore>());
+        settings->remove("ai");
+        const auto make = [&] {
+            ExtensionUiBridge bridge;
+            bridge.ai = &connections;
+            return std::make_unique<GuiExtensionHost>("org.openswmm.ai-tool",
+                                                      ExtensionManager::buildManifest(), &window,
+                                                      mdi, std::move(bridge), settings.get());
+        };
+        auto service = make();
+        auto *ai = qobject_cast<IAiConnections *>(service->lifetime());
+        QVERIFY(ai && ai->aiConnections().isEmpty());
+        AiPart part;
+        part.text = "Hello";
+        AiRequest request;
+        request.messages.append({AiMessage::Role::User, {part}, {}, {}});
+        QObject context;
+        QList<AiReply> replies;
+        const auto receive = [&](const AiReply &reply) { replies.append(reply); };
+        QString error;
+        QVERIFY(ai->sendAiRequest({}, request, &context, {}, receive, &error).isNull());
+        QVERIFY(error.contains("Preferences"));
+
+        int changes = 0;
+        service->observe(&context, [&](const QString &event, const QVariantMap &) {
+            changes += event == "aiConnectionsChanged";
+        });
+        AiConnection connection;
+        connection.name = "Test";
+        connection.format = AiConnection::Format::OpenAiResponses;
+        connection.address = QUrl(server.address());
+        connection.model = "model-x";
+        connections.save(connection, key, &context, [](const QString &e) { QCOMPARE(e, QString()); });
+        QCOMPARE(changes, 1);
+        const auto listed = ai->aiConnections();
+        QCOMPARE(listed.size(), 1);
+        QCOMPARE(listed[0].host, QString("127.0.0.1"));
+        QVERIFY(listed[0].isDefault && listed[0].problem.isEmpty());
+
+        // Refused before anything is sent.
+        QVERIFY(ai->sendAiRequest("gone", request, &context, {}, receive, &error).isNull());
+        QVERIFY(ai->sendAiRequest({}, request, nullptr, {}, receive, &error).isNull());
+        QVERIFY(ai->sendAiRequest({}, {}, &context, {}, receive, &error).isNull());
+        QCOMPARE(server.requests.size(), 0);
+
+        QString text;
+        QVERIFY(!ai->sendAiRequest({}, request, &context,
+                                   [&](const AiDelta &delta) { text += delta.text; }, receive,
+                                   &error).isNull());
+        QTRY_COMPARE(replies.size(), 1);
+        QCOMPARE(text, QString("Both peak at 1.2."));
+        QCOMPARE(replies[0].stop, AiReply::Stop::Finished);
+        QCOMPARE(server.requests[0].headers.value("authorization"), "Bearer " + key.toUtf8());
+        QCOMPARE(connections.tokensByExtension(listed[0].id).value("org.openswmm.ai-tool").output, 89);
+
+        // A receiver that throws is contained.
+        int thrown = 0;
+        ai->sendAiRequest({}, request, &context, {}, [&](const AiReply &) {
+            ++thrown;
+            throw std::runtime_error("receiver");
+        }, &error);
+        QTRY_COMPARE(thrown, 1);
+
+        // Stopped by the extension: still answered. Stopped with its context: never answered.
+        server.stall = true;
+        const auto stopped = ai->sendAiRequest({}, request, &context, {}, receive, &error);
+        QTRY_COMPARE(server.requests.size(), 3);
+        ai->cancelAiRequest(stopped);
+        QTRY_COMPARE(replies.size(), 2);
+        QVERIFY(replies[1].cancelled);
+        auto closed = std::make_unique<QObject>();
+        ai->sendAiRequest({}, request, closed.get(), {}, receive, &error);
+        QTRY_COMPARE(server.requests.size(), 4);
+        QTRY_VERIFY(!server.findChildren<QTcpSocket *>().isEmpty());
+        closed.reset();
+        QTRY_VERIFY(server.findChildren<QTcpSocket *>().isEmpty()); // The transfer has ended.
+        // Stopped with the extension.
+        ai->sendAiRequest({}, request, service->lifetime(), {}, receive, &error);
+        QTRY_COMPARE(server.requests.size(), 5);
+        service->prepareShutdown();
+        QVERIFY(ai->sendAiRequest({}, request, &context, {}, receive, &error).isNull());
+        QVERIFY(ai->aiConnections().isEmpty());
+        service.reset();
+        QTRY_VERIFY(server.findChildren<QTcpSocket *>().isEmpty());
+        // Destroyed while its own lifetime is the context.
+        service = make();
+        ai = qobject_cast<IAiConnections *>(service->lifetime());
+        ai->sendAiRequest({}, request, service->lifetime(), {}, receive, &error);
+        service.reset();
+        QTest::qWait(50);
+        QCOMPARE(replies.size(), 2);
+        // Work offline says so before a question is asked.
+        settings->setValue("extensions/network/offline", true);
+        service = make();
+        ai = qobject_cast<IAiConnections *>(service->lifetime());
+        QVERIFY(!ai->aiConnections()[0].problem.isEmpty());
+        settings->remove("extensions/network/offline");
+        settings->sync();
+        QFile saved(settings->fileName());
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QVERIFY(!saved.readAll().contains(key.toUtf8()));
+        settings->remove("ai");
     }
     /** @brief Scenarios (SDK 1.14): a Ready, current generation only; the host names the
      *  extension in a commit; a destroyed context drops the reply. */

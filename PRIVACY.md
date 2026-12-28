@@ -82,10 +82,10 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
 **AI providers, if you add one.**
 
 - You can add connections to AI providers under *Preferences ▸ AI providers*, with your own key. There are none until you add one. *Work offline* stops them all.
-- *Test* asks the provider for its list of models and sends nothing about your models or projects. Other requests are sent only when you use a feature that needs one.
+- *Test* asks the provider for its list of models and sends nothing about your models or projects. Other requests are sent by extensions you have installed, when you use a feature that needs one. SWMMVis does not give an extension your key.
 - **What the provider receives**, directly from your computer: your IP address, your key, and what the feature you use sends. The provider handles it under its own terms. The project receives nothing.
 - Your key is kept in your system's password store (macOS Keychain, Windows Credential Manager, or the desktop's store on Linux). It is never written to settings, project files or logs. If your computer has no such store, it is kept only until you close SWMMVis.
-- The connection's name, address and model, and a count of the tokens used this month, are kept in the application's settings on your computer.
+- The connection's name, address and model, and a count of the tokens each extension used this month, are kept in the application's settings on your computer.
 
 **Links you click.** The Welcome page and About dialog contain links to the project website (hydrocouple.org) and GitHub. They open in your web browser only when you click them.
 

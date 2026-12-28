@@ -31,6 +31,9 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 - **AI provider connections.** *Preferences → AI providers* keeps connections to the AI models you
   have access to, with your own keys, for extensions to use. Keys go into the system's password
   store and never into settings or projects.
+- **Extensions can talk to AI providers (SDK 1.15).** `IAiConnections` sends a conversation through
+  a connection you added and streams the reply, tool calls included, without giving the extension
+  your key. Preferences shows the tokens each extension used.
 - **The catalogue can gain tiers.** SWMMVis knows the new **Official** tier, for HydroCouple
   extensions that are downloaded on request. It shows a listing with a tier it does not know as
   **Community**. Before, one such listing made it refuse the whole catalogue.

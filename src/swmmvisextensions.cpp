@@ -25,6 +25,7 @@
 #include "plugins/installedcomponents.h"
 #include "plugins/registryinstaller.h"
 #include "plugins/registryservice.h"
+#include "plugins/useraiconnections.h"
 #include "plugins/extensionsharedribbon.h"
 #include "plugins/guiextensionhost.h"
 #include "plugins/extensionmodelaccess.h"
@@ -498,6 +499,7 @@ void SWMMVis::initializeExtensions()
                 action->trigger();
                 return true;
             };
+            bridge.ai = userAiConnections();
             auto host = std::make_unique<GuiExtensionHost>(
                 id, ExtensionManager::instance()->manifest(), this, ui->mdiAreaCentral,
                 std::move(bridge), &mSettings);

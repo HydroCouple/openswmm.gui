@@ -57,6 +57,7 @@
  * sdk/IModelFiles.hpp | SDK 1.13 opening a model or project file in the application, as File > Open does.
  * sdk/IStatusBarItems.hpp | SDK 1.13 an extension's own short text items in the status bar.
  * sdk/IScenarioService.hpp | SDK 1.14 a new scenario for an extension's edit, committed as one revision.
+ * sdk/IAiConnections.hpp | SDK 1.15 conversations with the AI providers the user has connected.
  * sdk/ITimeSeriesLayers.hpp | SDK 1.6 cancellable file-backed native observation import and bounded collection queries.
  * sdk/IProgress.hpp | SDK 1.7 scoped shared-status progress for asynchronous extension operations.
  * sdk/IPreviewLayers.hpp | SDK 1.8 native preview-layer attachment and feature-order FIDs for selection sync.
@@ -1147,6 +1148,7 @@
  * | resultsChanged | id | Active 1D/2D result source changed; not every playback frame, result variable or reader-readiness change. |
  * | runsChanged | none | Simulation Status data, rows or reset changed. Requery runRegistry()->runs(). |
  * | settingsChanged | key (QString) | This extension's setValue()/remove() call; not external settings-file or global network-policy changes. |
+ * | aiConnectionsChanged | none | SDK 1.15: an AI provider connection, the default, or a status or token count changed. Requery aiConnections(). Not delivered through IModelEvents. |
  * | themeChanged | none | Main-window palette changed; requery theme tokens. |
  * | jobProgress | title (QString), progress (double), text (QString) | This extension's worker progress, normalized to [0,1]. |
  * | jobFinished | title (QString), ok (bool), error (QString) | This extension's worker completion; cancellation makes ok false and may leave error empty. |
@@ -1913,6 +1915,50 @@
  * dialog offer "Apply in a new scenario" this way. tests/gui/test_tool_scenarios.cpp
  * checks the host side against a real project.
  *
+ * @subsection sdk_ai_connections SDK 1.15 conversations with AI providers
+ *
+ * Discover OpenSWMM::Sdk::IAiConnections through ExtensionHost::lifetime(). All calls are
+ * GUI-thread only. The user adds connections, with their own keys, under Preferences > AI
+ * providers. aiConnections() lists them: name, server, model, which one is the default, and why
+ * one cannot be used now. The interface never gives an extension a key. (An extension is native
+ * code inside the application, so this keeps keys out of extensions' code and logs; it is no
+ * barrier to a hostile extension.)
+ *
+ * sendAiRequest() takes the whole conversation in one form, whichever provider it goes to, and
+ * streams the reply: text, reasoning summaries where the provider gives them, and tool calls.
+ * finished receives the whole reply and how it ended. Destroying the context stops the request
+ * and drops its callbacks; cancelAiRequest() stops it and still calls finished.
+ *
+ * - Continue a conversation by appending the reply's message unchanged, then the next user
+ *   message. AiMessage::native holds what the provider needs back, such as signed or encrypted
+ *   reasoning; it is sent to no other connection. Never change or remove an earlier message.
+ * - Run tools only from AiReply::toolCalls(), which is empty for a reply that was cut off or
+ *   refused. Check a call's problem and its arguments first: the model wrote them. Answer every
+ *   call, all in the next user message, with isError set on a failure.
+ * - The user's provider charges for each request. Send one only for something the user asked for,
+ *   and say what is sent. Preferences shows the user how many tokens each extension used.
+ * - There is no setting for temperature or for forcing a tool: some providers refuse them.
+ *
+ * @code{.cpp}
+ * auto *ai = qobject_cast<IAiConnections *>(host->lifetime());
+ * AiPart question;
+ * question.text = "What does ERROR 138 mean?";
+ * AiMessage message;
+ * message.parts = {question};
+ * AiRequest request;
+ * request.messages = {message};
+ * QString error;
+ * if (ai && ai->sendAiRequest({}, request, view, // empty: the user's default connection
+ *         [view](const AiDelta &delta) {
+ *             if (delta.kind == AiDelta::Kind::Text)
+ *                 view->insertPlainText(delta.text);
+ *         },
+ *         [this](const AiReply &reply) { finished(reply); }, &error).isNull())
+ *     report(error);
+ * @endcode
+ *
+ * The installed examples/extensions/ai consumer is a small chat panel with one tool.
+ *
  * @section sdk_current_scope Current contract and remaining qualification
  *
  * This reference describes the interfaces implemented in this source tree.
@@ -1970,6 +2016,8 @@
  * project file as File > Open does; see @ref sdk_model_files. It adds IStatusBarItems
  * for an extension's own text in the status bar; see @ref sdk_status_bar_items.
  * Plugins built against SDK 1.12 and earlier load unchanged.
+ * SDK 1.15 adds IAiConnections for conversations with the AI providers the user has
+ * connected; see @ref sdk_ai_connections.
  *
  * The current openswmm.gui.data consumer requires the newer typed capabilities;
  * its catalog review/adoption rules are documented in @ref sdk_data_invalidation.

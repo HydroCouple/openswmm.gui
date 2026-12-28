@@ -64,10 +64,8 @@
 #include <QRadioButton>
 #include <QSpinBox>
 #include <QStackedWidget>
-#include "ai/aiconnections.h"
-#include "ai/systemcredentialstore.h"
 #include "plugins/extensionmanager.h"
-#include "plugins/extensionnetwork.h"
+#include "plugins/useraiconnections.h"
 #include "plugins/extensionpreferences.h"
 #include "plugins/registryservice.h"
 #include "ui/dialogs/aiproviderspage.h"
@@ -137,13 +135,7 @@ void PreferencesDialog::buildUi()
     addCategory(tr("Naming"), buildNamingPage());
     addCategory(tr("Appearance"), buildAppearancePage());
     addCategory(tr("Keyboard"), buildKeyboardPage());
-    // One model for the session, so a key kept only for the session outlives this dialog.
-    static openswmmvis::AiConnections *const aiConnections = [] {
-        auto *settings = new QSettings(qApp);
-        return new openswmmvis::AiConnections(new openswmmvis::ExtensionNetwork(settings, qApp),
-                                              settings, openswmmvis::makeCredentialStore(), qApp);
-    }();
-    auto *aiProviders = new AiProvidersPage(aiConnections, this);
+    auto *aiProviders = new AiProvidersPage(openswmmvis::userAiConnections(), this);
     addCategory(tr("AI providers"), aiProviders);
     // Keep the offline preference visible even when no extension is currently enabled.
     auto *extensionNetwork = new QWidget(this);

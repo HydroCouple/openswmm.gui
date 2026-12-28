@@ -1,0 +1,6 @@
+event: response.created
+data: {"type":"response.created","response":{"id":"resp_1","object":"response","status":"in_progress","error":null,"output":[],"usage":null}}
+
+event: error
+data: {"type":"error","code":"rate_limit_exceeded","message":"Too many requests.","param":null,"sequence_number":2}
+

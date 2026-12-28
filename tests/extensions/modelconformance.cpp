@@ -22,6 +22,7 @@
 #include <sdk/IRunParticipants.hpp>
 #include <sdk/IModelFiles.hpp>
 #include <sdk/IViewControls.hpp>
+#include "../ai/standinserver.h"
 #include <openswmm/engine/openswmm_engine.h>
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_nodes.h>
@@ -47,6 +48,9 @@
 #include <QPointer>
 #include <QSet>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QSettings>
 #include <QDebug>
 #include <QMdiArea>
 #include <QMdiSubWindow>
@@ -1636,7 +1640,13 @@ private:
                                                             [host,
                                                              done](QJsonObject checks) mutable {
                                                                 exerciseResultsConsumer(
-                                                                    host, checks, std::move(done));
+                                                                    host, checks,
+                                                                    [host, done](
+                                                                        QJsonObject checks) mutable {
+                                                                        exerciseAiConsumer(
+                                                                            host, checks,
+                                                                            std::move(done));
+                                                                    });
                                                             });
                                                     });
                                             });
@@ -1948,6 +1958,112 @@ private:
                         state == "read" && !label->property("variableLabel").toString().isEmpty();
                     done(checks);
                 });
+        timer->start();
+    }
+    /** @brief Drive the installed-SDK AI example: a streamed reply, a tool call and the answer
+     * after it, from each of the three formats.
+     * @param[in] host Conformance SDK host.
+     * @param[in] checks Current owning assertion results.
+     * @param[in] done GUI-thread continuation receiving the augmented results.
+     * @note Enabled by SDK_AI_CONSUMER. The provider is a server in this process and the key is
+     * made up; the connections are written to the run's own settings. */
+    static void exerciseAiConsumer(ExtensionHost *host, QJsonObject checks,
+                                   std::function<void(QJsonObject)> done)
+    {
+        if (!qEnvironmentVariableIsSet("SDK_AI_CONSUMER")) {
+            done(checks);
+            return;
+        }
+        const QString prefix = "ext.org.openswmm.ai-example.";
+        auto *window = host->ui()->mainWindow();
+        const QPointer<QPlainTextEdit> shown =
+            window->findChild<QPlainTextEdit *>(prefix + "conversation");
+        auto *question = window->findChild<QLineEdit *>(prefix + "question");
+        auto *ask = window->findChild<QPushButton *>(prefix + "ask");
+        auto *picker = window->findChild<QComboBox *>(prefix + "connection");
+        checks["aiConsumerLoaded"] = shown && question && ask && picker;
+        if (!shown || !question || !ask || !picker) {
+            done(checks);
+            return;
+        }
+        checks["aiConsumerStartsWithNoConnection"] = picker->count() == 0;
+        auto server = std::make_shared<StandInServer>();
+        qputenv("SDK_AI_TEST_KEY", "made-up-key-0123456789");
+        QSettings settings;
+        const QStringList formats{"anthropic", "openai", "openai-responses"};
+        for (const auto &format : formats) {
+            const QString group = "ai/connections/" + format + "/";
+            settings.setValue(group + "name", format);
+            settings.setValue(group + "format", format);
+            settings.setValue(group + "address", server->address());
+            settings.setValue(group + "model", "model-x");
+            settings.setValue(group + "secret", "environment");
+            settings.setValue(group + "environmentVariable", "SDK_AI_TEST_KEY");
+        }
+        settings.setValue("ai/default", formats.first());
+        const auto answer = [](const QString &name) {
+            QFile file(QStringLiteral(SDK_AI_DATA_DIRECTORY "/") + name + ".sse");
+            return file.open(QIODevice::ReadOnly)
+                       ? file.readAll().replace("describe_model", "open_models")
+                       : QByteArray();
+        };
+        const auto start = [=](int index) {
+            const QStringList names{"anthropic", "openai", "responses"};
+            server->requests.clear();
+            server->answers = {answer(names[index] + "_tools"),
+                               index == 1 ? answer("openai_cut") + "data: [DONE]\n\n"
+                                          : answer(names[index] + "_text")};
+            // The first question goes to the default. Its reply announces the change that fills
+            // the picker, which the settings written above did not.
+            if (index > 0)
+                picker->setCurrentIndex(picker->findData(formats[index]));
+            shown->clear();
+            question->setText("Which models are open?");
+            ask->click();
+        };
+        auto index = std::make_shared<int>(0);
+        auto elapsed = std::make_shared<QElapsedTimer>();
+        auto *timer = new QTimer(host->lifetime());
+        timer->setInterval(25);
+        connect(timer, &QTimer::timeout, host->lifetime(), [=]() mutable {
+            if (!ask->isEnabled() && elapsed->elapsed() < 15000)
+                return;
+            const auto &format = formats[*index];
+            const auto text = shown->toPlainText();
+            qInfo().noquote() << "AI example," << format << ":" << text;
+            const QStringList paths{"/v1/messages", "/v1/chat/completions", "/v1/responses"};
+            bool authorized = server->requests.size() == 2;
+            for (const auto &request : server->requests)
+                authorized = authorized && request.line.contains(paths[*index].toLatin1() + ' ') &&
+                             request.headers.value("authorization") ==
+                                 "Bearer made-up-key-0123456789" &&
+                             !request.body.contains("made-up-key");
+            checks["aiConsumerRequests_" + format] = authorized;
+            checks["aiConsumerTool_" + format] =
+                text.contains("[open_models: ") && !text.contains("No model is open") &&
+                server->requests.value(1).body.contains("This call is not valid.");
+            // The text before the calls, and the text after their results.
+            checks["aiConsumerReply_" + format] =
+                text.contains("Reading both") && !text.trimmed().endsWith(']');
+            shown->window()->grab().save(
+                QFileInfo(qEnvironmentVariable("SDK_MODEL_REPORT")).dir().filePath(
+                    "ai-example-" + format + ".png"));
+            checks["aiConsumerPickerFilledByEvent"] = picker->count() == 3;
+            if (++*index < formats.size()) {
+                elapsed->restart();
+                start(*index);
+                return;
+            }
+            timer->stop();
+            timer->deleteLater();
+            QSettings counted;
+            checks["aiConsumerTokensCountedForExtension"] =
+                counted.value("ai/usage/openai-responses/by/org.openswmm.ai-example/input")
+                    .toLongLong() == 260;
+            done(checks);
+        });
+        elapsed->start();
+        start(0);
         timer->start();
     }
     /** @brief Inspect ordinary Qt values from two independently built consumer-local adapters.

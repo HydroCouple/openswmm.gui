@@ -263,11 +263,13 @@ private slots:
         AiPart call;
         call.kind = AiPart::Kind::ToolCall;
         reply.message.parts.append(call);
-        mModel->record(saved(works), reply);
+        mModel->record(saved(works), reply, "org.example.one");
         QCOMPARE(list->topLevelItem(0)->text(3), QString("Works, can use tools"));
         QCOMPARE(mModel->tokens(works).input, 1204000);
-        mModel->record(saved(works), reply);
+        mModel->record(saved(works), reply, "org.example.two");
         QCOMPARE(mModel->tokens(works).output, 77000);
+        QCOMPARE(mModel->tokensByExtension(works).value("org.example.two").output, 38500);
+        QCOMPARE(list->topLevelItem(0)->toolTip(4).count("org.example."), 2);
         QCOMPARE(mModel->tokens(local).input, 0);
         QVERIFY(mModel->defaultId() == works);
         list->setCurrentItem(list->topLevelItem(2));
@@ -285,6 +287,7 @@ private slots:
         // Last month's count is not this month's.
         mSettings->setValue("ai/usage/" + works + "/month", "2020-01");
         QCOMPARE(mModel->tokens(works).input, 0);
+        QVERIFY(mModel->tokensByExtension(works).isEmpty());
         QVERIFY(!variable.isEmpty());
     }
     void notices()

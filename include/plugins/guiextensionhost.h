@@ -28,6 +28,7 @@
 #include "sdk/IResultsReader.hpp"
 #include "sdk/IRunParticipants.hpp"
 #include "sdk/IProcessNetworkSettings.hpp"
+#include "sdk/IAiConnections.hpp"
 #include "sdk/IModelFiles.hpp"
 #include "sdk/IStatusBarItems.hpp"
 #include "sdk/IScenarioService.hpp"
@@ -50,6 +51,8 @@ class QPlainTextEdit;
 namespace openswmmvis
 {
 class ExtensionNetwork;
+class AiCall;
+class AiConnections;
 class ExtensionStateRegistry;
 class ExtensionActivityUi;
 class ExtensionToolbox;
@@ -122,6 +125,7 @@ struct ExtensionUiBridge {
         progressFinished; ///< Remove exactly one native progress operation, including at shutdown.
     std::function<void(const QString &, const QString &)>
         logMessage; ///< Append severity and already plugin-prefixed text to native timestamped Logs.
+    AiConnections *ai = nullptr; ///< The user's AI provider connections, borrowed; may be absent.
 };
 
 /** Per-extension facade: ownership and IDs cannot cross another extension's namespace. */
@@ -154,10 +158,11 @@ class GuiExtensionHost final : public QObject,
                                public OpenSWMM::Sdk::IProcessNetworkSettings,
                                public OpenSWMM::Sdk::IModelFiles,
                                public OpenSWMM::Sdk::IStatusBarItems,
-                               public OpenSWMM::Sdk::IScenarioService
+                               public OpenSWMM::Sdk::IScenarioService,
+                               public OpenSWMM::Sdk::IAiConnections
 {
     Q_OBJECT
-    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IRunParticipants OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings OpenSWMM::Sdk::IModelFiles OpenSWMM::Sdk::IStatusBarItems OpenSWMM::Sdk::IScenarioService)
+    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IRunParticipants OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings OpenSWMM::Sdk::IModelFiles OpenSWMM::Sdk::IStatusBarItems OpenSWMM::Sdk::IScenarioService OpenSWMM::Sdk::IAiConnections)
 public:
     /** @brief Construct one extension's namespaced implementation of host services.
      * @param[in] id Validated extension identity.
@@ -280,6 +285,13 @@ public:
                 std::function<void(const OpenSWMM::Sdk::ScenarioResult &)> done,
                 QString *error = nullptr) override;
     /** @copydoc OpenSWMM::Sdk::IStatusBarItems::setStatusBarItem */
+    QList<OpenSWMM::Sdk::AiConnectionInfo> aiConnections() const override;
+    QUuid sendAiRequest(const QString &connectionId, const OpenSWMM::Sdk::AiRequest &request,
+                        QObject *context,
+                        std::function<void(const OpenSWMM::Sdk::AiDelta &)> delta,
+                        std::function<void(const OpenSWMM::Sdk::AiReply &)> finished,
+                        QString *error = nullptr) override;
+    void cancelAiRequest(const QUuid &requestId) override;
     bool setStatusBarItem(const QString &id, const QString &text,
                           const QString &toolTip = {}) override;
     /** @copydoc OpenSWMM::Sdk::IStatusBarItems::removeStatusBarItem */
@@ -607,6 +619,8 @@ private:
     std::function<void(const QString &, int)> mLocationHandler;
     QThreadPool mPool;
     ExtensionNetwork *mNetwork = nullptr;
+    QPointer<AiConnections> mAi;                  ///< The user's connections, if any are offered.
+    QHash<QUuid, QPointer<AiCall>> mAiCalls; ///< Own unfinished requests.
     std::vector<std::unique_ptr<Job>> mJobs;
     QHash<QUuid, ProgressOperation> mProgress; ///< Per-host UUID ownership; finished IDs are erased.
     std::unique_ptr<ExtensionToolbox> mToolbox; ///< Own lazy tool contributions.

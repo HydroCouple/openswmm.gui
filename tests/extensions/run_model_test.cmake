@@ -77,6 +77,12 @@ if(RESULTS_PLUGIN_DIR)
     string(APPEND _extension_paths "${_separator}${RESULTS_PLUGIN_DIR}")
     set(_results_consumer_environment "SDK_RESULTS_CONSUMER=1")
 endif()
+# Optional installed-SDK AI example: replies from a server inside the test, never a provider.
+set(_ai_consumer_environment "")
+if(AI_PLUGIN_DIR)
+    string(APPEND _extension_paths "${_separator}${AI_PLUGIN_DIR}")
+    set(_ai_consumer_environment "SDK_AI_CONSUMER=1")
+endif()
 set(_startup_project "${_run}/model.oswp")
 set(_multi_model_environment "")
 file(WRITE "${_run}/model.oswp"
@@ -121,6 +127,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E env
     ${_engine_consumer_environment}
     ${_runs_consumer_environment}
     ${_results_consumer_environment}
+    ${_ai_consumer_environment}
     ${_multi_model_environment}
     "SWMMVIS_CAPTURE_MANIFEST=${_run}/settings-scope.json"
     "SWMM_LOG_FILE=${_run}/application.log"

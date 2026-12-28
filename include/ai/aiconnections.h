@@ -13,6 +13,7 @@
 #include "ai/aiclient.h"
 #include "ai/credentialstore.h"
 #include <QHash>
+#include <QMap>
 #include <memory>
 namespace openswmmvis
 {
@@ -73,15 +74,25 @@ public:
     Status status(const AiConnection &connection) const;
     /** @brief Tokens used this month. @param[in] id Connection id. @return Counts. */
     Tokens tokens(const QString &id) const;
+    /** @brief Tokens each extension used this month. @param[in] id Connection id.
+     * @return Counts by extension id. */
+    QMap<QString, Tokens> tokensByExtension(const QString &id) const;
+    /** @brief Send a conversation and count what it used.
+     * @param[in] id Connection id. @param[in] request Request.
+     * @param[in] extension Extension it is sent for. @return Call, deleted after it finishes. */
+    AiCall *send(const QString &id, const AiRequest &request, const QString &extension);
     /** @brief Count a reply's tokens and learn from it. @param[in] connection Connection it came
-     * from. @param[in] reply Finished reply. */
-    void record(const AiConnection &connection, const AiReply &reply);
+     * from. @param[in] reply Finished reply. @param[in] extension Extension it was for. */
+    void record(const AiConnection &connection, const AiReply &reply, const QString &extension);
 signals:
     /** @brief A connection, the default, a status or a count changed. */
     void changed();
 
 private:
     AiConnection find(const QString &id) const;
+    /** @brief Read counts, if they are from this month. @param[in] month Group holding the month.
+     * @param[in] group Group holding the counts. @return Counts, or zeros. */
+    Tokens counts(const QString &month, const QString &group) const;
     void finishSave(const AiConnection &connection);
     const OpenSWMM::Sdk::INetworkPolicy *mPolicy;
     QSettings *mSettings;

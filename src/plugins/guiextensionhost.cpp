@@ -27,6 +27,7 @@
 #include "plugins/extensionactivityui.h"
 #include "plugins/extensionpreferences.h"
 #include "plugins/extensionnetwork.h"
+#include "ai/aiconnections.h"
 
 #include <QApplication>
 #include <QDebug>
@@ -369,6 +370,9 @@ GuiExtensionHost::GuiExtensionHost(QString id, CompatibilityManifest manifest, Q
     mStateRegistry = stateRegistry ? stateRegistry : ExtensionStateRegistry::instance();
     mPool.setMaxThreadCount(2);
     mNetwork = new ExtensionNetwork(mSettings, this);
+    mAi = mBridge.ai;
+    if (mAi)
+        connect(mAi, &AiConnections::changed, this, [this] { notify("aiConnectionsChanged"); });
     if (qApp)
         qApp->installEventFilter(this);
     mActivityUi = std::make_unique<ExtensionActivityUi>(this, mStateRegistry, mActivityOwnerId, mId,
@@ -924,6 +928,91 @@ bool GuiExtensionHost::commit(const QUuid &sessionId, quint64 loadGeneration,
     const auto commit = mBridge.commitScenario;
     return commit(sessionId, message, guardedDone(context, std::move(done)), error);
 }
+QList<AiConnectionInfo> GuiExtensionHost::aiConnections() const
+{
+    QList<AiConnectionInfo> found;
+    if (QThread::currentThread() != thread() || mStopping || !mAi)
+        return found;
+    const auto chosen = mAi->defaultId();
+    for (const auto &connection : mAi->all()) {
+        auto problem = connection.problem();
+        if (problem.isEmpty() && connection.model.isEmpty())
+            problem = tr("No model is chosen.");
+        if (problem.isEmpty() && mAi->offline())
+            problem = tr("Work offline is on.");
+        if (const auto status = mAi->status(connection);
+            problem.isEmpty() && status.kind == AiConnections::Status::Kind::Problem)
+            problem = status.text;
+        found.append({connection.id, connection.name, connection.address.host(), connection.model,
+                      connection.id == chosen, problem});
+    }
+    return found;
+}
+QUuid GuiExtensionHost::sendAiRequest(const QString &connectionId, const AiRequest &request,
+                                      QObject *context, std::function<void(const AiDelta &)> delta,
+                                      std::function<void(const AiReply &)> finished, QString *error)
+{
+    const auto refuse = [error](const QString &reason) {
+        if (error)
+            *error = reason;
+        return QUuid();
+    };
+    if (error)
+        error->clear();
+    if (QThread::currentThread() != thread() || mStopping || !mAi)
+        return refuse(QStringLiteral("AI providers are unavailable: the application is stopping, "
+                                     "or the call is off the GUI thread."));
+    if (!context || context->thread() != thread() || !finished)
+        return refuse(QStringLiteral("An AI request needs a GUI-thread context and a receiver."));
+    if (request.messages.isEmpty() || request.messages.last().role != AiMessage::Role::User)
+        return refuse(QStringLiteral("The conversation must end with a user message."));
+    const auto id = connectionId.isEmpty() ? mAi->defaultId() : connectionId;
+    if (id.isEmpty())
+        return refuse(tr("No AI provider is connected. Add one under Preferences, AI providers."));
+    const auto connections = mAi->all();
+    if (std::none_of(connections.begin(), connections.end(),
+                     [&id](const AiConnection &connection) { return connection.id == id; }))
+        return refuse(tr("This AI provider connection has been removed."));
+    const auto requestId = QUuid::createUuid();
+    auto *call = mAi->send(id, request, mId);
+    mAiCalls.insert(requestId, call);
+    // A receiver that throws must not take the application with it.
+    const auto guarded = [id = mId](const auto &receiver, const auto &value) {
+        try {
+            receiver(value);
+        } catch (const std::exception &exception) {
+            qWarning().noquote() << "Extension AI receiver" << id << "failed:" << exception.what();
+        } catch (...) {
+            qWarning().noquote() << "Extension AI receiver" << id << "failed: unknown exception";
+        }
+    };
+    if (delta)
+        connect(call, &AiCall::delta, context,
+                [guarded, delta = std::move(delta)](const AiDelta &piece) { guarded(delta, piece); });
+    connect(call, &AiCall::finished, context,
+            [owner = QPointer<GuiExtensionHost>(this), requestId, guarded,
+             finished = std::move(finished)](const AiReply &reply) {
+                if (!owner || !owner->mAiCalls.remove(requestId))
+                    return; // The extension has stopped.
+                guarded(finished, reply);
+            });
+    // A request nobody waits for is stopped, as the provider charges for what it writes.
+    connect(context, &QObject::destroyed, this,
+            [owner = QPointer<GuiExtensionHost>(this), requestId] {
+                if (!owner)
+                    return; // The context is this host, which has already stopped it.
+                if (const auto call = owner->mAiCalls.take(requestId))
+                    call->cancel();
+            });
+    return requestId;
+}
+void GuiExtensionHost::cancelAiRequest(const QUuid &requestId)
+{
+    if (QThread::currentThread() != thread())
+        return;
+    if (const auto call = mAiCalls.value(requestId))
+        call->cancel();
+}
 bool GuiExtensionHost::setStatusBarItem(const QString &id, const QString &text,
                                         const QString &toolTip)
 {
@@ -1471,6 +1560,11 @@ void GuiExtensionHost::prepareShutdown()
     if (!shutdownGuard)
         return;
     mStopping = true;
+    for (const auto &call : std::exchange(mAiCalls, {}))
+        if (call) {
+            disconnect(call, &AiCall::delta, nullptr, nullptr);
+            call->cancel();
+        }
     // A stopped extension is never called by a later run.
     for (const auto &[sessionId, participant] : std::exchange(mRunParticipants, {}))
         if (mBridge.unregisterRunParticipant)

@@ -26,7 +26,7 @@ class ComponentPackage(unittest.TestCase):
         self.metadata = {
             "id": "org.example.tools", "caption": "Tools", "version": "1.2.0", "vendor": "Example",
             "licenseType": "MIT",
-            "builtAgainst": {"sdkApiVersion": "1.14", "qt": "6.9.3", "compilerAbi": "AppleClang-17-8",
+            "builtAgainst": {"sdkApiVersion": "1.15", "qt": "6.9.3", "compilerAbi": "AppleClang-17-8",
                              "arch": "arm64"}}
         self.about = {"description": "Example tools."}
         (self.folder / "tools.so").write_bytes(b"library")
@@ -58,7 +58,7 @@ class ComponentPackage(unittest.TestCase):
         self.assertEqual((manifest["id"], manifest["version"], manifest["license"]),
                          ("org.example.tools", "1.2.0", "MIT"))
         [part] = manifest["parts"]
-        self.assertEqual(part["compatibility"], {"swmmvisSdkApi": "1.14", "qt": "6.9.3"})
+        self.assertEqual(part["compatibility"], {"swmmvisSdkApi": "1.15", "qt": "6.9.3"})
         self.assertEqual({a["arch"] for a in part["artifacts"]}, {"arm64", "x86_64"})
         for artifact in part["artifacts"]:
             self.assertEqual(artifact["toolchain"], "appleclang-17-8")
