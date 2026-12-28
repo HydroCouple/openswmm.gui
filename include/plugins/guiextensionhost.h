@@ -46,6 +46,7 @@
 
 class QDockWidget;
 class QLabel;
+class QMessageBox;
 class QPlainTextEdit;
 
 namespace openswmmvis
@@ -620,7 +621,19 @@ private:
     QThreadPool mPool;
     ExtensionNetwork *mNetwork = nullptr;
     QPointer<AiConnections> mAi;                  ///< The user's connections, if any are offered.
-    QHash<QUuid, QPointer<AiCall>> mAiCalls; ///< Own unfinished requests.
+    /** @brief One unfinished AI request. */
+    struct AiRequestState
+    {
+        QString connectionId;
+        QPointer<AiCall> call;       ///< Null while the user is being asked.
+        std::function<void()> begin; ///< Sends it, once allowed.
+        std::function<void(const OpenSWMM::Sdk::AiReply &)> answer; ///< Ends it.
+    };
+    QHash<QUuid, AiRequestState> mAiCalls;          ///< Own unfinished requests.
+    QHash<QString, QPointer<QMessageBox>> mAiAsked; ///< Open questions, by connection id.
+    void askForAi(const QString &connectionId);     ///< Ask whether this extension may use it.
+    void answerAi(const QString &connectionId, bool allowed); ///< Settle the requests waiting.
+    void forgetAi(const QUuid &requestId); ///< Drop a request and a question nobody waits for.
     std::vector<std::unique_ptr<Job>> mJobs;
     QHash<QUuid, ProgressOperation> mProgress; ///< Per-host UUID ownership; finished IDs are erased.
     std::unique_ptr<ExtensionToolbox> mToolbox; ///< Own lazy tool contributions.

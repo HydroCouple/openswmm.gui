@@ -25,6 +25,8 @@
 #include <QDockWidget>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QPlainTextEdit>
 #include <QTextBlock>
 #include <QStandardPaths>
@@ -215,6 +217,7 @@ private slots:
         QCOMPARE(listed.size(), 1);
         QCOMPARE(listed[0].host, QString("127.0.0.1"));
         QVERIFY(listed[0].isDefault && listed[0].problem.isEmpty());
+        connections.setPermission(listed[0].id, {"org.openswmm.ai-tool", "AI tool", true});
 
         // Refused before anything is sent.
         QVERIFY(ai->sendAiRequest("gone", request, &context, {}, receive, &error).isNull());
@@ -278,6 +281,125 @@ private slots:
         QFile saved(settings->fileName());
         QVERIFY(saved.open(QIODevice::ReadOnly));
         QVERIFY(!saved.readAll().contains(key.toUtf8()));
+        settings->remove("ai");
+    }
+    /** @brief The user is asked once whether an extension may use a connection; nothing is sent
+     *  before a yes, and withdrawing it stops what is running. */
+    void aiConnectionsAskTheUser()
+    {
+        StandInServer server;
+        server.stall = true;
+        server.answer = "data: {}\n\n";
+        ExtensionNetwork policy(settings.get());
+        settings->remove("ai");
+        AiConnections connections(&policy, settings.get(),
+                                  std::make_unique<SessionCredentialStore>());
+        QObject context;
+        AiConnection connection;
+        connection.name = "<b>Office</b>";
+        connection.format = AiConnection::Format::OpenAiResponses;
+        connection.address = QUrl(server.address());
+        connection.model = "model-x";
+        connection.secret = AiConnection::Secret::None;
+        connections.save(connection, {}, &context, [](const QString &e) { QCOMPARE(e, QString()); });
+        const auto id = connections.defaultId();
+        const auto make = [&](const QString &extension) {
+            ExtensionUiBridge bridge;
+            bridge.ai = &connections;
+            return std::make_unique<GuiExtensionHost>(extension, ExtensionManager::buildManifest(),
+                                                      &window, mdi, std::move(bridge),
+                                                      settings.get());
+        };
+        auto service = make("org.example.one");
+        auto *ai = qobject_cast<IAiConnections *>(service->lifetime());
+        AiPart part;
+        part.text = "Hello";
+        AiRequest request;
+        request.messages.append({AiMessage::Role::User, {part}, {}, {}});
+        QList<AiReply> replies;
+        const auto receive = [&](const AiReply &reply) { replies.append(reply); };
+        QString error;
+        const auto send = [&](QObject *owner) {
+            return ai->sendAiRequest({}, request, owner, {}, receive, &error);
+        };
+        // Questions that are still open; a closed one is deleted later.
+        const auto questions = [&] {
+            QList<QMessageBox *> open;
+            for (auto *box : window.findChildren<QMessageBox *>("aiPermission"))
+                if (!box->isHidden())
+                    open.append(box);
+            return open;
+        };
+        const auto press = [&](const QString &text) {
+            const auto open = questions();
+            QCOMPARE(open.size(), 1);
+            for (auto *button : open[0]->buttons())
+                if (button->text() == text) {
+                    button->click();
+                    return;
+                }
+            QFAIL("no such button");
+        };
+        window.show();
+
+        // Two requests, one question; a request that is stopped, or whose context goes, needs none.
+        const auto first = send(&context);
+        QVERIFY(!first.isNull());
+        auto closing = std::make_unique<QObject>();
+        send(closing.get());
+        QCOMPARE(questions().size(), 1);
+        QVERIFY(questions()[0]->text().contains("org.example.one"));
+        QVERIFY(questions()[0]->text().contains("<b>Office</b>"));
+        QCOMPARE(questions()[0]->textFormat(), Qt::PlainText);
+        QCOMPARE(questions()[0]->defaultButton()->text(), QString("Don't allow"));
+        ai->cancelAiRequest(first);
+        QCOMPARE(replies.size(), 0); // Never inside the call.
+        QTRY_COMPARE(replies.size(), 1);
+        QVERIFY(replies[0].cancelled);
+        QCOMPARE(questions().size(), 1);
+        closing.reset();
+        QCOMPARE(questions().size(), 0);
+        QCOMPARE(connections.permission(id, "org.example.one"),
+                 AiConnections::Permission::NotAsked);
+
+        // No: remembered, and told to the extension without another question.
+        send(&context);
+        press("Don't allow");
+        QCOMPARE(replies.size(), 2);
+        QCOMPARE(replies[1].stop, AiReply::Stop::Error);
+        QVERIFY(replies[1].detail.contains("Preferences"));
+        QVERIFY(send(&context).isNull());
+        QVERIFY(error.contains("Preferences"));
+        QVERIFY(!ai->aiConnections()[0].problem.isEmpty());
+        QCOMPARE(questions().size(), 0);
+        QCOMPARE(server.requests.size(), 0);
+
+        // Yes: every waiting request goes. It is this extension's answer only.
+        auto other = make("org.example.two");
+        ai = qobject_cast<IAiConnections *>(other->lifetime());
+        send(&context);
+        send(&context);
+        press("Allow");
+        QTRY_COMPARE(server.requests.size(), 2);
+        send(&context);
+        QTRY_COMPARE(server.requests.size(), 3);
+        QCOMPARE(questions().size(), 0);
+        QCOMPARE(connections.permission(id, "org.example.one"), AiConnections::Permission::Denied);
+
+        // Withdrawn: what is running stops.
+        connections.setPermission(id, {"org.example.two", "Two", false});
+        QTRY_COMPARE(replies.size(), 5);
+        QVERIFY(replies[4].cancelled);
+
+        // An extension that stops takes its question with it.
+        auto third = make("org.example.three");
+        ai = qobject_cast<IAiConnections *>(third->lifetime());
+        send(third->lifetime());
+        QCOMPARE(questions().size(), 1);
+        third.reset();
+        QCOMPARE(questions().size(), 0);
+        QCOMPARE(replies.size(), 5);
+        window.hide();
         settings->remove("ai");
     }
     /** @brief Scenarios (SDK 1.14): a Ready, current generation only; the host names the

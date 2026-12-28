@@ -129,7 +129,9 @@ public:
      * aiConnectionsChanged. @return Copied values, by name; empty until the user adds one. */
     virtual QList<AiConnectionInfo> aiConnections() const = 0;
     /** @brief Send a conversation and receive the reply as it is written.
-     * @details The user's provider charges for each request, so send one only for something the
+     * @details The first request an extension sends through a connection waits while SWMMVis asks
+     * the user whether it may use that connection. The answer is remembered and can be changed in
+     * Preferences. The user's provider charges for each request, so send one only for something the
      * user asked for. What is sent leaves the computer unless the connection's server is on it.
      * @param[in] connectionId Connection, or empty for the user's default.
      * @param[in] request The whole conversation so far.

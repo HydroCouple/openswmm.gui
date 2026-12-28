@@ -18,6 +18,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QRadioButton;
+class QListWidget;
 class QTreeWidget;
 
 /** @brief The list of connections and what can be done with them. */
@@ -46,6 +47,8 @@ private:
     QLabel *mNotice; ///< No key store, or Work offline.
     QLabel *mError;  ///< The selected connection's problem, or why the last action failed.
     QTreeWidget *mList;
+    QLabel *mGrantsLabel;
+    QListWidget *mGrants; ///< Extensions the user was asked about, for the selected connection.
     QPushButton *mEdit, *mTest, *mDefault, *mRemove;
 };
 

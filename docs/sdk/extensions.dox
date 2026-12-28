@@ -1924,6 +1924,11 @@
  * code inside the application, so this keeps keys out of extensions' code and logs; it is no
  * barrier to a hostile extension.)
  *
+ * The first time an extension sends a request through a connection, SWMMVis asks the user whether
+ * it may, and the request waits for the answer. After a no, finished reports it, later requests
+ * are refused at once and the connection's problem says why. The user can change the answer in
+ * Preferences; withdrawing it stops a running request.
+ *
  * sendAiRequest() takes the whole conversation in one form, whichever provider it goes to, and
  * streams the reply: text, reasoning summaries where the provider gives them, and tool calls.
  * finished receives the whole reply and how it ended. Destroying the context stops the request

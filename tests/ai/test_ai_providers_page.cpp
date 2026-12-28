@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
@@ -289,6 +290,29 @@ private slots:
         QCOMPARE(mModel->tokens(works).input, 0);
         QVERIFY(mModel->tokensByExtension(works).isEmpty());
         QVERIFY(!variable.isEmpty());
+    }
+    /** An extension's permission is shown, and withdrawn by clearing its box. */
+    void permissions()
+    {
+        const auto id = add("A", "http://localhost:1/v1", AiConnection::Secret::None);
+        auto *grants = on<QListWidget>(mPage.get(), "aiGrants");
+        QVERIFY(grants->isHidden());
+        using Permission = AiConnections::Permission;
+        QCOMPARE(mModel->permission(id, "org.example.one"), Permission::NotAsked);
+        mModel->setPermission(id, {"org.example.one", "Example one", true});
+        mModel->setPermission(id, {"org.example.two", "Example two", false});
+        QCOMPARE(grants->count(), 2);
+        QVERIFY(!grants->isHidden());
+        QCOMPARE(grants->item(0)->text(), QString("Example one"));
+        QCOMPARE(grants->item(1)->checkState(), Qt::Unchecked);
+        mPage->grab().save(QStringLiteral(AI_OUTPUT_DIRECTORY "/page_permissions.png"));
+        grants->item(0)->setCheckState(Qt::Unchecked);
+        QTRY_COMPARE(mModel->permission(id, "org.example.one"), Permission::Denied);
+        QCOMPARE(grants->count(), 2);
+        mModel->remove(id, this, [](const QString &) {});
+        QTRY_COMPARE(mModel->permission(id, "org.example.two"), Permission::NotAsked);
+        mModel->setPermission("gone", {"org.example.one", "Example one", true});
+        QCOMPARE(mModel->permission("gone", "org.example.one"), Permission::NotAsked);
     }
     void notices()
     {

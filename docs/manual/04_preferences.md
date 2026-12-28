@@ -356,9 +356,10 @@ the command holding it; a platform-reserved sequence only warns. See
 ### AI providers
 
 Connections to AI models that you have access to, with your own key. SWMMVis comes
-with none. A connection does nothing by itself: an extension uses it. Any extension you
-have installed can send requests through your connections, but SWMMVis does not give it
-your key. Your provider charges you for what it uses.
+with none. A connection does nothing by itself: an extension uses it. The first time
+an extension wants to use a connection, SWMMVis asks you. Your answer is listed under the
+connection, where you can change it. SWMMVis does not give an extension your key. Your
+provider charges you for what the extension uses.
 
 | Control | What it does |
 |---|---|

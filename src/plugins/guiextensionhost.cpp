@@ -27,6 +27,7 @@
 #include "plugins/extensionactivityui.h"
 #include "plugins/extensionpreferences.h"
 #include "plugins/extensionnetwork.h"
+#include "plugins/extensionmanager.h"
 #include "ai/aiconnections.h"
 
 #include <QApplication>
@@ -46,10 +47,12 @@
 #include <QMdiSubWindow>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QRunnable>
 #include <QStatusBar>
 #include <QStyle>
 #include <QThread>
+#include <QTimer>
 #include <QTabWidget>
 #include <QProgressDialog>
 #include <QTextBlock>
@@ -372,7 +375,14 @@ GuiExtensionHost::GuiExtensionHost(QString id, CompatibilityManifest manifest, Q
     mNetwork = new ExtensionNetwork(mSettings, this);
     mAi = mBridge.ai;
     if (mAi)
-        connect(mAi, &AiConnections::changed, this, [this] { notify("aiConnectionsChanged"); });
+        connect(mAi, &AiConnections::changed, this, [this] {
+            // A permission withdrawn in Preferences also stops what is running.
+            for (const auto &state : QHash(mAiCalls))
+                if (state.call && mAi->permission(state.connectionId, mId)
+                                      == AiConnections::Permission::Denied)
+                    state.call->cancel();
+            notify("aiConnectionsChanged");
+        });
     if (qApp)
         qApp->installEventFilter(this);
     mActivityUi = std::make_unique<ExtensionActivityUi>(this, mStateRegistry, mActivityOwnerId, mId,
@@ -928,6 +938,15 @@ bool GuiExtensionHost::commit(const QUuid &sessionId, quint64 loadGeneration,
     const auto commit = mBridge.commitScenario;
     return commit(sessionId, message, guardedDone(context, std::move(done)), error);
 }
+namespace
+{
+/** @brief Say that the user refused. @return Text for the user. */
+QString notAllowed()
+{
+    return GuiExtensionHost::tr("You have not allowed this extension to use this connection. "
+                                "Change this under Preferences, AI providers.");
+}
+} // namespace
 QList<AiConnectionInfo> GuiExtensionHost::aiConnections() const
 {
     QList<AiConnectionInfo> found;
@@ -943,6 +962,8 @@ QList<AiConnectionInfo> GuiExtensionHost::aiConnections() const
         if (const auto status = mAi->status(connection);
             problem.isEmpty() && status.kind == AiConnections::Status::Kind::Problem)
             problem = status.text;
+        if (mAi->permission(connection.id, mId) == AiConnections::Permission::Denied)
+            problem = notAllowed();
         found.append({connection.id, connection.name, connection.address.host(), connection.model,
                       connection.id == chosen, problem});
     }
@@ -973,9 +994,10 @@ QUuid GuiExtensionHost::sendAiRequest(const QString &connectionId, const AiReque
     if (std::none_of(connections.begin(), connections.end(),
                      [&id](const AiConnection &connection) { return connection.id == id; }))
         return refuse(tr("This AI provider connection has been removed."));
+    const auto permission = mAi->permission(id, mId);
+    if (permission == AiConnections::Permission::Denied)
+        return refuse(notAllowed());
     const auto requestId = QUuid::createUuid();
-    auto *call = mAi->send(id, request, mId);
-    mAiCalls.insert(requestId, call);
     // A receiver that throws must not take the application with it.
     const auto guarded = [id = mId](const auto &receiver, const auto &value) {
         try {
@@ -986,32 +1008,131 @@ QUuid GuiExtensionHost::sendAiRequest(const QString &connectionId, const AiReque
             qWarning().noquote() << "Extension AI receiver" << id << "failed: unknown exception";
         }
     };
-    if (delta)
-        connect(call, &AiCall::delta, context,
-                [guarded, delta = std::move(delta)](const AiDelta &piece) { guarded(delta, piece); });
-    connect(call, &AiCall::finished, context,
-            [owner = QPointer<GuiExtensionHost>(this), requestId, guarded,
-             finished = std::move(finished)](const AiReply &reply) {
-                if (!owner || !owner->mAiCalls.remove(requestId))
-                    return; // The extension has stopped.
-                guarded(finished, reply);
-            });
+    const QPointer<GuiExtensionHost> owner(this);
+    const QPointer<QObject> receiver(context);
+    AiRequestState state;
+    state.connectionId = id;
+    state.answer = [owner, receiver, requestId, guarded,
+                    finished = std::move(finished)](const AiReply &reply) {
+        if (!owner || !owner->mAiCalls.contains(requestId))
+            return; // The extension or its context has gone.
+        const auto keep = finished;
+        const auto report = guarded;
+        const auto alive = receiver;
+        owner->forgetAi(requestId); // Also destroys this function.
+        if (alive)
+            report(keep, reply);
+    };
+    state.begin = [owner, receiver, requestId, id, request, guarded, delta = std::move(delta)] {
+        auto *call = owner->mAi->send(id, request, owner->mId);
+        auto &state = owner->mAiCalls[requestId];
+        state.call = call;
+        if (delta)
+            connect(call, &AiCall::delta, receiver,
+                    [guarded, delta](const AiDelta &piece) { guarded(delta, piece); });
+        connect(call, &AiCall::finished, receiver, state.answer);
+    };
+    mAiCalls.insert(requestId, state);
     // A request nobody waits for is stopped, as the provider charges for what it writes.
-    connect(context, &QObject::destroyed, this,
-            [owner = QPointer<GuiExtensionHost>(this), requestId] {
-                if (!owner)
-                    return; // The context is this host, which has already stopped it.
-                if (const auto call = owner->mAiCalls.take(requestId))
-                    call->cancel();
-            });
+    connect(context, &QObject::destroyed, this, [owner, requestId] {
+        if (!owner)
+            return; // The context is this host, which has already stopped it.
+        const QPointer<AiCall> call = owner->mAiCalls.value(requestId).call;
+        owner->forgetAi(requestId);
+        if (call)
+            call->cancel();
+    });
+    if (permission == AiConnections::Permission::Allowed)
+        state.begin();
+    else
+        askForAi(id);
     return requestId;
+}
+void GuiExtensionHost::askForAi(const QString &connectionId)
+{
+    if (mAiAsked.value(connectionId))
+        return; // The open question answers for this request too.
+    AiConnection connection;
+    for (const auto &candidate : mAi->all())
+        if (candidate.id == connectionId)
+            connection = candidate;
+    QString name = mId;
+    if (const auto *manager = ExtensionManager::instance())
+        for (const auto &record : manager->records())
+            if (record.info.id == mId && !record.info.caption.isEmpty())
+                name = record.info.caption;
+    auto *box = new QMessageBox(QMessageBox::Question, tr("AI provider"),
+                                tr("Allow “%1” to use your connection “%2”?")
+                                    .arg(name, connection.name),
+                                QMessageBox::NoButton, mWindow);
+    box->setObjectName(QStringLiteral("aiPermission"));
+    box->setTextFormat(Qt::PlainText); // Both names were written by others.
+    const bool local = isThisComputer(connection.address);
+    const auto sends =
+        local ? tr("The extension %1 could then send requests to a model on this computer whenever "
+                   "it runs, including data from your open models.")
+                    .arg(mId)
+              : tr("The extension %1 could then send requests to %2 whenever it runs, including "
+                   "data from your open models. Your provider charges you for them. SWMMVis does "
+                   "not give it your key.")
+                    .arg(mId, connection.address.host());
+    box->setInformativeText(
+        sends + "\n\n" + tr("You can change your answer under Preferences, AI providers."));
+    auto *allow = box->addButton(tr("Allow"), QMessageBox::AcceptRole);
+    auto *deny = box->addButton(tr("Don't allow"), QMessageBox::RejectRole);
+    // The Return that asked a question must not also answer this one with a yes.
+    box->setDefaultButton(deny);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    mAiAsked.insert(connectionId, box);
+    connect(box, &QMessageBox::finished, this, [this, box, allow, name, connectionId] {
+        if (mAiAsked.take(connectionId) != box || !mAi)
+            return; // Nobody waits for the answer any more.
+        const bool allowed = box->clickedButton() == allow;
+        mAi->setPermission(connectionId, {mId, name, allowed});
+        answerAi(connectionId, allowed);
+    });
+    box->open();
+}
+void GuiExtensionHost::answerAi(const QString &connectionId, bool allowed)
+{
+    const auto requests = mAiCalls;
+    for (auto it = requests.cbegin(); it != requests.cend(); ++it) {
+        if (it->connectionId != connectionId || it->call || !mAiCalls.contains(it.key()))
+            continue;
+        if (allowed) {
+            it->begin();
+            continue;
+        }
+        AiReply refused;
+        refused.detail = notAllowed();
+        it->answer(refused);
+    }
+}
+void GuiExtensionHost::forgetAi(const QUuid &requestId)
+{
+    const auto state = mAiCalls.take(requestId);
+    for (const auto &other : std::as_const(mAiCalls))
+        if (other.connectionId == state.connectionId && !other.call)
+            return;
+    if (const auto box = mAiAsked.take(state.connectionId))
+        box->close();
 }
 void GuiExtensionHost::cancelAiRequest(const QUuid &requestId)
 {
-    if (QThread::currentThread() != thread())
+    if (QThread::currentThread() != thread() || !mAiCalls.contains(requestId))
         return;
-    if (const auto call = mAiCalls.value(requestId))
-        call->cancel();
+    const auto state = mAiCalls.value(requestId);
+    if (state.call) {
+        state.call->cancel();
+        return;
+    }
+    // Never inside the extension's own call.
+    QTimer::singleShot(0, this, [answer = state.answer] {
+        AiReply stopped;
+        stopped.cancelled = true;
+        stopped.detail = tr("Stopped.");
+        answer(stopped);
+    });
 }
 bool GuiExtensionHost::setStatusBarItem(const QString &id, const QString &text,
                                         const QString &toolTip)
@@ -1560,11 +1681,14 @@ void GuiExtensionHost::prepareShutdown()
     if (!shutdownGuard)
         return;
     mStopping = true;
-    for (const auto &call : std::exchange(mAiCalls, {}))
-        if (call) {
-            disconnect(call, &AiCall::delta, nullptr, nullptr);
-            call->cancel();
+    for (const auto &state : std::exchange(mAiCalls, {}))
+        if (state.call) {
+            disconnect(state.call, &AiCall::delta, nullptr, nullptr);
+            state.call->cancel();
         }
+    for (const auto &box : std::exchange(mAiAsked, {}))
+        if (box)
+            box->close();
     // A stopped extension is never called by a later run.
     for (const auto &[sessionId, participant] : std::exchange(mRunParticipants, {}))
         if (mBridge.unregisterRunParticipant)

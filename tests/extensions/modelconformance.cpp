@@ -2026,6 +2026,19 @@ private:
         auto *timer = new QTimer(host->lifetime());
         timer->setInterval(25);
         connect(timer, &QTimer::timeout, host->lifetime(), [=]() mutable {
+            // Each connection is asked about once, before anything is sent to it.
+            if (auto *box = window->findChild<QMessageBox *>("aiPermission");
+                box && !box->isHidden()) {
+                checks["aiConsumerAskedFirst_" + formats[*index]] =
+                    server->requests.isEmpty() && box->text().contains("AI example");
+                box->grab().save(QFileInfo(qEnvironmentVariable("SDK_MODEL_REPORT"))
+                                     .dir()
+                                     .filePath("ai-permission-" + formats[*index] + ".png"));
+                for (auto *button : box->buttons())
+                    if (box->buttonRole(button) == QMessageBox::AcceptRole)
+                        button->click();
+                return;
+            }
             if (!ask->isEnabled() && elapsed->elapsed() < 15000)
                 return;
             const auto &format = formats[*index];
@@ -2057,6 +2070,10 @@ private:
             timer->stop();
             timer->deleteLater();
             QSettings counted;
+            int asked = 0;
+            for (const auto &one : formats)
+                asked += checks["aiConsumerAskedFirst_" + one].toBool();
+            checks["aiConsumerAskedForEachConnection"] = asked == formats.size();
             checks["aiConsumerTokensCountedForExtension"] =
                 counted.value("ai/usage/openai-responses/by/org.openswmm.ai-example/input")
                     .toLongLong() == 260;
