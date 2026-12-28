@@ -427,6 +427,7 @@ private:
     QMap<QString, QCheckBox *> m_clockAuto; ///< AUTO boxes of GW_BASE_STEP and GW_CHECK_MARGIN.
     QMap<QString, double> m_clockManual;    ///< Their last typed values, restored on unchecking.
     QCheckBox *m_bindsSurfaceCheck = nullptr;
+    QComboBox *m_layerSpacingCombo = nullptr; ///< SIGMA_LAYERS; null when the engine lacks it.
     QCheckBox *m_splitZonesCheck = nullptr; ///< ZONE_CLOCKS SPLIT; null when the engine lacks it.
     QLabel *m_clockStatus = nullptr;
     bool m_clockOptionsSupported = false;

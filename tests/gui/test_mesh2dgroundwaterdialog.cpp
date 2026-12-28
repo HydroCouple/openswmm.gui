@@ -609,6 +609,52 @@ LID Stack .2
         QCOMPARE(writes.count(), 0);
     }
 
+    void implicitStepAndLayerSpacingApplyAndReturn()
+    {
+        Engine engine;
+        Mesh2DGroundwaterDialog dialog(engine.handle, nullptr,
+                                       Mesh2DGroundwaterDialog::Page::Options);
+        auto *clock = dialog.findChild<QComboBox *>("gwClock");
+        auto *spacing = dialog.findChild<QComboBox *>("gwLayerSpacing");
+        if (clock->findData("IMPLICIT") < 0)
+            QSKIP("This engine has no GW_SOLVER option.");
+        QVERIFY(spacing);
+        QCOMPARE(spacing->currentData().toString(), QStringLiteral("EQUAL"));
+        clock->setCurrentIndex(clock->findData("IMPLICIT"));
+        spacing->setCurrentIndex(spacing->findData("MOVING"));
+        // Only the longest step belongs to the shared step.
+        auto *longest = dialog.findChild<QDoubleSpinBox *>("gwClock_GW_MAX_STEP");
+        QVERIFY(longest->isEnabled());
+        QCOMPARE(longest->value(), 300.);
+        QVERIFY(!dialog.findChild<QDoubleSpinBox *>("gwClock_GW_HEAD_TOLERANCE")->isEnabled());
+        QVERIFY(!dialog.findChild<QCheckBox *>("gwBindsSurfaceDt")->isEnabled());
+        const QString output =
+            QFileInfo(QStringLiteral(__FILE__)).absolutePath() + "/data/gw_clock_options";
+        QVERIFY(QDir().mkpath(output));
+        dialog.show();
+        QVERIFY(openTab(dialog, "Time stepping"));
+        QApplication::processEvents();
+        QVERIFY(dialog.grab().save(QDir(output).filePath("implicit-controls.png")));
+        const auto apply = [&] {
+            dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Apply)->click();
+        };
+        const auto option = [&](const char *key) {
+            char value[64]{};
+            swmm_gw2d_option_get(engine.handle, key, value, sizeof value);
+            return QByteArray(value);
+        };
+        apply();
+        QCOMPARE(option("GW_SOLVER"), QByteArray("IMPLICIT"));
+        QCOMPARE(option("GW_CLOCK"), QByteArray("SHARED"));
+        QCOMPARE(option("SIGMA_LAYERS"), QByteArray("MOVING"));
+        Mesh2DGroundwaterDialog again(engine.handle);
+        QCOMPARE(again.findChild<QComboBox *>("gwClock")->currentData().toString(),
+                 QStringLiteral("IMPLICIT"));
+        clock->setCurrentIndex(clock->findData("SHARED"));
+        apply();
+        QCOMPARE(option("GW_SOLVER"), QByteArray("CLOCK"));
+    }
+
     void automaticBaseIntervalAppliesSavesAndReopens()
     {
         const QString output =

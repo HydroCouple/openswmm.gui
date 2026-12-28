@@ -97,6 +97,10 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   without the key says the signature is not checked. A catalogue older than the one kept is refused
   even after the kept copy is deleted. **Browse** now says whether a listing has a file for this
   computer, in **Status** and under **This computer**.
+- **Implicit groundwater step and soil layer spacing.** Groundwater Model Settings: **Time stepping**
+  can advance all aquifer cells in one step, with the flow between them solved implicitly
+  (`GW_SOLVER IMPLICIT`), and **Layer spacing** sets how the soil layers share the column
+  (`SIGMA_LAYERS`). Both are hidden with an engine that does not have them.
 - **Separate steps for the soil column and the saturated zone.** Groundwater Model Settings, **Time
   stepping**: with Independent stepping, each cell's column and its saturated zone can take steps of
   their own (`ZONE_CLOCKS SPLIT`). Off by default; it helps fine cells in permeable soil. Hidden with

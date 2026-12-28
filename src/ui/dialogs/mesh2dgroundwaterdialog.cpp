@@ -519,6 +519,7 @@ QStringList Mesh2DGroundwaterDialog::configurationOptionKeys()
     QStringList keys = {QStringLiteral("SOIL_CHAR"),
                         QStringLiteral("CLOSURE"),
                         QStringLiteral("M_LAYERS"),
+                        QStringLiteral("SIGMA_LAYERS"),
                         QStringLiteral("CAPILLARY_DIFF"),
                         QStringLiteral("C_GW"),
                         QStringLiteral("C_COL"),
@@ -528,6 +529,7 @@ QStringList Mesh2DGroundwaterDialog::configurationOptionKeys()
                         QStringLiteral("GW_ET"),
                         QStringLiteral("NODE_ENROLMENT"),
                         QStringLiteral("LINK_SEEPAGE"),
+                        QStringLiteral("GW_SOLVER"),
                         QStringLiteral("GW_CLOCK"),
                         QStringLiteral("GW_BASE_STEP"),
                         QStringLiteral("GW_MAX_STEP"),
@@ -1047,6 +1049,18 @@ void Mesh2DGroundwaterDialog::buildOptionsPage()
     m_layersSpin->setToolTip(tr("Layers in each σ column. Fixed for the run: the layers stretch "
                                 "and compress with the water table instead of being regridded."));
     addSetting(form, tr("Soil &layers"), m_layersSpin, tr("layers"));
+    if (!optionText(m_engine, "SIGMA_LAYERS").isEmpty()) {
+        m_layerSpacingCombo = new PanelComboBox(page, 28);
+        m_layerSpacingCombo->setObjectName("gwLayerSpacing");
+        m_layerSpacingCombo->addItem(tr("Equal"), "EQUAL");
+        m_layerSpacingCombo->addItem(tr("Thinner near the ground"), "GRADED");
+        m_layerSpacingCombo->addItem(tr("Moving with the water"), "MOVING");
+        m_layerSpacingCombo->setToolTip(
+            tr("How the layers share the column. Moving layers gather where the water content "
+               "changes fastest, which gives accurate infiltration with 8 layers. The last two "
+               "need Independent or implicit groundwater steps."));
+        addSetting(form, tr("Layer spac&ing"), m_layerSpacingCombo);
+    }
 
     m_capillaryCheck = new QCheckBox(tr("Capillary flow in the column"), page);
     m_capillaryCheck->setObjectName("gwCapillaryColumn");
@@ -1157,6 +1171,8 @@ void Mesh2DGroundwaterDialog::buildOptionsPage()
     m_clockCombo->setObjectName("gwClock");
     m_clockCombo->addItem(tr("Shared with surface"), "SHARED");
     m_clockCombo->addItem(tr("Independent (experimental)"), "INDEPENDENT");
+    if (!optionText(m_engine, "GW_SOLVER").isEmpty()) // GW_SOLVER, not a value of GW_CLOCK
+        m_clockCombo->addItem(tr("One implicit step (experimental)"), "IMPLICIT");
     m_clockCombo->setToolTip(tr("Shared is the default. Independent updates aquifer cells on their "
                                 "own time steps and requires first-order CPU integration."));
     m_clockStatus = hintLabel(QString(), clock);
@@ -1251,8 +1267,14 @@ void Mesh2DGroundwaterDialog::buildOptionsPage()
     clockForm->addRow(m_bindsSurfaceCheck);
     addSetting(clockForm, tr("Safety factor, &saturated soil"), m_cgwSpin);
     addSetting(clockForm, tr("Safety factor, soil &column"), m_ccolSpin);
-    connect(m_clockCombo, &QComboBox::currentIndexChanged, this,
-            &Mesh2DGroundwaterDialog::refreshClockGates);
+    connect(m_clockCombo, &QComboBox::currentIndexChanged, this, [this] {
+        // The engine's longest step is 300 s for the implicit step and 3600 s for the clocks.
+        const bool implicit = m_clockCombo->currentData() == QStringLiteral("IMPLICIT");
+        if (auto *longest = m_clockNumbers.value("GW_MAX_STEP");
+            longest->value() == (implicit ? 3600. : 300.))
+            longest->setValue(implicit ? 300. : 3600.);
+        refreshClockGates();
+    });
     refreshClockGates();
 }
 
@@ -1265,10 +1287,13 @@ bool Mesh2DGroundwaterDialog::clockAutomatic(const QString &key) const
 void Mesh2DGroundwaterDialog::refreshClockGates()
 {
     const bool independent = m_clockCombo->currentData() == QStringLiteral("INDEPENDENT");
+    const bool implicit = m_clockCombo->currentData() == QStringLiteral("IMPLICIT");
     m_clockCombo->setEnabled(m_editable && m_clockOptionsSupported);
     for (auto it = m_clockNumbers.cbegin(); it != m_clockNumbers.cend(); ++it)
-        it.value()->setEnabled(m_editable && m_clockOptionsSupported && independent &&
-                               !clockAutomatic(it.key()));
+        it.value()->setEnabled(
+            m_editable && m_clockOptionsSupported &&
+            (independent || (implicit && it.key() == QLatin1String("GW_MAX_STEP"))) &&
+            !clockAutomatic(it.key()));
     for (auto it = m_clockAuto.cbegin(); it != m_clockAuto.cend(); ++it)
         it.value()->setEnabled(
             m_editable && m_clockOptionsSupported && independent &&
@@ -1279,6 +1304,10 @@ void Mesh2DGroundwaterDialog::refreshClockGates()
     m_clockStatus->setText(
         !m_clockOptionsSupported
             ? tr("This engine does not provide independent groundwater stepping.")
+        : implicit
+            ? tr("All cells take one step together, with the flow between them solved implicitly. "
+                 "Set Layer spacing to Moving with the water for layered soil. Aquifer boundaries, "
+                 "sources, water quality and heat are not supported yet.")
         : independent
             ? tr("Experimental independent stepping requires first-order CPU integration. "
                  "The automatic base interval is 1 s, and 0.125 s for the cells that "
@@ -1549,7 +1578,9 @@ void Mesh2DGroundwaterDialog::loadFromEngine()
     pick(m_enrolmentCombo, optionText(m_engine, "NODE_ENROLMENT"));
     pick(m_linkSeepageCombo, optionText(m_engine, "LINK_SEEPAGE"));
     if (m_clockOptionsSupported) {
-        pick(m_clockCombo, optionText(m_engine, "GW_CLOCK"));
+        pick(m_clockCombo, optionText(m_engine, "GW_SOLVER") == QLatin1String("IMPLICIT")
+                               ? QStringLiteral("IMPLICIT")
+                               : optionText(m_engine, "GW_CLOCK"));
         for (auto it = m_clockNumbers.cbegin(); it != m_clockNumbers.cend(); ++it) {
             const QString text = optionText(m_engine, it.key().toUtf8().constData());
             if (auto *box = m_clockAuto.value(it.key())) {
@@ -1560,13 +1591,15 @@ void Mesh2DGroundwaterDialog::loadFromEngine()
             it.value()->setValue(text.toDouble());
         }
         m_bindsSurfaceCheck->setChecked(
-            m_clockCombo->currentData() == QStringLiteral("INDEPENDENT") &&
+            optionText(m_engine, "GW_CLOCK") == QLatin1String("INDEPENDENT") &&
             optionText(m_engine, "GW_BINDS_SURFACE_DT") == QLatin1String("YES"));
         if (m_splitZonesCheck)
             m_splitZonesCheck->setChecked(optionText(m_engine, "ZONE_CLOCKS") ==
                                           QLatin1String("SPLIT"));
     }
     m_layersSpin->setValue(optionText(m_engine, "M_LAYERS").toInt());
+    if (m_layerSpacingCombo)
+        pick(m_layerSpacingCombo, optionText(m_engine, "SIGMA_LAYERS"));
     m_capillaryCheck->setChecked(optionText(m_engine, "CAPILLARY_DIFF") == QLatin1String("YES"));
     m_forceCfCheck->setChecked(optionText(m_engine, "FORCE_CLOSED_FORM") == QLatin1String("YES"));
     m_dunneCheck->setChecked(optionText(m_engine, "DUNNE") == QLatin1String("YES"));
@@ -1670,11 +1703,12 @@ void Mesh2DGroundwaterDialog::setEditable(bool on, const QString &whyNot)
                                      : QAbstractItemView::NoEditTriggers);
     }
     for (QWidget *w : std::initializer_list<QWidget *>{
-             m_soilCombo, m_closureCombo, m_layersSpin, m_capillaryCheck, m_cgwSpin, m_ccolSpin,
-             m_forceCfCheck, m_dunneCheck, m_modeCombo, m_gwEtCombo, m_addRowBtn, m_delRowBtn,
-             m_addBedBtn, m_delBedBtn, m_surfaceThermalKind, m_surfaceThermalValue,
-             m_deepThermalKind, m_deepThermalValue, m_deepThermalDepth, m_enrolmentCombo,
-             m_linkSeepageCombo})
+             m_soilCombo,           m_closureCombo,    m_layersSpin,       m_layerSpacingCombo,
+             m_capillaryCheck,      m_cgwSpin,         m_ccolSpin,         m_forceCfCheck,
+             m_dunneCheck,          m_modeCombo,       m_gwEtCombo,        m_addRowBtn,
+             m_delRowBtn,           m_addBedBtn,       m_delBedBtn,        m_surfaceThermalKind,
+             m_surfaceThermalValue, m_deepThermalKind, m_deepThermalValue, m_deepThermalDepth,
+             m_enrolmentCombo,      m_linkSeepageCombo})
         if (w)
             w->setEnabled(on);
     refreshThermalGates();
@@ -2156,18 +2190,24 @@ QMap<QString, QString> Mesh2DGroundwaterDialog::optionDraft() const
                                   {"NODE_ENROLMENT", m_enrolmentCombo->currentData().toString()},
                                   {"LINK_SEEPAGE", m_linkSeepageCombo->currentData().toString()}};
     if (m_clockOptionsSupported) {
-        values["GW_CLOCK"] = m_clockCombo->currentData().toString();
+        // The implicit step has no clock: the model keeps the one it names.
+        const bool implicit = m_clockCombo->currentData() == QStringLiteral("IMPLICIT");
+        const QString clock =
+            implicit ? optionText(m_engine, "GW_CLOCK") : m_clockCombo->currentData().toString();
+        values["GW_CLOCK"] = clock;
+        if (m_clockCombo->findData("IMPLICIT") >= 0)
+            values["GW_SOLVER"] = implicit ? "IMPLICIT" : "CLOCK";
         for (auto it = m_clockNumbers.cbegin(); it != m_clockNumbers.cend(); ++it)
             values[it.key()] = clockAutomatic(it.key())
                                    ? QStringLiteral("AUTO")
                                    : QString::number(it.value()->value(), 'g', 17);
-        values["GW_BINDS_SURFACE_DT"] = m_clockCombo->currentData() == QStringLiteral("SHARED") ||
-                                                m_bindsSurfaceCheck->isChecked()
-                                            ? "YES"
-                                            : "NO";
+        values["GW_BINDS_SURFACE_DT"] =
+            clock == QStringLiteral("SHARED") || m_bindsSurfaceCheck->isChecked() ? "YES" : "NO";
         if (m_splitZonesCheck)
             values["ZONE_CLOCKS"] = m_splitZonesCheck->isChecked() ? "SPLIT" : "SHARED";
     }
+    if (m_layerSpacingCombo)
+        values["SIGMA_LAYERS"] = m_layerSpacingCombo->currentData().toString();
     for (auto it = m_transportOptions.cbegin(); it != m_transportOptions.cend(); ++it) {
         QString value;
         if (auto *box = qobject_cast<QCheckBox *>(it.value()))

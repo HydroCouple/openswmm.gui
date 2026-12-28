@@ -1398,9 +1398,9 @@ The **Time stepping** page of **Groundwater Model Settings** has:
 
 | Setting | Default | Use |
 |---|---|---|
-| Time stepping | Shared with surface | Choose Independent (experimental) for separate aquifer-cell time steps. |
+| Time stepping | Shared with surface | Choose Independent (experimental) for separate aquifer-cell time steps, or One implicit step (experimental) to advance all cells together with the flow between them solved implicitly (`GW_SOLVER IMPLICIT`). The implicit step uses only **Maximum groundwater step** from the settings below. With layered soil, set **Layer spacing** to **Moving with the water**. It does not support aquifer boundaries, sources, water quality or heat yet. |
 | Base interval | Automatic | Check cadence for independent stepping. **Automatic** uses 1 s, and 0.125 s for the cells that exchange with 1D nodes; clear it to type one interval for every cell. |
-| Maximum groundwater step | 3600 s | Maximum elapsed aquifer step. A maximum below the base interval is allowed. |
+| Maximum groundwater step | 3600 s; 300 s for One implicit step | Maximum elapsed aquifer step. A maximum below the base interval is allowed. |
 | Check margin | Automatic | How long a cell may wait for a check after its accuracy limit asks for one. **Automatic** uses the surface Max time step. A smaller margin, such as 5 s, lets cells take longer steps and is usually faster. |
 | Storage budget fraction | 0.5 | Fraction of directional storage/head room used before requesting an update; greater than zero and at most one. |
 | Relative head-change budget | 0.05 | Scheduling budget, greater than zero and less than one, with a 0.01 m head floor. It is not a global accuracy guarantee. |
