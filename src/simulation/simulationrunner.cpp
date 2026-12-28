@@ -20,6 +20,7 @@
 
 #include <openswmm/engine/openswmm_restart.h>
 #include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_geopackage.h>
 #include <openswmm/engine/openswmm_massbalance.h>
 #include <openswmm/engine/openswmm_model.h>
 #include <openswmm/engine/openswmm_callbacks.h>
@@ -602,6 +603,42 @@ QString SimulationRunner::parseTwoDOption(const QString &inpPath, const QString 
     return value;
 }
 
+namespace
+{
+/// The IDs of the runs @p project keeps.
+QStringList keptRuns(const QString &project)
+{
+    QStringList ids;
+    const SWMM_Gpkg gpkg = swmm_gpkg_open(project.toUtf8().constData());
+    if (!gpkg)
+        return ids;
+    for (int i = 0, n = swmm_gpkg_simulation_count(gpkg); i < n; ++i) {
+        char id[256] = {};
+        swmm_gpkg_simulation_id(gpkg, i, id, int(sizeof id));
+        ids << QString::fromUtf8(id);
+    }
+    swmm_gpkg_close(gpkg);
+    return ids;
+}
+
+/// The 2D results file of the run @p project got since it had the runs @p before.
+QString newRunSurfaceFile(const QString &project, const QStringList &before)
+{
+    const SWMM_Gpkg gpkg = swmm_gpkg_open(project.toUtf8().constData());
+    QString file;
+    for (const QString &id : keptRuns(project))
+        if (file.isEmpty() && !before.contains(id)) {
+            QByteArray path(4096, '\0');
+            swmm_gpkg_run_surface_file(gpkg, id.toUtf8().constData(), path.data(),
+                                       int(path.size()));
+            file = QString::fromUtf8(path.constData());
+        }
+    if (gpkg)
+        swmm_gpkg_close(gpkg);
+    return file;
+}
+} // namespace
+
 QString SimulationRunner::parseTwoDOutputFile(const QString &inpPath)
 {
     const QString value = parseTwoDOption(inpPath, QStringLiteral("OUTPUT_FILE"));
@@ -1134,20 +1171,24 @@ void SimulationRunner::start()
                 return {false, rc, msg, 0.0, 0.0}; // engineGuard closes + destroys
             }
 
+            bool ownResultsFiles = false; // the run has its own HDF5 files, 2D included
             // Keep the run in its project's history: who started it, and its results and report
             // written into the project too, the model unchanged. A refusal costs only that.
             if (!rawSelf->m_recordProject.isEmpty()) {
                 const QByteArray project = rawSelf->m_recordProject.toUtf8();
                 const char *writer = openswmmvis::engineInputPluginFor(rawSelf->m_recordProject);
+                const char *results =
+                    rawSelf->m_recordHdf5 ? "org.hydrocouple.openswmm.plugins.hdf5" : writer;
                 int recordRc =
                     swmm_engine_set_run_actor(eng, rawSelf->m_recordAuthor.toUtf8().constData(),
                                               rawSelf->m_recordAgentSession.toUtf8().constData(),
                                               rawSelf->m_recordApp.toUtf8().constData());
                 if (recordRc == SWMM_OK)
                     recordRc =
-                        swmm_engine_set_run_writers(eng, writer, writer, project.constData());
+                        swmm_engine_set_run_writers(eng, results, writer, project.constData());
                 if (recordRc == SWMM_OK) {
                     runLog->line(QStringLiteral("run kept in %1").arg(rawSelf->m_recordProject));
+                    ownResultsFiles = rawSelf->m_recordHdf5;
                 } else {
                     const QString notice =
                         SimulationRunner::tr("This run is not kept in the project's history: %1")
@@ -1293,7 +1334,8 @@ void SimulationRunner::start()
                         cellFlat[t * 4 + 2] = v[2];
                         cellFlat[t * 4 + 3] = (nv >= 4) ? v[3] : -1;
                     }
-                    const QString h5Path = parseTwoDOutputFile(QString::fromUtf8(inp));
+                    const QString h5Path =
+                        ownResultsFiles ? QString() : parseTwoDOutputFile(QString::fromUtf8(inp));
                     const int jobId = rawSelf->m_jobId;
                     QMetaObject::invokeMethod(
                         rawSelf,
@@ -1366,6 +1408,8 @@ void SimulationRunner::start()
                 runLog->line(QStringLiteral("Previous native results preserved: %1")
                                  .arg(previousNativeOutput));
             }
+            const QStringList runsBefore =
+                ownResultsFiles && twoD_active ? keptRuns(rawSelf->m_recordProject) : QStringList();
             rc = swmm_engine_start(eng, 1 /* save_results */);
             if (rc != SWMM_OK) {
                 QString msg = engineFailureText(eng, rc);
@@ -1379,6 +1423,14 @@ void SimulationRunner::start()
                             tr("\nPrevious results are preserved at %1").arg(previousNativeOutput);
                 }
                 return {false, rc, msg, 0.0, 0.0}; // engineGuard closes + destroys
+            }
+
+            if (ownResultsFiles && twoD_active) {
+                const QString file = newRunSurfaceFile(rawSelf->m_recordProject, runsBefore);
+                QMetaObject::invokeMethod(
+                    rawSelf,
+                    [rawSelf, file] { emit rawSelf->twoDResultsFileReady(rawSelf->m_jobId, file); },
+                    Qt::QueuedConnection);
             }
 
             // Preserve prior results on an input/start failure; once the new

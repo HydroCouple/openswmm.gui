@@ -76,6 +76,8 @@ public:
     QVector<Kept> kept() const;    ///< Why revisions keep it, each counted once.
     qint64 modelBytes() const;     ///< About what part 1 frees.
     qint64 runBytes() const;       ///< About what part 2 frees.
+    /// Of runBytes(), the HDF5 files beside the project that go when the runs are deleted.
+    qint64 resultFileBytes() const;
     qint64 fileBytes() const;      ///< The file now.
     qint64 unusedBytes() const;    ///< Free space inside the file now.
     qint64 freedBytes() const;     ///< About what the parts that are on free inside the file.

@@ -484,7 +484,8 @@ struct PruneRun {
     QString revisionId; ///< Empty when it has none.
     QDateTime createdAt;
     bool removed = false; ///< Deleted, or to be deleted under the options.
-    qint64 bytes = 0;     ///< About how much of the file it takes.
+    qint64 bytes = 0;     ///< About how much it takes, its result files included.
+    qint64 fileBytes = 0; ///< Of that, its HDF5 result files beside the project.
 };
 
 /// How many revisions keep their model data, each under its first reason in this order.
@@ -540,11 +541,15 @@ struct ExportReport {
     qint64 runBytes = 0;       ///< Every run.
     qint64 newestRunBytes = 0; ///< The runs ExportRuns::Newest keeps.
     QVector<ExportFile> files;
+    bool resultFiles = false; ///< A run has HDF5 result files, which go beside the copy.
 };
 
 /// Synchronous calls into the engine. Each opens @p path, works and closes it again.
 namespace engine
 {
+/// The 2D results a run keeps beside its HDF5 results; empty when it has none.
+QString runSurfaceFile(const QString &path, const QString &runId);
+
 State readState(const QString &path);
 /// The mark of a state that was read.
 FileMark markOf(const State &state);

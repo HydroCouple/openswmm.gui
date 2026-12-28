@@ -772,6 +772,11 @@ QMenu *ScenariosPanel::createRunMenu(const QString &runId, QWidget *parent)
     menu->setTitle(label);
     connect(menu->addAction(tr("Plot results")), &QAction::triggered, this,
             [this, runId] { emit plotResultsRequested(runId); });
+    if (const QString surface =
+            mService ? history::engine::runSurfaceFile(mService->projectPath(), runId) : QString();
+        !surface.isEmpty())
+        connect(menu->addAction(tr("Show 2D results on the map")), &QAction::triggered, this,
+                [this, runId, surface] { emit show2DResultsRequested(runId, surface); });
     QAction *compare = menu->addAction(tr("Compare with current run"));
     const QString current = mService ? mService->latestRun() : QString();
     compare->setEnabled(!current.isEmpty() && current != runId);

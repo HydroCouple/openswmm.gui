@@ -34,21 +34,26 @@ struct Outcome {
     bool success = false;
     QString message;
     QStringList warnings;
+    QStringList surfaceFiles; ///< What twoDInitialized, then twoDResultsFileReady, named.
 };
 
 /// Run @p project through a SimulationRunner, recording it into the project when @p record.
-Outcome runThrough(const QString &dir, const QString &project, bool record)
+Outcome runThrough(const QString &dir, const QString &project, bool record, bool hdf5 = false)
 {
     const QString rpt = QDir(dir).filePath(QStringLiteral("project.rpt"));
     const QString out = QDir(dir).filePath(QStringLiteral("project.out"));
     SimulationRunner runner(1, QStringLiteral("project.gpkg"), project, rpt, out);
     if (record)
         runner.setRunRecording(project, QStringLiteral("Ada Modeler"), QString(),
-                               QStringLiteral("test_run_recording"));
+                               QStringLiteral("test_run_recording"), hdf5);
+    Outcome o;
+    QObject::connect(&runner, &SimulationRunner::twoDInitialized, &runner,
+                     [&o](int, const QString &file) { o.surfaceFiles << file; });
+    QObject::connect(&runner, &SimulationRunner::twoDResultsFileReady, &runner,
+                     [&o](int, const QString &file) { o.surfaceFiles << file; });
     QSignalSpy finished(&runner, &SimulationRunner::finished);
     QSignalSpy warnings(&runner, &SimulationRunner::warningReceived);
     runner.start();
-    Outcome o;
     if (!finished.wait(60000) && finished.isEmpty()) {
         o.message = QStringLiteral("no finished signal within 60 s");
         return o;
@@ -71,6 +76,7 @@ private slots:
     void aRecordedRunIsKeptAtItsRevision();
     void anUnrecordedRunIsNotKept();
     void aRunHoldsRdiiAndLandUseSeries();
+    void aRunKeepsItsResultsInHdf5Files();
 };
 
 void TestRunRecording::aRecordedRunIsKeptAtItsRevision()
@@ -155,6 +161,71 @@ void TestRunRecording::aRunHoldsRdiiAndLandUseSeries()
         QVERIFY2(count > 0, type);
     }
     swmm_gpkg_close(gpkg);
+}
+
+// The same model, each store in turn: the HDF5 run has its own time series and 2D files, the runner
+// names that 2D file, and the project reads both runs alike.
+void TestRunRecording::aRunKeepsItsResultsInHdf5Files()
+{
+    const QString dir = kOutput + QStringLiteral("/hdf5");
+    QDir(dir).removeRecursively();
+    scenario_fixture::Builder b(dir, QStringLiteral(SCENARIO_TEST_MODEL));
+    QVERIFY2(
+        b.save({{QStringLiteral("^\\[REPORT\\]\n"),
+                 QStringLiteral("[2D_OPTIONS]\nINTEGRATOR EXPLICIT\nREPORT_2D YES\n"
+                                "OUTPUT_FILE model.2d.h5\n\n[2D_VERTICES]\n0 0 4900\n10 0 4900\n"
+                                "10 10 4900\n0 10 4900\n\n[2D_TRIANGLES]\n0 1 2 0.03 0.5\n"
+                                "0 2 3 0.03 0.5\n\n[REPORT]\n")}}),
+        qPrintable(b.error()));
+    const QString base = b.commit(QStringLiteral("With a mesh"));
+    QVERIFY2(!base.isEmpty(), qPrintable(b.error()));
+    const QString named = QDir(dir).filePath(QStringLiteral("model.2d.h5"));
+
+    const Outcome hdf5 = runThrough(dir, b.project(), true, true);
+    QVERIFY2(hdf5.success, qPrintable(hdf5.message));
+    for (const QString &w : hdf5.warnings)
+        QVERIFY2(!w.contains(QStringLiteral("not kept")), qPrintable(w));
+    QVERIFY(!QFileInfo::exists(named)); // the model's own file is left alone
+    QCOMPARE(hdf5.surfaceFiles.size(), 2);
+    QVERIFY(hdf5.surfaceFiles[0].isEmpty());
+    const QString own = hdf5.surfaceFiles[1];
+    QVERIFY2(QFileInfo(own).size() > 0, qPrintable(own));
+
+    State state = openswmmvis::history::engine::readState(b.project());
+    QCOMPARE(state.runs.size(), 1);
+    const QString first = state.runs[0].id;
+    QCOMPARE(state.runs[0].revisionId, base); // a 2D model that was not edited
+    QCOMPARE(QFileInfo(openswmmvis::history::engine::runSurfaceFile(b.project(), first)),
+             QFileInfo(own));
+
+    const Outcome gpkg = runThrough(dir, b.project(), true);
+    QVERIFY2(gpkg.success, qPrintable(gpkg.message));
+    QCOMPARE(gpkg.surfaceFiles.size(), 1);
+    QCOMPARE(QFileInfo(gpkg.surfaceFiles[0]), QFileInfo(named));
+    state = openswmmvis::history::engine::readState(b.project());
+    QCOMPARE(state.runs.size(), 2);
+    const auto &other = state.runs[state.runs[0].id == first ? 1 : 0];
+    const QString second = other.id;
+    QCOMPARE(other.revisionId, base); // where the results go is no part of the model
+    QVERIFY(openswmmvis::history::engine::runSurfaceFile(b.project(), second).isEmpty());
+
+    // Clean up and export know what lies beside the project. Runs of a scenario's current revision
+    // are kept, so there is a later one.
+    QVERIFY2(b.save({{QStringLiteral("0 2 3 0\\.03 0\\.5"), QStringLiteral("0 2 3 0.04 0.5")}}),
+             qPrintable(b.error()));
+    QVERIFY2(!b.commit(QStringLiteral("Rougher")).isEmpty(), qPrintable(b.error()));
+    openswmmvis::history::PruneReport report;
+    openswmmvis::history::PruneOptions options;
+    options.runsOlderThanDays = 0;
+    QVERIFY(openswmmvis::history::engine::checkPrune(b.project(), options, &report).ok());
+    QCOMPARE(report.runs.size(), 2);
+    for (const auto &run : report.runs) {
+        QCOMPARE(run.fileBytes > 0, run.id == first);
+        QVERIFY(run.bytes >= run.fileBytes);
+    }
+    openswmmvis::history::ExportReport exported;
+    QVERIFY(openswmmvis::history::engine::checkExport(b.project(), &exported).ok());
+    QVERIFY(exported.resultFiles);
 }
 
 QTEST_MAIN(TestRunRecording)

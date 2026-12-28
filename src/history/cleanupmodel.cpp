@@ -229,6 +229,15 @@ qint64 CleanUpModel::runBytes() const
     return sum;
 }
 
+qint64 CleanUpModel::resultFileBytes() const
+{
+    qint64 sum = 0;
+    if (mRuns)
+        for (const PruneRun &r : mRows)
+            sum += r.fileBytes;
+    return sum;
+}
+
 qint64 CleanUpModel::fileBytes() const
 {
     return report().fileBytes;
@@ -246,13 +255,14 @@ qint64 CleanUpModel::freedBytes() const
 
 qint64 CleanUpModel::fileBytesAfter() const
 {
-    return compacts() ? std::max<qint64>(0, fileBytes() - unusedBytes() - freedBytes())
+    return compacts() ? std::max<qint64>(0, fileBytes() - unusedBytes() -
+                                                (freedBytes() - resultFileBytes()))
                       : fileBytes();
 }
 
 qint64 CleanUpModel::gain() const
 {
-    return compacts() ? fileBytes() - fileBytesAfter() : freedBytes();
+    return compacts() ? fileBytes() - fileBytesAfter() + resultFileBytes() : freedBytes();
 }
 
 bool CleanUpModel::canCompact() const

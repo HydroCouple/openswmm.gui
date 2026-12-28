@@ -8312,13 +8312,16 @@ void SWMMVis::load2DResultsForAttempt(SWMMVisProjectWindow *window, const QStrin
         h5Path = SimulationRunner::parseTwoDOutputFile(filePath);
         qCDebug(lcLoadGui) << "parseTwoDOutputFile (GUI-thread .inp scan):"
                            << twoDScanTimer.elapsed() << "ms";
-        if (h5Path.isEmpty() || !QFileInfo::exists(h5Path)) {
-            for (const QJsonValue &v : pending) {
-                const QString p = v.toObject().value(QStringLiteral("path")).toString();
-                if (!p.isEmpty() && QFileInfo::exists(p)) {
-                    h5Path = p;
-                    break;
-                }
+        // A run's own file, left open, is newer than the one the model names.
+        const auto ownFile = [](const QString &p) {
+            return QFileInfo(p).dir().dirName().endsWith(QLatin1String(".results"));
+        };
+        const bool named = !h5Path.isEmpty() && QFileInfo::exists(h5Path);
+        for (const QJsonValue &v : pending) {
+            const QString p = v.toObject().value(QStringLiteral("path")).toString();
+            if (!p.isEmpty() && (!named || ownFile(p)) && QFileInfo::exists(p)) {
+                h5Path = p;
+                break;
             }
         }
     }
@@ -11894,6 +11897,21 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
         }
     }
 
+    // A native run of the project's own GeoPackage, once it has history, is kept in that
+    // history (scenario management, G11): another input or an out-of-process run is not.
+    const auto keptInHistory = [&](const QString &input) {
+        const auto *history = pw->scenarioService();
+        return history && history->isAvailable() &&
+               !history->state().status.baseRevisionId.isEmpty() && !componentRun && liveInput &&
+               outOfProcessRunReason(pw).isEmpty() &&
+               QFileInfo(input).absoluteFilePath() ==
+                   QFileInfo(history->projectPath()).absoluteFilePath();
+    };
+    // Such a run has its own 2D file with HDF5 results: it replaces no earlier one.
+    const bool ownResultsFiles = pw->property("hdf5RunResults").toBool() && keptInHistory(inpPath);
+    if (ownResultsFiles)
+        h5Path.clear();
+
     // Slice QB.3 — honor the Simulation Options → Output tab override
     // (Slice AA-4 QSettings round-trip) when present, falling back to
     // the sibling `<inpStem>.{rpt,out}` default so unchanged projects
@@ -12395,15 +12413,10 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                 tr("Run participants were not called for %1: %2.").arg(instanceName, reason),
                 OpenSWMMVisLogMessage::Warning);
     }
-    // A native run of the project's own GeoPackage, once it has history, is kept in that
-    // history (scenario management, G11): another input or an out-of-process run is not.
-    if (auto *history = pw->scenarioService();
-        history && history->isAvailable() && !history->state().status.baseRevisionId.isEmpty() &&
-        !componentRun && liveInput && outOfProcessRunReason(pw).isEmpty() &&
-        QFileInfo(runInpPath).absoluteFilePath() ==
-            QFileInfo(history->projectPath()).absoluteFilePath()) {
+    if (auto *history = pw->scenarioService(); keptInHistory(runInpPath)) {
         const openswmmvis::history::Actor who = history->actor();
-        runner->setRunRecording(history->projectPath(), who.author, who.agentSession, who.app);
+        runner->setRunRecording(history->projectPath(), who.author, who.agentSession, who.app,
+                                ownResultsFiles);
         // The History docks and the result deltas list the run once it is kept.
         connect(runner, &SimulationRunner::finished, history,
                 &openswmmvis::history::ScenarioService::refresh);
@@ -12730,9 +12743,9 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
     // jobId so per-tick depth slices can be routed to it.
     connect(
         runner, &SimulationRunner::twoDInitialized, this,
-        [self, pwGuard, attemptCurrent, attachResults](int twoDJobId, QString h5Path,
-                                                       QVector<double> vx, QVector<double> vy,
-                                                       QVector<double> vz, QVector<int> cellFlat) {
+        [self, pwGuard, attemptCurrent, attachResults,
+         ownResultsFiles](int twoDJobId, QString h5Path, QVector<double> vx, QVector<double> vy,
+                          QVector<double> vz, QVector<int> cellFlat) {
             if (!attachResults || !self || !pwGuard || pwGuard->isClosing() || !pwGuard->canvas() ||
                 !attemptCurrent())
                 return;
@@ -12767,7 +12780,8 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                     continue;
                 const QString lp = r2d->property("snoopy_h5_path").toString();
                 const QString lpCanon = lp.isEmpty() ? QString() : QFileInfo(lp).absoluteFilePath();
-                if (lpCanon == h5Canon) {
+                // Runs with files of their own share the layer that follows the newest run.
+                if (ownResultsFiles ? r2d->property("newestRun2D").toBool() : lpCanon == h5Canon) {
                     layer = r2d;
                     break;
                 }
@@ -12807,6 +12821,7 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
             // Stash h5 path on object property so the finished handler
             // can pick it up without an extra connect-time capture.
             layer->setProperty("snoopy_h5_path", h5Canon);
+            layer->setProperty("newestRun2D", ownResultsFiles);
 
             // Honor the engine's [2D_OPTIONS] DRY_DEPTH so the GUI
             // threshold matches what the solver considers wet — without
@@ -12848,9 +12863,17 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                                   "%2 cells. Output → %3")
                                    .arg(vx.size())
                                    .arg(nCells)
-                                   .arg(h5Path.isEmpty() ? tr("(no HDF5 path set)")
-                                                         : QFileInfo(h5Path).fileName()));
+                                   .arg(ownResultsFiles    ? tr("the run's own file")
+                                        : h5Path.isEmpty() ? tr("(no HDF5 path set)")
+                                                           : QFileInfo(h5Path).fileName()));
         });
+
+    connect(runner, &SimulationRunner::twoDResultsFileReady, this,
+            [self, attemptCurrent](int jobId, const QString &file) {
+                if (self && attemptCurrent())
+                    if (const auto layer = self->mActive2DResultsLayers.value(jobId))
+                        layer->setProperty("snoopy_h5_path", file);
+            });
 
     // Native velocity lands before depth within one queued runner callback.
     // Depth publishes the complete tick; do not display an incomplete pair.

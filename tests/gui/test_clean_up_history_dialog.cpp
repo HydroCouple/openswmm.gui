@@ -58,6 +58,7 @@ class TestCleanUpHistoryDialog : public QObject
 private slots:
     void initTestCase();
     void partsAndRulesDecideWhatGoes();
+    void resultFilesAreOutsideTheProject();
     void compactingNeedsRoom();
     void theServiceFreesWhatTheDryRunSaid();
     void dialogDrivesTheModel();
@@ -174,6 +175,36 @@ void TestCleanUpHistoryDialog::partsAndRulesDecideWhatGoes()
     model.setDeletesRuns(false);
     model.setCompacts(false);
     QVERIFY(!model.canFree());
+}
+
+// A run's HDF5 files lie beside the project: deleting them frees disk space, not room in the file.
+void TestCleanUpHistoryDialog::resultFilesAreOutsideTheProject()
+{
+    CleanUpModel model;
+    model.setSource(mState);
+    model.setDiskFree(kRoom);
+    model.setFreesModels(false);
+    PruneReport report;
+    report.fileBytes = 1000;
+    report.runs = {{mState.runs[0].id, {}, {}, true, 700, 600},
+                   {mState.runs[1].id, {}, {}, true, 50}};
+    model.setReports(report, report);
+    QCOMPARE(model.runBytes(), 750);
+    QCOMPARE(model.resultFileBytes(), 600);
+    QCOMPARE(model.fileBytesAfter(), 850);
+    QCOMPARE(model.gain(), 750);
+    openswmmvis::ui::CleanUpHistoryDialog dialog(&model, QStringLiteral("project.gpkg"), 2);
+    const auto says = [&dialog](const QString &text) {
+        const auto labels = dialog.findChildren<QLabel *>();
+        return std::any_of(labels.cbegin(), labels.cend(),
+                           [&](const QLabel *l) { return l->text().contains(text); });
+    };
+    QVERIFY(says(QStringLiteral("600 bytes of this is in HDF5 files beside the project.")));
+    model.setCompacts(false);
+    QCOMPARE(model.gain(), 750);
+    QVERIFY(says(QStringLiteral("600 bytes in HDF5 files, the rest inside the project file")));
+    model.setDeletesRuns(false);
+    QCOMPARE(model.resultFileBytes(), 0);
 }
 
 void TestCleanUpHistoryDialog::compactingNeedsRoom()

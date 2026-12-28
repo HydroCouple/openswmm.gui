@@ -35,6 +35,7 @@
 #include "layers/swmmmodellayer.h"
 #include "map/mapcanvas.h"
 #include "plot/gpkgrunlayer.h"
+#include "simulation/simulationrunner.h"
 #include "project/modelsnapshot.h"
 #include "project/projectserializer.h"
 #include "render/labelconfig.h"
@@ -73,6 +74,7 @@
 #include <openswmm/engine/openswmm_scenario.h>
 
 #include <QAction>
+#include <QActionGroup>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
@@ -344,6 +346,34 @@ void SWMMVis::initializeHistory()
         act->setEnabled(false);
         menu->addAction(act);
     }
+    // Where the project's next runs keep their results; saved with the project's settings.
+    auto *keep = menu->addMenu(tr("Keep run results in"));
+    keep->setObjectName(QStringLiteral("menuKeepRunResults"));
+    keep->setToolTipsVisible(true);
+    keep->setEnabled(false);
+    auto *stores = new QActionGroup(keep);
+    const auto addStore = [&](const char *name, const QString &text, const QString &tip) {
+        QAction *act = keep->addAction(text);
+        act->setObjectName(QLatin1String(name));
+        act->setToolTip(tip);
+        act->setStatusTip(tip);
+        act->setCheckable(true);
+        stores->addAction(act);
+        return act;
+    };
+    addStore("actionRunResultsInProject", tr("The project file"),
+             tr("Everything in one file; a run can be plotted while it is running"))
+        ->setChecked(true);
+    QAction *hdf5 = addStore("actionRunResultsInHdf5", tr("HDF5 files beside the project"),
+                             tr("Each run gets its own files for its time series and 2D results, "
+                                "in a .results folder; the project file stays small"));
+    connect(stores, &QActionGroup::triggered, this, [this, hdf5] {
+        auto *pw = activeProjectWindow();
+        if (!pw || pw->property("hdf5RunResults").toBool() == hdf5->isChecked())
+            return;
+        pw->setProperty("hdf5RunResults", hdf5->isChecked());
+        pw->setHasChanges(true);
+    });
     ui->menubarMain->insertMenu(ui->menuTools->menuAction(), menu);
 
     // The Scenarios dock sits beside the Object Browser; Layers stays in front.
@@ -378,6 +408,19 @@ void SWMMVis::initializeHistory()
             &SWMMVis::showControlActions);
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::plotResultsRequested, this,
             [this](const QString &runId) { plotRun(runId, {}); });
+    connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::show2DResultsRequested, this,
+            [this](const QString &runId, const QString &file) {
+                auto *pw = activeProjectWindow();
+                ScenarioService *service = pw ? pw->scenarioService() : nullptr;
+                if (!service)
+                    return;
+                maybeLoad2DResults(pw, pw->modelFilePath(), file);
+                const openswmmvis::history::Run *run = service->state().run(runId);
+                for (OpenSWMMVisLayer *layer : pw->canvas()->layers())
+                    if (run && SimulationRunner::sameFilePath(
+                                   layer->property("snoopy_h5_path").toString(), file))
+                        layer->setName(tr("2D Results (%1)").arg(run->label));
+            });
     connect(mScenariosPanel, &openswmmvis::ui::ScenariosPanel::compareWithCurrentRunRequested, this,
             [this](const QString &runId) {
                 showResultDeltas();
@@ -1235,6 +1278,14 @@ void SWMMVis::updateHistoryStatus()
             why.clear();
         act->setEnabled(why.isEmpty());
         registry->setDisabledReason(QLatin1String(c.id), why);
+    }
+    if (auto *keep = findChild<QMenu *>(QStringLiteral("menuKeepRunResults"))) {
+        const auto *pw = activeProjectWindow();
+        keep->setEnabled(available);
+        const bool hdf5 = pw && pw->property("hdf5RunResults").toBool();
+        findChild<QAction *>(hdf5 ? QStringLiteral("actionRunResultsInHdf5")
+                                  : QStringLiteral("actionRunResultsInProject"))
+            ->setChecked(true);
     }
     ui->actionExportProject->setEnabled(available);
     registry->setDisabledReason(QStringLiteral("file.exportProject"), reason);

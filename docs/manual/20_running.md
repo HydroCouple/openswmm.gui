@@ -122,6 +122,23 @@ directory; an absolute one is used verbatim. When either differs from the
 sibling default the log records *Using output overrides — rpt: … / out: …* so
 you can see where the run is writing.
 
+### Where a kept run's results go
+
+A GeoPackage project with scenario history keeps every run, so runs can be
+compared later. **Scenario Manager → Keep run results in** sets where the time
+series of the next runs go. The choice is saved with the project.
+
+| Choice | What it means |
+|--------|---------------|
+| **The project file** (default) | Everything is in one `.gpkg`. A run can be plotted from the project while it is still running. |
+| **HDF5 files beside the project** | Each run gets `<project>.results/<run>.h5` for its time series and, with a 2D mesh, `<run>.2d.h5` for its 2D results. The project file stays small, and no run replaces another's 2D results. |
+
+With HDF5 files, a run's 2D results open again from the run's menu in the
+**Scenarios** pane: **Show 2D results on the map**. Keep the `.results` folder
+with the project: **Clean up** deletes the files of the runs it removes, and
+**Export project** copies them beside the exported file. A results file cannot be
+read until its run ends.
+
 ### Overwrite guard
 
 If the resolved `.out` or `.2d.h5` already exists on disk with content, or is

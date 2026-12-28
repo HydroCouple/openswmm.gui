@@ -179,6 +179,7 @@ private slots:
     void applyPatchFromTheHistoryMenu();
     void combineIntoFromTheHistoryMenu();
     void aRunIsKeptAndComparedWithTheRunBefore();
+    void runsKeepTheirResultsInHdf5Files();
     void aViewSavedWithARevisionIsRestored();
     void aSwitchKeepsTheCurrentView();
     void followersMoveWithBaseline();
@@ -1276,6 +1277,102 @@ void TestScenarioAppWiring::combineIntoFromTheHistoryMenu()
     QCOMPARE(merge->kind, QStringLiteral("merge"));
     QCOMPARE(merge->parents, (QStringList{f.revisions[4], f.revisions[5]}));
     QVERIFY(!state.status.dirty);
+}
+
+// Scenario Manager › Keep run results in › HDF5 files: each run has its own 2D file, one map layer
+// follows the newest run, and an earlier run's results open from its menu.
+void TestScenarioAppWiring::runsKeepTheirResultsInHdf5Files()
+{
+    using openswmmvis::history::engine::runSurfaceFile;
+    const QString dir = kOutput + QStringLiteral("/hdf5_results");
+    QDir(dir).removeRecursively();
+    scenario_fixture::Builder b(dir, QStringLiteral(SCENARIO_APP_MODEL));
+    QVERIFY2(
+        b.save({{QStringLiteral("^\\[REPORT\\]\n"),
+                 QStringLiteral("[2D_OPTIONS]\nINTEGRATOR EXPLICIT\nREPORT_2D YES\n"
+                                "OUTPUT_FILE model.2d.h5\n\n[2D_VERTICES]\n0 0 4900\n10 0 4900\n"
+                                "10 10 4900\n0 10 4900\n\n[2D_TRIANGLES]\n0 1 2 0.03 0.5\n"
+                                "0 2 3 0.03 0.5\n\n[REPORT]\n")}}),
+        qPrintable(b.error()));
+    const QString base = b.commit(QStringLiteral("With a mesh"));
+    QVERIFY2(!base.isEmpty(), qPrintable(b.error()));
+    const QString path = QFileInfo(b.project()).absoluteFilePath();
+    QVERIFY(QMetaObject::invokeMethod(mWin, "openSingleINP", Q_ARG(QString, path)));
+    const auto windowWith = [this, path](int runs) -> SWMMVisProjectWindow * {
+        for (auto *pw : mWin->findChildren<SWMMVisProjectWindow *>())
+            if (!pw->isClosing() && pw->modelLayer() &&
+                QFileInfo(pw->modelFilePath()).absoluteFilePath() == path &&
+                pw->scenarioService()->isAvailable() && !pw->scenarioService()->isBusy() &&
+                pw->scenarioService()->state().runs.size() == runs)
+                return pw;
+        return nullptr;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(windowWith(0), 60000);
+    mPw = windowWith(0);
+
+    // The setting is the project's: saved with it, off unless chosen.
+    auto *menu = mWin->findChild<QMenu *>(QStringLiteral("menuKeepRunResults"));
+    auto *hdf5 = mWin->findChild<QAction *>(QStringLiteral("actionRunResultsInHdf5"));
+    QVERIFY(menu && hdf5);
+    QTRY_VERIFY(menu->isEnabled());
+    QVERIFY(!hdf5->isChecked());
+    hdf5->trigger();
+    QVERIFY(mPw->hasChanges());
+    QString error;
+    QVERIFY2(mPw->save(&error), qPrintable(error));
+    QFile settings(ProjectSerializer::sidecarPathFor(path));
+    QVERIFY(settings.open(QIODevice::ReadOnly));
+    QVERIFY(settings.readAll().contains("\"hdf5RunResults\": true"));
+
+    const auto surfaceLayers = [this] {
+        QStringList files;
+        for (OpenSWMMVisLayer *layer : mPw->canvas()->layers())
+            if (const QString file = layer->property("snoopy_h5_path").toString(); !file.isEmpty())
+                files << QFileInfo(file).absoluteFilePath();
+        return files;
+    };
+    QTimer watch; // the second run replaces the .out: yes
+    watch.setInterval(20);
+    connect(&watch, &QTimer::timeout, this, [] {
+        for (QWidget *w : QApplication::topLevelWidgets())
+            if (auto *box = qobject_cast<QMessageBox *>(w); box && box->isVisible())
+                if (auto *yes = box->button(QMessageBox::Yes))
+                    yes->click();
+    });
+    watch.start();
+    auto *execute = mWin->findChild<QAction *>(QStringLiteral("actionExecute"));
+    QStringList runs;
+    for (int run = 1; run <= 2; ++run) {
+        QTRY_VERIFY(execute->isEnabled());
+        execute->trigger();
+        QVERIFY(QTest::qWaitFor([&] { return windowWith(run) != nullptr; }, 15000));
+        for (const auto &r : mPw->scenarioService()->state().runs)
+            if (!runs.contains(r.id))
+                runs << r.id;
+        QCOMPARE(runs.size(), run);
+        const QString file = runSurfaceFile(path, runs.last());
+        QVERIFY(QFileInfo(file).size() > 0);
+        QTRY_COMPARE(surfaceLayers(), QStringList{QFileInfo(file).absoluteFilePath()});
+    }
+    QVERIFY(!mPw->scenarioService()->state().status.dirty);
+    for (const auto &r : mPw->scenarioService()->state().runs)
+        QCOMPARE(r.revisionId, base); // the Scenarios pane lists them there
+    QVERIFY(!QFileInfo::exists(dir + QStringLiteral("/model.2d.h5")));
+
+    // The first run's 2D results, from its menu, beside the newest run's.
+    auto *scenarios = mWin->findChild<openswmmvis::ui::ScenariosPanel *>();
+    QVERIFY(scenarios);
+    std::unique_ptr<QMenu> runMenu(scenarios->createRunMenu(runs.first(), nullptr));
+    QAction *show = nullptr;
+    for (QAction *a : runMenu->actions())
+        if (a->text() == QStringLiteral("Show 2D results on the map"))
+            show = a;
+    QVERIFY(show);
+    show->trigger();
+    QTRY_COMPARE(surfaceLayers().size(), 2);
+    QVERIFY(
+        surfaceLayers().contains(QFileInfo(runSurfaceFile(path, runs.first())).absoluteFilePath()));
+    QVERIFY(mWin->grab().save(kOutput + QStringLiteral("/24-hdf5-results.png")));
 }
 
 void TestScenarioAppWiring::aViewSavedWithARevisionIsRestored()

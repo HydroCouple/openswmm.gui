@@ -14,6 +14,8 @@
 #include <openswmm/engine/openswmm_geopackage.h>
 #include <openswmm/engine/openswmm_scenario.h>
 
+#include <QDir>
+#include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -1103,6 +1105,15 @@ Result setFollow(const QString &path, const QString &scenario, const QString &so
 
 namespace
 {
+/// The size of the HDF5 files a run keeps in its project's results folder.
+qint64 resultFileBytes(const QString &project, const QString &runId)
+{
+    const QFileInfo info(project);
+    const QDir folder(info.dir().filePath(info.completeBaseName() + QStringLiteral(".results")));
+    return QFileInfo(folder.filePath(runId + QStringLiteral(".h5"))).size() +
+           QFileInfo(folder.filePath(runId + QStringLiteral(".2d.h5"))).size();
+}
+
 Result pruneWith(const QString &path, const PruneOptions &options, PruneReport *report,
                  decltype(&swmm_scn_prune) call)
 {
@@ -1133,12 +1144,26 @@ Result pruneWith(const QString &path, const PruneOptions &options, PruneReport *
         SWMM_ScnPruneRun run{};
         swmm_scn_prune_run_get(out, i, &run);
         report->runs.push_back({QString::fromUtf8(run.run_id), QString::fromUtf8(run.revision_id),
-                                utc(run.created_at), run.removed != 0, run.bytes});
+                                utc(run.created_at), run.removed != 0, run.bytes,
+                                resultFileBytes(path, QString::fromUtf8(run.run_id))});
     }
     swmm_scn_prune_free(out);
     return {};
 }
 } // namespace
+
+QString runSurfaceFile(const QString &path, const QString &runId)
+{
+    Project p(path);
+    if (!p)
+        return {};
+    const QByteArray id = runId.toUtf8();
+    QByteArray file(swmm_gpkg_run_surface_file(p.get(), id.constData(), nullptr, 0) + 1, '\0');
+    if (file.size() < 2)
+        return {};
+    swmm_gpkg_run_surface_file(p.get(), id.constData(), file.data(), int(file.size()));
+    return QString::fromUtf8(file.constData());
+}
 
 Result checkPrune(const QString &path, const PruneOptions &options, PruneReport *report)
 {
@@ -1170,6 +1195,11 @@ Result checkExport(const QString &path, ExportReport *report)
         report->files.push_back({QString::fromUtf8(f.name), f.stored != 0, f.bytes});
     }
     swmm_scn_export_project_free(out);
+    for (int i = 0, n = swmm_gpkg_simulation_count(p.get()); i < n; ++i) {
+        char id[256] = {};
+        swmm_gpkg_simulation_id(p.get(), i, id, int(sizeof id));
+        report->resultFiles |= resultFileBytes(path, QString::fromUtf8(id)) > 0;
+    }
     return {};
 }
 

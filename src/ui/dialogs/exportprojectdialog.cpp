@@ -391,7 +391,11 @@ void ExportProjectDialog::refresh()
         : mExporting        ? tr("Exporting. This can take a while for a large project.")
         : bad               ? problem
                             : tr("Input files are stored by name, without this computer's folders. "
-                                               "Authors' names stay in the history. Your project is not changed."));
+                                               "Authors' names stay in the history. Your project is not changed.") +
+                    (r.resultFiles && m.runs() != history::ExportRuns::None
+                         ? QLatin1Char(' ') + tr("Results kept in HDF5 files go into a .results "
+                                                 "folder beside the copy: send both.")
+                         : QString()));
     mBanner->setStyleSheet(
         QStringLiteral("QFrame#exportProjectBanner { %1 border-radius: 6px; } QLabel { %1 }")
             .arg(theme::bannerStyle(bad ? theme::Banner::Error : theme::Banner::Info)));

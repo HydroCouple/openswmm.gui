@@ -122,11 +122,14 @@ public:
      * @param[in] author Person responsible for the run.
      * @param[in] agentSession Script or AI agent acting for them; empty for none.
      * @param[in] app Client that started the run, for example "SWMMVis 6.0.0".
+     * @param[in] hdf5Results Keep the time series and 2D results in HDF5 files of the run's own,
+     *   beside the project; everything else about the run still goes into the project.
      * @pre Called on the GUI thread before start().
      */
     void setRunRecording(const QString &projectPath, const QString &author,
-                         const QString &agentSession, const QString &app)
+                         const QString &agentSession, const QString &app, bool hdf5Results = false)
     {
+        m_recordHdf5 = hdf5Results;
         m_recordProject = projectPath;
         m_recordAuthor = author;
         m_recordAgentSession = agentSession;
@@ -329,6 +332,9 @@ signals:
     // — so it ships as a single QVector<int> (a registered Qt metatype).
     // Cells are in the engine's order (triangles first, then quads); a
     // quad's vertices are in cyclic order.
+    /// The 2D results file of a run that has its own (setRunRecording() with HDF5 results), once the
+    /// run has started. twoDInitialized() came before it, with an empty path.
+    void twoDResultsFileReady(int jobId, QString h5Path);
     /**
      * @brief Publish an owning initialized 2D geometry snapshot without solver pointers.
      * @param[in] jobId Stable run correlation ID.
@@ -501,6 +507,7 @@ private:
     openswmmvis::simulation::RunParticipantSlots m_participants;
     QUuid m_participantOperation;
     QString m_recordProject; ///< See setRunRecording(); empty records nothing.
+    bool m_recordHdf5 = false;
     QString m_recordAuthor;
     QString m_recordAgentSession;
     QString m_recordApp;

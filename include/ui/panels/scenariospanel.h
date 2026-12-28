@@ -90,6 +90,8 @@ signals:
     void compareWithCurrentRunRequested(const QString &runId);
     void newScenarioFromRunRequested(const QString &runId);
     void controlActionsRequested(const QString &runId);
+    /// Open the 2D results @p runId keeps in @p file on the map.
+    void show2DResultsRequested(const QString &runId, const QString &file);
     void saveAsGeoPackageRequested();
 
 private:

@@ -369,6 +369,12 @@ void CleanUpHistoryDialog::refresh()
                                             .arg(freed));
     else
         mRunsNote->clear();
+    if (const qint64 files = m.resultFileBytes(); files > 0)
+        mRunsNote->setText(
+            QStringList{mRunsNote->text(),
+                        tr("%1 of this is in HDF5 files beside the project.").arg(size(files))}
+                .join(QLatin1Char(' '))
+                .trimmed());
     mRunsNote->setVisible(!mRunsNote->text().isEmpty());
 
     // 3
@@ -411,6 +417,10 @@ void CleanUpHistoryDialog::refresh()
     else if (m.compacts())
         mSummary->setText(tr("Frees about %1; the file goes from %2 to about %3.")
                               .arg(bold(gain), size(m.fileBytes()), size(m.fileBytesAfter())));
+    else if (const qint64 files = m.resultFileBytes(); files > 0)
+        mSummary->setText(tr("Frees about %1: %2 in HDF5 files, the rest inside the project file, "
+                             "which stays %3 until it is compacted.")
+                              .arg(bold(gain), size(files), size(m.fileBytes())));
     else
         mSummary->setText(tr("Frees about %1 inside the file, which stays %2 until it is "
                              "compacted; new runs use the space first.")
