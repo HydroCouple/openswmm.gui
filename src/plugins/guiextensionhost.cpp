@@ -1794,6 +1794,17 @@ void GuiExtensionHost::prepareShutdown()
     }
     emit aboutToShutdown();
 }
+/** @brief List @p dock with SWMMVis's own panels, in View → Panels and the ribbon's Panels menu. */
+static void listPanel(QMainWindow *window, QDockWidget *dock)
+{
+    auto *panels = window->findChild<QMenu *>("menuViewPanels");
+    if (!panels)
+        return;
+    const auto actions = panels->actions();
+    const auto end = std::find_if(actions.cbegin(), actions.cend(),
+                                  [](const QAction *action) { return action->isSeparator(); });
+    panels->insertAction(end == actions.cend() ? nullptr : *end, dock->toggleViewAction());
+}
 void GuiExtensionHost::append(const QString &inputLevel, const QString &inputText)
 {
     const QString level = inputLevel;
@@ -1813,8 +1824,7 @@ void GuiExtensionHost::append(const QString &inputLevel, const QString &inputTex
             dock->setWidget(new QTabWidget(dock));
             mWindow->addDockWidget(Qt::BottomDockWidgetArea, dock);
             mWindow->restoreDockWidget(dock);
-            if (auto *view = mWindow->findChild<QMenu *>("menuView"))
-                view->addAction(dock->toggleViewAction());
+            listPanel(mWindow, dock);
         }
         auto *tabs = qobject_cast<QTabWidget *>(dock->widget());
         mText = new QPlainTextEdit(tabs);
@@ -2041,8 +2051,7 @@ bool GuiExtensionHost::registerDockPanelFactory(IDockPanelFactory *factory)
             return discard();
         dock->hide();
     }
-    if (auto *view = owner->mWindow->findChild<QMenu *>("menuView"))
-        view->addAction(dock->toggleViewAction());
+    listPanel(owner->mWindow, dock);
     if (!usable())
         return discard();
     if (owner->mActivityUi)

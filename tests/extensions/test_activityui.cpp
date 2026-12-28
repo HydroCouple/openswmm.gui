@@ -20,6 +20,7 @@
 #include <QMainWindow>
 #include <QMdiArea>
 #include <QMdiSubWindow>
+#include <QMenu>
 #include <QSettings>
 #include <QTest>
 #include <utility>
@@ -385,6 +386,29 @@ private slots:
         QCOMPARE(f.window.dockWidgetArea(a), Qt::LeftDockWidgetArea);
         QVERIFY(f.window.tabifiedDockWidgets(a).isEmpty());
         QCOMPARE(f.window.tabifiedDockWidgets(b), QList<QDockWidget *>{native});
+    }
+
+    /** @brief An extension's dock is listed after SWMMVis's own panels, above the Go to menu,
+     * and leaves the list with its dock. */
+    void dockIsListedInThePanelsMenu()
+    {
+        UiFixture f;
+        auto *panels = new QMenu(&f.window);
+        panels->setObjectName("menuViewPanels");
+        panels->addAction("Layers");
+        panels->addSeparator();
+        panels->addAction("Go to Panel");
+        DockFactory listed;
+        listed.localId = "listed";
+        QVERIFY(f.host->registerDockPanelFactory(&listed));
+        auto *dock = f.window.findChild<QDockWidget *>("ext.org.openswmm.ui-first.listed");
+        QVERIFY(dock);
+        QCOMPARE(panels->actions().size(), 4);
+        QCOMPARE(panels->actions().at(1), dock->toggleViewAction());
+        panels->actions().at(1)->trigger();
+        QVERIFY(!dock->isHidden());
+        f.host->unregisterDockPanelFactory("listed");
+        QCOMPARE(panels->actions().size(), 3);
     }
 
     /** @brief A dock the saved window layout does not place starts hidden, on the side its
