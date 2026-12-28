@@ -1,10 +1,11 @@
 # Privacy Statement — openswmm.gui
 
-**Version 1.2 — last updated December 26, 2026**
+**Version 1.3 — last updated December 27, 2026**
 
 This statement explains what personal information the openswmm.gui software handles, and what personal information the project keeps about the people who contribute to it. In short:
 
 - **The software collects no personal information for us.** It has no accounts, telemetry, analytics, crash reporting, or advertising. It runs on your own machine. The only network connections are ones you set up or agree to yourself, described in Section 3. One of them, the plugin catalogue, contacts an address the project publishes; it is off until you turn it on, and it sends nothing about you. Installing a plugin from it downloads the plugin's files from its author's release page on GitHub, and only when you ask for that plugin.
+- **AI features are off until you set them up.** If you add an AI provider with your own key and let an extension use it, that extension can send parts of your model to that provider. Nothing goes to the project. Section 3 says what is sent, to whom, and how to stop it.
 - **We keep a small amount of information about contributors**, mainly GitHub identities and contributor-agreement records. Most of it is public by nature, because it lives in a public Git repository.
 - **We never sell personal information or share it for advertising.**
 
@@ -81,11 +82,19 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
 
 **AI providers, if you add one.**
 
-- You can add connections to AI providers under *Preferences ▸ AI providers*, with your own key. There are none until you add one. *Work offline* stops them all.
-- *Test* asks the provider for its list of models and sends nothing about your models or projects. Other requests are sent by extensions you have installed, when you use a feature that needs one. SWMMVis asks you before an extension uses a connection for the first time, and you can withdraw that in Preferences. It does not give an extension your key.
-- **What the provider receives**, directly from your computer: your IP address, your key, and what the feature you use sends. The provider handles it under its own terms. The project receives nothing.
-- Your key is kept in your system's password store (macOS Keychain, Windows Credential Manager, or the desktop's store on Linux). It is never written to settings, project files or logs. If your computer has no such store, it is kept only until you close SWMMVis.
-- The connection's name, address and model, and a count of the tokens each extension used this month, are kept in the application's settings on your computer.
+- SWMMVis has no AI service of its own and comes with no connection to one. You can add connections to providers you have an account with, or to a model that runs on your own computer, under *Preferences ▸ AI providers*. *Work offline* stops every connection to another computer.
+- **SWMMVis itself sends one kind of request:** *Test* asks the provider for its list of models. It carries your key and nothing about your models or projects.
+- **Extensions send the others,** when you use a feature of theirs that needs an AI model. An extension is separate software, and it decides what to send. For example, an assistant sends your question and the parts of your model it reads to answer it. The extension's own privacy statement says what it sends.
+- **You are asked first.** Before an extension uses a connection for the first time, SWMMVis shows the extension, the connection and the address that will receive the data. You can change your answer at any time under *Preferences ▸ AI providers*.
+- **What the provider receives**, directly from your computer:
+  - your IP address;
+  - your key, which identifies your account with that provider;
+  - the standard details any web request carries, such as the application's name and version;
+  - what the extension sends. This can include parts of your model, its results and pictures of the map, and those can show where a project is or who it is for.
+- The provider handles all of this under its own terms, which say how long it keeps it and whether it uses it to train models. Read them, and any agreement you have with your client, before you use a confidential model. With a model on your own computer, nothing leaves it.
+- **The project receives nothing**: not your key, not your questions, not the answers, and not whether you use the feature.
+- **Your key** is kept in your system's password store (macOS Keychain, Windows Credential Manager, or the desktop's store on Linux). It is never written to settings, project files or logs, and SWMMVis does not give it to extensions. If your computer has no such store, the key is kept only until you close SWMMVis. Removing a connection removes its key.
+- **Kept in the application's settings on your computer:** each connection's name, address and model, which extensions may use it, and a count of the tokens each extension used this month.
 
 **Links you click.** The Welcome page and About dialog contain links to the project website (hydrocouple.org) and GitHub. They open in your web browser only when you click them.
 
@@ -156,7 +165,7 @@ We do not use contributor information for marketing, profiling, or automated dec
 
 - **GitHub, Inc.** hosts the repositories, issues, discussions, the CLA Assistant workflow, and (for the project website) GitHub Pages. GitHub acts under its own privacy statement and is based in the United States.
 - **Our email provider** delivers and stores mail sent to the project address.
-- **Third-party services you connect the software to** (Section 3) receive what is described there, directly from your device. We are not a party to those exchanges. This includes GitHub Pages as the host of the plugin catalogue, if you turn the catalogue on, and GitHub as the host of a plugin's files, if you install one.
+- **Third-party services you connect the software to** (Section 3) receive what is described there, directly from your device. We are not a party to those exchanges. This includes the AI provider of a connection you add, GitHub Pages as the host of the plugin catalogue, if you turn the catalogue on, and GitHub as the host of a plugin's files, if you install one.
 - **Authorities**, only where we are legally required to disclose information.
 - **A successor steward.** When the HydroCouple Foundation is incorporated, contributor records will be transferred to it. Records may also be transferred to any later successor that takes over stewardship of the project.
 

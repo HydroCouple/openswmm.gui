@@ -219,6 +219,8 @@ if(NOT SWMMVIS_SDK_ONLY)
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionevents.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionstateregistry.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/guiextensionhost.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/agenttoolregistry.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/agenttoolregistry.cpp"
         "${PROJECT_SOURCE_DIR}/include/plugins/extensiontoolbox.h"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensiontoolbox.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensiontoolservices.cpp"

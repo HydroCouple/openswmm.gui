@@ -22,6 +22,7 @@
  * @license GPL-3.0-or-later
  */
 #include "plugins/guiextensionhost.h"
+#include "plugins/agenttoolregistry.h"
 #include "plugins/extensionevents.h"
 #include "plugins/extensionstateregistry.h"
 #include "plugins/extensionactivityui.h"
@@ -383,6 +384,10 @@ GuiExtensionHost::GuiExtensionHost(QString id, CompatibilityManifest manifest, Q
                     state.call->cancel();
             notify("aiConnectionsChanged");
         });
+    mAgentTools = AgentToolRegistry::forWindow(mWindow);
+    if (mAgentTools)
+        connect(mAgentTools, &AgentToolRegistry::changed, this,
+                [this] { notify("agentToolsChanged"); });
     if (qApp)
         qApp->installEventFilter(this);
     mActivityUi = std::make_unique<ExtensionActivityUi>(this, mStateRegistry, mActivityOwnerId, mId,
@@ -1048,6 +1053,65 @@ QUuid GuiExtensionHost::sendAiRequest(const QString &connectionId, const AiReque
         askForAi(id);
     return requestId;
 }
+QString GuiExtensionHost::caption() const
+{
+    if (const auto *manager = ExtensionManager::instance())
+        for (const auto &record : manager->records())
+            if (record.info.id == mId && !record.info.caption.isEmpty())
+                return record.info.caption;
+    return mId;
+}
+bool GuiExtensionHost::addAgentTool(const AgentTool &tool, QObject *context, Run run,
+                                    std::function<void(const QUuid &)> cancel, QString *error)
+{
+    const auto problem =
+        QThread::currentThread() != thread() || mStopping || !mAgentTools
+            ? QStringLiteral("Tools are unavailable: the application is stopping, or the call is "
+                             "off the GUI thread.")
+            : mAgentTools->add({mId, caption(), tool}, context, std::move(run), std::move(cancel));
+    if (error)
+        *error = problem;
+    return problem.isEmpty();
+}
+void GuiExtensionHost::removeAgentTool(const QString &name)
+{
+    if (QThread::currentThread() == thread() && mAgentTools)
+        mAgentTools->remove(mId, name);
+}
+QList<AgentToolInfo> GuiExtensionHost::agentTools() const
+{
+    return QThread::currentThread() == thread() && !mStopping && mAgentTools
+               ? mAgentTools->tools()
+               : QList<AgentToolInfo>{};
+}
+QUuid GuiExtensionHost::callAgentTool(const QString &extensionId, const QString &name,
+                                      const QJsonObject &arguments, QObject *context,
+                                      std::function<void(const AgentToolResult &)> finished,
+                                      QString *error)
+{
+    if (error)
+        error->clear();
+    if (QThread::currentThread() == thread() && !mStopping && mAgentTools)
+        return mAgentTools->call(mId, extensionId, name, arguments, context, std::move(finished),
+                                 error);
+    if (error)
+        *error = QStringLiteral("Tools are unavailable: the application is stopping, or the call "
+                                "is off the GUI thread.");
+    return {};
+}
+void GuiExtensionHost::cancelAgentTool(const QUuid &callId)
+{
+    if (QThread::currentThread() == thread() && mAgentTools)
+        mAgentTools->cancel(mId, callId);
+}
+QList<ObjectProperty> GuiExtensionHost::objectProperties(const QUuid &sessionId,
+                                                         const QString &category,
+                                                         const QString &name) const
+{
+    return QThread::currentThread() == thread() && !mStopping && mObjectProperties
+               ? mObjectProperties(sessionId, category, name)
+               : QList<ObjectProperty>{};
+}
 void GuiExtensionHost::askForAi(const QString &connectionId)
 {
     if (mAiAsked.value(connectionId))
@@ -1056,11 +1120,7 @@ void GuiExtensionHost::askForAi(const QString &connectionId)
     for (const auto &candidate : mAi->all())
         if (candidate.id == connectionId)
             connection = candidate;
-    QString name = mId;
-    if (const auto *manager = ExtensionManager::instance())
-        for (const auto &record : manager->records())
-            if (record.info.id == mId && !record.info.caption.isEmpty())
-                name = record.info.caption;
+    const auto name = caption();
     auto *box = new QMessageBox(QMessageBox::Question, tr("AI provider"),
                                 tr("Allow “%1” to use your connection “%2”?")
                                     .arg(name, connection.name),
@@ -1681,6 +1741,10 @@ void GuiExtensionHost::prepareShutdown()
     if (!shutdownGuard)
         return;
     mStopping = true;
+    if (mAgentTools)
+        mAgentTools->removeExtension(mId);
+    if (!shutdownGuard)
+        return;
     for (const auto &state : std::exchange(mAiCalls, {}))
         if (state.call) {
             disconnect(state.call, &AiCall::delta, nullptr, nullptr);

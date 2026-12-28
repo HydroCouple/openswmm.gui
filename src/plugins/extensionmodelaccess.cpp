@@ -95,6 +95,17 @@ quint8 kindMask(const QString &category)
     return 0;
 }
 
+/** @brief Make the Properties panel's adapter of an object. @param[in] layer Open model.
+ * @param[in] category Public category. @param[in] name Existing object. @return Null if none. */
+std::unique_ptr<QObject> propertyAdapter(SWMMModelLayer *layer, const QString &category,
+                                         const QString &name)
+{
+    return std::unique_ptr<QObject>(
+        category == "subcatchment"
+            ? static_cast<QObject *>(new SWMMSubcatchPropertyAdapter(layer->engine(), name))
+            : SetAdapterPropertiesCommand::createAdapter(layer, kindMask(category), name));
+}
+
 /** Write an independent, reviewable snapshot and its companions under the model directory. */
 QString writeSnapshot(SWMMVisProjectWindow *window, QString *error)
 {
@@ -414,10 +425,7 @@ public:
                 *error = "Unknown object category or model object.";
             return failed();
         }
-        std::unique_ptr<QObject> adapter(
-            category == "subcatchment"
-                ? static_cast<QObject *>(new SWMMSubcatchPropertyAdapter(engine(), name))
-                : SetAdapterPropertiesCommand::createAdapter(layer, kindMask(category), name));
+        const auto adapter = propertyAdapter(layer, category, name);
         if (!adapter) {
             if (error)
                 *error = "Unknown object category or model object.";
@@ -1726,6 +1734,45 @@ void installExtensionModelAccess(GuiExtensionHost *host,
     access->windows = std::move(windows);
     access->active = std::move(active);
     if (auto *registry = host->stateRegistry()) {
+        host->setObjectPropertyReader([access, registry](const QUuid &sessionId,
+                                                         const QString &category,
+                                                         const QString &name) {
+            QList<ObjectProperty> found;
+            auto *window = qobject_cast<SWMMVisProjectWindow *>(registry->ownerForSession(sessionId));
+            if (registry->session(sessionId).status != SessionStatus::Ready || !window
+                || !access->windows().contains(window) || !kindMask(category))
+                return found;
+            auto *model = access->model(window);
+            const auto lease = model ? model->acquireLease(LeaseKind::Read, nullptr) : nullptr;
+            if (!lease || !lease->engine()
+                || window->modelLayer()->identifyByName(name, kindMask(category)).isEmpty())
+                return found;
+            const auto adapter = propertyAdapter(window->modelLayer(), category, name);
+            if (!adapter)
+                return found;
+            const auto *meta = adapter->metaObject();
+            for (int i = QObject::staticMetaObject.propertyCount(); i < meta->propertyCount(); ++i) {
+                const auto property = meta->property(i);
+                const auto value = property.read(adapter.get());
+                ObjectProperty item;
+                item.name = QString::fromLatin1(property.name());
+                item.writable = property.isWritable();
+                if (property.isEnumType() && !property.isFlagType()) {
+                    const auto names = property.enumerator();
+                    for (int k = 0; k < names.keyCount(); ++k)
+                        item.choices += QString::fromLatin1(names.key(k));
+                    item.value = QString::fromLatin1(names.valueToKey(value.toInt()));
+                } else {
+                    const int type = value.typeId();
+                    if (type != QMetaType::Bool && type != QMetaType::Double
+                        && type != QMetaType::Int && type != QMetaType::QString)
+                        continue; // A value only the panel's own editors understand.
+                    item.value = value;
+                }
+                found.append(item);
+            }
+            return found;
+        });
         host->setRainfallReader([access, registry](const QUuid &sessionId, quint64 generation,
                                                   RainfallModelInfo *info, QString *error) {
             const auto refuse = [error](const QString &detail) {

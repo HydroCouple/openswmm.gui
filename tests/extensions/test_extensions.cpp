@@ -19,6 +19,7 @@
 #include "sdk/IPreviewLayers.hpp"
 #include "sdk/IProcessNetworkSettings.hpp"
 #include "sdk/IStatusBarItems.hpp"
+#include "sdk/IAgentTools.hpp"
 #include "sdk/IScenarioService.hpp"
 #include "ui/toolbars/compacttoolbarcontroller.h"
 #include <QDir>
@@ -167,6 +168,108 @@ private slots:
         QVERIFY(warning.contains("engineAbiTag"));
         QVERIFY(
             ExtensionManager::compatibilityError(expected, plugin, true).contains("engineAbiTag"));
+    }
+    /** @brief Agent tools (SDK 1.15): one extension offers a tool, another calls it, and every
+     *  call is answered once or dropped with its caller. */
+    void agentToolsAreShared()
+    {
+        const auto make = [&](const QString &extension) {
+            return std::make_unique<GuiExtensionHost>(extension, ExtensionManager::buildManifest(),
+                                                      &window, mdi, ExtensionUiBridge{},
+                                                      settings.get());
+        };
+        auto owner = make("org.example.owner");
+        auto caller = make("org.example.caller");
+        auto *offers = qobject_cast<IAgentTools *>(owner->lifetime());
+        auto *calls = qobject_cast<IAgentTools *>(caller->lifetime());
+        QVERIFY(offers && calls);
+        QObject context;
+        int changes = 0;
+        caller->observe(&context, [&](const QString &event, const QVariantMap &) {
+            changes += event == "agentToolsChanged";
+        });
+        AgentTool tool;
+        tool.name = "echo";
+        tool.title = "Echo";
+        tool.description = "Repeat a text.";
+        tool.schema = {{"type", "object"}};
+        tool.kind = AgentToolKind::Network;
+        auto life = std::make_unique<QObject>();
+        std::function<void(const AgentToolResult &)> held;
+        QUuid cancelled;
+        const auto run = [&](const QUuid &, const QJsonObject &arguments, auto answer) {
+            if (arguments["throw"].toBool())
+                throw std::runtime_error("broken");
+            if (arguments["hold"].toBool()) {
+                held = answer;
+                return;
+            }
+            answer({arguments["text"].toString(), false});
+            answer({"again", false}); // Ignored.
+        };
+        const auto cancel = [&](const QUuid &id) {
+            cancelled = id;
+            if (held)
+                std::exchange(held, nullptr)({"Stopped.", true});
+        };
+        QString error;
+        auto bad = tool;
+        bad.name = "not a name";
+        QVERIFY(!offers->addAgentTool(bad, life.get(), run, cancel, &error) && !error.isEmpty());
+        bad = tool;
+        bad.schema = {};
+        QVERIFY(!offers->addAgentTool(bad, life.get(), run, cancel, &error));
+        QVERIFY(!offers->addAgentTool(tool, nullptr, run, cancel, &error));
+        QVERIFY(offers->addAgentTool(tool, life.get(), run, cancel, &error));
+        QVERIFY(!offers->addAgentTool(tool, life.get(), run, cancel, &error)); // The name is taken.
+        QCOMPARE(changes, 1);
+        QCOMPARE(calls->agentTools().size(), 1);
+        QCOMPARE(calls->agentTools()[0].extensionId, QString("org.example.owner"));
+        QCOMPARE(calls->agentTools()[0].tool.kind, AgentToolKind::Network);
+
+        QStringList answers;
+        const auto receive = [&](const AgentToolResult &result) {
+            answers += (result.isError ? "! " : "") + result.text;
+        };
+        const auto call = [&](const QJsonObject &arguments, QObject *receiver) {
+            return calls->callAgentTool("org.example.owner", "echo", arguments, receiver, receive,
+                                        &error);
+        };
+        QVERIFY(calls->callAgentTool("org.example.owner", "gone", {}, &context, receive, &error)
+                    .isNull());
+        QVERIFY(!call({{"text", "hello"}}, &context).isNull());
+        QVERIFY(answers.isEmpty()); // Never before the call has returned.
+        QTRY_COMPARE(answers, QStringList{"hello"});
+        call({{"throw", true}}, &context);
+        QTRY_COMPARE(answers.size(), 2);
+        QVERIFY(answers[1].startsWith("! ") && answers[1].contains("broken"));
+        // Only the caller can stop its call, which is then still answered.
+        const auto stopped = call({{"hold", true}}, &context);
+        offers->cancelAgentTool(stopped);
+        QVERIFY(cancelled.isNull());
+        calls->cancelAgentTool(stopped);
+        QCOMPARE(cancelled, stopped);
+        QTRY_COMPARE(answers.size(), 3);
+        // A caller's context that goes stops the call and gets no answer.
+        auto receiver = std::make_unique<QObject>();
+        const auto dropped = call({{"hold", true}}, receiver.get());
+        receiver.reset();
+        QCOMPARE(cancelled, dropped);
+        // A tool that goes fails its calls.
+        call({{"hold", true}}, &context);
+        life.reset();
+        QTRY_COMPARE(answers.size(), 4);
+        QVERIFY(answers[3].startsWith("! "));
+        QVERIFY(calls->agentTools().isEmpty());
+        // So does an extension that stops, and one that stops leaves no calls.
+        QVERIFY(offers->addAgentTool(tool, &context, run, cancel, &error));
+        call({{"hold", true}}, &context);
+        owner.reset();
+        QTRY_COMPARE(answers.size(), 5);
+        QVERIFY(calls->agentTools().isEmpty());
+        caller->prepareShutdown();
+        QVERIFY(call({}, &context).isNull());
+        QCOMPARE(answers.size(), 5);
     }
     /** @brief AI connections (SDK 1.15): an extension names a connection and never gets its key; a
      *  request ends with its context and its extension. */

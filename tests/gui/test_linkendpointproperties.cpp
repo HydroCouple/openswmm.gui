@@ -468,6 +468,31 @@ private slots:
     }
 
     /**
+     * Undoing an extension's edit opens the model again in a new engine. The panel must let go of
+     * the object it shows, whose rows read the engine that closes, and show it from the new one.
+     */
+    void replacedEngineIsNotRead()
+    {
+        Workbench w;
+        QVERIFY(w.open());
+        w.selectNode("J1");
+        QVERIFY(w.properties.findChild<SWMMNodePropertyAdapter *>());
+        QString error;
+        auto *engine = SWMMModelLayer::openEngineForPath(fixturePath(), &error);
+        QVERIFY2(engine, qPrintable(error));
+        w.layer->replaceEngineForEdit(engine);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!w.properties.findChild<SWMMNodePropertyAdapter *>());
+        w.properties.grab();
+        w.selection.clear();
+        w.selectNode("J1");
+        QVERIFY(w.properties.findChild<SWMMNodePropertyAdapter *>());
+        w.selection.select(QSet<SWMMObjectRef>{{SWMMObjectRef::Link, "C1"}},
+                           SelectionManager::Replace);
+        QVERIFY(w.openPicker("To Node"));
+    }
+
+    /**
      * The reported To Node crash: faulted in an attributeChanged lambda of
      * PropertiesPanel::onLayerComboIndexChanged that still held a replaced node
      * adapter. The receiver count must stay constant across selection changes.
