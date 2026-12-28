@@ -2725,11 +2725,24 @@ WaterStep captureWaterStep(const SWMM2DResultsLayer &layer)
     const int cells = layer.cellCount();
     if (cells <= 0)
         return step;
-    // A fast surface's cell depths are its triangles' (FastSurfaceValues): shared, not copied.
+    // A fast surface's cell depths are its triangles' (FastSurfaceValues): shared, not copied,
+    // and so is the surface.
     if (const std::shared_ptr<const FastSurfaceValues> fast = layer.fastSurfaceValues();
         fast && fast->cellDepth.size() == std::size_t(cells)) {
         step.depth = std::shared_ptr<const std::vector<float>>(fast, &fast->cellDepth);
+        step.fast = fast;
         return step;
+    }
+    // Else the displayed surface is the corner depths the display triangles carry: copied, 12
+    // bytes a triangle (a fitted surface serves at most 250,000 cells).
+    if (const auto n = std::size_t(layer.m_sceneTris.size());
+        n == layer.triVertexIndices().size()) {
+        auto corners = std::make_shared<std::vector<std::array<float, 3>>>(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto &t = layer.m_sceneTris[qsizetype(i)];
+            (*corners)[i] = {t.dv0, t.dv1, t.dv2};
+        }
+        step.corners = std::move(corners);
     }
     // Else the cells' own: one contiguous copy, not a read through each cell's first triangle.
     if (const std::vector<float> &depths = layer.currentCellDepths();
@@ -2750,11 +2763,21 @@ std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsL
     const std::vector<std::array<int, 4>> &cells = layer.cellVertexIndices();
     const std::vector<double> &bed = layer.vertexBedElevations();
     const std::vector<int> &range = layer.cellTriRange();
+    const std::vector<std::array<int, 3>> &tris = layer.triVertexIndices();
     const int vertexCount = int(bed.size());
     const int cellCount = layer.cellCount();
     if (cellCount <= 0 || vertexCount == 0 || cells.size() != std::size_t(cellCount) ||
         !step.depth || step.depth->size() != std::size_t(cellCount))
         return nullptr;
+    // The displayed surface: a fast surface's vertex depths and shown cells, else the display
+    // triangles' corner depths; neither, and no vertex has water.
+    const FastSurfaceValues *fast =
+        step.fast && step.fast->vertexDepth.size() == std::size_t(vertexCount) &&
+                step.fast->shown.size() == std::size_t(cellCount)
+            ? step.fast.get()
+            : nullptr;
+    const std::vector<std::array<float, 3>> *corners =
+        !fast && step.corners && step.corners->size() == tris.size() ? step.corners.get() : nullptr;
     // The step's velocities, none when its triangles carry none.
     const std::array<std::vector<float>, 2> *velocity =
         step.velocity && (*step.velocity)[0].size() == std::size_t(cellCount) &&
@@ -2765,31 +2788,21 @@ std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsL
         return v >= 0 && v < vertexCount && std::isfinite(bed[std::size_t(v)]);
     };
 
-    // The wet cells' levels and velocities, summed at their corners.
+    // The shown cells' corner depths and velocities, summed at their vertices.
     auto out = std::make_shared<WaterLevelsSnapshot>();
-    std::vector<double> levelSum(std::size_t(vertexCount), 0.0);
+    std::vector<double> depthSum(std::size_t(vertexCount), 0.0);
     std::vector<double> eastSum(std::size_t(vertexCount), 0.0);
     std::vector<double> northSum(std::size_t(vertexCount), 0.0);
-    std::vector<int> wetAround(std::size_t(vertexCount), 0);
+    std::vector<int> around(std::size_t(vertexCount), 0);
     const double dryDepth = step.dryDepth;
     for (int c = 0; c < cellCount; ++c) {
-        // Its first display triangle's depth (cellDepth), none without one.
+        // Its display triangles, none without one.
         if (std::size_t(c) + 1 >= range.size() ||
             range[std::size_t(c) + 1] <= range[std::size_t(c)])
             continue;
         const float depth = (*step.depth)[std::size_t(c)];
-        if (!std::isfinite(depth) || depth <= dryDepth)
-            continue;
-        double bedSum = 0.0;
-        int corners = 0;
-        for (int v : cells[std::size_t(c)])
-            if (corner(v)) {
-                bedSum += bed[std::size_t(v)];
-                ++corners;
-            }
-        if (corners == 0)
-            continue;
-        const double level = bedSum / corners + double(depth);
+        if (std::isfinite(depth) && depth > dryDepth)
+            ++out->wetCells;
         // The scene keeps y down: north is -vy.
         double east = 0.0;
         double north = 0.0;
@@ -2801,33 +2814,31 @@ std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsL
                 north = -vy;
             }
         }
-        ++out->wetCells;
-        for (int v : cells[std::size_t(c)])
-            if (corner(v)) {
-                levelSum[std::size_t(v)] += level;
-                eastSum[std::size_t(v)] += east;
-                northSum[std::size_t(v)] += north;
-                ++wetAround[std::size_t(v)];
+        const auto add = [&](int v, double signedDepth) {
+            depthSum[std::size_t(v)] += signedDepth;
+            eastSum[std::size_t(v)] += east;
+            northSum[std::size_t(v)] += north;
+            ++around[std::size_t(v)];
+        };
+        // Each of the cell's vertices once, however many of its triangles meet there.
+        for (int v : cells[std::size_t(c)]) {
+            if (!corner(v))
+                continue;
+            if (fast) {
+                if (fast->shown[std::size_t(c)])
+                    add(v, double(fast->vertexDepth[std::size_t(v)]));
+                continue;
             }
-    }
-    const double none = std::numeric_limits<double>::quiet_NaN();
-    std::vector<double> level(std::size_t(vertexCount), none);
-    for (std::size_t v = 0; v < level.size(); ++v)
-        if (wetAround[v] > 0)
-            level[v] = levelSum[v] / wetAround[v];
-
-    // One ring out: the highest level among each cell's leveled corners, at its other corners.
-    std::vector<double> ring(std::size_t(vertexCount), -std::numeric_limits<double>::infinity());
-    for (const auto &cellCorners : cells) {
-        double highest = -std::numeric_limits<double>::infinity();
-        for (int v : cellCorners)
-            if (corner(v) && std::isfinite(level[std::size_t(v)]))
-                highest = std::max(highest, level[std::size_t(v)]);
-        if (!std::isfinite(highest))
-            continue;
-        for (int v : cellCorners)
-            if (corner(v) && !std::isfinite(level[std::size_t(v)]))
-                ring[std::size_t(v)] = std::max(ring[std::size_t(v)], highest);
+            for (int t = range[std::size_t(c)]; corners && t < range[std::size_t(c) + 1]; ++t) {
+                const std::array<float, 3> &d = (*corners)[std::size_t(t)];
+                const std::array<int, 3> &at = tris[std::size_t(t)];
+                const int k = at[0] == v ? 0 : at[1] == v ? 1 : at[2] == v ? 2 : -1;
+                if (k >= 0 && std::isfinite(d[0]) && std::isfinite(d[1]) && std::isfinite(d[2])) {
+                    add(v, double(d[std::size_t(k)]));
+                    break;
+                }
+            }
+        }
     }
 
     const std::size_t rows =
@@ -2836,16 +2847,13 @@ std::shared_ptr<const WaterLevelsSnapshot> buildWaterLevels(const SWMM2DResultsL
     for (std::size_t t = 0; t < rows * std::size_t(kWaterLevelsWidth); ++t)
         out->texels[t * 4] = std::numeric_limits<float>::quiet_NaN();
     for (std::size_t v = 0; v < std::size_t(vertexCount); ++v) {
-        const double at = std::isfinite(level[v])  ? level[v]
-                          : std::isfinite(ring[v]) ? ring[v]
-                                                   : none;
+        if (around[v] == 0)
+            continue;
         float *texel = &out->texels[v * 4];
-        texel[0] = float(at - bed[v]);
-        texel[3] = std::isfinite(texel[0]) ? 1.0f : 0.0f;
-        if (wetAround[v] > 0) {
-            texel[1] = float(eastSum[v] / wetAround[v]);
-            texel[2] = float(northSum[v] / wetAround[v]);
-        }
+        texel[0] = float(depthSum[v] / around[v]);
+        texel[1] = float(eastSum[v] / around[v]);
+        texel[2] = float(northSum[v] / around[v]);
+        texel[3] = 1.0f;
     }
     out->vertexCount = vertexCount;
     out->time = step.time;
@@ -2913,6 +2921,9 @@ bool resultsHaveGroundwaterTable(const SWMM2DResultsLayer &layer)
     return !groundwaterTableKey(layer).isEmpty();
 }
 
+/// The least ground drawn over the water table, meters: it never stands above the ground.
+constexpr float kTableLeastCover = 0.01f;
+
 std::shared_ptr<const WaterLevelsSnapshot>
 buildGroundwaterTableLevels(const SWMM2DResultsLayer &layer)
 {
@@ -2953,7 +2964,10 @@ buildGroundwaterTableLevels(const SWMM2DResultsLayer &layer)
     for (std::size_t v = 0; v < std::size_t(vertexCount); ++v) {
         float *texel = &out->texels[v * 4];
         if (around[v] > 0) {
-            texel[0] = float(sum[v] / around[v] - bed[v]); // below the ground: negative
+            // Below the ground: negative. A cell's table lies under the cell's ground, but the
+            // mean of the cells' tables can stand over a vertex lower than they are (a ditch, a
+            // steep cell's foot): there the table meets the ground, and is kept just under it.
+            texel[0] = std::min(float(sum[v] / around[v] - bed[v]), -kTableLeastCover);
             texel[3] = 1.0f;
         } else {
             texel[0] = std::numeric_limits<float>::quiet_NaN();

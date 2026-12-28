@@ -345,9 +345,10 @@ inline constexpr int kWaterLevelsWidth = 2048;
 /*!
  * \struct WaterLevelsSnapshot
  * \brief P5.7 (per step): each mesh vertex's water as four floats, in whole rows of
- *        kWaterLevelsWidth texels: the depth (its level less its bed, meters; NaN: no water),
- *        the flow velocity east and north (m/s), and 1 where the vertex has water, else 0 (the
- *        shader reads this flag, never the NaN: Metal's fast math may fold isnan away).
+ *        kWaterLevelsWidth texels: the depth (its level less its bed, meters, negative where the
+ *        bed stands above the water beside it; NaN: no water), the flow velocity east and north
+ *        (m/s), and 1 where the vertex has water, else 0 (the shader reads this flag, never the
+ *        NaN: Metal's fast math may fold isnan away).
  */
 struct WaterLevelsSnapshot {
     std::vector<float> texels;
@@ -364,11 +365,16 @@ struct WaterLevelsSnapshot {
  * \struct WaterStep
  * \brief Scalability S5e (2026-12-13): what the water's levels read of a step, taken on the GUI
  *        thread (captureWaterStep), so a worker builds the levels while the next step comes: each
- *        cell's depth and velocity as its first display triangle carries them, and the step's
- *        keys. Shared read-only; with a fast surface the depths are the surface's own (no copy).
+ *        cell's depth and velocity as its first display triangle carries them, the surface the
+ *        layer displays, and the step's keys. Shared read-only; with a fast surface the depths
+ *        and the surface are the surface's own (no copy).
  */
 struct WaterStep {
     std::shared_ptr<const std::vector<float>> depth; ///< Per cell; null without cells.
+    /// The displayed surface (2026-12-27), one of the two: a fast surface's values, or each
+    /// display triangle's corner depths (signed; NaN where the layer draws none).
+    std::shared_ptr<const FastSurfaceValues> fast;
+    std::shared_ptr<const std::vector<std::array<float, 3>>> corners;
     /// Per cell, x and y (scene frame: y down); null where the triangles carry none (all zero).
     std::shared_ptr<const std::array<std::vector<float>, 2>> velocity;
     int time = -1;             ///< The layer's current time index.
@@ -391,7 +397,7 @@ struct WaterLook {
     bool shoreline = false;        ///< Foam within shorelineWidth over minimumDepth.
     double shorelineWidth = 0.05;  ///< Meters of depth.
     double minimumDepth = 0.05;    ///< R37: the water draws where it is deeper, meters.
-    double edgeWidth = 1.5;        ///< R37: the boundary line, logical pixels; 0 none.
+    double edgeWidth = 0.0;        ///< R37: the boundary line, logical pixels; 0 (default) none.
     QColor edgeColor{14, 56, 140}; ///< R37: the boundary line's color.
     double minimumOpacity = 0.55;  ///< R37: the least share of what is under it the water hides.
     double opacity = 1.0;          ///< The row's opacity; 0 draws nothing.
@@ -429,12 +435,12 @@ buildWaterSnapshot(const MeshTopology &topology, quint64 geomRevision, const Geo
 
 /*!
  * \brief P5.7: the water at the layer's current time. GUI thread. Null without cells.
- * \details A cell is wet when its displayed depth is over dryDepth(); its level is its corner-mean
- *          bed plus that depth (identifyCell's water level). A vertex of wet cells takes the mean
- *          of their levels and of their velocities (north up). One ring out (owner choice A), a
- *          vertex of any cell with a leveled corner takes the highest level among those corners
- *          and no velocity, so the surface runs on into the dry cells beside the water and meets
- *          the bed inside them; every other vertex has no water.
+ * \details 2026-12-27: the water is the surface the layer displays (the one its depth fills and
+ *          contours draw), so both end on the same line. A vertex takes the mean of the corner
+ *          depths the shown cells give it (they agree but where the layer split a crest) and of
+ *          those cells' velocities (north up); the depth is negative where the bed stands above
+ *          the water, so the shore falls inside the cell. A vertex of no shown cell has no water:
+ *          a dry cell never gets a surface. wetCells counts the cells deeper than dryDepth().
  */
 [[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot>
 buildWaterLevels(const SWMM2DResultsLayer &layer);
@@ -478,6 +484,9 @@ struct GroundwaterTableLook {
  * \brief The water table at the step \p layer shows, in the water's texel layout: each mesh
  *        vertex's table less its bed (meters) from the mean of its cells' tables, 1 where it has
  *        one; no velocity. Null without a table. The GUI thread (reads the cached frame).
+ *        2026-12-27: never above the ground. A cell's table lies under the cell's ground, but
+ *        the cells' mean can stand over a vertex lower than they are; there it is kept a
+ *        centimeter under the bed.
  */
 [[nodiscard]] std::shared_ptr<const WaterLevelsSnapshot>
 buildGroundwaterTableLevels(const SWMM2DResultsLayer &layer);

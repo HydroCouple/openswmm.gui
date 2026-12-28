@@ -262,6 +262,44 @@ double cellLevel(const SWMM2DResultsLayer &layer, int c, double depth)
     return sum / n + depth;
 }
 
+/*!
+ * \brief The mean depth of water standing at \p level over a triangle whose bed is the plane
+ *        through its corners' heights \p b (its volume over its area): what a solver reports for
+ *        the cell, whether the water covers it or the shore crosses it.
+ */
+double meanDepthUnder(double level, std::array<double, 3> b)
+{
+    std::sort(b.begin(), b.end());
+    if (level <= b[0])
+        return 0.0;
+    const double covered = level - (b[0] + b[1] + b[2]) / 3.0;
+    if (level >= b[2])
+        return covered;
+    if (level <= b[1]) // wet about its lowest corner only
+        return std::pow(level - b[0], 3) / (3.0 * (b[1] - b[0]) * (b[2] - b[0]));
+    return covered + std::pow(b[2] - level, 3) / (3.0 * (b[2] - b[0]) * (b[2] - b[1]));
+}
+
+/*!
+ * \brief The level at which triangle cell \p c holds the mean depth \p depth over its sloping
+ *        bed (meanDepthUnder, bisected): cellLevel's where the water covers the cell, higher
+ *        where it covers a part of it.
+ */
+double cellStage(const SWMM2DResultsLayer &layer, int c, double depth)
+{
+    const std::vector<double> &bed = layer.vertexBedElevations();
+    const std::array<int, 4> &v = layer.cellVertexIndices()[std::size_t(c)];
+    const std::array<double, 3> b{bed[std::size_t(v[0])], bed[std::size_t(v[1])],
+                                  bed[std::size_t(v[2])]};
+    double low = *std::min_element(b.begin(), b.end());
+    double high = *std::max_element(b.begin(), b.end()) + depth;
+    for (int i = 0; i < 60; ++i) {
+        const double middle = (low + high) / 2.0;
+        (meanDepthUnder(middle, b) < depth ? low : high) = middle;
+    }
+    return (low + high) / 2.0;
+}
+
 /*! \brief Where the frame puts the layer's vertex \p v at height \p height. */
 Vec3d placed(const SWMM2DResultsLayer &layer, const GeoFrame &frame, int v, double height)
 {
@@ -501,17 +539,21 @@ double eastRisingBed(double x, double)
 }
 
 /*!
- * \brief R37: the shore tests' depths on a 6 x 2 grid over eastRisingBed: columns 0-2 under one
- *        \p level (each triangle's depth at its corners' mean x), the rest dry.
+ * \brief R37: the shore tests' depths on a 6 x 2 grid over eastRisingBed, every triangle's mean
+ *        depth under one \p level (2026-12-27: the shore's cells included, as a solver reports
+ *        them): at 23.5 m columns 0-2 stand under water, the shore crosses column 3 at x = 35 m
+ *        and columns 4-5 are dry.
  */
 std::vector<float> shoreDepths(double level)
 {
     std::vector<float> depths(24, 0.0f);
     for (int c = 0; c < 24; ++c) {
-        const int column = (c / 2) % 6;
-        const double meanX = (3.0 * column + (c % 2 == 0 ? 2.0 : 1.0)) / 3.0 * kSpacing;
-        if (column < 3)
-            depths[std::size_t(c)] = float(level - (kBaseHeight + 0.1 * meanX));
+        // Square i's triangles: corners at x {i, i+1, i+1}, then {i, i+1, i}.
+        const int i = (c / 2) % 6;
+        const double west = kBaseHeight + 0.1 * i * kSpacing;
+        const double east = west + 0.1 * kSpacing;
+        depths[std::size_t(c)] =
+            float(meanDepthUnder(level, {west, east, c % 2 == 0 ? east : west}));
     }
     return depths;
 }
@@ -591,8 +633,12 @@ private slots:
     // C-6 M2 (2026-12-25): a slim copy of the water draws the vertices on the GPU
     void aSlimWaterDrawsTheUploadedVertices();
     void aVertexOfWetCellsTakesTheirMeanLevel();
-    void aRingVertexTakesTheHighestNeighborLevel();
-    void twoRingsOutThereIsNoWater();
+    // 2026-12-27: the water is the surface the layer displays
+    void aDryCellBesideTheWaterHasNone();
+    void theShoreFallsInsideTheCellsItCrosses();
+    void whereCellsDisagreeTheVertexTakesTheirMean();
+    // 2026-12-27: the groundwater table behind the ground
+    void aBuriedTableShowsLessTheDeeperItLies();
     void theVelocityIsTheWetCellsMean();
     void aStepChangesTheLevelsOnly();
     // P5.7b
@@ -631,6 +677,7 @@ private slots:
     void theBoundaryIsAntiAliased();
     void anEdgeLineMarksTheBoundary();
     void shallowWaterHidesAtLeastTheMinimumOpacity();
+    void aShoreWithNoLineFeathersIntoTheGround();
     void bellingeLook();
     void channelLook();
     void theWaterCost();
@@ -1120,58 +1167,238 @@ void TestSceneWater::aVertexOfWetCellsTakesTheirMeanLevel()
     QVERIFY(std::abs(texel(*levels, vid(0, 0), 0) - 2.25f) < 1e-4);
 }
 
-void TestSceneWater::aRingVertexTakesTheHighestNeighborLevel()
+void TestSceneWater::aDryCellBesideTheWaterHasNone()
 {
+    // 2026-12-27: the water is the surface the layer displays, and a dry cell has none. Only the
+    // wet square's corners carry water: it ends with the wet cells, as the depth fills and the
+    // contours do, and does not run on level over the dry cells beside them (P5.7's ring did).
     SWMM2DResultsLayer layer;
     wetTheFirstSquare(layer);
     const auto levels = buildWaterLevels(layer);
     QVERIFY(levels);
-    const double level0 = cellLevel(layer, 0, 1.0);
-    const double level1 = cellLevel(layer, 1, 2.0);
-    const double mean = (level0 + level1) / 2.0;
-    // (2, 1) shares a cell with (1, 0) (level0) and with (1, 1) (the mean): the higher, the
-    // mean, below its bed (22.5 m): negative, so the shore falls inside the cells beside it.
-    QVERIFY(mean > level0);
-    QVERIFY(std::abs(texel(*levels, vid(2, 1), 0) - (mean - bedOf(2, 1))) < 1e-4);
-    QVERIFY(texel(*levels, vid(2, 1), 0) < 0.0f);
-    // (0, 2) shares a cell with (0, 1) only: level1.
-    QVERIFY(std::abs(texel(*levels, vid(0, 2), 0) - (level1 - bedOf(0, 2))) < 1e-4);
-    // (1, 2) shares cells with (0, 1) (level1) and (1, 1) (the mean): level1, the higher.
-    QVERIFY(level1 > mean);
-    QVERIFY(std::abs(texel(*levels, vid(1, 2), 0) - (level1 - bedOf(1, 2))) < 1e-4);
-    // (2, 0) shares a cell with (1, 0) only; (2, 2) with (1, 1) only.
-    QVERIFY(std::abs(texel(*levels, vid(2, 0), 0) - (level0 - bedOf(2, 0))) < 1e-4);
-    QVERIFY(std::abs(texel(*levels, vid(2, 2), 0) - (mean - bedOf(2, 2))) < 1e-4);
-}
-
-void TestSceneWater::twoRingsOutThereIsNoWater()
-{
-    SWMM2DResultsLayer layer;
-    wetTheFirstSquare(layer);
-    const auto levels = buildWaterLevels(layer);
-    QVERIFY(levels);
-    std::set<int> leveled;
+    std::set<int> withWater;
     for (int j = 0; j <= 3; ++j)
         for (int i = 0; i <= 3; ++i) {
-            const bool near = i <= 2 && j <= 2;
+            const bool wet = i <= 1 && j <= 1;
             const float depth = texel(*levels, vid(i, j), 0);
             QVERIFY2(
-                near == std::isfinite(depth),
+                wet == std::isfinite(depth),
                 qPrintable(QStringLiteral("vertex (%1, %2): depth %3").arg(i).arg(j).arg(depth)));
             // The flag the shader reads in place of the NaN.
-            QCOMPARE(texel(*levels, vid(i, j), 3), near ? 1.0f : 0.0f);
-            if (near)
-                leveled.insert(vid(i, j));
+            QCOMPARE(texel(*levels, vid(i, j), 3), wet ? 1.0f : 0.0f);
+            if (wet)
+                withWater.insert(vid(i, j));
         }
     // The texels past the mesh's vertices are padding, with no water either.
     for (std::size_t t = 16; t < std::size_t(kWaterLevelsWidth); ++t)
         QVERIFY(!std::isfinite(levels->texels[t * 4]) && levels->texels[t * 4 + 3] == 0.0f);
-    // The pass draws a triangle whose three corners have a depth: none of square (2, 2)'s.
-    for (int c : {16, 17}) {
+    // The pass draws a triangle whose three corners have water: the two wet cells, no other.
+    for (int c = 0; c < layer.cellCount(); ++c) {
         const auto &corners = layer.cellVertexIndices()[std::size_t(c)];
-        QVERIFY(!std::all_of(corners.begin(), corners.begin() + 3,
-                             [&](int v) { return leveled.count(v) > 0; }));
+        QCOMPARE(std::all_of(corners.begin(), corners.begin() + 3,
+                             [&](int v) { return withWater.count(v) > 0; }),
+                 c < 2);
     }
+}
+
+void TestSceneWater::theShoreFallsInsideTheCellsItCrosses()
+{
+    // Water at 23.5 m over the bed rising 0.1 m/m to the east: columns 0-2 are covered, the
+    // shore crosses column 3 (x = 35 m) and columns 4-5 are dry. Every vertex of a wet cell
+    // stands at the one level, below the bed past the shore (a negative depth, so the pass ends
+    // the water inside column 3); the old levels, each cell's corner-mean bed plus its depth,
+    // stood up to 0.21 m too high in column 3.
+    constexpr double kLevel = 23.5;
+    SWMM2DResultsLayer layer;
+    auto source = grid(6, 2, kSpacing, eastRisingBed);
+    source->setFrames({shoreDepths(kLevel)});
+    layer.setSource(std::move(source));
+    layer.setCurrentTimeIndex(0);
+    const auto levels = buildWaterLevels(layer);
+    QVERIFY(levels);
+    QCOMPARE(levels->wetCells, 16); // columns 0-3
+    for (int j = 0; j <= 2; ++j)
+        for (int i = 0; i <= 6; ++i) {
+            const int v = j * 7 + i;
+            const QString where =
+                QStringLiteral("vertex (%1, %2): depth %3").arg(i).arg(j).arg(texel(*levels, v, 0));
+            if (i > 4) {
+                QVERIFY2(texel(*levels, v, 3) == 0.0f, qPrintable(where));
+                continue;
+            }
+            QVERIFY2(texel(*levels, v, 3) == 1.0f, qPrintable(where));
+            const double expected = kLevel - (kBaseHeight + 0.1 * i * kSpacing);
+            QVERIFY2(std::abs(texel(*levels, v, 0) - expected) < 2e-3, qPrintable(where));
+        }
+    QVERIFY(texel(*levels, 4, 0) < 0.0f); // x = 40 m: 0.5 m above the water
+}
+
+void TestSceneWater::whereCellsDisagreeTheVertexTakesTheirMean()
+{
+    // The layer's cells give a shared vertex one depth but where it splits a crest. There the
+    // vertex takes the mean of what its shown cells give it, each cell once; a triangle the layer
+    // draws no surface on (a corner without a depth) gives nothing.
+    SWMM2DResultsLayer layer;
+    wetTheFirstSquare(layer);
+    WaterStep step = captureWaterStep(layer);
+    QVERIFY(step.corners && !step.fast);
+    QCOMPARE(step.corners->size(), layer.triVertexIndices().size());
+    const std::vector<int> &range = layer.cellTriRange();
+    const auto &tris = layer.triVertexIndices();
+    // The step's corners are the display triangles', bit for bit.
+    for (std::size_t t = 0; t < tris.size(); ++t) {
+        const SWMM2DResultsLayer::SceneTri &tri = layer.m_sceneTris[qsizetype(t)];
+        const std::array<float, 3> shown{tri.dv0, tri.dv1, tri.dv2};
+        QVERIFY(std::memcmp((*step.corners)[t].data(), shown.data(), sizeof shown) == 0);
+    }
+    const float none = std::numeric_limits<float>::quiet_NaN();
+    auto corners = std::make_shared<std::vector<std::array<float, 3>>>(
+        tris.size(), std::array<float, 3>{none, none, none});
+    const auto cornerOf = [&](int c, int v) -> float & {
+        const std::array<int, 3> &at = tris[std::size_t(range[std::size_t(c)])];
+        return (*corners)[std::size_t(range[std::size_t(c)])]
+                         [std::size_t(std::find(at.begin(), at.end(), v) - at.begin())];
+    };
+    // Cells 0 and 1 share (0, 0) and (1, 1); cell 2, {(1,0), (2,0), (2,1)}, lacks one corner.
+    cornerOf(0, vid(0, 0)) = 1.0f;
+    cornerOf(0, vid(1, 0)) = 0.25f;
+    cornerOf(0, vid(1, 1)) = -0.5f;
+    cornerOf(1, vid(0, 0)) = 2.0f;
+    cornerOf(1, vid(1, 1)) = 0.5f;
+    cornerOf(1, vid(0, 1)) = -0.125f;
+    cornerOf(2, vid(1, 0)) = 9.0f;
+    cornerOf(2, vid(2, 0)) = 9.0f;
+    step.corners = corners;
+    const auto levels = buildWaterLevels(layer, step);
+    QVERIFY(levels);
+    QCOMPARE(texel(*levels, vid(0, 0), 0), 1.5f);
+    QCOMPARE(texel(*levels, vid(1, 1), 0), 0.0f);
+    QCOMPARE(texel(*levels, vid(1, 0), 0), 0.25f);
+    QCOMPARE(texel(*levels, vid(0, 1), 0), -0.125f);
+    for (const int v : {vid(0, 0), vid(1, 1), vid(1, 0), vid(0, 1)})
+        QCOMPARE(texel(*levels, v, 3), 1.0f);
+    QCOMPARE(texel(*levels, vid(2, 0), 3), 0.0f);
+    QVERIFY(!std::isfinite(texel(*levels, vid(2, 0), 0)));
+    // Without the displayed surface no vertex has water, whatever the cells' depths.
+    step.corners = nullptr;
+    const auto bare = buildWaterLevels(layer, step);
+    QVERIFY(bare);
+    QCOMPARE(bare->wetCells, 2);
+    for (int v = 0; v < 16; ++v)
+        QCOMPARE(texel(*bare, v, 3), 0.0f);
+
+    // A quad's two display triangles meet at its diagonal's corners: still one cell, one share.
+    // Two flat quads side by side, 1 m on the first's corners and 4 m on the second's: the two
+    // vertices they share stand at 2.5 m, though one quad has two triangles there and the
+    // other one.
+    std::vector<double> x, y;
+    for (int j = 0; j <= 1; ++j)
+        for (int i = 0; i <= 2; ++i) {
+            x.push_back(kX0 + i * kSpacing);
+            y.push_back(kY0 + j * kSpacing);
+        }
+    auto quads = std::make_unique<FakeSource>(
+        std::move(x), std::move(y), std::vector<double>(6, kBaseHeight),
+        std::vector<std::array<int, 4>>{{0, 1, 4, 3}, {1, 2, 5, 4}});
+    quads->setFrames({{1.0f, 4.0f}});
+    SWMM2DResultsLayer quadLayer;
+    quadLayer.setSource(std::move(quads));
+    quadLayer.setCurrentTimeIndex(0);
+    WaterStep quadStep = captureWaterStep(quadLayer);
+    const std::vector<int> &quadRange = quadLayer.cellTriRange();
+    const auto &quadTris = quadLayer.triVertexIndices();
+    QCOMPARE(quadTris.size(), std::size_t(4));
+    auto quadCorners = std::make_shared<std::vector<std::array<float, 3>>>(4);
+    int uneven = 0;
+    for (const int v : {1, 4}) {
+        int meeting[2] = {0, 0};
+        for (int c = 0; c < 2; ++c)
+            for (int t = quadRange[std::size_t(c)]; t < quadRange[std::size_t(c) + 1]; ++t) {
+                const std::array<int, 3> &at = quadTris[std::size_t(t)];
+                meeting[c] += std::count(at.begin(), at.end(), v);
+                (*quadCorners)[std::size_t(t)].fill(c == 0 ? 1.0f : 4.0f);
+            }
+        QVERIFY(meeting[0] > 0 && meeting[1] > 0);
+        uneven += meeting[0] != meeting[1] ? 1 : 0;
+    }
+    QVERIFY2(uneven > 0, "no shared vertex has more triangles of one quad than of the other");
+    quadStep.corners = quadCorners;
+    const auto quadLevels = buildWaterLevels(quadLayer, quadStep);
+    QVERIFY(quadLevels);
+    QCOMPARE(texel(*quadLevels, 1, 0), 2.5f);
+    QCOMPARE(texel(*quadLevels, 4, 0), 2.5f);
+    QCOMPARE(texel(*quadLevels, 0, 0), 1.0f);
+    QCOMPARE(texel(*quadLevels, 5, 0), 4.0f);
+}
+
+void TestSceneWater::aBuriedTableShowsLessTheDeeperItLies()
+{
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    // A level bed without water; the table lies 0.1 m under it in the west (x up to 20 m) and
+    // 12 m under it in the east (from x = 40 m). A flat red table under a ground of half opacity
+    // shows through by half, times what its cover leaves of it: 0.3 + 0.7 exp(-cover / 3 m).
+    WaterScene scene(grid(6, 2, kSpacing, [](double, double) { return kBaseHeight; }),
+                     {std::vector<float>(24, 0.0f)});
+    auto table = std::make_shared<WaterLevelsSnapshot>();
+    table->vertexCount = 21;
+    table->texels.assign(std::size_t(kWaterLevelsWidth) * 4, 0.0f);
+    for (int v = 0; v < 21; ++v) {
+        const int i = v % 7;
+        table->texels[std::size_t(v) * 4] = i <= 2 ? -0.1f : i >= 4 ? -12.0f : -6.0f;
+        table->texels[std::size_t(v) * 4 + 3] = 1.0f;
+    }
+    table->revision = 1;
+    scene.water->setTable(table);
+    GroundwaterTableLook look;
+    look.color = QColor(255, 0, 0);
+    look.shaded = false;
+    look.opacity = 1.0;
+    scene.water->setTableLook(look);
+    scene.lookDown(30.0, 10.0, 30.0);
+    Offscreen offscreen(*device.rhi, QSize(400, 300));
+    QVERIFY(offscreen.ok);
+    GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    input.opacity = 0.5;
+    const QImage ghost = offscreen.draw(scene.renderer, input);
+    QVERIFY(!ghost.isNull());
+    ghost.save(outputDir() + QStringLiteral("/table_buried.png"));
+    look.opacity = 0.0;
+    scene.water->setTableLook(look);
+    const QImage bare = offscreen.draw(scene.renderer, input);
+    const QPoint west = pixelOf(scene.camera, worldAt(scene.frame, 10.0, 10.0, kBaseHeight));
+    const QPoint east = pixelOf(scene.camera, worldAt(scene.frame, 50.0, 10.0, kBaseHeight));
+    // The table's share of a pixel: how far its red went from the ground's to full.
+    const auto share = [&](const QImage &image, const QPoint &at) {
+        const double ground = bare.pixelColor(at).red();
+        return (image.pixelColor(at).red() - ground) / (255.0 - ground);
+    };
+    QVERIFY(bare.pixelColor(west).red() < 200);
+    const double shallow = 0.5 * (0.3 + 0.7 * std::exp(-0.1 / 3.0));
+    const double deep = 0.5 * (0.3 + 0.7 * std::exp(-12.0 / 3.0));
+    QVERIFY2(std::abs(share(ghost, west) - shallow) < 0.03,
+             qPrintable(QStringLiteral("0.1 m under the ground: %1, expected %2")
+                            .arg(share(ghost, west))
+                            .arg(shallow)));
+    QVERIFY2(std::abs(share(ghost, east) - deep) < 0.03,
+             qPrintable(QStringLiteral("12 m under the ground: %1, expected %2")
+                            .arg(share(ghost, east))
+                            .arg(deep)));
+    // An opaque ground hides it all.
+    look.opacity = 1.0;
+    scene.water->setTableLook(look);
+    input.opacity = 1.0;
+    const QImage hidden = offscreen.draw(scene.renderer, input);
+    QCOMPARE(hidden.pixelColor(west), bare.pixelColor(west));
+    QCOMPARE(hidden.pixelColor(east), bare.pixelColor(east));
+    // With no ground in front of it the table is drawn whole, however deep it lies.
+    scene.mesh->setMesh(nullptr);
+    input.opacity = 0.5;
+    const QImage open = offscreen.draw(scene.renderer, input);
+    open.save(outputDir() + QStringLiteral("/table_open.png"));
+    QCOMPARE(open.pixelColor(west), QColor(255, 0, 0));
+    QCOMPARE(open.pixelColor(east), QColor(255, 0, 0));
 }
 
 void TestSceneWater::theVelocityIsTheWetCellsMean()
@@ -1186,7 +1413,7 @@ void TestSceneWater::theVelocityIsTheWetCellsMean()
     layer.m_sceneTris[range[1]].vy = 4.0f; // 4 m/s south
     const auto levels = levelsWithTriangleVelocities(layer);
     QVERIFY(levels);
-    // (0, 0): both cells; (1, 0): cell 0; (0, 1): cell 1; (2, 2): a ring vertex, still water.
+    // (0, 0): both cells; (1, 0): cell 0; (0, 1): cell 1; (2, 2): no wet cell's, no velocity.
     QVERIFY(std::abs(texel(*levels, vid(0, 0), 1) - 2.0f) < 1e-6);
     QVERIFY(std::abs(texel(*levels, vid(0, 0), 2) - (-1.0f)) < 1e-6);
     QVERIFY(std::abs(texel(*levels, vid(1, 0), 1) - 1.0f) < 1e-6);
@@ -1217,13 +1444,18 @@ void TestSceneWater::aStepChangesTheLevelsOnly()
     QCOMPARE(second->time, 1);
     QCOMPARE(second->frameRevision, layer.frameRevision());
     QVERIFY(second->frameRevision != first->frameRevision);
-    const double level0 = cellLevel(layer, 0, 0.5);
-    const double level1 = cellLevel(layer, 1, 0.5);
+    // Half a meter covers each cell in part: its level is its stage, below its corner-mean bed
+    // plus its depth (2026-12-27; by 2 and 9 mm here).
+    const double level0 = cellStage(layer, 0, 0.5);
+    const double level1 = cellStage(layer, 1, 0.5);
+    QVERIFY(level0 < cellLevel(layer, 0, 0.5) && level1 < cellLevel(layer, 1, 0.5) - 5e-3);
     QVERIFY(std::abs(texel(*second, vid(0, 0), 0) - ((level0 + level1) / 2.0 - bedOf(0, 0))) <
-            1e-4);
-    // (0, 0): 2.25 m deep in frame 0, (21.3333 + 21.1667) / 2 - 20 = 1.25 m in frame 1.
+            2e-3);
+    // (0, 1) is cell 1's alone: its stage, 21.1578 m, over the bed at 20.5 m.
+    QVERIFY(std::abs(texel(*second, vid(0, 1), 0) - (level1 - bedOf(0, 1))) < 2e-3);
+    // (0, 0): 2.25 m deep in frame 0, (21.3312 + 21.1578) / 2 - 20 = 1.2445 m in frame 1.
     QVERIFY(std::abs(texel(*first, vid(0, 0), 0) - 2.25f) < 1e-4);
-    QVERIFY(std::abs(texel(*second, vid(0, 0), 0) - 1.25f) < 1e-4);
+    QVERIFY(std::abs(texel(*second, vid(0, 0), 0) - 1.2445f) < 2e-3);
 }
 
 void TestSceneWater::theRowIsListedAndSaved()
@@ -1521,19 +1753,10 @@ void TestSceneWater::theShoreFallsWhereTheLevelMeetsTheBed()
     Device device = openDevice();
     if (!device.rhi)
         QSKIP("No QRhi device with texture arrays");
-    // 6 x 2 squares of 10 m, the bed rising 0.1 m/m to the east; columns 0-2 stand under one
-    // level, 23.5 m, the bed's height at x = 35 m: the middle of the dry column 3.
+    // 6 x 2 squares of 10 m, the bed rising 0.1 m/m to the east, under one level, 23.5 m, the
+    // bed's height at x = 35 m: the shore crosses column 3, whose cells are wet in part.
     constexpr double kLevel = 23.5;
-    const auto eastSlope = [](double x, double) { return kBaseHeight + 0.1 * (x - kX0); };
-    std::vector<float> depths(24, 0.0f);
-    for (int c = 0; c < 24; ++c) {
-        const int column = (c / 2) % 6;
-        // The corners' mean x: {i, i+1, i+1} for the first triangle, {i, i+1, i} the second.
-        const double meanX = (3.0 * column + (c % 2 == 0 ? 2.0 : 1.0)) / 3.0 * kSpacing;
-        if (column < 3)
-            depths[std::size_t(c)] = float(kLevel - (kBaseHeight + 0.1 * meanX));
-    }
-    WaterScene scene(grid(6, 2, kSpacing, eastSlope), {depths});
+    WaterScene scene(grid(6, 2, kSpacing, eastRisingBed), {shoreDepths(kLevel)});
     // Deep blue that hides the bed within centimeters, flat and without glint or foam; drawn
     // down to no depth at all (R37: the default minimum depth would end it 0.5 m sooner) and
     // without the edge line.
@@ -2132,15 +2355,7 @@ void TestSceneWater::foamMarksTheShallowEdgeOnly()
         QSKIP("No QRhi device with texture arrays");
     // The shore test's bed: the level 23.5 m meets the bed at x = 35 m, 0.5 m deep at x = 30.
     constexpr double kLevel = 23.5;
-    const auto eastSlope = [](double x, double) { return kBaseHeight + 0.1 * (x - kX0); };
-    std::vector<float> depths(24, 0.0f);
-    for (int c = 0; c < 24; ++c) {
-        const int column = (c / 2) % 6;
-        const double meanX = (3.0 * column + (c % 2 == 0 ? 2.0 : 1.0)) / 3.0 * kSpacing;
-        if (column < 3)
-            depths[std::size_t(c)] = float(kLevel - (kBaseHeight + 0.1 * meanX));
-    }
-    WaterScene scene(grid(6, 2, kSpacing, eastSlope), {depths});
+    WaterScene scene(grid(6, 2, kSpacing, eastRisingBed), {shoreDepths(kLevel)});
     WaterLook look;
     look.waves = 0.0;
     look.glint = 0.0;
@@ -2933,6 +3148,107 @@ void TestSceneWater::shallowWaterHidesAtLeastTheMinimumOpacity()
         colorDistance(floored.pixelColor(deepAt), clear.pixelColor(deepAt)) <= 1,
         qPrintable(QStringLiteral("2 m: floor %1, none %2")
                        .arg(floored.pixelColor(deepAt).name(), clear.pixelColor(deepAt).name())));
+}
+
+void TestSceneWater::aShoreWithNoLineFeathersIntoTheGround()
+{
+    Device device = openDevice();
+    if (!device.rhi)
+        QSKIP("No QRhi device with texture arrays");
+    // Owner 2026-12-27 ("the edge outlines are too definitive"): red water so clear that only its
+    // least opacity (0.6) hides the gray bed, over the bed rising 0.1 m/m to the east, ending
+    // where the level meets the bed (x = 35 m). With a boundary line (an invisible one here) the
+    // floor holds up to the boundary; with none it eases in from the boundary over 0.05 m of
+    // depth or 8 logical pixels of water, whichever it meets first.
+    constexpr double kLevel = 23.5;
+    constexpr double kFloor = 0.6;
+    WaterScene scene(grid(6, 2, kSpacing, eastRisingBed), {shoreDepths(kLevel)});
+    WaterLook look = flatLook(QColor(255, 0, 0));
+    look.clarity = 1000.0;
+    look.minimumDepth = 0.0;
+    look.minimumOpacity = kFloor;
+    look.edgeColor = QColor(0, 0, 0, 0);
+    const auto smooth = [](double edge, double x) {
+        const double t = std::clamp(x / edge, 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
+    };
+    int byDepth = 0;  // samples the depth brought to the floor before the pixels would have
+    int byPixels = 0; // and the other way around
+    // From far off 0.05 m of depth is a few pixels of water; close up, on a larger target, 8
+    // pixels are about a centimeter.
+    struct View {
+        double range;
+        QSize size;
+    };
+    for (const View &view : {View{30.0, QSize(400, 300)}, View{5.0, QSize(1600, 1200)}})
+        for (const double dpr : {1.0, 2.0}) {
+            const double range = view.range;
+            Offscreen offscreen(*device.rhi, view.size);
+            QVERIFY(offscreen.ok);
+            scene.camera.setViewportSize(view.size);
+            scene.lookDown(34.5, 10.0, range);
+            GlobeRenderer::FrameInput input = inputFor(scene.camera);
+            input.devicePixelRatio = dpr;
+            const auto drawn = [&](double edgeWidth, double opacity) {
+                look.edgeWidth = edgeWidth;
+                look.opacity = opacity;
+                scene.water->setLook(look);
+                return offscreen.draw(scene.renderer, input);
+            };
+            const QImage lined = drawn(1.5, 1.0);
+            const QImage soft = drawn(0.0, 1.0);
+            const QImage bare = drawn(0.0, 0.0);
+            QVERIFY(!lined.isNull() && !soft.isNull() && !bare.isNull());
+            const QString tag = QStringLiteral("range%1_dpr%2").arg(range).arg(dpr);
+            soft.save(outputDir() + QStringLiteral("/shore_soft_%1.png").arg(tag));
+            lined.save(outputDir() + QStringLiteral("/shore_lined_%1.png").arg(tag));
+            const std::optional<QPointF> shore =
+                scene.camera.pixelAt(worldAt(scene.frame, 35.0, 10.0, kLevel));
+            const std::optional<QPointF> inland =
+                scene.camera.pixelAt(worldAt(scene.frame, 34.0, 10.0, kLevel));
+            QVERIFY(shore && inland);
+            const double perMeter = shore->x() - inland->x(); // the water lies to the west
+            QVERIFY2(perMeter > 5.0, qPrintable(QString::number(perMeter)));
+            const int row = int(std::floor(shore->y()));
+            // The share of the bed's green a pixel hides.
+            const auto hidden = [&](const QImage &image, int x) {
+                return 1.0 - double(image.pixelColor(x, row).green()) /
+                                 std::max(1, bare.pixelColor(x, row).green());
+            };
+            for (const int pixels : {2, 3, 5, 7, 10, 14, 20, 30, 60}) {
+                const int x = int(std::floor(shore->x())) - pixels;
+                QVERIFY(x >= 0);
+                const double inside = shore->x() - (x + 0.5); // device pixels of water
+                const double over = 0.1 * inside / perMeter;  // meters of depth
+                const double depthEase = smooth(0.05, over);
+                const double pixelEase = smooth(8.0 * dpr, inside);
+                byDepth += depthEase > pixelEase + 0.3 ? 1 : 0;
+                byPixels += pixelEase > depthEase + 0.3 ? 1 : 0;
+                const double expected = kFloor * std::max(depthEase, pixelEase);
+                const QString report =
+                    QStringLiteral("range %1 m, dpr %2, %3 px (%4 m) inside the shore: no line "
+                                   "hides %5 (expected %6), a line %7")
+                        .arg(range)
+                        .arg(dpr)
+                        .arg(inside)
+                        .arg(over)
+                        .arg(hidden(soft, x))
+                        .arg(expected)
+                        .arg(hidden(lined, x));
+                QVERIFY2(std::abs(hidden(soft, x) - expected) <= 0.1, qPrintable(report));
+                QVERIFY2(hidden(lined, x) >= kFloor - 0.1, qPrintable(report));
+            }
+            // Past the shore nothing is drawn either way.
+            const int dry = int(std::floor(shore->x())) + 3;
+            QVERIFY2(std::abs(hidden(soft, dry)) <= 0.03 && std::abs(hidden(lined, dry)) <= 0.03,
+                     qPrintable(QStringLiteral("%1: %2, %3")
+                                    .arg(tag)
+                                    .arg(hidden(soft, dry))
+                                    .arg(hidden(lined, dry))));
+        }
+    // Both rules were at work, each where the other alone would have given another answer.
+    QVERIFY2(byDepth >= 2 && byPixels >= 2,
+             qPrintable(QStringLiteral("by depth %1, by pixels %2").arg(byDepth).arg(byPixels)));
 }
 
 void TestSceneWater::bellingeLook()

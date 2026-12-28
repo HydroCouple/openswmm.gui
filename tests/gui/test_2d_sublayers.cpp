@@ -1198,7 +1198,7 @@ void Test2DSublayers::waterSurface_json_roundTrip()
     QVERIFY(e.animate());
     QVERIFY(!e.drawOverTerrain());
     QCOMPARE(e.minimumDepth(), 0.05);
-    QCOMPARE(e.edgeWidth(), 1.5);
+    QCOMPARE(e.edgeWidth(), 0.0);
     QCOMPARE(e.minimumOpacity(), 0.55);
 }
 
@@ -1223,10 +1223,11 @@ void Test2DSublayers::waterSurface_boundaryDefaultsAndBounds()
 {
     // Owner look R37 (P5 sub-plan): the water draws where it is deeper than minimumDepth (meters;
     // the owner's 0.05, configurable), a line of edgeColor edgeWidth logical pixels wide marks
-    // that boundary, and the water hides at least minimumOpacity of what is under it.
+    // that boundary, and the water hides at least minimumOpacity of what is under it. Owner
+    // 2026-12-27 (the outline read as too definite): no line unless asked for.
     WaterSurfaceStyle st;
     QCOMPARE(st.minimumDepth(), 0.05);
-    QCOMPARE(st.edgeWidth(), 1.5);
+    QCOMPARE(st.edgeWidth(), 0.0);
     QVERIFY(st.edgeColor().isValid());
     QCOMPARE(st.edgeColor().alpha(), 255);
     QVERIFY2(st.edgeColor().blue() > st.edgeColor().red() + 60 &&

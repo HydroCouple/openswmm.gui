@@ -4194,7 +4194,9 @@ qt_add_shaders(test_scene_water "test_scene_water_shaders"
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.vert
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/depth_copy.frag
         ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_water.vert
-        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_water.frag)
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_water.frag
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_gwtable.vert
+        ${CMAKE_SOURCE_DIR}/src/scene/shaders/mesh_gwtable.frag)
 
 # 3D globe viewer, owner 2026-12-09 (workplans/3D_GLOBE_VIEWER_FULLNESS_EXTRUSION_2026-12-09.md,
 # Part A): how full each pipe is, as the Profile Plot draws it: the "Pipe fullness (3D)" row and

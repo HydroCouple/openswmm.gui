@@ -35,7 +35,11 @@
 //   the capillary waves' none does (a mirror shows a small sun, rippled water graded flecks; far
 //   out, where the ripples have faded, a broad glitter that twinkles: its facets flash one at a
 //   time), with a soft shoulder instead of the target's clip;
-// - R37: the water hides at least the minimum opacity of what is under it;
+// - R37: the water hides at least the minimum opacity of what is under it; owner 2026-12-27 (the
+//   outline read as too definite): where no boundary line is drawn that floor eases in from the
+//   boundary, over SHORE's depth or its pixels of water, whichever it meets first, so the shore
+//   feathers into the ground and level shallow water, far from a shore by its own slope, keeps
+//   the floor;
 // - foam marks water within the shoreline width of the minimum depth, its grain riding the flow,
 //   and white water streaks fast reaches;
 // - R37: a line of the edge color, its width in device pixels, runs inside the boundary;
@@ -99,6 +103,8 @@ const vec2 RELIEF = vec2(1.2, 0.4); // the body's shade per unit a facet turns t
 const float CHOP_STRETCH = 2.2; // the chop's crests are this much longer across the wind
 const float FINE_CELL = 0.19;   // the finest ripples' noise cell, meters
 const float FINE_SLOPE = 0.045; // their slope per unit noise gradient
+const vec2 SHORE = vec2(0.05, 8.0); // a shore with no line: the depth over the minimum (meters)
+                                    // and the logical pixels of water its least opacity eases over
 const float PI = 3.14159265358979;
 
 // A lattice point's random bits; the lattice repeats every 4,096 cells (integer arithmetic, the
@@ -407,8 +413,12 @@ void main()
     glint = glint / (1.0 + glint);
 
     // R37: the body hides at least the least opacity, so shallow water reads (far water half as
-    // much again).
-    float absorbed = max(1.0 - transmittance, min(water.edge.z * (1.0 + 0.45 * unresolved), 1.0));
+    // much again). Owner 2026-12-27: with no boundary line the floor eases in from the boundary.
+    float least = min(water.edge.z * (1.0 + 0.45 * unresolved), 1.0);
+    if (water.edge.y <= 0.0)
+        least *= max(smoothstep(0.0, SHORE.x, over),
+                     smoothstep(0.0, SHORE.y * water.viewport.z, inside));
+    float absorbed = max(1.0 - transmittance, least);
     vec3 color = 1.0 - exp(-daylight * fresnel * sky) +
                  (1.0 - fresnel) * absorbed * body * lit * water.exposure.x +
                  glint * SUN; // R38: the sun's brightness on the lit body, not its mirror image

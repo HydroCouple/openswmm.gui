@@ -1306,6 +1306,59 @@ void TestSceneMeshValues::theStepCapturedIsTheLayers()
                             .arg(wet)
                             .arg(moving)));
 
+    // 2026-12-27: the step also carries the surface the layer displays, and the water's levels
+    // are that surface in both regimes: a fast surface's values are shared, a fitted surface's
+    // corner depths copied. At every vertex the water stands at the mean of the corner depths
+    // the cells drawn there display, and a vertex of no drawn cell has no water.
+    QVERIFY2(fast ? step.fast == layer.fastSurfaceValues() && !step.corners
+                  : step.corners && !step.fast,
+             "the step does not carry the displayed surface");
+    const auto levels = buildWaterLevels(layer, step);
+    QVERIFY(levels);
+    const std::vector<std::array<float, 3>> *fastCorners = layer.fastSceneCorners();
+    QCOMPARE(fastCorners != nullptr, fast);
+    const auto &tris = layer.triVertexIndices();
+    const std::size_t vertices = layer.vertexBedElevations().size();
+    std::vector<double> sum(vertices, 0.0);
+    std::vector<int> shares(vertices, 0);
+    for (int c = 0; c < cells; ++c)
+        for (const int v : layer.cellVertexIndices()[std::size_t(c)])
+            for (int t = range[std::size_t(c)]; v >= 0 && t < range[std::size_t(c) + 1]; ++t) {
+                const SWMM2DResultsLayer::SceneTri &tri = layer.m_sceneTris[t];
+                const std::array<float, 3> shown =
+                    fastCorners ? (*fastCorners)[std::size_t(t)]
+                                : std::array<float, 3>{tri.dv0, tri.dv1, tri.dv2};
+                const std::array<int, 3> &at = tris[std::size_t(t)];
+                const auto k = std::size_t(std::find(at.begin(), at.end(), v) - at.begin());
+                if (k < 3 && std::isfinite(shown[0]) && std::isfinite(shown[1]) &&
+                    std::isfinite(shown[2])) {
+                    sum[std::size_t(v)] += double(shown[k]);
+                    ++shares[std::size_t(v)];
+                    break;
+                }
+            }
+    int with = 0;
+    int without = 0;
+    for (std::size_t v = 0; v < vertices; ++v) {
+        const float *texel = &levels->texels[v * 4];
+        if (shares[v] == 0) {
+            QVERIFY2(texel[3] == 0.0f && !std::isfinite(texel[0]),
+                     qPrintable(QStringLiteral("vertex %1 of no drawn cell has water").arg(v)));
+            ++without;
+            continue;
+        }
+        QVERIFY2(texel[3] == 1.0f && std::abs(double(texel[0]) - sum[v] / shares[v]) < 1e-5,
+                 qPrintable(QStringLiteral("vertex %1 stands %2 m deep, its cells display %3 m")
+                                .arg(v)
+                                .arg(texel[0])
+                                .arg(sum[v] / shares[v])));
+        ++with;
+    }
+    QVERIFY2(with > 0 && without > 0,
+             qPrintable(QStringLiteral("%1 vertices with water, %2 without: one side unchecked")
+                            .arg(with)
+                            .arg(without)));
+
     // Read-only: the next frame computes its own; the step keeps what it was taken with (a
     // fast frame has no flux: its triangles' velocities are wiped, and the step has none).
     QVERIFY2(fast || step.velocity, "the flowing step has no velocities");

@@ -6438,6 +6438,11 @@ void TestGlobeMeshView::theGroundwaterTableRowDrawsTheTableIn3D()
         QVERIFY2(std::abs(low - expected) < 0.05 && std::abs(high - expected) < 0.05,
                  qPrintable(QStringLiteral("table less bed %1..%2, expected %3")
                                 .arg(low).arg(high).arg(expected)));
+        // 2026-12-27: at this report the cells' tables stand at their own beds, so their mean
+        // stands over the vertices that lie lower. The table never shows above the ground: it
+        // is kept a centimeter under it there.
+        QVERIFY2(high <= -0.0099,
+                 qPrintable(QStringLiteral("the table stands %1 m over the ground").arg(high)));
     }
     QVERIFY(item->groundwaterTableLook().opacity > 0.0);
     QCOMPARE(item->groundwaterTableLook().color, row->tableStyle()->color());

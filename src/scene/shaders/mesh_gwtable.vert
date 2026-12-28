@@ -12,6 +12,7 @@ layout(location = 1) in uint vertexId;
 
 layout(location = 0) out vec3 eyePosition;
 layout(location = 1) out float noTable;
+layout(location = 2) out float cover; // meters of ground over the table
 
 layout(std140, binding = 0) uniform Table {
     mat4 viewFromAnchor; // eye space from the chunk's anchor frame
@@ -19,7 +20,8 @@ layout(std140, binding = 0) uniform Table {
     vec4 upWorld;        // the chunk's up (world), world height per meter
     vec4 color;          // straight RGB, opacity of this draw
     vec4 sunEye;         // the sun in eye space, shading strength (0: flat)
-    vec4 depth;          // the cells' depth bias (mesh_cells.vert): relative, additive, -, -
+    vec4 depth;          // the cells' depth bias (mesh_cells.vert): relative, additive; 1 for
+                         // the draw behind the ground, else 0; -
 } table;
 
 layout(binding = 1) uniform sampler2D levels;
@@ -38,4 +40,5 @@ void main()
     clip.z = clip.z * (1.0 + table.depth.x) + table.depth.y * clip.w;
     gl_Position = clip;
     noTable = has ? 0.0 : 1.0;
+    cover = -d;
 }

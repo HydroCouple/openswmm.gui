@@ -366,7 +366,8 @@ void WaterPass::writeTableUniforms(QRhiResourceUpdateBatch *updates, const Frame
         putEye(block + 40, view, east * local.x + north * local.y + up * local.z);
         block[43] = m_tableLook.shaded ? 0.85f : 0.0f;
     }
-    // 44-47: no depth bias, so the ground in front of the table hides it (the hidden draw).
+    // 44-45: no depth bias, so the ground in front of the table hides it (the hidden draw); 46
+    // tells that draw from the one in front, per draw below.
     const float opacity = float(std::clamp(m_tableLook.opacity, 0.0, 1.0));
     // The ground's opacity hides the part under it (owner 2026-12-12, as buried pipes).
     m_tableGhostAlpha = opacity * float(1.0 - std::clamp(input.opacity, 0.0, 1.0));
@@ -380,6 +381,7 @@ void WaterPass::writeTableUniforms(QRhiResourceUpdateBatch *updates, const Frame
         block[34] = float(range.up.z);
         for (const bool hidden : {false, true}) {
             block[39] = hidden ? m_tableGhostAlpha : opacity;
+            block[46] = hidden ? 1.0f : 0.0f; // the ground over it hides more the thicker it is
             updates->updateDynamicBuffer(m_tableUniforms.get(),
                                          (quint32(c) * 2u + (hidden ? 1u : 0u)) * m_tableUniformStride,
                                          kTableUniformBytes, block);

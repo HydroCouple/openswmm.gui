@@ -6,7 +6,8 @@
  *            ripples, the sun's glint, the shoreline foam) and is saved with the layer's other
  *            rows. The 2D renderers draw nothing for it. Owner look R37: the water draws where it
  *            is deeper than a minimum depth, a line marks that boundary, and shallow water hides
- *            at least a minimum opacity of what is under it.
+ *            at least a minimum opacity of what is under it. Owner 2026-12-27 (the outline read as
+ *            too definite): no line by default; the shore then feathers into the ground.
  * @author    Caleb Buahin <caleb.buahin@gmail.com>
  * @date      2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -84,7 +85,8 @@ public:
     [[nodiscard]] bool drawOverTerrain() const { return m_drawOverTerrain; }
     /*! \brief R37: the water draws where it is deeper than this, meters (0 to 10). */
     [[nodiscard]] double minimumDepth() const { return m_minimumDepth; }
-    /*! \brief R37: the line along the water's boundary, logical pixels (0, no line, to 8). */
+    /*! \brief R37: the line along the water's boundary, logical pixels (0, no line, to 8);
+     *         none by default (owner 2026-12-27). */
     [[nodiscard]] double edgeWidth() const { return m_edgeWidth; }
     /*! \brief R37: the boundary line's color. */
     [[nodiscard]] QColor edgeColor() const { return m_edgeColor; }
@@ -125,7 +127,7 @@ private:
     bool m_animate = true;
     bool m_drawOverTerrain = false;
     double m_minimumDepth = 0.05;
-    double m_edgeWidth = 1.5;
+    double m_edgeWidth = 0.0;
     QColor m_edgeColor{14, 56, 140};
     double m_minimumOpacity = 0.55;
 };
