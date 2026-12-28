@@ -151,6 +151,12 @@ ExportProjectDialog::ExportProjectDialog(ExportProjectModel *model, bool unsaved
     choice("exportProjectAllRuns", &mAllRuns, &mAllRunsSize);
     choice("exportProjectNewestRuns", &mNewestRuns, &mNewestRunsSize);
 
+    mResultFiles = new QCheckBox(this);
+    mResultFiles->setObjectName(QStringLiteral("exportProjectResultFiles"));
+    mResultFiles->setToolTip(tr("Without them, the runs are listed but their results cannot be "
+                                "opened from the copy"));
+    part->addWidget(mResultFiles);
+
     // What cannot go in.
     mOutside = new QFrame(mBody);
     mOutside->setObjectName(QStringLiteral("exportProjectOutside"));
@@ -228,6 +234,7 @@ ExportProjectDialog::ExportProjectDialog(ExportProjectModel *model, bool unsaved
     mRuns->setChecked(model->runs() != ExportRuns::None && model->report().runs > 0);
     mNewestRuns->setChecked(model->runs() == ExportRuns::Newest);
     mAllRuns->setChecked(!mNewestRuns->isChecked());
+    mResultFiles->setChecked(model->withResultFiles());
     connect(mPath, &QLineEdit::textChanged, this, [this](const QString &text) {
         mFailure.clear();
         mModel->setPath(QDir::fromNativeSeparators(text));
@@ -241,6 +248,7 @@ ExportProjectDialog::ExportProjectDialog(ExportProjectModel *model, bool unsaved
     };
     connect(mRuns, &QCheckBox::toggled, this, runs);
     connect(mNewestRuns, &QRadioButton::toggled, this, runs);
+    connect(mResultFiles, &QCheckBox::toggled, model, &ExportProjectModel::setWithResultFiles);
     connect(copy, &QPushButton::clicked, this,
             [this] { QGuiApplication::clipboard()->setText(mModel->listText()); });
     connect(model, &ExportProjectModel::changed, this, &ExportProjectDialog::refresh);
@@ -376,6 +384,12 @@ void ExportProjectDialog::refresh()
     for (QWidget *w :
          {static_cast<QWidget *>(mNewestRuns), static_cast<QWidget *>(mNewestRunsSize)})
         w->setVisible(r.runs > r.newestRuns);
+    const qint64 resultFiles = m.resultFileBytes();
+    mResultFiles->setVisible(r.resultFileBytes > 0);
+    mResultFiles->setEnabled(idle && resultFiles > 0);
+    mResultFiles->setText(resultFiles > 0 ? tr("Copy their &HDF5 result files (%1)")
+                                                .arg(size(resultFiles))
+                                          : tr("Copy their &HDF5 result files"));
     mCancel->setEnabled(idle);
 
     const int shown = qMin(m.rowCount(), kVisibleFiles);
@@ -392,7 +406,7 @@ void ExportProjectDialog::refresh()
         : bad               ? problem
                             : tr("Input files are stored by name, without this computer's folders. "
                                                "Authors' names stay in the history. Your project is not changed.") +
-                    (r.resultFiles && m.runs() != history::ExportRuns::None
+                    (resultFiles > 0 && m.withResultFiles()
                          ? QLatin1Char(' ') + tr("Results kept in HDF5 files go into a .results "
                                                  "folder beside the copy: send both.")
                          : QString()));

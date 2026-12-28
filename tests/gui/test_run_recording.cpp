@@ -225,7 +225,7 @@ void TestRunRecording::aRunKeepsItsResultsInHdf5Files()
     }
     openswmmvis::history::ExportReport exported;
     QVERIFY(openswmmvis::history::engine::checkExport(b.project(), &exported).ok());
-    QVERIFY(exported.resultFiles);
+    QVERIFY(exported.resultFileBytes > 0);
 }
 
 QTEST_MAIN(TestRunRecording)

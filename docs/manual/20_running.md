@@ -136,7 +136,8 @@ series of the next runs go. The choice is saved with the project.
 With HDF5 files, a run's 2D results open again from the run's menu in the
 **Scenarios** pane: **Show 2D results on the map**. Keep the `.results` folder
 with the project: **Clean up** deletes the files of the runs it removes, and
-**Export project** copies them beside the exported file. A results file cannot be
+**Export project** copies them beside the exported file unless you clear
+**Copy their HDF5 result files**. A results file cannot be
 read until its run ends.
 
 ### Overwrite guard

@@ -96,8 +96,8 @@ Simulation Status to inspect its available subcatchment and mesh snow water
 budgets (m³) and UEB energy residuals (kJ).
 
 Every attribute menu also carries an **All attributes** entry that adds one
-series per attribute for that object in a single click. It leaves out the RDII
-and land use groups, which can hold dozens of series.
+series per attribute for that object in a single click. It leaves out the groups
+below, which can hold dozens of series.
 
 ### RDII and land use results {#manual_time_series_rdii_landuse}
 
@@ -116,12 +116,30 @@ restores or records an engine checkpoint cannot keep them, and a run made
 elsewhere has them only if its model asks for them with `SERIES` rows in
 `[REPORT]`.
 
-On the map, right-click a node or subcatchment and choose **Plot Time Series…**:
-the groups are submenus, each with an **All of** entry.
+On the map, right-click an object and choose **Plot Time Series…**: the groups
+are submenus, with an **All of** entry for each unit hydrograph group, land use
+and group of the next table.
+
+A model can ask for more results with other `SERIES` rows in `[REPORT]`, such as
+`SERIES LID ALL`. An object lists the groups its run kept for it:
+
+| Group | Asked for with | Series |
+|-------|----------------|--------|
+| Node, **Inflow parts** | `INFLOWS` | Runoff, groundwater, external, dry weather, interface file, LID drain and 2D surface inflows |
+| Node, **Outflow and losses** | `NODEBALANCE` | Everything that leaves the node; its losses |
+| Node, **Storage** | `STORAGE` | Evaporation, exfiltration and residence time of a storage node |
+| Link, **Control** | `SETTINGS` | Setting and target setting |
+| Link, **Flow regime** | `REGIME` | Froude number and flow class of a conduit |
+| Link, **Losses** | `LINKLOSSES` | Evaporation and seepage of a conduit |
+| Link, **Inlets** | `INLETS` | For each street inlet, the approach, captured and bypassed flow and the backflow |
+| Subcatchment, **LID units** | `LID` | For each LID unit, water depths, soil moisture, surface outflow, drain flow, evaporation and infiltration |
+| Subcatchment, **Surface** | `SURFACE` | Ponded depth and run-on |
+
+SWMM 5 refuses a model with a `SERIES` row.
 
 **Stack Parts** on the plot toolbar draws the parts of one total on top of each
-other in one chart: the washoff or the buildup of one pollutant by land use, or
-the three responses of one unit hydrograph group. It applies where at least two
+other in one chart: the washoff or the buildup of one pollutant by land use, the
+three responses of one unit hydrograph group, or the inflow parts of a node. It applies where at least two
 parts of one object are plotted. If the total is plotted too, it is the line on
 top. Hiding a part in the series tree takes it out of the stack. The hover
 read-out, the statistics and the exports keep each part's own values.

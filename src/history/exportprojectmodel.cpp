@@ -135,6 +135,25 @@ void ExportProjectModel::setRuns(ExportRuns runs)
     emit changed();
 }
 
+qint64 ExportProjectModel::resultFileBytes() const
+{
+    switch (runs()) {
+    case ExportRuns::All:
+        return mReport.resultFileBytes;
+    case ExportRuns::Newest:
+        return mReport.newestResultFileBytes;
+    case ExportRuns::None:
+        break;
+    }
+    return 0;
+}
+
+void ExportProjectModel::setWithResultFiles(bool on)
+{
+    mResultFiles = on;
+    emit changed();
+}
+
 qint64 ExportProjectModel::bytes() const
 {
     qint64 total = mReport.modelBytes;
@@ -144,6 +163,8 @@ qint64 ExportProjectModel::bytes() const
         total += mReport.runBytes;
     else if (runs() == ExportRuns::Newest)
         total += mReport.newestRunBytes;
+    if (!mResultFiles)
+        total -= resultFileBytes();
     return total;
 }
 
@@ -158,9 +179,12 @@ QString ExportProjectModel::problem() const
         return tr("%1 is a folder.").arg(QDir::toNativeSeparators(mPath));
     if (out == QFileInfo(mProject))
         return tr("This is the project itself: choose another name.");
-    // The whole project is copied first; what is left out goes from that copy.
-    const qint64 whole = mReport.modelBytes + mReport.historyBytes + mReport.runBytes;
-    const qint64 needed = bytes() < whole ? 2 * whole : whole;
+    // The whole project file is copied first; what is left out goes from that copy. Of the HDF5
+    // files beside it, only those that go are copied.
+    const qint64 whole =
+        mReport.modelBytes + mReport.historyBytes + mReport.runBytes - mReport.resultFileBytes;
+    const qint64 files = mResultFiles ? resultFileBytes() : 0;
+    const qint64 needed = (bytes() - files < whole ? 2 * whole : whole) + files;
     if (mDiskFree >= 0 && mDiskFree < needed)
         return tr("Exporting needs up to %1 of free disk space there; %2 is free.")
             .arg(CleanUpModel::sizeText(needed), CleanUpModel::sizeText(mDiskFree));

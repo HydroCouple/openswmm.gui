@@ -73,6 +73,7 @@ private:
     QLabel *mModelText = nullptr, *mHistoryText = nullptr;
     QRadioButton *mAllRuns = nullptr, *mNewestRuns = nullptr;
     QLabel *mAllRunsSize = nullptr, *mNewestRunsSize = nullptr;
+    QCheckBox *mResultFiles = nullptr;
     QFrame *mOutside = nullptr;
     QTableView *mTable = nullptr;
     QFrame *mBanner = nullptr;

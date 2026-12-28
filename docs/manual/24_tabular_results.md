@@ -109,7 +109,15 @@ joules, that a cell has received since the run started. Choose **Sum** to
 total it over a region. They are read from the saved 2D results file
 (`.2d.h5`), so they are listed once the run has finished.
 
-**Report tables.** After the 2D regions tab, the dashboard has one tab for each
+**RDII and Land uses.** When the run kept RDII or land-use series, the dashboard
+has a tab for each. **RDII** has one row for each node and unit hydrograph group,
+with the peak flow and the volume in total and for each response. **Land uses** has
+one row for each subcatchment and land use, with each pollutant's buildup at the end
+of the run and its peak and total washoff. Totals are time integrals of the report
+samples, so they can differ slightly from the report's own totals. Washoff is taken
+as it leaves the surface, before any LID units.
+
+**Report tables.** After these, the dashboard has one tab for each
 summary table the run's report printed, with the same rows and numbers:
 
 | Tab | What it lists |

@@ -72,7 +72,7 @@ public:
         if (kind == Kind::Unknown)
             return result;
         const int flowUnits = swmm_output_get_flow_units(mFile->handle());
-        for (const auto &descriptor : mSource.resultDescriptorsForKind(kind))
+        for (const auto &descriptor : mSource.allDescriptorsForKind(kind))
             result.append({{},
                            plot::sdkVariableKey(descriptor),
                            plot::sdkVariableUnits(descriptor, flowUnits)});
@@ -110,6 +110,13 @@ public:
         const qint64 n = clipped(periodCount(), first, count);
         if (n < 0)
             return fail(error, badPeriod(first, periodCount()));
+        // A series by unit hydrograph, land use or the like that this object does not have, as in frame().
+        if (plot::reportseries::onSomeObjects(
+                plot::reportseries::parseKey(descriptor.variableKey)) &&
+            !mSource.resultDescriptorsFor(plot::ObjectRef(kind, name)).contains(descriptor)) {
+            *out = QVector<double>(n, std::numeric_limits<double>::quiet_NaN());
+            return true;
+        }
         plot::SeriesData data;
         data.firstPeriod = int(first);
         mSource.getSeriesAt(kind == Kind::System ? plot::ObjectRef::forSystem()
@@ -141,6 +148,22 @@ public:
                              ? -1
                              : plot::SwmmOutRunLayer::variableCodeFor(descriptor.attr, kind);
         if (code < 0 || kind == Kind::System) {
+            // A series by unit hydrograph, land use or the like: only some objects have it.
+            if (plot::reportseries::onSomeObjects(
+                    plot::reportseries::parseKey(descriptor.variableKey))) {
+                *out = QVector<double>(names.size(), std::numeric_limits<double>::quiet_NaN());
+                for (const auto &part : mSource.partColumns(kind)) {
+                    if (part.descriptor.variableKey != descriptor.variableKey)
+                        continue;
+                    plot::SeriesData data;
+                    data.firstPeriod = int(period);
+                    mSource.readColumn(part.column, data);
+                    if (!data.ok || data.values.empty())
+                        return fail(error, data.errorMessage);
+                    (*out)[mFile->index(kind, part.ref.name)] = data.values.front();
+                }
+                return true;
+            }
             // Loads are computed from two series; the system has one object.
             for (const auto &name : names) {
                 QVector<double> one;
@@ -186,7 +209,7 @@ private:
         if (kind == Kind::Unknown)
             return fail(error,
                         QStringLiteral("A binary output has no category '%1'.").arg(category));
-        for (const auto &candidate : mSource.resultDescriptorsForKind(kind))
+        for (const auto &candidate : mSource.allDescriptorsForKind(kind))
             if (plot::sdkVariableKey(candidate) == key) {
                 *descriptor = candidate;
                 return true;

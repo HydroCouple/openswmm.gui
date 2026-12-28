@@ -11,19 +11,26 @@
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
 
+#include "layers/swmmresultslayer.h"
 #include "plot/gpkgrunlayer.h"
 #include "plot/reportseries.h"
 #include "plot/swmmoutrunlayer.h"
+#include "plugins/extensionresultsreader.h"
 #include "scenario_fixture.h"
 #include "ui/dialogs/comparisonplotdialog.h"
 #include "ui/dialogs/plotvariablepickerdialog.h"
+#include "ui/dialogs/statisticsdashboarddialog.h"
+#include "ui/dialogs/tabularresultsdialog.h"
 #include "ui/widgets/attributepickermenu.h"
 
 #include <QAction>
 #include <QAreaSeries>
 #include <QChartView>
+#include <QComboBox>
 #include <QLineEdit>
 #include <QMenu>
+#include <QRadioButton>
+#include <QTableView>
 #include <QTableWidget>
 #include <QTreeWidget>
 #include <QTest>
@@ -46,6 +53,22 @@ QVector<scenario_fixture::Edit> edits(const QString &request)
                             "UH2 ALL SHORT 0.1 1 1\n\n[RDII]\nJ1 UH1 10\nJ1 UH2 5\nJ2 UH1 8\n\n"
                             "[REPORT]\n") +
                  request}};
+}
+
+/// The other families, with two LID units on S1, a street inlet on C1 and a storage-free network.
+QVector<scenario_fixture::Edit> otherEdits()
+{
+    return {
+        {QStringLiteral("^C1 +TRAPEZOIDAL.*$"), QStringLiteral("C1 STREET StreetA")},
+        {QStringLiteral("^\\[REPORT\\]\\n"),
+         QStringLiteral("[STREETS]\nStreetA 20.0 0.5 4 0.016 0 0 1\n\n[INLETS]\n"
+                        "Grate1 GRATE 2.0 2.0 P_BAR-50\n\n[INLET_USAGE]\nC1 Grate1 J2 1\n\n"
+                        "[LID_CONTROLS]\nRG BC\nRG SURFACE 0.5 0 0.1 1 0\n"
+                        "RG SOIL 12 0.45 0.2 0.1 5 10 3.5\nRG STORAGE 6 0.75 0.5 0\n\n[LID_USAGE]\n"
+                        "S1 RG 1 1000 10 0 20 0\nS1 RG 1 500 10 0 10 0\n\n[REPORT]\n"
+                        "SERIES INFLOWS J1 J2\nSERIES NODEBALANCE ALL\nSERIES REGIME ALL\n"
+                        "SERIES LINKLOSSES ALL\nSERIES LID ALL\nSERIES INLETS ALL\n"
+                        "SERIES SURFACE S1 S2\n")}};
 }
 
 ResultDescriptor find(const QVector<ResultDescriptor> &list, const QString &key)
@@ -82,6 +105,10 @@ private slots:
     void thePickerNestsTheParts();
     void theMenuHoldsThePartsInSubmenus();
     void partsStackOnOneChart();
+    void theTableListsTheParts();
+    void theDashboardTotalsTheParts();
+    void pluginsReadTheParts();
+    void theOtherFamiliesHaveTheirGroups();
 
 private:
     std::unique_ptr<SwmmOutRunLayer> open(const QString &dir);
@@ -123,10 +150,13 @@ void TestReportSeries::initTestCase()
 
 void TestReportSeries::keysRoundTrip()
 {
-    const reportseries::Part parts[] = {{"NODE", {}, "rdii_inflow"},
-                                        {"RDII", "UH:1 %", "rdii_flow_short"},
-                                        {"SUBCATCH", {}, "ponded_load:TSS"},
-                                        {"COVERAGE", "Low: density", "washoff:Fe:II"}};
+    const reportseries::Part parts[] = {
+        {"NODE", {}, "rdii_inflow"},         {"RDII", "UH:1 %", "rdii_flow_short"},
+        {"SUBCATCH", {}, "ponded_load:TSS"}, {"COVERAGE", "Low: density", "washoff:Fe:II"},
+        {"NODE", {}, "inflow_dry_weather"},  {"NODE", {}, "evaporation"},
+        {"LINK", {}, "evaporation"},         {"LINK", {}, "flow_class"},
+        {"LID", "RG: a#2", "evaporation"},   {"INLET", "Grate 1", "bypass_flow"},
+        {"SUBCATCH", {}, "ponded_depth"}};
     for (const auto &part : parts) {
         const auto d = reportseries::descriptor(part, QStringLiteral("kg"));
         QVERIFY(d.isMeshVariable());
@@ -137,7 +167,8 @@ void TestReportSeries::keysRoundTrip()
         QVERIFY(!d.variableLabel.isEmpty());
         QVERIFY(!reportseries::groupPath(d.variableKey).isEmpty());
     }
-    for (const char *other : {"pollutant_load:TSS", "groundwater:head", "rdii:UH1:depth", ""})
+    for (const char *other :
+         {"pollutant_load:TSS", "groundwater:head", "rdii:UH1:depth", "series:lid:RG#1:froude", ""})
         QVERIFY(!reportseries::parseKey(QString::fromLatin1(other)).isValid());
 }
 
@@ -285,7 +316,7 @@ QAction *actionNamed(const QMenu *menu, const QString &text)
 void TestReportSeries::thePickerNestsTheParts()
 {
     PlotVariablePickerDialog dlg({ObjectRef::forNode("J1"), ObjectRef::forSubcatch("S2")},
-                                 mOut.get(), UnitSystem::US);
+                                 mOut.get(), openswmmvis::plot::UnitSystem::US);
     auto *tree = dlg.findChild<QTreeWidget *>(QStringLiteral("variableTree"));
     QVERIFY(tree);
     QCOMPARE(tree->topLevelItemCount(), 3);
@@ -318,7 +349,8 @@ void TestReportSeries::thePickerNestsTheParts()
     QVERIFY(!tree->topLevelItem(1)->isHidden());
 
     // A node without RDII keeps the total alone.
-    PlotVariablePickerDialog plain({ObjectRef::forNode("J5")}, mOut.get(), UnitSystem::US);
+    PlotVariablePickerDialog plain({ObjectRef::forNode("J5")}, mOut.get(),
+                                   openswmmvis::plot::UnitSystem::US);
     auto *none =
         childNamed(plain.findChild<QTreeWidget *>()->topLevelItem(1), QStringLiteral("RDII"));
     QVERIFY(none);
@@ -328,8 +360,8 @@ void TestReportSeries::thePickerNestsTheParts()
 void TestReportSeries::theMenuHoldsThePartsInSubmenus()
 {
     const auto ref = ObjectRef::forSubcatch("S2");
-    std::unique_ptr<QMenu> menu(
-        AttributePickerMenu::createForObjectKind(ObjectRef::Kind::Subcatch, UnitSystem::US));
+    std::unique_ptr<QMenu> menu(AttributePickerMenu::createForObjectKind(
+        ObjectRef::Kind::Subcatch, openswmmvis::plot::UnitSystem::US));
     const qsizetype before = menu->actions().size();
     AttributePickerMenu::appendReportSeries(menu.get(), *mOut, ref);
     QVERIFY(menu->actions().size() > before);
@@ -360,8 +392,8 @@ void TestReportSeries::theMenuHoldsThePartsInSubmenus()
 
     // A run without the series gets no submenu.
     const auto off = open(QStringLiteral("/off"));
-    std::unique_ptr<QMenu> plain(
-        AttributePickerMenu::createForObjectKind(ObjectRef::Kind::Subcatch, UnitSystem::US));
+    std::unique_ptr<QMenu> plain(AttributePickerMenu::createForObjectKind(
+        ObjectRef::Kind::Subcatch, openswmmvis::plot::UnitSystem::US));
     AttributePickerMenu::appendReportSeries(plain.get(), *off, ref);
     QCOMPARE(plain->actions().size(), before);
 }
@@ -443,6 +475,214 @@ void TestReportSeries::partsStackOnOneChart()
     QTest::qWait(100);
     QCOMPARE(model->rows().size(), 4);
     QCOMPARE(areas(), 0);
+}
+
+void TestReportSeries::theTableListsTheParts()
+{
+    SWMMResultsLayer layer(kOutput + QStringLiteral("/on/run.out"), nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(layer.openResults(warnings, errors), qPrintable(errors.join('\n')));
+    openswmmvis::ui::TabularResultsDialog dlg(&layer);
+    auto *kind = dlg.findChild<QComboBox *>(QStringLiteral("tabularKind"));
+    auto *choice = dlg.findChild<QComboBox *>(QStringLiteral("tabularVariableOrObject"));
+    auto *table = dlg.findChild<QTableView *>();
+    QVERIFY(kind && choice && table);
+
+    // By object, one row each: only the two nodes with UH1.
+    kind->setCurrentIndex(kind->findData(int(openswmmvis::ui::TabularResultsDialog::Nodes)));
+    choice->setCurrentIndex(choice->findText(QStringLiteral("RDII UH1: Total flow (ft³/s)")));
+    QVERIFY(choice->currentIndex() >= 0);
+    const auto *model = table->model();
+    QCOMPARE(model->rowCount(), 2);
+    QCOMPARE(model->index(0, 0).data().toString(), QStringLiteral("J1"));
+    QCOMPARE(model->index(1, 0).data().toString(), QStringLiteral("J2"));
+    QVERIFY(model->columnCount() > mOut->periodCount());
+
+    // By variable: the subcatchment's own land uses.
+    kind->setCurrentIndex(
+        kind->findData(int(openswmmvis::ui::TabularResultsDialog::Subcatchments)));
+    for (auto *radio : dlg.findChildren<QRadioButton *>())
+        if (radio->text() == QLatin1String("By variable"))
+            radio->setChecked(true);
+    const auto headers = [&] {
+        QStringList out;
+        for (int c = 0; c < model->columnCount(); ++c)
+            out << model->headerData(c, Qt::Horizontal).toString();
+        return out.join('|');
+    };
+    choice->setCurrentIndex(choice->findText(QStringLiteral("S2")));
+    QVERIFY2(headers().contains("Residential_1: TSS washoff"), qPrintable(headers()));
+    choice->setCurrentIndex(choice->findText(QStringLiteral("S7")));
+    QVERIFY2(!headers().contains("Residential_1"), qPrintable(headers()));
+}
+
+void TestReportSeries::theDashboardTotalsTheParts()
+{
+    SWMMResultsLayer layer(kOutput + QStringLiteral("/on/run.out"), nullptr);
+    QList<QString> warnings, errors;
+    QVERIFY2(layer.openResults(warnings, errors), qPrintable(errors.join('\n')));
+    openswmmvis::ui::StatisticsDashboardDialog dlg(&layer);
+    const auto value = [&](const char *name, const QString &object, const QString &part,
+                           const QString &header) {
+        auto *view = dlg.findChild<QTableView *>(QString::fromLatin1(name));
+        const auto *m = view ? view->model() : nullptr;
+        for (int c = 0; m && c < m->columnCount(); ++c)
+            for (int r = 0; r < m->rowCount(); ++r)
+                if (m->headerData(c, Qt::Horizontal).toString() == header &&
+                    m->index(r, 0).data().toString() == object &&
+                    m->index(r, 1).data().toString() == part)
+                    return m->index(r, c).data(Qt::EditRole).toDouble();
+        return std::nan("");
+    };
+    const auto near = [](double a, double b) { return a > 0 && std::fabs(a - b) <= 1e-5 * a; };
+    const auto rdii = [&](const char *h) {
+        return value("seriesTableRdii", "J1", "UH1", QString::fromUtf8(h));
+    };
+    QVERIFY(near(rdii("Total flow, volume (ft³)"), rdii("Short response, volume (ft³)") +
+                                                       rdii("Medium response, volume (ft³)") +
+                                                       rdii("Long response, volume (ft³)")));
+    QVERIFY(rdii("Peak flow (ft³/s)") > 0);
+
+    // The land uses' washoff and the ponded load add up to the subcatchment's washoff.
+    const auto ref = ObjectRef::forSubcatch("S2");
+    const auto integral = [&](const char *key) {
+        SeriesData s;
+        mOut->getSeriesAt(ref, find(mOut->resultDescriptorsFor(ref), QString::fromLatin1(key)), s);
+        double sum = 0;
+        for (double v : s.values)
+            sum += v * mOut->reportStepSeconds();
+        return sum;
+    };
+    const QString total = QStringLiteral("TSS washoff, total (lbs)");
+    const double lands = value("seriesTableLandUses", "S2", "Residential_1", total) +
+                         value("seriesTableLandUses", "S2", "Residential_2", total);
+    QVERIFY(
+        near(integral("landuse::washoff_load:TSS"), lands + integral("landuse::ponded_load:TSS")));
+    dlg.show();
+    for (auto *tabs : dlg.findChildren<QTabWidget *>())
+        for (int i = 0; i < tabs->count(); ++i)
+            if (tabs->tabText(i) == QLatin1String("Land uses"))
+                tabs->setCurrentIndex(i);
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    QVERIFY(dlg.grab().save(kOutput + QStringLiteral("/dashboard_land_uses.png")));
+
+    // A run that kept no series has no such tabs.
+    SWMMResultsLayer off(kOutput + QStringLiteral("/off/run.out"), nullptr);
+    QVERIFY(off.openResults(warnings, errors));
+    dlg.setResultsLayer(&off);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(!dlg.findChild<QTableView *>(QStringLiteral("seriesTableRdii")));
+    QVERIFY(!dlg.findChild<QTableView *>(QStringLiteral("seriesTableLandUses")));
+}
+
+void TestReportSeries::pluginsReadTheParts()
+{
+    QString error;
+    const auto cursor =
+        openswmmvis::openResultsCursor(kOutput + QStringLiteral("/on/run.out"), &error);
+    QVERIFY2(cursor, qPrintable(error));
+    const QString key = sdkVariableKey(
+        ResultDescriptor::forMeshVariable(QStringLiteral("rdii:UH2:rdii_flow"), {}, {}));
+    QStringList keys;
+    for (const auto &v : cursor->variables(QStringLiteral("node")))
+        keys << v.variableKey;
+    QCOMPARE(keys.count(key), 1);
+    QVector<double> series, frame;
+    QVERIFY2(cursor->series("node", "J1", key, 0, -1, &series, &error), qPrintable(error));
+    const auto peak = std::max_element(series.begin(), series.end());
+    QVERIFY(*peak > 0);
+    QVERIFY2(cursor->frame("node", key, peak - series.begin(), &frame, &error), qPrintable(error));
+    const auto names = cursor->objects(QStringLiteral("node"));
+    QCOMPARE(frame.size(), names.size());
+    for (int i = 0; i < names.size(); ++i)
+        QVERIFY(names[i] == "J1" ? frame[i] == *peak : std::isnan(frame[i]));
+    QVERIFY(cursor->series("node", "J2", key, 0, -1, &series, &error)); // J2 has UH1 only
+    QVERIFY(!series.isEmpty());
+    for (const double v : series)
+        QVERIFY(std::isnan(v));
+}
+
+void TestReportSeries::theOtherFamiliesHaveTheirGroups()
+{
+    scenario_fixture::Builder b(kOutput + QStringLiteral("/others"),
+                                QStringLiteral(REPORT_SERIES_MODEL));
+    QVERIFY2(b.save(otherEdits()), qPrintable(b.error()));
+    QVERIFY2(!b.commit(QStringLiteral("Imported")).isEmpty(), qPrintable(b.error()));
+    QVERIFY2(b.run(true), qPrintable(b.error()));
+    const auto state = openswmmvis::history::engine::readState(b.project());
+    QCOMPARE(state.runs.size(), 1);
+    const GpkgRunLayer gpkg(b.project(), state.runs[0].id, QStringLiteral("Run"));
+    const auto out = open(QStringLiteral("/others"));
+    QVERIFY(out);
+
+    // Each object lists what it holds, and both files give the same values.
+    const std::pair<ObjectRef, int> expected[] = {
+        {ObjectRef::forNode("J1"), 7 + 2},         {ObjectRef::forNode("J5"), 2},
+        {ObjectRef::forLink("C1"), 4 + 4},         {ObjectRef::forLink("C2"), 4},
+        {ObjectRef::forSubcatch("S1"), 2 + 2 * 8}, {ObjectRef::forSubcatch("S2"), 2},
+        {ObjectRef::forSubcatch("S3"), 0}};
+    for (const auto &[ref, count] : expected) {
+        const auto own = out->resultDescriptorsFor(ref);
+        const auto keys = seriesKeys(own);
+        // Land use series are off here, so every key is one of the other families.
+        QVERIFY2(keys.size() == count, qPrintable(ref.name + ": " + keys.join(' ')));
+        QCOMPARE(seriesKeys(gpkg.resultDescriptorsFor(ref)), keys);
+        for (const QString &key : keys) {
+            SeriesData a, c;
+            out->getSeriesAt(ref, find(own, key), a);
+            gpkg.getSeriesAt(ref, find(own, key), c);
+            QVERIFY2(a.ok && c.ok, qPrintable(key + a.errorMessage + c.errorMessage));
+            QCOMPARE(c.values.size(), a.values.size());
+            for (std::size_t i = 0; i < a.values.size(); ++i)
+                QVERIFY(std::fabs(a.values[i] - c.values[i]) <=
+                        1e-6 * std::max(1.0, std::fabs(a.values[i])));
+            QCOMPARE(find(gpkg.resultDescriptorsFor(ref), key).variableUnits,
+                     find(own, key).variableUnits);
+        }
+    }
+    QCOMPARE(find(out->resultDescriptorsFor(ObjectRef::forLink("C2")), "series:regime::froude")
+                 .variableUnits,
+             QString());
+
+    // The picker: one group for each family, and one inside it for each LID unit and inlet.
+    PlotVariablePickerDialog dlg(
+        {ObjectRef::forNode("J1"), ObjectRef::forLink("C1"), ObjectRef::forSubcatch("S1")},
+        out.get(), openswmmvis::plot::UnitSystem::US);
+    auto *tree = dlg.findChild<QTreeWidget *>(QStringLiteral("variableTree"));
+    QCOMPARE(childNamed(tree->topLevelItem(1), QStringLiteral("Inflow parts"))->childCount(), 7);
+    QVERIFY(childNamed(childNamed(tree->topLevelItem(2), QStringLiteral("Flow regime")),
+                       QStringLiteral("Froude number")));
+    QCOMPARE(childNamed(childNamed(tree->topLevelItem(2), QStringLiteral("Inlets")),
+                        QStringLiteral("Grate1"))
+                 ->childCount(),
+             4);
+    auto *units = childNamed(tree->topLevelItem(3), QStringLiteral("LID units"));
+    QCOMPARE(units->childCount(), 2);
+    QVERIFY(childNamed(childNamed(units, QStringLiteral("RG#2")),
+                       QStringLiteral("Storage depth (in)")));
+    dlg.resize(520, 760);
+    tree->expandAll();
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    QVERIFY(dlg.grab().save(kOutput + QStringLiteral("/picker_other_families.png")));
+
+    // The map menu: a submenu for each family, with everything in it as one choice.
+    std::unique_ptr<QMenu> menu(AttributePickerMenu::createForObjectKind(
+        ObjectRef::Kind::Node, openswmmvis::plot::UnitSystem::US));
+    AttributePickerMenu::appendReportSeries(menu.get(), *out, ObjectRef::forNode("J1"));
+    QVERIFY(actionNamed(menu.get(), QStringLiteral("Outflow and losses")));
+    QAction *parts = actionNamed(menu.get(), QStringLiteral("Inflow parts"));
+    QVERIFY(parts && parts->menu());
+    const auto all = AttributePickerMenu::descriptorFrom(
+        actionNamed(parts->menu(), QStringLiteral("All of Inflow parts")));
+    QVERIFY(reportseries::isGroupKey(all.variableKey));
+    QCOMPARE(reportseries::choicesOf(*out, ObjectRef::forNode("J1"), all.variableKey).size(), 7);
+
+    // The inflow parts of a node stack as one total, with its RDII inflow.
+    const QString total = reportseries::wholeOf(QStringLiteral("series:inflows::inflow_runoff"));
+    QVERIFY(!total.isEmpty());
+    QCOMPARE(reportseries::wholeOf(QStringLiteral("rdii::rdii_inflow")), total);
+    QCOMPARE(reportseries::wholeOf(QStringLiteral("series:regime::froude")), QString());
 }
 
 QTEST_MAIN(TestReportSeries)

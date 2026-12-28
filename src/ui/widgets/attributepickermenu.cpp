@@ -101,8 +101,8 @@ QMenu *AttributePickerMenu::createForObjectKind(ObjectRef::Kind kind, UnitSystem
                 if (!loads || !s.carriesLoad())
                     continue;
                 // R4: load and cumulative load beside the concentration.
-                const auto units = plot::pollutantload::loadUnits(flowUnitsCode,
-                                                                  s.concentrationCode);
+                const auto units =
+                    plot::pollutantload::loadUnits(flowUnitsCode, s.concentrationCode);
                 if (!units.valid)
                     continue;
                 const bool link = kind == ObjectRef::Kind::Link;
@@ -235,8 +235,7 @@ void AttributePickerMenu::appendGroundwaterExchange(QMenu *menu, const SWMM2DRes
                                                     const QString &node)
 {
     // Saved runs only: a live source has no path, its file is still growing.
-    const QString path =
-        results && results->source() ? results->source()->sourcePath() : QString();
+    const QString path = results && results->source() ? results->source()->sourcePath() : QString();
     if (!menu || path.isEmpty())
         return;
     GwNetworkExchangeSource exchange;
@@ -251,8 +250,8 @@ void AttributePickerMenu::appendGroundwaterExchange(QMenu *menu, const SWMM2DRes
     menu->insertSection(allAction, QObject::tr("Groundwater exchange (saved 2D results)"));
     const bool enrolled = exchange.hasNode(node);
     for (const ResultDescriptor &d : exchange.nodeDescriptors()) {
-        auto *act = new QAction(QStringLiteral("%1 (%2)").arg(d.variableLabel, d.variableUnits),
-                                menu);
+        auto *act =
+            new QAction(QStringLiteral("%1 (%2)").arg(d.variableLabel, d.variableUnits), menu);
         act->setData(QStringList{d.variableKey, d.variableLabel, d.variableUnits});
         act->setEnabled(enrolled);
         act->setToolTip(
@@ -288,41 +287,48 @@ void AttributePickerMenu::appendReportSeries(QMenu *menu, const IRunLayer &run,
         to->addAction(act);
     };
     QMenu *top = nullptr, *group = nullptr;
-    QString groupName, groupKey;
+    QString topName, groupName, groupKey;
     const auto closeGroup = [&] {
         if (!group)
             return;
         group->addSeparator();
         addEntry(group, QObject::tr("All of %1").arg(groupName), {groupKey, groupName, QString()});
+        group = nullptr;
     };
     for (const ResultDescriptor &d : run.resultDescriptorsFor(ref)) {
         const QStringList path = plot::reportseries::groupPath(d.variableKey);
         if (path.isEmpty())
             continue;
-        if (!top) {
+        const QString key = plot::reportseries::groupKey(d.variableKey);
+        if (key != groupKey)
+            closeGroup();
+        if (path[0] != topName) {
             top = new QMenu(path[0], menu);
             top->setToolTipsVisible(true);
             menu->insertMenu(allAction, top);
-            if (allAction)
-                menu->insertSeparator(allAction);
+            topName = path[0];
         }
-        const QString key =
-            path.size() > 1 ? plot::reportseries::groupKey(d.variableKey) : QString();
         if (key != groupKey) {
-            closeGroup();
-            if (!group)
-                top->addSeparator();
-            groupKey = key;
             groupName = path.last();
-            group = top->addMenu(groupName);
-            group->setToolTipsVisible(true);
+            if (path.size() > 1) {
+                if (groupKey.isEmpty())
+                    top->addSeparator();
+                group = top->addMenu(groupName);
+                group->setToolTipsVisible(true);
+            } else if (!key.isEmpty()) {
+                group = top;
+            }
+            groupKey = key;
         }
+        const QString text = plot::reportseries::shortLabel(d.variableKey);
         addEntry(group ? group : top,
-                 QStringLiteral("%1 (%2)").arg(plot::reportseries::shortLabel(d.variableKey),
-                                               d.variableUnits),
+                 d.variableUnits.isEmpty() ? text
+                                           : QStringLiteral("%1 (%2)").arg(text, d.variableUnits),
                  {d.variableKey, d.variableLabel, d.variableUnits}, d.variableNote);
     }
     closeGroup();
+    if (top && allAction)
+        menu->insertSeparator(allAction);
 }
 
 PlotAttribute AttributePickerMenu::attributeFrom(const QAction *action)

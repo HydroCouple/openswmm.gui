@@ -58,7 +58,8 @@ public:
      * @param[in] category One of categories(). @param[in] name Object name, empty for `system`.
      * @param[in] variableKey Key from variables(). @param[in] first First period.
      * @param[in] count Number of periods; clipped at periodCount(), negative means to the end.
-     * @param[out] out Values, one per period. @param[out] error Optional reason on failure.
+     * @param[out] out Values, one per period; NaN when the object does not have that series by unit
+     * hydrograph or land use. @param[out] error Optional reason on failure.
      * @return False for an unknown category, object or key, or a read failure. A 2D series reads
      * one whole frame per period. */
     virtual bool series(const QString &category, const QString &name, const QString &variableKey,
@@ -66,7 +67,8 @@ public:
                         QString *error = nullptr) = 0;
     /** @brief Values of every object of a category for one variable and period.
      * @param[in] category One of categories(). @param[in] variableKey Key from variables().
-     * @param[in] period Period in [0, periodCount()). @param[out] out One value per objects() entry.
+     * @param[in] period Period in [0, periodCount()). @param[out] out One value per objects() entry,
+     * NaN where a series by unit hydrograph or land use does not exist for the object.
      * @param[out] error Optional reason on failure. @return False on an unknown key or a bad period. */
     virtual bool frame(const QString &category, const QString &variableKey, qint64 period,
                        QVector<double> *out, QString *error = nullptr) = 0;

@@ -162,9 +162,23 @@ public:
     QVector<ResultDescriptor> resultDescriptorsForKind(ObjectRef::Kind kind) const override;
 
     /*! \brief The kind's list, then this object's own series: RDII by unit hydrograph group at a
-     *  node, buildup and washoff by land use on a subcatchment (plot/reportseries.h).
-     * @param[in] ref Node or subcatchment identity; other kinds add nothing. */
+     *  node, buildup and washoff by land use on a subcatchment, and the other families of
+     *  plot/reportseries.h.
+     * @param[in] ref Node, link or subcatchment identity; other kinds add nothing. */
     QVector<ResultDescriptor> resultDescriptorsFor(const ObjectRef &ref) const override;
+
+    /// One series that only some objects have (reportseries::onSomeObjects), and its column.
+    struct PartColumn {
+        ObjectRef ref;
+        ResultDescriptor descriptor;
+        int column = -1;
+    };
+    /// Every such series of the objects of \p kind, or of the one named \p name, in file order.
+    QVector<PartColumn> partColumns(ObjectRef::Kind kind, const QString &name = {}) const;
+    /// resultDescriptorsForKind(), then each series that at least one object of the kind has.
+    QVector<ResultDescriptor> allDescriptorsForKind(ObjectRef::Kind kind) const;
+    /// Read the series of a PartColumn, with getSeriesAt()'s contract.
+    void readColumn(int column, SeriesData &out) const;
 
     /*! \brief Y2b-2: species series resolve NAME → index → per-kind
      *  `SWMM_OUT_*_POLLUT_BASE + index` against the run's live species

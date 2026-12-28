@@ -520,6 +520,7 @@ enum class ExportRuns { All, Newest, None };
 struct ExportOptions {
     bool history = true;               ///< False: the working copy alone, without any run.
     ExportRuns runs = ExportRuns::All; ///< Not read without the history.
+    bool resultFiles = true; ///< Copy the runs' HDF5 files. False: those runs have no results.
 };
 
 /// An input file the working copy names.
@@ -541,7 +542,8 @@ struct ExportReport {
     qint64 runBytes = 0;       ///< Every run.
     qint64 newestRunBytes = 0; ///< The runs ExportRuns::Newest keeps.
     QVector<ExportFile> files;
-    bool resultFiles = false; ///< A run has HDF5 result files, which go beside the copy.
+    qint64 resultFileBytes = 0;       ///< Of runBytes, the HDF5 files beside the project.
+    qint64 newestResultFileBytes = 0; ///< Of newestRunBytes, the same.
 };
 
 /// Synchronous calls into the engine. Each opens @p path, works and closes it again.

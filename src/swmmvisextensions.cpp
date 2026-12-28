@@ -372,7 +372,7 @@ void SWMMVis::initializeExtensions()
                     return values;
                 const openswmmvis::plot::SwmmOutRunLayer source(window->activeResultsLayer());
                 const int flowUnits = window->activeResultsLayer()->flowUnits();
-                for (const auto &descriptor : source.resultDescriptorsForKind(kind))
+                for (const auto &descriptor : source.allDescriptorsForKind(kind))
                     values.append(
                         {{"key", openswmmvis::plot::sdkVariableKey(descriptor)},
                          {"label", descriptor.label()},
@@ -387,7 +387,7 @@ void SWMMVis::initializeExtensions()
                     kind == openswmmvis::plot::ObjectRef::Kind::Unknown)
                     return false;
                 const openswmmvis::plot::SwmmOutRunLayer source(window->activeResultsLayer());
-                for (const auto &descriptor : source.resultDescriptorsForKind(kind)) {
+                for (const auto &descriptor : source.allDescriptorsForKind(kind)) {
                     if (openswmmvis::plot::sdkVariableKey(descriptor) != key)
                         continue;
                     ui->mdiAreaCentral->setActiveSubWindow(window);

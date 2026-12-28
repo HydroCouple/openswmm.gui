@@ -21,6 +21,7 @@
 #include "map/swmm2dresultsqsgrenderer.h"
 #include "map/swmmlayerqsgrenderer.h"
 #include "plot/comparisonplotmodel.h"
+#include "plot/reportseries.h"
 #include "plot/swmmoutrunlayer.h"
 #include "plugins/extensionresultsreader.h"
 #include "plugins/extensionstateregistry.h"
@@ -42,6 +43,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTest>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <memory>
@@ -56,6 +58,11 @@ namespace
 bool same(double a, double b)
 {
     return (std::isnan(a) && std::isnan(b)) || a == b;
+}
+/** @brief The same for two lists: NaN equals NaN. */
+bool sameAll(const QVector<double> &a, const QVector<double> &b)
+{
+    return std::equal(a.cbegin(), a.cend(), b.cbegin(), b.cend(), same);
 }
 /** @brief Object kind of a cursor category. */
 plot::ObjectRef::Kind kindOf(const QString &category)
@@ -294,7 +301,7 @@ private slots:
         QJsonArray compared;
         for (const auto &category : cursor->categories()) {
             const auto kind = kindOf(category);
-            const auto descriptors = panelSource.resultDescriptorsForKind(kind);
+            const auto descriptors = panelSource.allDescriptorsForKind(kind);
             QStringList expected, keys;
             for (const auto &descriptor : descriptors)
                 expected << plot::sdkVariableKey(descriptor);
@@ -327,6 +334,16 @@ private slots:
                 if (names.size() > 1)
                     targets << names.last();
                 for (const auto &name : std::as_const(targets)) {
+                    if (!plot::reportseries::parseKey(descriptor.variableKey).subId.isEmpty() &&
+                        !panelSource.resultDescriptorsFor({kind, name}).contains(descriptor)) {
+                        // The panel does not offer it; a plugin reads that there is none.
+                        QVector<double> none;
+                        QVERIFY(cursor->series(category, name, key, 0, -1, &none, &error));
+                        QCOMPARE(none.size(), qsizetype(cursor->periodCount()));
+                        QVERIFY(std::all_of(none.cbegin(), none.cend(),
+                                            [](double v) { return std::isnan(v); }));
+                        continue;
+                    }
                     const int before = mApp->ensureComparisonPlotDialog()->model()->seriesCount();
                     if (category == "system")
                         mApp->openComparisonPlotForSystemAttribute(descriptor.attr);
@@ -475,7 +492,7 @@ private slots:
             do {
                 const auto values = readEverything(*cursor, &counted);
                 reads = counted;
-                if (values != expected) {
+                if (!sameAll(values, expected)) {
                     workerError = QStringLiteral("A worker pass read different values");
                     firstPass = values;
                     return;
@@ -512,7 +529,7 @@ private slots:
                         {"workerPasses", passes},   {"valuesPerPass", int(expected.size())}};
         QCOMPARE(mismatches, 0);
         QVERIFY(readsDuring > 0);
-        QCOMPARE(firstPass, expected);
+        QVERIFY(sameAll(firstPass, expected));
     }
 
     /** @brief Attached files appear in viewSnapshot().results; 2D frames equal the map's. */

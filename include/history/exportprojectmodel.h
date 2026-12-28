@@ -66,7 +66,12 @@ public:
     /// The runs that go: none without the history of a project that has one.
     ExportRuns runs() const;
     void setRuns(ExportRuns runs);
-    ExportOptions options() const { return {mHistory, runs()}; }
+    /// The size of the HDF5 files of the runs that go; 0 when none has any.
+    qint64 resultFileBytes() const;
+    /// Whether those files are copied too.
+    bool withResultFiles() const { return mResultFiles; }
+    void setWithResultFiles(bool on);
+    ExportOptions options() const { return {mHistory, runs(), mResultFiles}; }
 
     qint64 bytes() const; ///< About the exported file's size.
     qint64 diskFree() const { return mDiskFree; }
@@ -84,6 +89,7 @@ private:
     qint64 mDiskFree = -1;
     bool mHistory = true;
     ExportRuns mRuns = ExportRuns::All;
+    bool mResultFiles = true;
 };
 
 } // namespace openswmmvis::history

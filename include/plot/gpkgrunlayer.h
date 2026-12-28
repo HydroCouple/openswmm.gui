@@ -64,6 +64,9 @@ private:
     /// Read one stored series; @p sub is empty for the object itself.
     void read_(const QString &type, const QString &id, const QString &sub, const QString &variable,
                SeriesData &out) const;
+    /// Append the series of @p id's parts of @p type; @p gpkg is an open project.
+    void appendParts_(void *gpkg, const QString &type, const QByteArray &id,
+                      QVector<ResultDescriptor> &result) const;
 
     QString mProject;
     QString mRunId;

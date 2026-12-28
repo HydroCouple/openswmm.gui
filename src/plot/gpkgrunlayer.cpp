@@ -297,9 +297,11 @@ QVector<ResultDescriptor> GpkgRunLayer::resultDescriptorsForKind(ObjectRef::Kind
     const QString type = objectTypeOf(kind);
     if (const Gpkg g = openProject(mProject); g && !type.isEmpty())
         for (const StoredVariable &v : variablesOf(g.get(), mRunId, type, mFlowUnits)) {
-            const auto d = reportseries::descriptor({type, {}, v.name}, v.units);
+            const reportseries::Part part{type, {}, v.name};
+            const auto d = reportseries::descriptor(part, v.units);
             if (d.isValid()) {
-                result.append(d);
+                if (!reportseries::onSomeObjects(part))
+                    result.append(d);
             } else if (v.quality) {
                 result.append(ResultDescriptor::forSpecies(v.name));
                 result.last().variableUnits = v.units;
@@ -312,19 +314,39 @@ QVector<ResultDescriptor> GpkgRunLayer::resultDescriptorsForKind(ObjectRef::Kind
 QVector<ResultDescriptor> GpkgRunLayer::resultDescriptorsFor(const ObjectRef &ref) const
 {
     QVector<ResultDescriptor> result = resultDescriptorsForKind(ref.kind);
-    const QString type = ref.kind == ObjectRef::Kind::Node       ? QStringLiteral("RDII")
-                         : ref.kind == ObjectRef::Kind::Subcatch ? QStringLiteral("COVERAGE")
-                                                                 : QString();
     const Gpkg g = openProject(mProject);
-    if (!g || type.isEmpty())
+    const QString whole = objectTypeOf(ref.kind);
+    if (!g || whole.isEmpty())
         return result;
-    const auto variables = variablesOf(g.get(), mRunId, type, mFlowUnits);
+    const QByteArray run = mRunId.toUtf8(), id = ref.name.toUtf8();
+    // The file lists these for every object of the type, with no value where one has none.
+    for (const StoredVariable &v : variablesOf(g.get(), mRunId, whole, mFlowUnits)) {
+        const reportseries::Part part{whole, {}, v.name};
+        double time = 0.0, value = std::nan("");
+        if (reportseries::onSomeObjects(part) &&
+            swmm_gpkg_read_result_part_ts(g.get(), run.constData(), whole.toUtf8().constData(),
+                                          id.constData(), "", v.name.toUtf8().constData(), &time,
+                                          &value, 1) == 1 &&
+            !std::isnan(value))
+            result.append(reportseries::descriptor(part, v.units));
+    }
+    const QStringList types = ref.kind == ObjectRef::Kind::Node   ? QStringList{"RDII"}
+                              : ref.kind == ObjectRef::Kind::Link ? QStringList{"INLET"}
+                                                                  : QStringList{"COVERAGE", "LID"};
+    for (const QString &type : types)
+        appendParts_(g.get(), type, id, result);
+    return result;
+}
+
+void GpkgRunLayer::appendParts_(void *g, const QString &type, const QByteArray &id,
+                                QVector<ResultDescriptor> &result) const
+{
+    const auto variables = variablesOf(g, mRunId, type, mFlowUnits);
     SWMM_GpkgResultObjects objects = nullptr;
     if (variables.isEmpty() ||
-        swmm_gpkg_result_objects(g.get(), mRunId.toUtf8().constData(), type.toUtf8().constData(),
+        swmm_gpkg_result_objects(g, mRunId.toUtf8().constData(), type.toUtf8().constData(),
                                  &objects) != SWMM_GPKG_OK)
-        return result;
-    const QByteArray id = ref.name.toUtf8();
+        return;
     SWMM_GpkgResultObject o;
     for (int i = 0, n = swmm_gpkg_result_object_count(objects); i < n; ++i)
         if (swmm_gpkg_result_object_get(objects, i, &o) == SWMM_GPKG_OK && o.sub_id &&
@@ -333,7 +355,6 @@ QVector<ResultDescriptor> GpkgRunLayer::resultDescriptorsFor(const ObjectRef &re
                 result.append(
                     reportseries::descriptor({type, QString::fromUtf8(o.sub_id), v.name}, v.units));
     swmm_gpkg_result_objects_free(objects);
-    return result;
 }
 
 } // namespace openswmmvis::plot

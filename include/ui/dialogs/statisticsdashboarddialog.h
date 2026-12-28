@@ -208,6 +208,12 @@ private:
     void populateMeshStats();
     /** G-08: one tab per report summary table saved beside the output, or a note. */
     void populateReportTables();
+    /** One tab for the RDII series by unit hydrograph and one for the buildup and washoff by land
+     *  use, when the run kept them. */
+    void populateSeriesTables();
+    /** Add a read-only tab over \p model, taking it; \p units is one entry for each column. */
+    void addReportTab(QStandardItemModel *model, const QStringList &units, const QString &title,
+                      const QString &objectName);
     /*! \brief Fill the 2D variable picker from the 2D run's cell descriptors. */
     void refreshMeshVariables();
     /**

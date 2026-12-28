@@ -235,7 +235,7 @@ QVector<ResultDescriptor> TabularResultsDialog::descriptorsFor(int kind) const
     QVector<ResultDescriptor> out;
     if (is1D(kind)) {
         if (m_run1D)
-            out = m_run1D->resultDescriptorsForKind(objectKind(kind));
+            out = m_run1D->allDescriptorsForKind(objectKind(kind));
         return out;
     }
     if (!m_run2D)
@@ -402,12 +402,22 @@ void TabularResultsDialog::rebuildByObject()
     m_table = {};
     if (index >= 0 && index < m_comboDescriptors.size()) {
         const ResultDescriptor &d = m_comboDescriptors[index];
-        const QVector<Row> rows = rowsFor(kind);
         QStringList labels;
-        for (const Row &r : rows)
-            labels.append(r.label);
-        m_table = results::tableByObject(labels, fetch(kind, rows, d), unitsFor(d, kind),
-                                         d.variableNote);
+        QVector<SeriesData> series;
+        // RDII by unit hydrograph and buildup and washoff by land use: only the objects with it.
+        if (is1D(kind) && m_run1D)
+            for (const auto &part : m_run1D->partColumns(objectKind(kind)))
+                if (part.descriptor.variableKey == d.variableKey) {
+                    labels.append(part.ref.name);
+                    m_run1D->readColumn(part.column, series.emplaceBack());
+                }
+        if (labels.isEmpty()) {
+            const QVector<Row> rows = rowsFor(kind);
+            for (const Row &r : rows)
+                labels.append(r.label);
+            series = fetch(kind, rows, d);
+        }
+        m_table = results::tableByObject(labels, series, unitsFor(d, kind), d.variableNote);
     }
     results::fillItemModel(m_table, *m_model);
 }
@@ -419,7 +429,8 @@ void TabularResultsDialog::rebuildByVariable()
     m_table = {};
     if (index >= 0 && index < m_comboRows.size()) {
         const Row &row = m_comboRows[index];
-        const QVector<ResultDescriptor> descriptors = descriptorsFor(kind);
+        const QVector<ResultDescriptor> descriptors =
+            is1D(kind) && m_run1D ? m_run1D->resultDescriptorsFor(row.ref) : descriptorsFor(kind);
         QStringList headers, units, notes;
         QVector<SeriesData> series;
         if (kind == Regions2D) {

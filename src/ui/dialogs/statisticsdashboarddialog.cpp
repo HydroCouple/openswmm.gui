@@ -220,8 +220,8 @@ QStandardItem *statItem(double v, const StatColumn &c)
 {
     if (!std::isfinite(v)) {
         auto *item = new QStandardItem;
-        item->setToolTip(QObject::tr("Missing (not zero): the run has no value for %1 here.")
-                             .arg(c.header));
+        item->setToolTip(
+            QObject::tr("Missing (not zero): the run has no value for %1 here.").arg(c.header));
         return item;
     }
     auto *item = new QStandardItem(QString::number(v, c.format, c.precision));
@@ -241,9 +241,8 @@ void populateStats(QStandardItemModel *model, const QString &idHeader, ObjectRef
         headers.append(c.header);
     model->setHorizontalHeaderLabels(headers);
     for (int c = 0; c < columns.size(); ++c) {
-        QString tip = columns[c].units.isEmpty()
-                          ? QString()
-                          : QObject::tr("Units: %1").arg(columns[c].units);
+        QString tip =
+            columns[c].units.isEmpty() ? QString() : QObject::tr("Units: %1").arg(columns[c].units);
         if (!columns[c].tip.isEmpty())
             tip += (tip.isEmpty() ? QString() : QStringLiteral("\n")) + columns[c].tip;
         model->setHeaderData(c + 1, Qt::Horizontal, tip, Qt::ToolTipRole);
@@ -262,8 +261,8 @@ void populateStats(QStandardItemModel *model, const QString &idHeader, ObjectRef
     const int step = run.reportStepSeconds();
     for (const QString &id : ids) {
         QVector<openswmmvis::plot::SeriesRequest> requests;
-        const ObjectRef ref = kind == ObjectRef::Kind::System ? ObjectRef::forSystem()
-                                                              : ObjectRef(kind, id);
+        const ObjectRef ref =
+            kind == ObjectRef::Kind::System ? ObjectRef::forSystem() : ObjectRef(kind, id);
         for (const ResultDescriptor &d : std::as_const(unique))
             requests.append({ref, d, 0});
         QVector<SeriesData> series;
@@ -292,11 +291,10 @@ QStringList objectIds(SWMM_Output handle, ObjectRef::Kind kind)
     if (n <= 0 || swmm_output_get_period_count(handle) <= 0)
         return ids;
     for (int i = 0; i < n; ++i)
-        ids.append(QString::fromUtf8(kind == ObjectRef::Kind::Node
-                                         ? swmm_output_get_node_id(handle, i)
-                                     : kind == ObjectRef::Kind::Link
-                                         ? swmm_output_get_link_id(handle, i)
-                                         : swmm_output_get_subcatch_id(handle, i)));
+        ids.append(QString::fromUtf8(
+            kind == ObjectRef::Kind::Node   ? swmm_output_get_node_id(handle, i)
+            : kind == ObjectRef::Kind::Link ? swmm_output_get_link_id(handle, i)
+                                            : swmm_output_get_subcatch_id(handle, i)));
     return ids;
 }
 
@@ -310,8 +308,8 @@ QVector<StatColumn> speciesColumns(const openswmmvis::plot::SwmmOutRunLayer &run
     for (const ResultDescriptor &d : run.resultDescriptorsForKind(kind)) {
         if (d.isSpecies()) {
             StatColumn c;
-            c.header = QObject::tr("Max %1").arg(
-                OpenSWMMVis::Species::speciesDisplayLabel(d.species));
+            c.header =
+                QObject::tr("Max %1").arg(OpenSWMMVis::Species::speciesDisplayLabel(d.species));
             c.descriptor = d;
             c.format = 'g';
             c.precision = 6;
@@ -325,10 +323,10 @@ QVector<StatColumn> speciesColumns(const openswmmvis::plot::SwmmOutRunLayer &run
             // Not the engine's own total: say so in the header and the tip.
             const QString name = OpenSWMMVis::Species::speciesDisplayLabel(species);
             StatColumn c;
-            c.header = kind == ObjectRef::Kind::Link
-                           ? QObject::tr("%1 net load (integrated from report-step samples)")
-                                 .arg(name)
-                           : QObject::tr("%1 load (integrated from report-step samples)").arg(name);
+            c.header =
+                kind == ObjectRef::Kind::Link
+                    ? QObject::tr("%1 net load (integrated from report-step samples)").arg(name)
+                    : QObject::tr("%1 load (integrated from report-step samples)").arg(name);
             c.descriptor = d;
             c.stat = Stat::Final;
             c.format = 'g';
@@ -471,9 +469,8 @@ void StatisticsDashboardDialog::buildUi()
 
     // Node table -------------------------------------------------------------
     m_nodeModel = new QStandardItemModel(this);
-    m_nodeModel->setHorizontalHeaderLabels(
-        {tr("Node"), tr("Max depth"), tr("Max head"), tr("Max overflow"),
-         tr("Volume (sample sum)")});
+    m_nodeModel->setHorizontalHeaderLabels({tr("Node"), tr("Max depth"), tr("Max head"),
+                                            tr("Max overflow"), tr("Volume (sample sum)")});
     m_nodeProxy = new StatsFilteringProxy(this);
     m_nodeProxy->setSourceModel(m_nodeModel);
     m_nodeProxy->setSortRole(Qt::EditRole);
@@ -508,11 +505,10 @@ void StatisticsDashboardDialog::buildUi()
 
     // Subcatchment table -----------------------------------------------------
     m_subModel = new QStandardItemModel(this);
-    m_subModel->setHorizontalHeaderLabels({tr("Subcatchment"), tr("Peak runoff"),
-                                           tr("Runoff (sample sum)"),
-                                           tr("Infiltration (sample sum)"),
-                                           tr("Evaporation (sample sum)"), tr("Runoff volume"),
-                                           tr("Infiltration depth"), tr("Evaporation depth")});
+    m_subModel->setHorizontalHeaderLabels(
+        {tr("Subcatchment"), tr("Peak runoff"), tr("Runoff (sample sum)"),
+         tr("Infiltration (sample sum)"), tr("Evaporation (sample sum)"), tr("Runoff volume"),
+         tr("Infiltration depth"), tr("Evaporation depth")});
     m_subProxy = new StatsFilteringProxy(this);
     m_subProxy->setSourceModel(m_subModel);
     m_subProxy->setSortRole(Qt::EditRole);
@@ -540,10 +536,10 @@ void StatisticsDashboardDialog::buildUi()
     meshRow->addWidget(new QLabel(tr("Aggregate:"), m_meshPage));
     m_meshAggregate = new QComboBox(m_meshPage);
     m_meshAggregate->setObjectName(QStringLiteral("meshStatsAggregate"));
-    for (auto a : {openswmmvis::results::MeshAggregate::AreaWeightedMean,
-                   openswmmvis::results::MeshAggregate::Mean,
-                   openswmmvis::results::MeshAggregate::Sum,
-                   openswmmvis::results::MeshAggregate::Mass})
+    for (auto a :
+         {openswmmvis::results::MeshAggregate::AreaWeightedMean,
+          openswmmvis::results::MeshAggregate::Mean, openswmmvis::results::MeshAggregate::Sum,
+          openswmmvis::results::MeshAggregate::Mass})
         m_meshAggregate->addItem(openswmmvis::results::aggregateLabel(a), int(a));
     m_meshAggregate->setToolTip(
         tr("How a region's cells combine at each report time. Mass = concentration x water "
@@ -687,8 +683,7 @@ void StatisticsDashboardDialog::populateLinkStats()
     const openswmmvis::plot::SwmmOutRunLayer run(m_layer);
     const auto u = run.unitSystem();
     QVector<StatColumn> columns = {
-        fixedColumn(tr("Max flow"), PlotAttribute::LinkFlow, Stat::Max, u, 3,
-                    m_layer->flowUnits()),
+        fixedColumn(tr("Max flow"), PlotAttribute::LinkFlow, Stat::Max, u, 3, m_layer->flowUnits()),
         fixedColumn(tr("Max depth"), PlotAttribute::LinkDepth, Stat::Max, u),
         fixedColumn(tr("Max velocity"), PlotAttribute::LinkVelocity, Stat::Max, u),
         fixedColumn(tr("Max capacity"), PlotAttribute::LinkCapacity, Stat::Max, u)};
@@ -709,33 +704,33 @@ void StatisticsDashboardDialog::populateSubcatchStats()
     using U = openswmmvis::plot::UnitSystem;
     const openswmmvis::plot::SwmmOutRunLayer run(m_layer);
     const U u = run.unitSystem();
-    QVector<StatColumn> columns = {
-        fixedColumn(tr("Peak runoff"), PlotAttribute::SubcatchRunoff, Stat::Max, u, 3,
-                    m_layer->flowUnits()),
-        fixedColumn(tr("Runoff (sample sum)"), PlotAttribute::SubcatchRunoff, Stat::SampleSum, u,
-                    3, m_layer->flowUnits()),
-        fixedColumn(tr("Infiltration (sample sum)"), PlotAttribute::SubcatchInfil,
-                    Stat::SampleSum, u),
-        fixedColumn(tr("Evaporation (sample sum)"), PlotAttribute::SubcatchEvap,
-                    Stat::SampleSum, u)};
+    QVector<StatColumn> columns = {fixedColumn(tr("Peak runoff"), PlotAttribute::SubcatchRunoff,
+                                               Stat::Max, u, 3, m_layer->flowUnits()),
+                                   fixedColumn(tr("Runoff (sample sum)"),
+                                               PlotAttribute::SubcatchRunoff, Stat::SampleSum, u, 3,
+                                               m_layer->flowUnits()),
+                                   fixedColumn(tr("Infiltration (sample sum)"),
+                                               PlotAttribute::SubcatchInfil, Stat::SampleSum, u),
+                                   fixedColumn(tr("Evaporation (sample sum)"),
+                                               PlotAttribute::SubcatchEvap, Stat::SampleSum, u)};
     // The time-integral variants of the three rates (V6 / brief item 3).
     const auto [volumeUnits, volumeScale] = flowVolume(m_layer->flowUnits());
     const QString depth = u == U::US ? QStringLiteral("in") : QStringLiteral("mm");
     const QString integralTip =
         tr("Time integral of the report samples (each value held over the interval ending at "
            "it).");
-    StatColumn runoff = fixedColumn(tr("Runoff volume"), PlotAttribute::SubcatchRunoff,
-                                    Stat::TimeIntegral, u);
+    StatColumn runoff =
+        fixedColumn(tr("Runoff volume"), PlotAttribute::SubcatchRunoff, Stat::TimeIntegral, u);
     runoff.units = volumeUnits;
     runoff.scale = volumeScale;
     runoff.tip = integralTip;
-    StatColumn infil = fixedColumn(tr("Infiltration depth"), PlotAttribute::SubcatchInfil,
-                                   Stat::TimeIntegral, u);
+    StatColumn infil =
+        fixedColumn(tr("Infiltration depth"), PlotAttribute::SubcatchInfil, Stat::TimeIntegral, u);
     infil.units = depth;
     infil.scale = 1.0 / 3600.0; // in/hr | mm/hr x s
     infil.tip = integralTip;
-    StatColumn evap = fixedColumn(tr("Evaporation depth"), PlotAttribute::SubcatchEvap,
-                                  Stat::TimeIntegral, u);
+    StatColumn evap =
+        fixedColumn(tr("Evaporation depth"), PlotAttribute::SubcatchEvap, Stat::TimeIntegral, u);
     evap.units = depth;
     evap.scale = 1.0 / swmmunits::kSecPerDay; // in/day | mm/day x s
     evap.tip = integralTip;
@@ -778,6 +773,7 @@ void StatisticsDashboardDialog::populateReportTables()
         m_reportNote->deleteLater();
         m_reportNote = nullptr;
     }
+    populateSeriesTables();
     if (!m_layer)
         return;
 
@@ -830,11 +826,12 @@ void StatisticsDashboardDialog::populateReportTables()
         for (const auto &row : table.rows) {
             QList<QStandardItem *> items;
             auto *name = new QStandardItem(row.objectName);
-            const auto type = row.objectType == openswmmvis::results::SummaryNode   ? SWMMObjectRef::Node
-                              : row.objectType == openswmmvis::results::SummaryLink ? SWMMObjectRef::Link
-                              : row.objectType == openswmmvis::results::SummarySubcatch
-                                  ? SWMMObjectRef::Subcatchment
-                                  : SWMMObjectRef::Unknown;
+            const auto type =
+                row.objectType == openswmmvis::results::SummaryNode   ? SWMMObjectRef::Node
+                : row.objectType == openswmmvis::results::SummaryLink ? SWMMObjectRef::Link
+                : row.objectType == openswmmvis::results::SummarySubcatch
+                    ? SWMMObjectRef::Subcatchment
+                    : SWMMObjectRef::Unknown;
             name->setData(int(type), kObjectTypeRole);
             items << name;
             if (labeled)
@@ -844,33 +841,125 @@ void StatisticsDashboardDialog::populateReportTables()
                                              table.columns.at(c).units == QLatin1String("days"));
             model->appendRow(items);
         }
-        auto *proxy = new StatsFilteringProxy(this);
-        proxy->setSourceModel(model);
-        proxy->setSortRole(Qt::EditRole);
-        auto *view = new QTableView(this);
-        view->setObjectName(QStringLiteral("reportTable_%1").arg(table.id));
-        view->setAccessibleName(table.title);
-        openswmmvis::ui::TableClipboard::install(view, {.copyOnly = true});
-        view->setModel(proxy);
-        view->setSortingEnabled(true);
-        // Open in the report's own row order (System last); a header click sorts.
-        view->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
-        view->setSelectionBehavior(QAbstractItemView::SelectRows);
-        view->setSelectionMode(QAbstractItemView::ExtendedSelection);
-        view->setAlternatingRowColors(true);
-        view->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        view->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-        view->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(view, &QWidget::customContextMenuRequested, this,
-                &StatisticsDashboardDialog::onTableContextMenuRequested);
-        connect(view->selectionModel(), &QItemSelectionModel::selectionChanged, this,
-                &StatisticsDashboardDialog::onTableSelectionChanged);
         QString title = table.title;
         if (title.endsWith(QLatin1String(" Summary")))
             title.chop(8);
-        m_tabs->addTab(view, title);
-        m_units.insert(model, units);
-        m_reportTabs.append({model, proxy, view});
+        addReportTab(model, units, title, QStringLiteral("reportTable_%1").arg(table.id));
+    }
+}
+
+void StatisticsDashboardDialog::addReportTab(QStandardItemModel *model, const QStringList &units,
+                                             const QString &title, const QString &objectName)
+{
+    auto *proxy = new StatsFilteringProxy(this);
+    proxy->setSourceModel(model);
+    proxy->setSortRole(Qt::EditRole);
+    auto *view = new QTableView(this);
+    view->setObjectName(objectName);
+    view->setAccessibleName(title);
+    openswmmvis::ui::TableClipboard::install(view, {.copyOnly = true});
+    view->setModel(proxy);
+    view->setSortingEnabled(true);
+    // Open in the report's own row order (System last); a header click sorts.
+    view->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
+    view->setSelectionBehavior(QAbstractItemView::SelectRows);
+    view->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    view->setAlternatingRowColors(true);
+    view->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    view->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    view->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(view, &QWidget::customContextMenuRequested, this,
+            &StatisticsDashboardDialog::onTableContextMenuRequested);
+    connect(view->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+            &StatisticsDashboardDialog::onTableSelectionChanged);
+    m_tabs->addTab(view, title);
+    m_units.insert(model, units);
+    m_reportTabs.append({model, proxy, view});
+}
+
+void StatisticsDashboardDialog::populateSeriesTables()
+{
+    using openswmmvis::plot::SwmmOutRunLayer;
+    namespace reportseries = openswmmvis::plot::reportseries;
+    if (!m_layer)
+        return;
+    const SwmmOutRunLayer run(m_layer);
+    const double start = run.startDateJulian();
+    const int step = run.reportStepSeconds();
+    const auto [volumeUnits, volumeScale] = flowVolume(m_layer->flowUnits());
+    const QString integralTip = tr("Time integral of the report samples (each value held over the "
+                                   "interval ending at it).");
+
+    for (const auto kind : {ObjectRef::Kind::Node, ObjectRef::Kind::Subcatch}) {
+        const bool rdii = kind == ObjectRef::Kind::Node;
+        QStringList headers = rdii ? QStringList{tr("Node"), tr("Unit hydrograph")}
+                                   : QStringList{tr("Subcatchment"), tr("Land use")};
+        QStringList units{QString(), QString()}, tips = units;
+        // One row for each object and part, one or two columns for each of its series.
+        QMap<QPair<QString, QString>, int> rowOf;
+        QVector<QPair<QString, QString>> rows;
+        QVector<QHash<int, double>> values;
+        for (const SwmmOutRunLayer::PartColumn &part : run.partColumns(kind)) {
+            const auto name = reportseries::parseKey(part.descriptor.variableKey);
+            if (name.objectType != (rdii ? QLatin1String("RDII") : QLatin1String("COVERAGE")))
+                continue; // the other families have no totals here
+            SeriesData series;
+            run.readColumn(part.column, series);
+            const QPair<QString, QString> key(part.ref.name, name.subId);
+            if (!rowOf.contains(key)) {
+                rowOf.insert(key, int(rows.size()));
+                rows.append(key);
+                values.append(QHash<int, double>());
+            }
+            const auto add = [&](const QString &header, Stat stat, const QString &unit,
+                                 double scale = 1.0) {
+                const QString text =
+                    unit.isEmpty() ? header : QStringLiteral("%1 (%2)").arg(header, unit);
+                int column = int(headers.indexOf(text));
+                if (column < 0) {
+                    column = int(headers.size());
+                    headers.append(text);
+                    units.append(unit);
+                    tips.append(stat == Stat::TimeIntegral ? integralTip : QString());
+                }
+                values[rowOf.value(key)].insert(column, scale * statOf(series, stat, start, step));
+            };
+            const QString text = reportseries::shortLabel(part.descriptor.variableKey);
+            const QString unit = part.descriptor.variableUnits;
+            if (rdii) {
+                if (name.variable == QLatin1String("rdii_flow"))
+                    add(tr("Peak flow"), Stat::Max, unit);
+                add(tr("%1, volume").arg(text), Stat::TimeIntegral, volumeUnits, volumeScale);
+            } else if (name.variable.startsWith(QLatin1String("buildup:"))) {
+                add(tr("%1, final").arg(text), Stat::Final, unit);
+            } else {
+                add(tr("%1, peak").arg(text), Stat::Max, unit);
+                QString mass = unit;
+                if (mass.endsWith(QLatin1String("/s")))
+                    mass.chop(2);
+                add(tr("%1, total").arg(text), Stat::TimeIntegral, mass);
+            }
+        }
+        if (rows.isEmpty())
+            continue;
+        auto *model = new QStandardItemModel(this);
+        model->setHorizontalHeaderLabels(headers);
+        for (int c = 0; c < tips.size(); ++c)
+            if (!tips[c].isEmpty())
+                model->setHeaderData(c, Qt::Horizontal, tips[c], Qt::ToolTipRole);
+        for (int r = 0; r < rows.size(); ++r) {
+            auto *name = new QStandardItem(rows[r].first);
+            name->setData(int(rdii ? SWMMObjectRef::Node : SWMMObjectRef::Subcatchment),
+                          kObjectTypeRole);
+            QList<QStandardItem *> items{name, new QStandardItem(rows[r].second)};
+            for (int c = 2; c < headers.size(); ++c)
+                items << new ReportValueItem(values[r].value(c, std::nan("")), false);
+            model->appendRow(items);
+        }
+        addReportTab(model, units, rdii ? tr("RDII") : tr("Land uses"),
+                     rdii ? QStringLiteral("seriesTableRdii")
+                          : QStringLiteral("seriesTableLandUses"));
+        m_reportTabs.last().view->resizeColumnsToContents();
     }
 }
 
@@ -886,11 +975,10 @@ void StatisticsDashboardDialog::refreshMeshVariables()
             const QString units = d.unitLabel(openswmmvis::plot::UnitSystem::SI);
             const QString text =
                 units.isEmpty() ? d.label() : QStringLiteral("%1 (%2)").arg(d.label(), units);
-            m_meshVariable->addItem(text, d.isMeshVariable()
-                                              ? QVariant(QStringList{d.variableKey,
-                                                                     d.variableLabel,
-                                                                     d.variableUnits})
-                                              : QVariant(int(d.attr)));
+            m_meshVariable->addItem(
+                text, d.isMeshVariable()
+                          ? QVariant(QStringList{d.variableKey, d.variableLabel, d.variableUnits})
+                          : QVariant(int(d.attr)));
         };
         const auto cellDescriptors = run.resultDescriptorsForKind(ObjectRef::Kind::Mesh2DCell);
         for (const ResultDescriptor &d : cellDescriptors) {
@@ -920,9 +1008,9 @@ void StatisticsDashboardDialog::populateMeshStats()
         return;
     const QVariant data = m_meshVariable->currentData();
     const QStringList keyed = data.toStringList();
-    const ResultDescriptor d =
-        keyed.size() == 3 ? ResultDescriptor::forMeshVariable(keyed[0], keyed[1], keyed[2])
-                          : ResultDescriptor::forAttribute(PlotAttribute(data.toInt()));
+    const ResultDescriptor d = keyed.size() == 3
+                                   ? ResultDescriptor::forMeshVariable(keyed[0], keyed[1], keyed[2])
+                                   : ResultDescriptor::forAttribute(PlotAttribute(data.toInt()));
     const auto aggregate =
         static_cast<openswmmvis::results::MeshAggregate>(m_meshAggregate->currentData().toInt());
 
@@ -1303,9 +1391,8 @@ bool StatisticsDashboardDialog::exportTo(const QString &path) const
                 out << text;
             }
             out << ','
-                << (missing.isEmpty()
-                        ? QString()
-                        : tr("missing: %1").arg(missing.join(QStringLiteral("; "))))
+                << (missing.isEmpty() ? QString()
+                                      : tr("missing: %1").arg(missing.join(QStringLiteral("; "))))
                 << '\n';
         }
         out << '\n';

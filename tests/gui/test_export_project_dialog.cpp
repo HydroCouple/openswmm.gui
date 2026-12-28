@@ -62,6 +62,7 @@ class TestExportProjectDialog : public QObject
 private slots:
     void initTestCase();
     void choicesDecideTheSize();
+    void resultFilesCanStayBehind();
     void whereItCannotGo();
     void theServiceWritesWhatWasChosen();
     void dialogDrivesTheModel();
@@ -138,6 +139,41 @@ void TestExportProjectDialog::choicesDecideTheSize()
     QCOMPARE(model.index(1, ExportProjectModel::Size).data().toString(),
              QStringLiteral("182.0 MB"));
     QCOMPARE(model.listText().count(QLatin1Char('\n')), 2);
+}
+
+void TestExportProjectDialog::resultFilesCanStayBehind()
+{
+    ExportReport report = mReport;
+    report.runBytes += 9000000;
+    report.newestRunBytes += 4000000;
+    report.resultFileBytes = 9000000;
+    report.newestResultFileBytes = 4000000;
+    ExportProjectModel model;
+    model.setSource(mProject, report, {});
+    model.setDiskFree(kRoom);
+    ExportProjectDialog dialog(&model, false);
+    dialog.show();
+    auto *files = child<QCheckBox>(dialog, "exportProjectResultFiles");
+    auto *banner = child<QLabel>(dialog, "exportProjectBannerText");
+    QVERIFY(files->isVisible() && files->isChecked());
+    QVERIFY2(files->text().contains(QStringLiteral("9.0 MB")), qPrintable(files->text()));
+    QVERIFY(banner->text().contains(QStringLiteral(".results")));
+    const qint64 all = model.bytes();
+    files->setChecked(false);
+    QVERIFY(!model.options().resultFiles);
+    QCOMPARE(model.bytes(), all - 9000000);
+    QVERIFY(!banner->text().contains(QStringLiteral(".results")));
+    model.setDiskFree(all - 9000000); // room for the project file alone
+    QVERIFY2(model.problem().isEmpty(), qPrintable(model.problem()));
+    model.setWithResultFiles(true);
+    QVERIFY(!model.problem().isEmpty());
+    model.setRuns(ExportRuns::Newest);
+    QCOMPARE(model.resultFileBytes(), 4000000);
+    child<QCheckBox>(dialog, "exportProjectRuns")->setChecked(false);
+    QVERIFY(files->isVisible() && !files->isEnabled());
+    QCOMPARE(model.resultFileBytes(), 0);
+    model.setSource(mProject, mReport, {});
+    QVERIFY(!files->isVisible());
 }
 
 void TestExportProjectDialog::whereItCannotGo()

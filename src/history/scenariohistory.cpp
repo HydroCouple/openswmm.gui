@@ -1188,18 +1188,14 @@ Result checkExport(const QString &path, ExportReport *report)
     swmm_scn_export_project_summary(out, &s);
     *report = {
         s.scenarios,     s.milestones, s.revisions,        s.runs, s.newest_runs, s.model_bytes,
-        s.history_bytes, s.run_bytes,  s.newest_run_bytes, {}};
+        s.history_bytes, s.run_bytes,  s.newest_run_bytes, {}, s.result_file_bytes,
+        s.newest_result_file_bytes};
     for (int i = 0; i < swmm_scn_export_project_file_count(out); ++i) {
         SWMM_ScnExportFile f{};
         swmm_scn_export_project_file_get(out, i, &f);
         report->files.push_back({QString::fromUtf8(f.name), f.stored != 0, f.bytes});
     }
     swmm_scn_export_project_free(out);
-    for (int i = 0, n = swmm_gpkg_simulation_count(p.get()); i < n; ++i) {
-        char id[256] = {};
-        swmm_gpkg_simulation_id(p.get(), i, id, int(sizeof id));
-        report->resultFiles |= resultFileBytes(path, QString::fromUtf8(id)) > 0;
-    }
     return {};
 }
 
@@ -1208,7 +1204,8 @@ Result exportProject(const QString &path, const QString &outPath, const ExportOp
     Project p(path);
     if (!p)
         return notOpened(path);
-    const SWMM_ScnExportOptions o{options.history ? 0 : 1, int(options.runs)};
+    const SWMM_ScnExportOptions o{options.history ? 0 : 1, int(options.runs),
+                                  options.resultFiles ? 0 : 1};
     const int rc = swmm_scn_export_project(p.get(), outPath.toUtf8().constData(), &o);
     if (rc < 0)
         return p.fail(rc);
