@@ -76,7 +76,25 @@ void ScenarioService::setProjectPath(const QString &path)
     mCompareFrom.clear();
     mCompareTo.clear();
     setState(State{});
+    mOpen.reset();
+    if (isHdf5() && isAvailable()) {
+        auto open = std::make_shared<std::shared_ptr<void>>();
+        enqueue(
+            [path, open] {
+                *open = engine::keepOpen(path);
+                return Result{}; // the refresh reports a project that cannot be opened
+            },
+            [this, path, open](const Result &) {
+                if (path == mPath)
+                    mOpen = *open;
+            });
+    }
     refresh();
+}
+
+bool ScenarioService::isHdf5() const
+{
+    return mPath.endsWith(QLatin1String(".h5")); // as the engine names one
 }
 
 bool ScenarioService::isAvailable() const
@@ -87,9 +105,10 @@ bool ScenarioService::isAvailable() const
 QString ScenarioService::unavailableReason() const
 {
     const QFileInfo file(mPath);
-    if (mPath.isEmpty() || file.suffix().compare(QLatin1String("gpkg"), Qt::CaseInsensitive) != 0)
-        return tr("History is kept in a GeoPackage project. Save the model as a .gpkg file to "
-                  "use scenarios and revisions.");
+    if (mPath.isEmpty() ||
+        !(file.suffix().compare(QLatin1String("gpkg"), Qt::CaseInsensitive) == 0 || isHdf5()))
+        return tr("History is kept in a GeoPackage or HDF5 project. Save the model as a .gpkg or "
+                  ".h5 file to use scenarios and revisions.");
     if (!file.exists())
         return tr("Save the project to start its history.");
     return {};

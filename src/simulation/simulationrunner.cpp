@@ -1176,7 +1176,8 @@ void SimulationRunner::start()
             // written into the project too, the model unchanged. A refusal costs only that.
             if (!rawSelf->m_recordProject.isEmpty()) {
                 const QByteArray project = rawSelf->m_recordProject.toUtf8();
-                const char *writer = openswmmvis::engineInputPluginFor(rawSelf->m_recordProject);
+                // In an HDF5 project too, the engine keeps runs with its GeoPackage writer.
+                const char *writer = "org.hydrocouple.openswmm.plugins.geopackage";
                 const char *results =
                     rawSelf->m_recordHdf5 ? "org.hydrocouple.openswmm.plugins.hdf5" : writer;
                 int recordRc =

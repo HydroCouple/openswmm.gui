@@ -58,7 +58,7 @@ public:
     bool hasHistory() const { return mReport.revisions > 0; }
 
     QString path() const { return mPath; }
-    /// Where the export goes; ".gpkg" is added when it has no such ending. The free space there is
+    /// Where the export goes; ".gpkg" is added when it ends in neither that nor ".h5". The free space there is
     /// read again.
     void setPath(const QString &path);
     bool withHistory() const { return mHistory; }

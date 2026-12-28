@@ -294,9 +294,10 @@ QFrame *ExportProjectDialog::addPart(QVBoxLayout *to, const QString &title, cons
 void ExportProjectDialog::browse()
 {
     // Replacing a file is asked about once, when the export starts.
-    const QString path = QFileDialog::getSaveFileName(this, tr("Export project"), mModel->path(),
-                                                      tr("GeoPackage projects (*.gpkg)"), nullptr,
-                                                      QFileDialog::DontConfirmOverwrite);
+    const QString path = QFileDialog::getSaveFileName(
+        this, tr("Export project"), mModel->path(),
+        tr("GeoPackage projects (*.gpkg)") + QStringLiteral(";;") + tr("HDF5 projects (*.h5)"),
+        nullptr, QFileDialog::DontConfirmOverwrite);
     if (!path.isEmpty())
         mPath->setText(QDir::toNativeSeparators(path));
 }

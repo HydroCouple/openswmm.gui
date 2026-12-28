@@ -124,13 +124,13 @@ you can see where the run is writing.
 
 ### Where a kept run's results go
 
-A GeoPackage project with scenario history keeps every run, so runs can be
-compared later. **Scenario Manager → Keep run results in** sets where the time
+A GeoPackage (`.gpkg`) or HDF5 (`.h5`) project with scenario history keeps every
+run, so runs can be compared later. **Scenario Manager → Keep run results in** sets where the time
 series of the next runs go. The choice is saved with the project.
 
 | Choice | What it means |
 |--------|---------------|
-| **The project file** (default) | Everything is in one `.gpkg`. A run can be plotted from the project while it is still running. |
+| **The project file** (default) | Everything is in the one project file. A run can be plotted from the project while it is still running. |
 | **HDF5 files beside the project** | Each run gets `<project>.results/<run>.h5` for its time series and, with a 2D mesh, `<run>.2d.h5` for its 2D results. The project file stays small, and no run replaces another's 2D results. |
 
 With HDF5 files, a run's 2D results open again from the run's menu in the
@@ -139,6 +139,13 @@ with the project: **Clean up** deletes the files of the runs it removes, and
 **Export project** copies them beside the exported file unless you clear
 **Copy their HDF5 result files**. A results file cannot be
 read until its run ends.
+
+An `.h5` project carries its scenario history inside the file. While SWMMVis has it
+open, two working files, `<project>.h5-history` and `<project>.h5-lock`, are beside
+it; they go when the project closes. Another program cannot open the project's
+history meanwhile. Every commit writes the whole file again, so for a large history
+a `.gpkg` project is faster. **Export project** converts between the two: name the
+copy `.gpkg` or `.h5`.
 
 ### More results to keep {#manual_running_more_results}
 

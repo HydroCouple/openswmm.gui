@@ -642,7 +642,11 @@ Result checkPrune(const QString &path, const PruneOptions &options, PruneReport 
 Result prune(const QString &path, const PruneOptions &options, PruneReport *report);
 /// What exportProject() would write; nothing is written.
 Result checkExport(const QString &path, ExportReport *report);
-/// Write a copy of the project to @p outPath, a GeoPackage, replacing it once the copy is whole.
+/// Keep the project at @p path open until the last copy of the result goes; null when it cannot be
+/// opened. The calls above open it each time, which for an HDF5 project reads the whole history.
+std::shared_ptr<void> keepOpen(const QString &path);
+/// Write a copy of the project to @p outPath, an HDF5 project when it ends in .h5 and a GeoPackage
+/// otherwise, replacing it once the copy is whole.
 /// The project is only read.
 Result exportProject(const QString &path, const QString &outPath, const ExportOptions &options);
 /// Combine @p theirs (a scenario, revision, milestone or run) into the working copy; an empty

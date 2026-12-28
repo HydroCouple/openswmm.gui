@@ -132,6 +132,7 @@ private slots:
     void patchDescribesRemovedObjects();
     void changeFiltersAndCounts();
     void changeExports();
+    void serviceRefreshCommitAndSwitch_data();
     void serviceRefreshCommitAndSwitch();
     void serviceComparesTwoRefs();
     void serviceUndoesARevision();
@@ -698,13 +699,23 @@ void TestScenarioModels::changeExports()
     QCOMPARE(model.toCsv().split(QLatin1Char('\n'), Qt::SkipEmptyParts).size(), 5);
 }
 
+void TestScenarioModels::serviceRefreshCommitAndSwitch_data()
+{
+    QTest::addColumn<QString>("file");
+    QTest::newRow("GeoPackage") << QStringLiteral("project.gpkg");
+    QTest::newRow("HDF5") << QStringLiteral("project.h5");
+}
+
 void TestScenarioModels::serviceRefreshCommitAndSwitch()
 {
-    const QString dir = kOutput + QStringLiteral("/service");
+    QFETCH(QString, file);
+    const QString dir = kOutput + QStringLiteral("/service_") + QFileInfo(file).suffix();
     QDir(dir).removeRecursively();
     QVERIFY(QDir().mkpath(dir));
-    const QString project = dir + QStringLiteral("/project.gpkg");
-    QVERIFY(QFile::copy(mProject, project));
+    const QString project = dir + QLatin1Char('/') + file;
+    // The export makes an HDF5 project of the fixture, history and uncommitted changes included.
+    const Result copied = openswmmvis::history::engine::exportProject(mProject, project, {});
+    QVERIFY2(copied.ok(), qPrintable(copied.error));
 
     ScenarioService service;
     service.setActor({QStringLiteral("Ada Modeler"), {}, QStringLiteral("test_scenario_models")});
@@ -1306,6 +1317,7 @@ void TestScenarioModels::serviceNeedsAGeoPackage()
     service.setProjectPath(QStringLiteral(SCENARIO_TEST_MODEL));
     QVERIFY(!service.isAvailable());
     QVERIFY(service.unavailableReason().contains(QStringLiteral(".gpkg")));
+    QVERIFY(service.unavailableReason().contains(QStringLiteral(".h5")));
     QVERIFY(service.statusText().isEmpty());
     service.setProjectPath(kOutput + QStringLiteral("/not_saved_yet.gpkg"));
     QVERIFY(!service.isAvailable());

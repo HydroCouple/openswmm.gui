@@ -11,7 +11,7 @@
  * call that writes history is followed by a refresh, which re-reads the state and resets the
  * scenario, revision and change models.
  *
- * History lives in a GeoPackage project. For any other file the service is unavailable and
+ * History lives in a GeoPackage or HDF5 project. For any other file the service is unavailable and
  * says why.
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
@@ -51,7 +51,7 @@ public:
     explicit ScenarioService(QObject *parent = nullptr);
     ~ScenarioService() override;
 
-    /// The project file; history is available for a .gpkg only. Refreshes.
+    /// The project file; history is available for a .gpkg or .h5 only. Refreshes.
     void setProjectPath(const QString &path);
     QString projectPath() const { return mPath; }
     bool isAvailable() const;
@@ -264,7 +264,10 @@ private:
                bool replacesWorkingCopy = false);
     void setState(const State &state);
 
+    bool isHdf5() const;
+
     QString mPath;
+    std::shared_ptr<void> mOpen; ///< Keeps an HDF5 project open while it is this one's.
     QString mSession;
     Actor mActor;
     State mState;

@@ -34,7 +34,8 @@ void ExportProjectModel::setSource(const QString &projectPath, const ExportRepor
     mOutside += outside;
     endResetModel();
     const QFileInfo project(projectPath);
-    setPath(project.dir().filePath(project.completeBaseName() + QStringLiteral("_export.gpkg")));
+    setPath(project.dir().filePath(project.completeBaseName() + QStringLiteral("_export.") +
+                                   project.suffix()));
 }
 
 void ExportProjectModel::setDiskFree(qint64 bytes)
@@ -110,7 +111,8 @@ QStringList ExportProjectModel::storedFiles() const
 void ExportProjectModel::setPath(const QString &path)
 {
     QString p = path.trimmed();
-    if (!p.isEmpty() && !p.endsWith(QLatin1String(".gpkg"), Qt::CaseInsensitive))
+    if (!p.isEmpty() && !p.endsWith(QLatin1String(".gpkg"), Qt::CaseInsensitive) &&
+        !p.endsWith(QLatin1String(".h5")))
         p += QStringLiteral(".gpkg");
     mPath = p;
     const QStorageInfo disk(QFileInfo(p).path());

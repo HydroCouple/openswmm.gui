@@ -203,6 +203,9 @@ Result notOpened(const QString &path)
     Result r;
     r.code = SWMM_SCN_ERR;
     r.error = QStringLiteral("The project %1 cannot be opened.").arg(path);
+    // The engine's reason: an HDF5 project may be open in another program.
+    if (const QString why = text(swmm_gpkg_last_error(nullptr)); !why.isEmpty())
+        r.error += QLatin1Char(' ') + why;
     return r;
 }
 
@@ -1197,6 +1200,11 @@ Result checkExport(const QString &path, ExportReport *report)
     }
     swmm_scn_export_project_free(out);
     return {};
+}
+
+std::shared_ptr<void> keepOpen(const QString &path)
+{
+    return {swmm_gpkg_open(path.toUtf8().constData()), swmm_gpkg_close};
 }
 
 Result exportProject(const QString &path, const QString &outPath, const ExportOptions &options)

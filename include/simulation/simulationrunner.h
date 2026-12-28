@@ -118,7 +118,7 @@ public:
      * @details After open, the run names who started it (swmm_engine_set_run_actor) and writes
      *   its results and report into @p projectPath as well (swmm_engine_set_run_writers), without
      *   changing the model. A refusal is a warning: the run goes on with its .out and .rpt.
-     * @param[in] projectPath The GeoPackage project the run reads; empty records nothing.
+     * @param[in] projectPath The GeoPackage or HDF5 project the run reads; empty records nothing.
      * @param[in] author Person responsible for the run.
      * @param[in] agentSession Script or AI agent acting for them; empty for none.
      * @param[in] app Client that started the run, for example "SWMMVis 6.0.0".
