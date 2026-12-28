@@ -135,6 +135,12 @@ public:
         m_recordAgentSession = agentSession;
         m_recordApp = app;
     }
+    /**
+     * @brief Keep more optional result groups in this native run than RDII and land uses.
+     * @param[in] families Names for swmm_engine_set_run_series(), such as INFLOWS.
+     * @pre Called on the GUI thread before start().
+     */
+    void setMoreResults(const QStringList &families) { m_moreResults = families; }
     /** @return The project this run is kept in; empty when it is kept in none. */
     QString runRecordingProject() const { return m_recordProject; }
 
@@ -508,6 +514,7 @@ private:
     QUuid m_participantOperation;
     QString m_recordProject; ///< See setRunRecording(); empty records nothing.
     bool m_recordHdf5 = false;
+    QStringList m_moreResults; ///< See setMoreResults().
     QString m_recordAuthor;
     QString m_recordAgentSession;
     QString m_recordApp;

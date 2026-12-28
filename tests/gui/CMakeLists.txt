@@ -6013,6 +6013,20 @@ target_compile_definitions(test_clean_up_history_dialog PRIVATE
     SCENARIO_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/clean_up_history_dialog"
     SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
 set_tests_properties(test_clean_up_history_dialog PROPERTIES TIMEOUT 300)
+# Scenario Manager › More results to keep…: the optional result groups of a run, their sizes and the
+# dialog; captures go to tests/output/scenario_dialogs.
+add_swmmvis_gui_test(test_more_run_results
+    test_more_run_results.cpp
+    ${CMAKE_SOURCE_DIR}/include/simulation/runresultgroups.h
+    ${CMAKE_SOURCE_DIR}/src/simulation/runresultgroups.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/morerunresultsdialog.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/morerunresultsdialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_compile_definitions(test_more_run_results PRIVATE
+    SCENARIO_TEST_MODEL="${CMAKE_SOURCE_DIR}/examples/site_drainage/site_drainage_model.inp"
+    SCENARIO_DIALOG_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/scenario_dialogs")
 # Scenario provenance phase 4, G27: File › Export project… — the parts, sizes and files left out,
 # the export through the service, and the dialog; the exported projects go to
 # tests/output/export_project_dialog, light and dark captures to tests/output/scenario_dialogs.

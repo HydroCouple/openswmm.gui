@@ -12413,6 +12413,7 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
                 tr("Run participants were not called for %1: %2.").arg(instanceName, reason),
                 OpenSWMMVisLogMessage::Warning);
     }
+    runner->setMoreResults(pw->property("moreRunResults").toStringList());
     if (auto *history = pw->scenarioService(); keptInHistory(runInpPath)) {
         const openswmmvis::history::Actor who = history->actor();
         runner->setRunRecording(history->projectPath(), who.author, who.agentSession, who.app,

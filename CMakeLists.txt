@@ -1895,6 +1895,8 @@ set(
         src/ui/dialogs/modelcheckdialog.cpp
         src/ui/dialogs/commitrevisiondialog.cpp
         src/ui/dialogs/milestonedialog.cpp
+        src/ui/dialogs/morerunresultsdialog.cpp
+        src/simulation/runresultgroups.cpp
         src/ui/dialogs/switchscenariodialog.cpp
         src/ui/dialogs/newscenariodialog.cpp
         src/ui/dialogs/applypatchdialog.cpp
@@ -1907,6 +1909,8 @@ set(
         include/ui/dialogs/modelcheckdialog.h
         include/ui/dialogs/commitrevisiondialog.h
         include/ui/dialogs/milestonedialog.h
+        include/ui/dialogs/morerunresultsdialog.h
+        include/simulation/runresultgroups.h
         include/ui/dialogs/switchscenariodialog.h
         include/ui/dialogs/newscenariodialog.h
         include/ui/dialogs/applypatchdialog.h

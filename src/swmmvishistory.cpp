@@ -51,6 +51,7 @@
 #include "ui/dialogs/exportpatchdialog.h"
 #include "ui/dialogs/exportprojectdialog.h"
 #include "ui/dialogs/milestonedialog.h"
+#include "ui/dialogs/morerunresultsdialog.h"
 #include "ui/dialogs/modelcheckdialog.h"
 #include "ui/dialogs/newscenariodialog.h"
 #include "ui/dialogs/switchscenariodialog.h"
@@ -374,6 +375,12 @@ void SWMMVis::initializeHistory()
         pw->setProperty("hdf5RunResults", hdf5->isChecked());
         pw->setHasChanges(true);
     });
+    auto *more = menu->addAction(tr("More results to keep…"));
+    more->setObjectName(QStringLiteral("actionMoreRunResults"));
+    more->setToolTip(tr("Choose more groups of results for the project's next runs"));
+    more->setStatusTip(more->toolTip());
+    more->setEnabled(false);
+    connect(more, &QAction::triggered, this, &SWMMVis::chooseMoreRunResults);
     ui->menubarMain->insertMenu(ui->menuTools->menuAction(), menu);
 
     // The Scenarios dock sits beside the Object Browser; Layers stays in front.
@@ -1287,8 +1294,34 @@ void SWMMVis::updateHistoryStatus()
                                   : QStringLiteral("actionRunResultsInProject"))
             ->setChecked(true);
     }
+    // Any model's results can hold more: a project without history keeps them in its .out.
+    if (auto *more = findChild<QAction *>(QStringLiteral("actionMoreRunResults"))) {
+        const auto *pw = activeProjectWindow();
+        more->setEnabled(pw && pw->modelLayer() && pw->modelLayer()->engine());
+    }
     ui->actionExportProject->setEnabled(available);
     registry->setDisabledReason(QStringLiteral("file.exportProject"), reason);
+}
+
+void SWMMVis::chooseMoreRunResults()
+{
+    auto *pw = activeProjectWindow();
+    const SWMM_Engine engine = pw && pw->modelLayer() ? pw->modelLayer()->engine() : nullptr;
+    if (!engine)
+        return;
+    const QStringList before = pw->property("moreRunResults").toStringList();
+    auto *dialog = new openswmmvis::ui::MoreRunResultsDialog(
+        openswmmvis::simulation::runResultGroups(engine),
+        openswmmvis::simulation::runReportSteps(engine), before, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &QDialog::accepted, pw, [pw, dialog, before] {
+        const QStringList chosen = dialog->chosen();
+        if (chosen == before)
+            return;
+        pw->setProperty("moreRunResults", chosen);
+        pw->setHasChanges(true);
+    });
+    dialog->open();
 }
 
 void SWMMVis::createMilestone()

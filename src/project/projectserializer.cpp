@@ -555,6 +555,9 @@ QJsonObject ProjectSerializer::serializeSession(SWMMVisProjectWindow *pw, const 
         obj["reopenProfiles"] = false;
     if (pw->property("hdf5RunResults").toBool())
         obj["hdf5RunResults"] = true;
+    const QStringList moreRunResults = pw->property("moreRunResults").toStringList();
+    if (!moreRunResults.isEmpty())
+        obj["moreRunResults"] = QJsonArray::fromStringList(moreRunResults);
     QJsonArray traces;
     if (pw->canvas())
         for (auto *mapLayer : pw->canvas()->layers()) {
@@ -1103,6 +1106,8 @@ bool ProjectSerializer::applySession(const QJsonObject &sessionObj, SWMMVisProje
     pw->setProperty("openProfiles", sessionObj.value("openProfiles").toVariant().toStringList());
     pw->setProperty("reopenProfiles", sessionObj.value("reopenProfiles").toBool(true));
     pw->setProperty("hdf5RunResults", sessionObj.value("hdf5RunResults").toBool(false));
+    pw->setProperty("moreRunResults",
+                    sessionObj.value("moreRunResults").toVariant().toStringList());
     pw->setMeshGenerationOptions(
         sessionObj.value(QStringLiteral("meshGenerationOptions")).toObject());
 

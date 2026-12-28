@@ -69,6 +69,8 @@
 #include <openswmm/engine/openswmm_spatial.h>
 
 #include <QAbstractSlider>
+#include <openswmm/engine/openswmm_geopackage.h>
+
 #include <QAccessible>
 #include <QAction>
 #include <QCheckBox>
@@ -1318,11 +1320,23 @@ void TestScenarioAppWiring::runsKeepTheirResultsInHdf5Files()
     QVERIFY(!hdf5->isChecked());
     hdf5->trigger();
     QVERIFY(mPw->hasChanges());
+    // So are the further results to keep.
+    auto *more = mWin->findChild<QAction *>(QStringLiteral("actionMoreRunResults"));
+    QVERIFY(more && more->isEnabled());
+    more->trigger();
+    auto *keepMore = mWin->findChild<QDialog *>(QStringLiteral("moreRunResultsDialog"));
+    QVERIFY(keepMore);
+    keepMore->findChild<QCheckBox *>(QStringLiteral("moreRunResults_INFLOWS"))->click();
+    keepMore->findChild<QPushButton *>(QStringLiteral("moreRunResultsOk"))->click();
+    QCOMPARE(mPw->property("moreRunResults").toStringList(),
+             QStringList{QStringLiteral("INFLOWS")});
     QString error;
     QVERIFY2(mPw->save(&error), qPrintable(error));
     QFile settings(ProjectSerializer::sidecarPathFor(path));
     QVERIFY(settings.open(QIODevice::ReadOnly));
-    QVERIFY(settings.readAll().contains("\"hdf5RunResults\": true"));
+    const QByteArray saved = settings.readAll();
+    QVERIFY(saved.contains("\"hdf5RunResults\": true"));
+    QVERIFY(saved.contains("moreRunResults") && saved.contains("INFLOWS"));
 
     const auto surfaceLayers = [this] {
         QStringList files;
@@ -1358,6 +1372,12 @@ void TestScenarioAppWiring::runsKeepTheirResultsInHdf5Files()
     for (const auto &r : mPw->scenarioService()->state().runs)
         QCOMPARE(r.revisionId, base); // the Scenarios pane lists them there
     QVERIFY(!QFileInfo::exists(dir + QStringLiteral("/model.2d.h5")));
+    const SWMM_Gpkg kept = swmm_gpkg_open(path.toUtf8().constData());
+    QVERIFY(kept);
+    const int count = swmm_gpkg_result_ts_count(kept, runs.last().toUtf8().constData(), "NODE",
+                                                "J1", "inflow_runoff");
+    swmm_gpkg_close(kept);
+    QVERIFY(count > 0);
 
     // The first run's 2D results, from its menu, beside the newest run's.
     auto *scenarios = mWin->findChild<openswmmvis::ui::ScenariosPanel *>();

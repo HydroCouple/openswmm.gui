@@ -120,8 +120,9 @@ On the map, right-click an object and choose **Plot Time Series…**: the groups
 are submenus, with an **All of** entry for each unit hydrograph group, land use
 and group of the next table.
 
-A model can ask for more results with other `SERIES` rows in `[REPORT]`, such as
-`SERIES LID ALL`. An object lists the groups its run kept for it:
+Choose more groups for a project's runs with **Scenario Manager → More results to
+keep…** (\ref manual_running_more_results). A model can also ask for them itself
+with other `SERIES` rows in `[REPORT]`, such as `SERIES LID ALL`. An object lists the groups its run kept for it:
 
 | Group | Asked for with | Series |
 |-------|----------------|--------|

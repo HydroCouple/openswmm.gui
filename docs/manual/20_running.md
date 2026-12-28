@@ -140,6 +140,19 @@ with the project: **Clean up** deletes the files of the runs it removes, and
 **Copy their HDF5 result files**. A results file cannot be
 read until its run ends.
 
+### More results to keep {#manual_running_more_results}
+
+**Scenario Manager → More results to keep…** lists further groups of results, such
+as the parts of each node's inflow, the Froude number of each conduit or the
+state of each LID unit. Tick the ones the project's next runs should keep; nothing
+is ticked at first. Each group shows the objects it covers and about how much it
+adds to a run's results. A group the model has no objects for cannot be ticked.
+
+The choice is saved with the project, and the model is not changed. It works for
+an `.inp` project too, whose runs keep the groups in the `.out`. Runs with a SWMM
+5.x engine, and runs that restart from an engine checkpoint, keep none of them.
+Plot the groups as described in \ref manual_time_series_rdii_landuse.
+
 ### Overwrite guard
 
 If the resolved `.out` or `.2d.h5` already exists on disk with content, or is

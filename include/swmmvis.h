@@ -456,6 +456,7 @@ private:
     void openCommitDialog(SWMMVisProjectWindow *pw, const QStringList &edits);
     /// History › Milestone…: name a revision of the active project.
     void createMilestone();
+    void chooseMoreRunResults();
     /// History › Switch scenario… (@p name preselected): load another scenario, then reload.
     void switchScenario(const QString &name = {});
     void openSwitchDialog(SWMMVisProjectWindow *pw, const QString &name, const QString &draft);

@@ -38,11 +38,13 @@ struct Outcome {
 };
 
 /// Run @p project through a SimulationRunner, recording it into the project when @p record.
-Outcome runThrough(const QString &dir, const QString &project, bool record, bool hdf5 = false)
+Outcome runThrough(const QString &dir, const QString &project, bool record, bool hdf5 = false,
+                   const QStringList &more = {})
 {
     const QString rpt = QDir(dir).filePath(QStringLiteral("project.rpt"));
     const QString out = QDir(dir).filePath(QStringLiteral("project.out"));
     SimulationRunner runner(1, QStringLiteral("project.gpkg"), project, rpt, out);
+    runner.setMoreResults(more);
     if (record)
         runner.setRunRecording(project, QStringLiteral("Ada Modeler"), QString(),
                                QStringLiteral("test_run_recording"), hdf5);
@@ -76,6 +78,7 @@ private slots:
     void aRecordedRunIsKeptAtItsRevision();
     void anUnrecordedRunIsNotKept();
     void aRunHoldsRdiiAndLandUseSeries();
+    void aRunKeepsTheChosenGroups();
     void aRunKeepsItsResultsInHdf5Files();
 };
 
@@ -161,6 +164,41 @@ void TestRunRecording::aRunHoldsRdiiAndLandUseSeries()
         QVERIFY2(count > 0, type);
     }
     swmm_gpkg_close(gpkg);
+}
+
+// The groups chosen for the project are in the .out; the model, and so its revision, stay as they are.
+void TestRunRecording::aRunKeepsTheChosenGroups()
+{
+    const QString dir = kOutput + QStringLiteral("/more_results");
+    scenario_fixture::Builder b(dir, QStringLiteral(SCENARIO_TEST_MODEL));
+    QVERIFY2(b.save(), qPrintable(b.error()));
+    const QString base = b.commit(QStringLiteral("Imported"));
+    QVERIFY2(!base.isEmpty(), qPrintable(b.error()));
+    const auto variables = [&dir] {
+        QStringList names;
+        const SWMM_Output out =
+            swmm_output_open((dir + QStringLiteral("/project.out")).toUtf8().constData());
+        for (int i = 0; i < swmm_output_column_count(out); ++i) {
+            SWMM_OutputColumn c{};
+            if (swmm_output_get_column(out, i, &c) == 0)
+                names << QString::fromUtf8(c.variable);
+        }
+        swmm_output_close(out);
+        return names;
+    };
+    Outcome o = runThrough(dir, b.project(), true);
+    QVERIFY2(o.success, qPrintable(o.message));
+    QVERIFY(!variables().contains(QStringLiteral("inflow_runoff")));
+    o = runThrough(dir, b.project(), true, false,
+                   {QStringLiteral("INFLOWS"), QStringLiteral("REGIME")});
+    QVERIFY2(o.success, qPrintable(o.message));
+    QVERIFY(variables().contains(QStringLiteral("inflow_runoff")));
+    QVERIFY(variables().contains(QStringLiteral("froude")));
+    QVERIFY(!variables().contains(QStringLiteral("ponded_depth")));
+    const State after = openswmmvis::history::engine::readState(b.project());
+    QCOMPARE(after.runs.size(), 2);
+    for (const auto &run : after.runs)
+        QCOMPARE(run.revisionId, base);
 }
 
 // The same model, each store in turn: the HDF5 run has its own time series and 2D files, the runner
