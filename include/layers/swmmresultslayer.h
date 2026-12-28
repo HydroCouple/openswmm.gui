@@ -163,6 +163,10 @@ public:
      */
     [[nodiscard]] class SWMMModelLayer *modelLayer() const;
 
+    /*! \brief Stop taking the extent and CRS from the model: for a saved analysis whose run is
+     *         gone, which brings its own of both. */
+    void detachModelFrame();
+
     /*! Pick this output's visible network categories independently of model visibility.
      * @param[in] mapX,mapY Finite canvas-map coordinates in the model layer's currently established transform target.
      * @param[in] tolerance Nonnegative canvas-map search distance.
@@ -1445,6 +1449,9 @@ private:
     // its project's model, and a deferred range scan may land after it is gone.
     // ::-qualified: OpenSWMMVisLayer's layer-type enum has a SWMMModelLayer enumerator.
     QPointer<::SWMMModelLayer> m_modelLayer;
+    /*! \brief Takes the model layer's extent and a copy of its CRS, when they differ. */
+    void followModelFrame_();
+    QList<QMetaObject::Connection> m_modelFrameConnections; ///< See detachModelFrame().
 
     // Animation state -----------------------------------------------------
     int m_currentStep = 0;

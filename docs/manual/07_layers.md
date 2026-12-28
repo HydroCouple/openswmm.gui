@@ -150,7 +150,7 @@ keeps its shape.
 
 | Item | What it does |
 |------|--------------|
-| **Zoom to Layer** | Frames the layer's extent, reprojected into the canvas CRS. |
+| **Zoom to Layer** | Frames the layer's extent, reprojected into the canvas CRS. A 1D output is framed by the model's network. If the layer cannot be placed on the map, the status bar and the message log say why. |
 | **Show in Overview** | Not implemented — permanently disabled. |
 | **Open Attribute Table** | Opens the attribute table for the layer. Enabled for GIS vector, SWMM model, tabular and results layers (see \ref manual_attribute_tables). |
 | **Show Feature Count** | Not implemented — permanently disabled. |

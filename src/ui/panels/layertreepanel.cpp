@@ -2527,7 +2527,28 @@ void LayerTreePanel::zoomToLayer(OpenSWMMVisLayer *layer)
                     zoomToLayer(gis);
             },
             static_cast<Qt::ConnectionType>(Qt::SingleShotConnection));
+        return;
     }
+
+    // Saved 2D results build their cells on a worker: zoom once they are in.
+    auto *water = qobject_cast<SWMM2DResultsLayer *>(layer);
+    if (water && water->source() && water->extent().isNull()) {
+        connect(
+            water, &OpenSWMMVisLayer::extentChanged, this,
+            [this, water](const MapExtent &extent) {
+                if (!extent.isNull() && m_canvas && m_canvas->layers().contains(water))
+                    zoomToLayer(water);
+            },
+            static_cast<Qt::ConnectionType>(Qt::SingleShotConnection));
+        return;
+    }
+
+    emit zoomToLayerFailed(
+        layer->extent().isNull()
+            ? tr("Cannot zoom to \"%1\": it has nothing to show on the map.").arg(layer->name())
+            : tr("Cannot zoom to \"%1\": its coordinates do not fit its coordinate system (%2). "
+                 "Set the project's coordinate system from the status bar.")
+                  .arg(layer->name(), layer->crsDescription()));
 }
 
 void LayerTreePanel::moveSelectedLayerToRow(int targetRow)

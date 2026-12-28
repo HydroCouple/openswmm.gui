@@ -736,6 +736,12 @@ signals:
     void layerPropertiesRequested(OpenSWMMVisLayer *layer, const QString &routingId = QString());
 
     /*!
+     * \brief Emitted when Zoom to Layer cannot place the layer on the map, so the view stays.
+     * @param[in] message Why, for the status bar and the message log.
+     */
+    void zoomToLayerFailed(const QString &message);
+
+    /*!
      * \brief Emitted when the user picks "Repair Data Source…" on a layer whose
      *        file could not be reopened. SWMMVis asks for the file and relinks it.
      * @param[in] layer Borrowed placeholder row; request only, the host opens the file dialog.
