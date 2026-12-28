@@ -440,6 +440,7 @@ SWMMVisProjectWindow::SWMMVisProjectWindow(OpenSWMMVisWorkspace *workspace, cons
             [this](SpatialReferenceSystem *layerSrs) {
                 if (!layerSrs || !mCanvas)
                     return;
+                followModelCrs(layerSrs);
                 auto *canvasSrs = mCanvas->canvasSRS();
                 if (canvasSrs && !canvasSrs->toAuthority().isEmpty() &&
                     canvasSrs->toAuthority() == layerSrs->toAuthority())
@@ -2032,6 +2033,30 @@ bool SWMMVisProjectWindow::assignProjectCrs(const SpatialReferenceSystem &srs, Q
     mCanvas->zoomToFullExtent(false);
     setHasChanges(true);
     return true;
+}
+
+void SWMMVisProjectWindow::adoptReprojectedCrs(const SpatialReferenceSystem &srs)
+{
+    if (!mModelLayer)
+        return;
+    const QScopedValueRollback<bool> reprojecting(mModelReprojecting, true);
+    mModelLayer->setSRS(new SpatialReferenceSystem(srs, mModelLayer), true);
+}
+
+void SWMMVisProjectWindow::followModelCrs(const SpatialReferenceSystem *srs)
+{
+    const auto previous = std::move(mFollowedCrs);
+    mFollowedCrs = std::make_unique<SpatialReferenceSystem>(*srs);
+    if (!previous || mModelReprojecting || !mCanvas)
+        return;
+    const auto layers = mCanvas->layers(); // a copy: setSRS() runs the canvas's listeners
+    for (OpenSWMMVisLayer *layer : layers) {
+        if (!qobject_cast<SWMM2DMeshLayer *>(layer) && !qobject_cast<SWMM2DResultsLayer *>(layer) &&
+            !qobject_cast<openswmmvis::particles::ParticleTraceLayer *>(layer))
+            continue;
+        if (layer->srs() && layer->srs()->equals(*previous))
+            layer->setSRS(new SpatialReferenceSystem(*srs, layer), true);
+    }
 }
 
 void SWMMVisProjectWindow::setHasChanges(bool dirty)

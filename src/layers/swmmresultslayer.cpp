@@ -507,11 +507,16 @@ SWMMResultsLayer::SWMMResultsLayer(const QString &resultsFilePath, class SWMMMod
     // model layer's CRS so the Properties window reports a meaningful CRS
     // for results layers (instead of "(none)") and so any future
     // CRS-aware operation on the results layer reprojects correctly.
-    // Deep-copy via SpatialReferenceSystem's copy ctor so the results
-    // layer owns its CRS independently of the model layer's lifetime.
-    if (modelLayer && modelLayer->srs())
-        setSRS(new SpatialReferenceSystem(*modelLayer->srs(), this),
-               /*ownsSRS=*/true);
+    // The drawn objects are the model's, so its extent is this layer's too
+    // (Zoom to Layer), and both follow the model when they change.
+    if (modelLayer) {
+        followModelFrame_();
+        m_modelFrameConnections = {
+            connect(modelLayer, &OpenSWMMVisLayer::srsChanged, this,
+                    &SWMMResultsLayer::followModelFrame_),
+            connect(modelLayer, &OpenSWMMVisLayer::extentChanged, this,
+                    &SWMMResultsLayer::followModelFrame_)};
+    }
 
     m_colorRamp = RasterColorRamp::viridis(0.0, 1.0);
 
@@ -816,6 +821,24 @@ std::vector<std::unique_ptr<openswmmvis::ui::ILayerStyleSubject>> SWMMResultsLay
             out.push_back(std::make_unique<openswmmvis::ui::LayerStyleSubject>(
                 sub->displayName(), sub->style(), sub->id(), tr("Analyses")));
     return out;
+}
+
+void SWMMResultsLayer::followModelFrame_()
+{
+    if (!m_modelLayer)
+        return;
+    // Deep copy: this layer owns its CRS independently of the model layer's lifetime.
+    if (const auto *modelSrs = m_modelLayer->srs(); modelSrs && !(srs() && srs()->equals(*modelSrs)))
+        setSRS(new SpatialReferenceSystem(*modelSrs, this), /*ownsSRS=*/true);
+    if (m_modelLayer->extent() != extent())
+        setExtent(m_modelLayer->extent());
+}
+
+void SWMMResultsLayer::detachModelFrame()
+{
+    for (const auto &connection : std::as_const(m_modelFrameConnections))
+        disconnect(connection);
+    m_modelFrameConnections.clear();
 }
 
 SWMMResultsLayer::~SWMMResultsLayer()

@@ -3671,6 +3671,14 @@ add_swmmvis_gui_test(test_timeserieslayer
     ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc)
 swmmvis_link_full_app_deps(test_timeserieslayer)
 
+# Zoom to Layer on the 2D mesh, the 1D output and the 2D output.
+add_swmmvis_gui_test(test_zoomtolayer
+    test_zoomtolayer.cpp
+    ${SWMMVIS_TEST_SOURCES}
+    ${SWMMVIS_TEST_EXTRA_SOURCES}
+    ${CMAKE_SOURCE_DIR}/resources/swmmvis.qrc)
+swmmvis_link_full_app_deps(test_zoomtolayer)
+
 # EV4 accepted attempts, reused rows, cancellation and terminal history in the native controller.
 add_swmmvis_gui_test(test_extensionactivity
     test_extensionactivity.cpp

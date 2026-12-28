@@ -3226,6 +3226,11 @@ void SWMMVis::initializeLayersDockWidget()
     // pick the file again; the layer reopens in place with its saved style.
     connect(mLayerTreePanel, &LayerTreePanel::repairDataSourceRequested, this,
             [this](UnavailableLayer *layer) { repairDataSource(layer); });
+    connect(mLayerTreePanel, &LayerTreePanel::zoomToLayerFailed, this,
+            [this](const QString &message) {
+                statusBar()->showMessage(message, 10000);
+                onLogMessage(message, OpenSWMMVisLogMessage::LogMessageType::Warning);
+            });
     connect(mLayerTreePanel, &LayerTreePanel::layerPropertiesRequested, this,
             [this](OpenSWMMVisLayer *layer, const QString &routingId) {
                 if (!layer)
@@ -13567,9 +13572,8 @@ void SWMMVis::onCRSButtonClicked()
         }
 
         // Adopt the new CRS as both the layer's stored CRS and the canvas CRS.
-        // The layer takes ownership via setSRS(srs, true). Canvas needs its
-        // own copy because each MapCanvas owns its SRS.
-        layer->setSRS(new SpatialReferenceSystem(*newSRS, layer), true);
+        // Canvas needs its own copy because each MapCanvas owns its SRS.
+        pw->adoptReprojectedCrs(*newSRS);
         c->setCanvasSRS(new SpatialReferenceSystem(*newSRS, c), true);
 
         // Force a geometry refresh — the cached vertices in SWMMModelLayer

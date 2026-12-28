@@ -18,6 +18,10 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **Zoom to Layer works on 1D output, 2D output and mesh layers.** A 1D output layer had no extent,
+  so the command did nothing. When a model's coordinate system was corrected after opening, its mesh
+  and output layers kept the old one and could not be drawn or zoomed to; they now take the new one.
+  When a layer cannot be placed on the map, the status bar and the message log say why.
 - **The catalogue can gain tiers.** SWMMVis knows the new **Official** tier, for HydroCouple
   extensions that are downloaded on request. It shows a listing with a tier it does not know as
   **Community**. Before, one such listing made it refuse the whole catalogue.

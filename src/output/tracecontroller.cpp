@@ -176,6 +176,7 @@ TraceSublayer *TraceController::attachResult(std::shared_ptr<Result> result, boo
             }
     auto *trace = new TraceSublayer(output, result, travel);
     if (!output->outputHandle()) {
+        output->detachModelFrame();
         output->setExtent(trace->layer()->extent());
         if (!result->dataset->snapshot.wkt.isEmpty())
             output->setSRS(SpatialReferenceSystem::fromWktOrProj(result->dataset->snapshot.wkt),

@@ -17,6 +17,7 @@
 #include "mesh/corridorsource.h"
 #include "sdk/ISessionEvents.hpp"
 
+#include <memory>
 #include <QHash>
 #include <QJsonArray>
 #include <QMdiSubWindow>
@@ -568,6 +569,11 @@ public:
      *   undo or rollback of later exceptions.
  */
     bool assignProjectCrs(const SpatialReferenceSystem &srs, QString *errorOut = nullptr);
+
+    /*! \brief Labels the model layer with \p srs after its coordinates were transformed into it.
+     *         The 2D mesh and its results were not transformed, so they keep their CRS (an
+     *         assignment, by contrast, takes them along: followModelCrs()). */
+    void adoptReprojectedCrs(const SpatialReferenceSystem &srs);
 
     /** Whether an editing session is active (gate for all geometry mutations).
      * @return Cached edit-session UI gate; does not inspect engine state or every editor
@@ -1503,6 +1509,10 @@ private:
      *   handles indices.
  */
     void refreshActive2DCellHighlight();
+    /*! \brief The model layer's CRS was set to \p srs: the 2D meshes, 2D results and particle
+     *         traces that had the model's previous CRS take the new one, because their coordinates
+     *         are the model's. A layer in another CRS keeps it. */
+    void followModelCrs(const SpatialReferenceSystem *srs);
     /*! \brief Writes the user's choice about online terrain to mTerrainDisplay, once the project
      *         is open (offerOnlineTerrain()). */
     void syncOnlineTerrain();
@@ -1522,6 +1532,8 @@ private:
     bool mOnlineTerrainOffered = false; ///< See offerOnlineTerrain().
     MapRenderer mMapRenderer = MapRenderer::Canvas2D;
     SWMMModelLayer *mModelLayer = nullptr;
+    std::unique_ptr<SpatialReferenceSystem> mFollowedCrs; ///< The model's CRS at followModelCrs().
+    bool mModelReprojecting = false;                      ///< In adoptReprojectedCrs().
     UnitSystem *mUnits = nullptr;
     openswmmvis::history::ScenarioService *mScenarioService = nullptr; ///< Owned (Qt parent).
     openswmmvis::ui::ScenarioCompareBar *mCompareBar = nullptr;        ///< A child of mCanvas.
