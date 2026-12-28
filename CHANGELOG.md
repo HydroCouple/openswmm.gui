@@ -33,7 +33,8 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   store and never into settings or projects.
 - **Extensions can talk to AI providers (SDK 1.15).** `IAiConnections` sends a conversation through
   a connection you added and streams the reply, tool calls included, without giving the extension
-  your key. Preferences shows the tokens each extension used.
+  your key. SWMMVis asks before an extension uses a connection for the first time. Preferences
+  shows the answers, which can be changed, and the tokens each extension used.
 - **The catalogue can gain tiers.** SWMMVis knows the new **Official** tier, for HydroCouple
   extensions that are downloaded on request. It shows a listing with a tier it does not know as
   **Community**. Before, one such listing made it refuse the whole catalogue.

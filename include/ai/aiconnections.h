@@ -77,7 +77,24 @@ public:
     /** @brief Tokens each extension used this month. @param[in] id Connection id.
      * @return Counts by extension id. */
     QMap<QString, Tokens> tokensByExtension(const QString &id) const;
-    /** @brief Send a conversation and count what it used.
+    /** @brief Whether an extension may use a connection. */
+    enum class Permission { NotAsked, Allowed, Denied };
+    /** @brief An answer the user gave about one extension. */
+    struct Grant
+    {
+        QString extension; ///< Extension id.
+        QString name;      ///< Its name when the user answered.
+        bool allowed = false;
+    };
+    /** @brief The user's answer. @param[in] id Connection id. @param[in] extension Extension id.
+     * @return Answer, or NotAsked. */
+    Permission permission(const QString &id, const QString &extension) const;
+    /** @brief Remember an answer. Ignored for a connection that has been removed.
+     * @param[in] id Connection id. @param[in] grant Extension and answer. */
+    void setPermission(const QString &id, const Grant &grant);
+    /** @brief Every answer about a connection. @param[in] id Connection id. @return By name. */
+    QList<Grant> grants(const QString &id) const;
+    /** @brief Send a conversation and count what it used. The caller checks permission().
      * @param[in] id Connection id. @param[in] request Request.
      * @param[in] extension Extension it is sent for. @return Call, deleted after it finishes. */
     AiCall *send(const QString &id, const AiRequest &request, const QString &extension);

@@ -14,10 +14,12 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <iterator>
@@ -114,6 +116,14 @@ AiProvidersPage::AiProvidersPage(AiConnections *connections, QWidget *parent)
     mError->setStyleSheet(theme::errorTextStyle());
     mError->hide();
     layout->addWidget(mError);
+    mGrantsLabel = note({}, "aiGrantsLabel", this);
+    mGrantsLabel->setTextFormat(Qt::PlainText);
+    layout->addWidget(mGrantsLabel);
+    mGrants = new QListWidget(this);
+    mGrants->setObjectName(QStringLiteral("aiGrants"));
+    mGrants->setAccessibleName(tr("Extensions allowed to use this connection"));
+    mGrants->setMaximumHeight(90);
+    layout->addWidget(mGrants);
     layout->addWidget(note(tr("SWMMVis sends a request only when you use a feature that needs one, "
                               "and only to the address shown. What you send is handled under that "
                               "provider's own terms, and the provider bills you. HydroCouple "
@@ -135,6 +145,14 @@ AiProvidersPage::AiProvidersPage(AiConnections *connections, QWidget *parent)
             [this] { mConnections->setDefault(selected().id); });
     connect(mRemove, &QPushButton::clicked, this, &AiProvidersPage::removeSelected);
     connect(mList, &QTreeWidget::currentItemChanged, this, &AiProvidersPage::updateButtons);
+    connect(mGrants, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
+        // Later: the answer rebuilds this list, and the item is still in use here.
+        const AiConnections::Grant grant{item->data(Qt::UserRole).toString(), item->text(),
+                                         item->checkState() == Qt::Checked};
+        QTimer::singleShot(0, this, [this, id = selected().id, grant] {
+            mConnections->setPermission(id, grant);
+        });
+    });
     connect(mConnections, &AiConnections::changed, this, &AiProvidersPage::populate);
     populate();
 }
@@ -228,6 +246,19 @@ void AiProvidersPage::updateButtons()
     mTest->setEnabled(any && !mConnections->offline());
     mDefault->setEnabled(any && connection.id != mConnections->defaultId());
     mRemove->setEnabled(any);
+    const QSignalBlocker blocker(mGrants);
+    mGrants->clear();
+    for (const auto &grant : mConnections->grants(connection.id)) {
+        auto *item = new QListWidgetItem(grant.name, mGrants);
+        item->setData(Qt::UserRole, grant.extension);
+        item->setToolTip(grant.extension);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(grant.allowed ? Qt::Checked : Qt::Unchecked);
+    }
+    mGrantsLabel->setText(tr("Extensions that asked to use “%1”. Clear a box to withdraw "
+                             "permission.").arg(connection.name));
+    mGrantsLabel->setVisible(any && mGrants->count() > 0);
+    mGrants->setVisible(any && mGrants->count() > 0);
     // In full, where the list may cut it short.
     const auto status = mConnections->status(connection);
     showProblem(any && status.kind == AiConnections::Status::Kind::Problem ? status.text : QString());

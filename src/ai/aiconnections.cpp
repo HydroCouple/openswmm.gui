@@ -10,6 +10,7 @@
 #include <QDate>
 #include <QSettings>
 #include <QUuid>
+#include <algorithm>
 namespace openswmmvis
 {
 namespace
@@ -19,6 +20,12 @@ const QString kDefault = QStringLiteral("ai/default");
 QString usage(const QString &id)
 {
     return QStringLiteral("ai/usage/") + id;
+}
+/** @brief Settings group of a connection's permissions. @param[in] id Connection id.
+ * @return Group. */
+QString permissions(const QString &id)
+{
+    return QStringLiteral("ai/permissions/") + id;
 }
 /** @brief Whether two addresses are the same server. @param[in] a One. @param[in] b Other.
  * @return True when scheme, host and port agree. */
@@ -122,6 +129,7 @@ void AiConnections::remove(const QString &id, QObject *context, Done done)
         if (self && error.isEmpty()) {
             self->mStore.remove(id);
             self->mSettings->remove(usage(id));
+            self->mSettings->remove(permissions(id));
             self->mTested.remove(id);
             if (self->mSettings->value(kDefault).toString() == id)
                 self->mSettings->remove(kDefault);
@@ -220,6 +228,41 @@ QMap<QString, AiConnections::Tokens> AiConnections::tokensByExtension(const QStr
         if (const auto used = counts(usage(id), usage(id) + "/by/" + extension);
             used.input + used.output > 0)
             found.insert(extension, used);
+    return found;
+}
+
+AiConnections::Permission AiConnections::permission(const QString &id,
+                                                   const QString &extension) const
+{
+    const auto answer = mSettings->value(permissions(id) + '/' + extension + "/allowed");
+    return !answer.isValid() ? Permission::NotAsked
+           : answer.toBool() ? Permission::Allowed
+                             : Permission::Denied;
+}
+
+void AiConnections::setPermission(const QString &id, const Grant &grant)
+{
+    if (find(id).id.isEmpty())
+        return;
+    const auto group = permissions(id) + '/' + grant.extension;
+    mSettings->setValue(group + "/allowed", grant.allowed);
+    mSettings->setValue(group + "/name", grant.name);
+    emit changed();
+}
+
+QList<AiConnections::Grant> AiConnections::grants(const QString &id) const
+{
+    mSettings->beginGroup(permissions(id));
+    const auto extensions = mSettings->childGroups();
+    mSettings->endGroup();
+    QList<Grant> found;
+    for (const auto &extension : extensions)
+        found.append({extension,
+                      mSettings->value(permissions(id) + '/' + extension + "/name").toString(),
+                      permission(id, extension) == Permission::Allowed});
+    std::sort(found.begin(), found.end(), [](const Grant &a, const Grant &b) {
+        return a.name.localeAwareCompare(b.name) < 0;
+    });
     return found;
 }
 
