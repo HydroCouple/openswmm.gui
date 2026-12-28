@@ -28,8 +28,10 @@
 #include "sdk/IResultsReader.hpp"
 #include "sdk/IRunParticipants.hpp"
 #include "sdk/IProcessNetworkSettings.hpp"
+#include "sdk/IAgentTools.hpp"
 #include "sdk/IAiConnections.hpp"
 #include "sdk/IModelFiles.hpp"
+#include "sdk/IObjectProperties.hpp"
 #include "sdk/IStatusBarItems.hpp"
 #include "sdk/IScenarioService.hpp"
 #include "sdk/IModelInstance.hpp"
@@ -54,6 +56,7 @@ namespace openswmmvis
 class ExtensionNetwork;
 class AiCall;
 class AiConnections;
+class AgentToolRegistry;
 class ExtensionStateRegistry;
 class ExtensionActivityUi;
 class ExtensionToolbox;
@@ -160,10 +163,12 @@ class GuiExtensionHost final : public QObject,
                                public OpenSWMM::Sdk::IModelFiles,
                                public OpenSWMM::Sdk::IStatusBarItems,
                                public OpenSWMM::Sdk::IScenarioService,
-                               public OpenSWMM::Sdk::IAiConnections
+                               public OpenSWMM::Sdk::IAiConnections,
+                               public OpenSWMM::Sdk::IAgentTools,
+                               public OpenSWMM::Sdk::IObjectProperties
 {
     Q_OBJECT
-    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IRunParticipants OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings OpenSWMM::Sdk::IModelFiles OpenSWMM::Sdk::IStatusBarItems OpenSWMM::Sdk::IScenarioService OpenSWMM::Sdk::IAiConnections)
+    Q_INTERFACES(OpenSWMM::Sdk::IModelEvents OpenSWMM::Sdk::ISessionEvents OpenSWMM::Sdk::IViewEvents OpenSWMM::Sdk::IViewControls OpenSWMM::Sdk::IActivityEvents OpenSWMM::Sdk::IActivityControls OpenSWMM::Sdk::ITimeSeriesLayers OpenSWMM::Sdk::IProgress OpenSWMM::Sdk::IPreviewLayers OpenSWMM::Sdk::IToolbox OpenSWMM::Sdk::IToolRuns OpenSWMM::Sdk::IToolPreviews OpenSWMM::Sdk::ISharedRibbon OpenSWMM::Sdk::IModelRainfall OpenSWMM::Sdk::IModelRuns OpenSWMM::Sdk::IResultsReader OpenSWMM::Sdk::IRunParticipants OpenSWMM::Sdk::IResultsAttachment OpenSWMM::Sdk::IProcessNetworkSettings OpenSWMM::Sdk::IModelFiles OpenSWMM::Sdk::IStatusBarItems OpenSWMM::Sdk::IScenarioService OpenSWMM::Sdk::IAiConnections OpenSWMM::Sdk::IAgentTools OpenSWMM::Sdk::IObjectProperties)
 public:
     /** @brief Construct one extension's namespaced implementation of host services.
      * @param[in] id Validated extension identity.
@@ -293,6 +298,25 @@ public:
                         std::function<void(const OpenSWMM::Sdk::AiReply &)> finished,
                         QString *error = nullptr) override;
     void cancelAiRequest(const QUuid &requestId) override;
+    bool addAgentTool(const OpenSWMM::Sdk::AgentTool &tool, QObject *context, Run run,
+                      std::function<void(const QUuid &)> cancel = {},
+                      QString *error = nullptr) override;
+    void removeAgentTool(const QString &name) override;
+    QList<OpenSWMM::Sdk::AgentToolInfo> agentTools() const override;
+    QUuid callAgentTool(const QString &extensionId, const QString &name,
+                        const QJsonObject &arguments, QObject *context,
+                        std::function<void(const OpenSWMM::Sdk::AgentToolResult &)> finished,
+                        QString *error = nullptr) override;
+    void cancelAgentTool(const QUuid &callId) override;
+    QList<OpenSWMM::Sdk::ObjectProperty> objectProperties(const QUuid &sessionId,
+                                                          const QString &category,
+                                                          const QString &name) const override;
+    /** @brief Install the native property reader.
+     * @param[in] read GUI-thread callback that checks the model and the object. */
+    void setObjectPropertyReader(
+        std::function<QList<OpenSWMM::Sdk::ObjectProperty>(const QUuid &, const QString &,
+                                                           const QString &)> read)
+    { mObjectProperties = std::move(read); }
     bool setStatusBarItem(const QString &id, const QString &text,
                           const QString &toolTip = {}) override;
     /** @copydoc OpenSWMM::Sdk::IStatusBarItems::removeStatusBarItem */
@@ -643,6 +667,11 @@ private:
     std::function<QUuid(const QUuid &, const QString &, QList<qint64> *)> mToolPreviewLayer;
     std::function<bool(const QUuid &, quint64, OpenSWMM::Sdk::RainfallModelInfo *, QString *)>
         mRainfallReader; ///< Installed native read path; never used after host shutdown.
+    std::function<QList<OpenSWMM::Sdk::ObjectProperty>(const QUuid &, const QString &,
+                                                       const QString &)>
+        mObjectProperties; ///< Installed native property reader.
+    QPointer<AgentToolRegistry> mAgentTools; ///< The window's tools; none without a window.
+    QString caption() const; ///< This extension's name for the user.
     bool mStopping = false;
     /// This extension's run participant registrations, ended when it stops.
     QList<QPair<QUuid, OpenSWMM::Sdk::IRunParticipant *>> mRunParticipants;

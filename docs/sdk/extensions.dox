@@ -58,6 +58,8 @@
  * sdk/IStatusBarItems.hpp | SDK 1.13 an extension's own short text items in the status bar.
  * sdk/IScenarioService.hpp | SDK 1.14 a new scenario for an extension's edit, committed as one revision.
  * sdk/IAiConnections.hpp | SDK 1.15 conversations with the AI providers the user has connected.
+ * sdk/IAgentTools.hpp | SDK 1.15 tools an extension offers to an assistant, and calls to them.
+ * sdk/IObjectProperties.hpp | SDK 1.15 an object's editable properties and their current values.
  * sdk/ITimeSeriesLayers.hpp | SDK 1.6 cancellable file-backed native observation import and bounded collection queries.
  * sdk/IProgress.hpp | SDK 1.7 scoped shared-status progress for asynchronous extension operations.
  * sdk/IPreviewLayers.hpp | SDK 1.8 native preview-layer attachment and feature-order FIDs for selection sync.
@@ -1963,6 +1965,45 @@
  * @endcode
  *
  * The installed examples/extensions/ai consumer is a small chat panel with one tool.
+ *
+ * @subsection sdk_agent_tools SDK 1.15 tools for an assistant
+ *
+ * An extension can offer what it does to an assistant, such as the SWMMVis Assistant: a design
+ * storm, a download, a check. Discover OpenSWMM::Sdk::IAgentTools through
+ * ExtensionHost::lifetime() and add each tool with addAgentTool(). An assistant finds the tools of
+ * every extension with agentTools(), follows agentToolsChanged through ExtensionHost::observe(),
+ * and calls one with callAgentTool(). SWMMVis passes the call on; it asks the user nothing.
+ *
+ * - AgentTool::kind decides whether the user is asked first, so it must name the most the tool
+ *   does. A tool that downloads and then edits the model is Edit when the edit matters more to the
+ *   user; describe the download in its title.
+ * - Answer every call once, now or later. A cancelled call is still answered.
+ * - The answer can be sent to the user's AI provider. Leave out keys, passwords and folder names,
+ *   keep it short, and give units.
+ * - Check the arguments: a model wrote them.
+ *
+ * @code{.cpp}
+ * AgentTool tool;
+ * tool.name = "frequency_at_point";
+ * tool.title = "Look up design rainfall";
+ * tool.description = "Rainfall depth in inches for a return period in years and a duration in "
+ *                    "hours at a longitude and latitude, from NOAA Atlas 14.";
+ * tool.schema = schema; // {"type": "object", "properties": {...}, "required": [...]}
+ * tool.kind = AgentToolKind::Network;
+ * if (auto *tools = qobject_cast<IAgentTools *>(host->lifetime()))
+ *     tools->addAgentTool(tool, this,
+ *         [this](const QUuid &call, const QJsonObject &arguments, auto answer) {
+ *             lookUp(call, arguments, answer); // answer({"2.8 in"}) when it arrives
+ *         },
+ *         [this](const QUuid &call) { stop(call); });
+ * @endcode
+ *
+ * @subsection sdk_object_properties SDK 1.15 object properties
+ *
+ * OpenSWMM::Sdk::IObjectProperties lists an object's properties by the names
+ * IEditScope::setAttribute() takes, with their current values, the names a choice accepts and
+ * whether each can be set. Read them before an edit to show the user old and new values. It
+ * returns nothing while the model runs or is being edited.
  *
  * @section sdk_current_scope Current contract and remaining qualification
  *

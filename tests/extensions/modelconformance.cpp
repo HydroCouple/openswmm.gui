@@ -21,6 +21,7 @@
 #include <sdk/IResultsReader.hpp>
 #include <sdk/IRunParticipants.hpp>
 #include <sdk/IModelFiles.hpp>
+#include <sdk/IObjectProperties.hpp>
 #include <sdk/IViewControls.hpp>
 #include "../ai/standinserver.h"
 #include <openswmm/engine/openswmm_engine.h>
@@ -2341,6 +2342,23 @@ private:
             qAbs(instance->attributes("node", "J1").value(derivedKey).toDouble() - before * 2.) <
             1e-9;
         borrowed.reset();
+        // SDK 1.15: what setAttribute() takes, by the same names, before and after an edit.
+        const auto property = [&](const QString &category, const QString &name,
+                                  const QString &field) {
+            ObjectProperty found;
+            if (const auto *service = qobject_cast<IObjectProperties *>(host->lifetime()))
+                for (const auto &item :
+                     service->objectProperties(events->primarySession, category, name))
+                    if (item.name == field)
+                        found = item;
+            return found;
+        };
+        const auto invert = property("node", "J1", "invertElev");
+        checks["objectPropertyBefore"] =
+            invert.writable && qAbs(invert.value.toDouble() - before) < 1e-9;
+        checks["objectPropertyReadOnly"] = !property("node", "J1", "nodeKind").writable
+                                           && !property("node", "J1", "nodeKind").choices.isEmpty();
+        checks["objectPropertyUnknown"] = property("node", "no such node", "invertElev").name.isEmpty();
         auto mediated = instance->edit("Conformance mediated edit", &error);
         if (!mediated) {
             finish(report, checks, error);
@@ -2350,6 +2368,8 @@ private:
             mediated->setAttribute("node", "J1", "invertElev", before + 3., &error);
         checks["mediatedCommit"] = mediated->commit(&error);
         mediated.reset();
+        checks["objectPropertyAfter"] =
+            qAbs(property("node", "J1", "invertElev").value.toDouble() - before - 3.) < 1e-9;
         borrowed = instance->acquireLease(LeaseKind::Read, &error);
         swmm_node_get_invert_elev(borrowed->engine(), swmm_node_index(borrowed->engine(), "J1"),
                                   &after);

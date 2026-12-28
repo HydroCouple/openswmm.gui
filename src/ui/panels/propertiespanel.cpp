@@ -2212,6 +2212,26 @@ void PropertiesPanel::onOffsetModeChanged()
     onLayerComboIndexChanged(m_layerCombo->currentIndex());
 }
 
+void PropertiesPanel::releaseObjectAdapters()
+{
+#ifdef HAVE_QPROPERTYMODEL
+    if (auto *pm = qobject_cast<QPropertyModel *>(m_model))
+        pm->clear();
+#endif
+    if (m_nodeAdapter) {
+        m_nodeAdapter->deleteLater();
+        m_nodeAdapter = nullptr;
+    }
+    if (m_linkAdapter) {
+        m_linkAdapter->deleteLater();
+        m_linkAdapter = nullptr;
+    }
+    if (m_subcatchAdapter) {
+        m_subcatchAdapter->deleteLater();
+        m_subcatchAdapter = nullptr;
+    }
+}
+
 void PropertiesPanel::setProject(SWMMModelLayer *layer)
 {
     if (m_swmmLayer == layer)
@@ -2221,6 +2241,8 @@ void PropertiesPanel::setProject(SWMMModelLayer *layer)
     if (m_swmmLayer) {
         QObject::disconnect(m_swmmLayer, &SWMMModelLayer::attributeChanged, this,
                             &PropertiesPanel::onObjectEditedExternally);
+        QObject::disconnect(m_swmmLayer, &SWMMModelLayer::engineAboutToClose, this,
+                            &PropertiesPanel::releaseObjectAdapters);
         disconnect(m_conversionConnection);
     }
 
@@ -2250,6 +2272,8 @@ void PropertiesPanel::setProject(SWMMModelLayer *layer)
     // length or subcatchment area recalculated from an edited geometry).
     connect(layer, &SWMMModelLayer::attributeChanged, this,
             &PropertiesPanel::onObjectEditedExternally, Qt::UniqueConnection);
+    connect(layer, &SWMMModelLayer::engineAboutToClose, this,
+            &PropertiesPanel::releaseObjectAdapters, Qt::UniqueConnection);
     m_conversionConnection = connect(
         layer, &SWMMModelLayer::typesChanged, this, [this](const QSet<SWMMObjectRef> &changed) {
             if (m_selectionCanvas && !m_displayedSelection.isEmpty()) {

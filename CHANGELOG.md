@@ -35,6 +35,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   a connection you added and streams the reply, tool calls included, without giving the extension
   your key. SWMMVis asks before an extension uses a connection for the first time. Preferences
   shows the answers, which can be changed, and the tokens each extension used.
+- **Extensions can offer tools to an assistant (SDK 1.15).** `IAgentTools` lets an extension add a
+  tool with the kind of thing it does, so that an assistant can ask you before it runs one that
+  changes, writes or downloads something. `IObjectProperties` lists an object's editable properties
+  and their values.
+- **Undoing an extension's edit no longer crashes SWMMVis.** The Properties panel kept reading the
+  model that the undo had closed when the same object was selected again.
 - **The catalogue can gain tiers.** SWMMVis knows the new **Official** tier, for HydroCouple
   extensions that are downloaded on request. It shows a listing with a tier it does not know as
   **Community**. Before, one such listing made it refuse the whole catalogue.

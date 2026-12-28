@@ -279,6 +279,10 @@ public slots:
      */
     void onOffsetModeChanged();
 
+    /*! \brief Let go of the object shown before its engine closes, as when an edit made by an
+     *  extension is undone. The next selection shows it again from the new engine. */
+    void releaseObjectAdapters();
+
     /*! Re-key the bound adapter and cached identify result after a rename
      *  from any view. Re-keys only; never emits objectEdited.
      * @param[in] oldName Exact old name, matched across ALL cached adapter kinds and all identify
