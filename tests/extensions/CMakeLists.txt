@@ -23,6 +23,7 @@ target_link_libraries(test_gui_extensions PRIVATE openswmmvis_extensions Qt6::Te
 target_compile_definitions(test_gui_extensions PRIVATE
     SDK_CONFORMANCE_DIRECTORY="$<TARGET_FILE_DIR:sdk_conformance>"
     SDK_FAILED_DIRECTORY="$<TARGET_FILE_DIR:sdk_failed_initialize>"
+    SDK_AI_DATA_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/ai/data"
     SDK_VERIFICATION_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/verification/extension_sdk_2026-10")
 add_dependencies(test_gui_extensions sdk_conformance sdk_failed_initialize)
 # The plugin catalogue (Tools → Plugins → Browse): its reader, models and request rules.
@@ -155,7 +156,9 @@ set_tests_properties(test_gui_extension_progress PROPERTIES LABELS "gui;sdk;prog
 openswmmvis_add_extension(sdk_model_conformance
     ID org.openswmm.model-conformance CAPTION "Model conformance" VERSION 1.0.0
     SOURCES modelconformance.cpp REQUIRES_ENGINE_ABI)
-target_link_libraries(sdk_model_conformance PRIVATE openswmm_engine)
+target_link_libraries(sdk_model_conformance PRIVATE openswmm_engine Qt6::Network)
+target_compile_definitions(sdk_model_conformance PRIVATE
+    SDK_AI_DATA_DIRECTORY="${PROJECT_SOURCE_DIR}/tests/ai/data")
 set_target_properties(sdk_model_conformance PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sdk_model_conformance"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sdk_model_conformance")
@@ -238,6 +241,24 @@ add_test(NAME test_gui_extension_results_sdk COMMAND "${CMAKE_COMMAND}"
     -DCONSUMER=RESULTS_PLUGIN_DIR
     -P "${CMAKE_CURRENT_SOURCE_DIR}/run_runs_sdk_test.cmake")
 set_tests_properties(test_gui_extension_results_sdk PROPERTIES LABELS "gui;sdk;integration"
+    TIMEOUT 300)
+# The AI example (IAiConnections) built from the installed SDK alone, then run in the real
+# application: a streamed reply and a tool call in each format, from a server inside the test.
+add_test(NAME test_gui_extension_ai_sdk COMMAND "${CMAKE_COMMAND}"
+    "-DBUILD_DIR=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/ai_sdk"
+    "-DEVIDENCE=${PROJECT_SOURCE_DIR}/tests/verification/extension_ai_2026-12/ai_sdk"
+    "-DQT_PREFIX=${_sdk_qt_prefix}" "-DGENERATOR=${CMAKE_GENERATOR}"
+    "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DOSX_ARCHITECTURES=${_sdk_osx_architectures}"
+    "-DAPP=$<TARGET_FILE:SWMMVis>"
+    "-DPLUGIN_DIR=$<TARGET_FILE_DIR:sdk_model_conformance>"
+    "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/data"
+    "-DQT_PLATFORM_PLUGINS=${_sdk_qt_plugins}/platforms"
+    "-DMODEL_TEST_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/run_model_test.cmake"
+    -DEXAMPLE=ai -DMODULE=ai_example -DHEADER=IAiConnections.hpp
+    -DCONSUMER=AI_PLUGIN_DIR
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/run_runs_sdk_test.cmake")
+set_tests_properties(test_gui_extension_ai_sdk PROPERTIES LABELS "gui;sdk;integration"
     TIMEOUT 300)
 # The child process network example (IProcessNetworkSettings) built from the installed SDK alone;
 # test_gui_extensions checks the capability's values.

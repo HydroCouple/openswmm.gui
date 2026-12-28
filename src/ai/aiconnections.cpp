@@ -199,23 +199,57 @@ AiConnections::Status AiConnections::status(const AiConnection &connection) cons
 
 AiConnections::Tokens AiConnections::tokens(const QString &id) const
 {
-    if (mSettings->value(usage(id) + "/month").toString() != QDate::currentDate().toString("yyyy-MM"))
-        return {};
-    return {mSettings->value(usage(id) + "/input").toLongLong(),
-            mSettings->value(usage(id) + "/output").toLongLong()};
+    return counts(usage(id), usage(id));
 }
 
-void AiConnections::record(const AiConnection &connection, const AiReply &reply)
+AiConnections::Tokens AiConnections::counts(const QString &month, const QString &group) const
+{
+    if (mSettings->value(month + "/month").toString() != QDate::currentDate().toString("yyyy-MM"))
+        return {};
+    return {mSettings->value(group + "/input").toLongLong(),
+            mSettings->value(group + "/output").toLongLong()};
+}
+
+QMap<QString, AiConnections::Tokens> AiConnections::tokensByExtension(const QString &id) const
+{
+    mSettings->beginGroup(usage(id) + "/by");
+    const auto extensions = mSettings->childGroups();
+    mSettings->endGroup();
+    QMap<QString, Tokens> found;
+    for (const auto &extension : extensions)
+        if (const auto used = counts(usage(id), usage(id) + "/by/" + extension);
+            used.input + used.output > 0)
+            found.insert(extension, used);
+    return found;
+}
+
+AiCall *AiConnections::send(const QString &id, const AiRequest &request, const QString &extension)
+{
+    const auto connection = find(id);
+    auto *call = mClient.send(connection, request);
+    connect(call, &AiCall::finished, this, [this, connection, extension](const AiReply &reply) {
+        record(connection, reply, extension);
+    });
+    return call;
+}
+
+void AiConnections::record(const AiConnection &connection, const AiReply &reply,
+                           const QString &extension)
 {
     if (find(connection.id).id.isEmpty())
         return; // Removed while the reply was on its way.
-    auto counts = tokens(connection.id);
-    counts.input += qMax<qint64>(0, reply.usage.input);
-    counts.output += qMax<qint64>(0, reply.usage.output);
     const auto group = usage(connection.id);
-    mSettings->setValue(group + "/month", QDate::currentDate().toString("yyyy-MM"));
-    mSettings->setValue(group + "/input", counts.input);
-    mSettings->setValue(group + "/output", counts.output);
+    const auto month = QDate::currentDate().toString("yyyy-MM");
+    if (mSettings->value(group + "/month").toString() != month) {
+        for (const char *old : {"/input", "/output", "/by"})
+            mSettings->remove(group + old);
+        mSettings->setValue(group + "/month", month);
+    }
+    for (const auto &counted : {group, group + "/by/" + extension}) {
+        const auto used = counts(group, counted);
+        mSettings->setValue(counted + "/input", used.input + qMax<qint64>(0, reply.usage.input));
+        mSettings->setValue(counted + "/output", used.output + qMax<qint64>(0, reply.usage.output));
+    }
     if (!reply.toolCalls().isEmpty())
         mSettings->setValue(group + "/toolModel", connection.model);
     emit changed();

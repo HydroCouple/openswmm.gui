@@ -18,7 +18,7 @@ namespace openswmmvis
 /** @brief One connection as the user set it up. */
 struct AiConnection
 {
-    enum class Format { Anthropic, OpenAiCompatible };
+    enum class Format { Anthropic, OpenAiCompatible, OpenAiResponses };
     enum class Secret { Stored, Environment, None };
     QString id;                                ///< Stable generated id; also the secret's key.
     QString name;                              ///< The user's name for it.

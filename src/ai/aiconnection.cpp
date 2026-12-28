@@ -67,9 +67,14 @@ QList<AiConnection> AiConnectionStore::all() const
         c.id = id;
         c.name = mSettings->value("name").toString();
         const auto format = mSettings->value("format").toString();
-        c.format = format == QLatin1String("openai") ? AiConnection::Format::OpenAiCompatible
-                                                    : AiConnection::Format::Anthropic;
         c.address = QUrl(mSettings->value("address").toString());
+        // OpenAI's own models take tools together with reasoning only in its newer format, so a
+        // connection to its server uses that one however it was entered.
+        c.format = format == QLatin1String("anthropic") ? AiConnection::Format::Anthropic
+                   : format == QLatin1String("openai-responses")
+                           || c.address.host() == QLatin1String("api.openai.com")
+                       ? AiConnection::Format::OpenAiResponses
+                       : AiConnection::Format::OpenAiCompatible;
         c.model = mSettings->value("model").toString();
         const auto secret = mSettings->value("secret").toString();
         c.secret = secret == QLatin1String("environment") ? AiConnection::Secret::Environment
@@ -78,7 +83,8 @@ QList<AiConnection> AiConnectionStore::all() const
         c.environmentVariable = mSettings->value("environmentVariable").toString();
         mSettings->endGroup();
         // A format this version does not know must not be sent as another one.
-        if (format == QLatin1String("anthropic") || format == QLatin1String("openai"))
+        if (format == QLatin1String("anthropic") || format == QLatin1String("openai")
+            || format == QLatin1String("openai-responses"))
             found.append(c);
     }
     mSettings->endGroup();
@@ -93,7 +99,9 @@ void AiConnectionStore::save(const AiConnection &c)
     Q_ASSERT(!c.id.isEmpty());
     mSettings->beginGroup(kGroup + '/' + c.id);
     mSettings->setValue("name", c.name);
-    mSettings->setValue("format", c.format == AiConnection::Format::Anthropic ? "anthropic" : "openai");
+    mSettings->setValue("format", c.format == AiConnection::Format::Anthropic         ? "anthropic"
+                                  : c.format == AiConnection::Format::OpenAiResponses ? "openai-responses"
+                                                                                      : "openai");
     mSettings->setValue("address", c.address.toString());
     mSettings->setValue("model", c.model);
     mSettings->setValue("secret", c.secret == AiConnection::Secret::Environment ? "environment"

@@ -26,6 +26,7 @@ public:
     QByteArray status = "200 OK";
     QByteArray extraHeaders; ///< Complete lines ending in CRLF.
     QByteArray answer;
+    QList<QByteArray> answers; ///< Given first, one to each request.
     int pieces = 7;          ///< Bytes per write.
     bool stall = false;      ///< Whether to stop half way and keep the connection open.
 
@@ -58,6 +59,8 @@ private:
         if (request.body.size() < request.headers.value("content-length").toInt())
             return;
         requests.append(request);
+        if (!answers.isEmpty())
+            answer = answers.takeFirst();
         socket->write("HTTP/1.1 " + status + "\r\n" + extraHeaders + "Connection: close\r\n\r\n");
         const auto total = stall ? answer.size() / 2 : answer.size();
         for (qsizetype at = 0; at < total; at += pieces) {

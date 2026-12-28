@@ -148,7 +148,7 @@ public:
      * a null/wrong-thread context, empty callback, off-thread call or stopping host.
      * @details Events include instanceOpened, instanceClosed, instanceActivated, selectionChanged,
      * viewportChanged, layersChanged, boundaryChanged, modelEdited, attributesChanged, resultsChanged, runsChanged,
-     * settingsChanged, themeChanged, jobProgress and jobFinished. Model events carry id.
+     * settingsChanged, aiConnectionsChanged, themeChanged, jobProgress and jobFinished. Model events carry id.
      * See @ref sdk_events for exact payloads, coverage and lifecycle limitations. This is
      * an observation interface; issue commands through the model/UI/application services.
      * No initial snapshot or replay is delivered. Query current state after subscribing.

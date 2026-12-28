@@ -356,11 +356,13 @@ the command holding it; a platform-reserved sequence only warns. See
 ### AI providers
 
 Connections to AI models that you have access to, with your own key. SWMMVis comes
-with none. A connection does nothing by itself: an extension or assistant uses it.
+with none. A connection does nothing by itself: an extension uses it. Any extension you
+have installed can send requests through your connections, but SWMMVis does not give it
+your key. Your provider charges you for what it uses.
 
 | Control | What it does |
 |---|---|
-| Connection list | Each connection's address, model, where its key is kept, status and tokens used this month |
+| Connection list | Each connection's address, model, where its key is kept, status and tokens used this month. Hover over the tokens to see how many each extension used |
 | **Add…** / **Edit…** | Choose a provider, or **Other, OpenAI-compatible** for your organization's gateway, then enter the key and model. **Test** asks the provider for its list of models |
 | **Test** | Checks the selected connection's address and key |
 | **Make default** | Uses this connection unless you pick another |

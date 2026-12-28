@@ -89,6 +89,18 @@ private slots:
         QCOMPARE(all[0].secret, AiConnection::Secret::Environment);
         QCOMPARE(all[0].environmentVariable, QString("MY_KEY"));
         QCOMPARE(all[1].address, QUrl("https://api.example.com/v1"));
+        // OpenAI's own server takes its newer format, however the connection was entered.
+        auto openAi = make("https://api.openai.com/v1");
+        openAi.id = "four";
+        openAi.name = "Zed";
+        openAi.format = AiConnection::Format::OpenAiCompatible;
+        store.save(openAi);
+        QCOMPARE(store.all().last().format, AiConnection::Format::OpenAiResponses);
+        openAi.address = QUrl("https://gateway.example.com/v1");
+        openAi.format = AiConnection::Format::OpenAiResponses;
+        store.save(openAi);
+        QCOMPARE(store.all().last().format, AiConnection::Format::OpenAiResponses);
+        store.remove("four");
         store.remove("two");
         QCOMPARE(store.all().size(), 1);
         QVERIFY(settings.contains("ai/connections/three/format"));

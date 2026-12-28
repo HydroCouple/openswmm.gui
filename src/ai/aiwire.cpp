@@ -1,6 +1,6 @@
 /**
  * @file aiwire.cpp
- * @brief Anthropic Messages and OpenAI-compatible chat completions.
+ * @brief Anthropic Messages, OpenAI Responses and OpenAI-compatible chat completions.
  * @author Caleb Buahin
  * @date 2026
  * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
@@ -8,6 +8,7 @@
  */
 #include "ai/aiwire.h"
 #include <QCoreApplication>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkRequest>
@@ -266,7 +267,8 @@ QJsonObject openAiBody(const AiConnection &connection, const AiRequest &request)
         messages.append(QJsonObject{{"role", "system"}, {"content", request.system}});
     for (const auto &message : request.messages) {
         const bool assistant = message.role == AiMessage::Role::Assistant;
-        if (assistant && message.connectionId == connection.id && message.native.isObject()) {
+        if (assistant && message.connectionId == connection.id
+            && message.native.toObject().contains("role")) {
             messages.append(message.native);
             continue;
         }
@@ -314,13 +316,10 @@ QJsonObject openAiBody(const AiConnection &connection, const AiRequest &request)
     }
     QJsonObject body{{"model", connection.model}, {"stream", true}, {"messages", messages}};
     // Mistral refuses fields its interface does not list, and this is one.
-    const auto host = connection.address.host();
-    if (host != QLatin1String("api.mistral.ai"))
+    if (connection.address.host() != QLatin1String("api.mistral.ai"))
         body["stream_options"] = QJsonObject{{"include_usage", true}};
-    // Servers differ on this field's name, so no limit is sent unless one was asked for.
     if (request.maxOutputTokens > 0)
-        body[host == QLatin1String("api.openai.com") ? "max_completion_tokens" : "max_tokens"] =
-            request.maxOutputTokens;
+        body["max_tokens"] = request.maxOutputTokens;
     QJsonArray tools;
     for (const auto &tool : request.tools)
         tools.append(QJsonObject{{"type", "function"},
@@ -511,27 +510,220 @@ private:
     AiUsage mUsage;
     bool mEnded = false; ///< Whether the closing marker came.
 };
-}
 
-QList<AiPart> AiReply::toolCalls() const
+// ---- OpenAI Responses ----
+
+/** @brief Write a user message's text and images. @param[in] message Message.
+ * @return Content parts. */
+QJsonArray responsesContent(const AiMessage &message)
 {
-    QList<AiPart> calls;
-    if (stop == Stop::ToolCalls)
-        std::copy_if(message.parts.begin(), message.parts.end(), std::back_inserter(calls),
-                     [](const AiPart &part) { return part.kind == AiPart::Kind::ToolCall; });
-    return calls;
+    QJsonArray content;
+    for (const auto &part : message.parts) {
+        if (part.kind == AiPart::Kind::Text)
+            content.append(QJsonObject{{"type", "input_text"}, {"text", part.text}});
+        else if (part.kind == AiPart::Kind::Image)
+            content.append(QJsonObject{{"type", "input_image"},
+                                       {"image_url", "data:" + part.mimeType + ";base64,"
+                                                         + QString::fromLatin1(part.image.toBase64())}});
+    }
+    return content;
+}
+/** @brief Build a Responses body. Nothing is kept by the provider for later requests, so the
+ * whole conversation is sent, its encrypted reasoning included.
+ * @param[in] connection Connection. @param[in] request Request. @return JSON body. */
+QJsonObject responsesBody(const AiConnection &connection, const AiRequest &request)
+{
+    QJsonArray input;
+    for (const auto &message : request.messages) {
+        const bool assistant = message.role == AiMessage::Role::Assistant;
+        const auto own = message.native.toObject().value("output");
+        if (assistant && message.connectionId == connection.id && own.isArray()) {
+            for (const auto &item : own.toArray())
+                input.append(item);
+            continue;
+        }
+        // Results answer the calls before them, so they come before any text.
+        for (const auto &part : message.parts)
+            if (part.kind == AiPart::Kind::ToolResult)
+                // This format has no error flag, so the text says it.
+                input.append(QJsonObject{{"type", "function_call_output"},
+                                         {"call_id", part.callId},
+                                         {"output", part.isError ? "Error: " + part.text : part.text}});
+        if (assistant) {
+            // Another provider's reply, as plain text.
+            QStringList text;
+            for (const auto &part : message.parts)
+                if (part.kind == AiPart::Kind::Text)
+                    text += part.text;
+            if (!text.isEmpty())
+                input.append(QJsonObject{{"role", "assistant"}, {"content", text.join("\n\n")}});
+        } else if (const auto content = responsesContent(message); !content.isEmpty()) {
+            input.append(QJsonObject{{"role", "user"}, {"content", content}});
+        }
+        for (const auto &part : message.parts)
+            if (part.kind == AiPart::Kind::ToolCall)
+                input.append(QJsonObject{{"type", "function_call"},
+                                         {"call_id", part.callId},
+                                         {"name", part.toolName},
+                                         {"arguments", compact(part.arguments)}});
+    }
+    QJsonObject body{{"model", connection.model},
+                     {"stream", true},
+                     {"store", false},
+                     {"include", QJsonArray{"reasoning.encrypted_content"}},
+                     {"input", input}};
+    if (!request.system.isEmpty())
+        body["instructions"] = request.system;
+    if (request.maxOutputTokens > 0)
+        body["max_output_tokens"] = request.maxOutputTokens;
+    QJsonArray tools;
+    for (const auto &tool : request.tools)
+        // Left out, strict may be turned on, which makes every argument required.
+        tools.append(QJsonObject{{"type", "function"},
+                                 {"name", tool.name},
+                                 {"description", tool.description},
+                                 {"parameters", tool.schema},
+                                 {"strict", false}});
+    if (!tools.isEmpty())
+        body["tools"] = tools;
+    return body;
+}
+/** @brief Reads a Responses stream. */
+class ResponsesDecoder final : public AiStreamDecoder
+{
+public:
+    explicit ResponsesDecoder(QString connectionId) : mConnectionId(std::move(connectionId)) {}
+    void event(const SseEvent &event, const Deliver &delta) override
+    {
+        const auto json = QJsonDocument::fromJson(event.data).object();
+        const auto type = json.value("type").toString();
+        const int index = json.value("output_index").toInt();
+        const auto text = json.value("delta").toString();
+        if (type == "response.output_text.delta") {
+            delta({AiDelta::Kind::Text, text});
+        } else if (type == "response.reasoning_summary_text.delta") {
+            delta({AiDelta::Kind::Reasoning, text});
+        } else if (type == "response.function_call_arguments.delta") {
+            delta({AiDelta::Kind::ToolArguments, text, mTools.value(index, -1)});
+        } else if (type == "response.output_item.added") {
+            const auto item = json.value("item").toObject();
+            if (item.value("type") == "function_call") {
+                const int tool = int(mTools.size());
+                mTools.insert(index, tool);
+                delta({AiDelta::Kind::ToolName, item.value("name").toString(), tool});
+            }
+        } else if (type == "response.output_item.done") {
+            mItems[index] = json.value("item").toObject();
+        } else if (type == "response.completed" || type == "response.incomplete"
+                   || type == "response.failed") {
+            close(json.value("response").toObject());
+        } else if (type == "error") {
+            mError = errorMessage(json.contains("error") ? json.value("error") : QJsonValue(json));
+        }
+    }
+    AiReply finish() override
+    {
+        AiReply reply;
+        reply.usage = mUsage;
+        reply.message.role = AiMessage::Role::Assistant;
+        reply.message.connectionId = mConnectionId;
+        QJsonArray native;
+        QString refusal;
+        bool calls = false;
+        for (auto &[index, item] : mItems) {
+            const auto type = item.value("type").toString();
+            if (type == "function_call") {
+                calls = true;
+                AiPart part;
+                part.kind = AiPart::Kind::ToolCall;
+                part.callId = item.value("call_id").toString();
+                part.toolName = item.value("name").toString();
+                const auto arguments = item.value("arguments").toString();
+                parseArguments(arguments, part);
+                // Arguments that are not JSON would make the provider refuse the next request.
+                if (arguments.trimmed().isEmpty() || !part.problem.isEmpty())
+                    item["arguments"] = "{}";
+                reply.message.parts.append(part);
+            } else if (type == "message") {
+                for (const auto &value : item.value("content").toArray()) {
+                    const auto content = value.toObject();
+                    refusal += content.value("refusal").toString();
+                    AiPart part;
+                    part.text = content.value("text").toString();
+                    if (!part.text.isEmpty())
+                        reply.message.parts.append(part);
+                }
+            }
+            native.append(item);
+        }
+        reply.message.native = QJsonObject{{"output", native}};
+        using Stop = AiReply::Stop;
+        if (!mError.isEmpty()) {
+            reply.detail = mError;
+        } else if (mStatus.isEmpty()) {
+            reply.detail = tr("The reply was cut off before it finished.");
+        } else if (!refusal.isEmpty() || mReason == "content_filter") {
+            reply.stop = Stop::Refused;
+            reply.detail = refusal;
+        } else if (mStatus == "completed") {
+            reply.stop = calls ? Stop::ToolCalls : Stop::Finished;
+        } else if (mReason == "max_output_tokens") {
+            reply.stop = Stop::Length;
+        } else {
+            reply.detail = tr("The reply stopped for a reason this version does not know: %1.")
+                               .arg(mReason.isEmpty() ? mStatus : mReason);
+        }
+        return reply;
+    }
+
+private:
+    /** @brief Take the closing state. @param[in] response Response object. */
+    void close(const QJsonObject &response)
+    {
+        mStatus = response.value("status").toString();
+        mReason = response.value("incomplete_details").toObject().value("reason").toString();
+        if (response.value("error").isObject() || mStatus == "failed")
+            mError = errorMessage(response.value("error"));
+        const auto usage = response.value("usage").toObject();
+        mUsage.input = usage.value("input_tokens").toInteger(-1);
+        mUsage.output = usage.value("output_tokens").toInteger(-1);
+        mUsage.cached =
+            usage.value("input_tokens_details").toObject().value("cached_tokens").toInteger(-1);
+    }
+    QString mConnectionId;
+    std::map<int, QJsonObject> mItems; ///< Finished items as the provider wrote them, in order.
+    QHash<int, int> mTools;            ///< Position among the calls, by item index.
+    QString mStatus;                   ///< How the response closed; empty until it does.
+    QString mReason;                   ///< Why it is incomplete.
+    QString mError;
+    AiUsage mUsage;
+};
 }
 
 QString aiMessagesPath(AiConnection::Format format)
 {
-    return format == AiConnection::Format::Anthropic ? QStringLiteral("messages")
-                                                     : QStringLiteral("chat/completions");
+    switch (format) {
+    case AiConnection::Format::Anthropic:
+        return QStringLiteral("messages");
+    case AiConnection::Format::OpenAiResponses:
+        return QStringLiteral("responses");
+    case AiConnection::Format::OpenAiCompatible:
+        break;
+    }
+    return QStringLiteral("chat/completions");
 }
 
 QJsonObject aiRequestBody(const AiConnection &connection, const AiRequest &request)
 {
-    return connection.format == AiConnection::Format::Anthropic ? anthropicBody(connection, request)
-                                                                : openAiBody(connection, request);
+    switch (connection.format) {
+    case AiConnection::Format::Anthropic:
+        return anthropicBody(connection, request);
+    case AiConnection::Format::OpenAiResponses:
+        return responsesBody(connection, request);
+    case AiConnection::Format::OpenAiCompatible:
+        break;
+    }
+    return openAiBody(connection, request);
 }
 
 void setAiHeaders(QNetworkRequest &request, AiConnection::Format format, const QString &secret)
@@ -547,6 +739,8 @@ std::unique_ptr<AiStreamDecoder> makeAiDecoder(const AiConnection &connection)
 {
     if (connection.format == AiConnection::Format::Anthropic)
         return std::make_unique<AnthropicDecoder>(connection.id);
+    if (connection.format == AiConnection::Format::OpenAiResponses)
+        return std::make_unique<ResponsesDecoder>(connection.id);
     return std::make_unique<OpenAiDecoder>(connection.id);
 }
 

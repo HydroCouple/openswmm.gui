@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 include(CMakePackageConfigHelpers)
 
-set(OPENSWMMVIS_SDK_API_VERSION "1.14")
+set(OPENSWMMVIS_SDK_API_VERSION "1.15")
 set(_sdk_engine_tag "")
 set(_sdk_engine_header_root "")
 if(TARGET OpenSWMMEngine::openswmm_engine)
@@ -156,6 +156,8 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/extensions/modelfiles/"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/openswmmvis-sdk/examples/modelfiles" COMPONENT GuiSdk)
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/extensions/statusbar/"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/openswmmvis-sdk/examples/statusbar" COMPONENT GuiSdk)
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/extensions/ai/"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/openswmmvis-sdk/examples/ai" COMPONENT GuiSdk)
 install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/sdk/component_package.py"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/openswmmvis-sdk/tools" COMPONENT GuiSdk)
 set(OpenSWMMVisSdk_ACTIVITY_ADAPTER_SOURCE "${PROJECT_SOURCE_DIR}/src/sdk/ActivitySignalAdapter.cpp")
@@ -195,6 +197,8 @@ if(NOT SWMMVIS_SDK_ONLY)
         "${PROJECT_SOURCE_DIR}/include/plugins/extensionstateregistry.h"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionmanager.cpp"
         "${PROJECT_SOURCE_DIR}/src/plugins/extensionnetwork.cpp"
+        "${PROJECT_SOURCE_DIR}/include/plugins/useraiconnections.h"
+        "${PROJECT_SOURCE_DIR}/src/plugins/useraiconnections.cpp"
         "${PROJECT_SOURCE_DIR}/include/plugins/registrycatalog.h"
         "${PROJECT_SOURCE_DIR}/src/plugins/registrycatalog.cpp"
         "${PROJECT_SOURCE_DIR}/include/plugins/registrycatalogmodel.h"
@@ -226,7 +230,7 @@ if(NOT SWMMVIS_SDK_ONLY)
         "${PROJECT_SOURCE_DIR}/src/ui/panels/toolrunspanel.cpp")
     set_target_properties(openswmmvis_extensions PROPERTIES AUTOMOC ON)
     target_include_directories(openswmmvis_extensions PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/sdk")
-    target_link_libraries(openswmmvis_extensions PUBLIC openswmmvis_sdk)
+    target_link_libraries(openswmmvis_extensions PUBLIC openswmmvis_sdk openswmmvis_ai)
     # The plugin catalogue's signature is an Ed25519 signature, checked with OpenSSL.
     find_package(OpenSSL REQUIRED)
     target_link_libraries(openswmmvis_extensions PRIVATE OpenSSL::Crypto)

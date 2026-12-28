@@ -1,6 +1,6 @@
 /**
  * @file test_ai_client.cpp
- * @brief Both wire formats and the client's rules, against a server on this computer.
+ * @brief The three wire formats and the client's rules, against a server on this computer.
  * @details The replies in data/ are built from the providers' documented examples; none was
  * recorded from a live call. Requests are written to tests/output/ai for review.
  * @author Caleb Buahin
@@ -217,6 +217,87 @@ private slots:
             QVERIFY2(!body.contains(own), own);
         QVERIFY(body.contains("get_results"));
     }
+    /** As toolRoundTrip(), for OpenAI's own format. */
+    void responsesRoundTrip()
+    {
+        StandInServer server;
+        server.answer = data("responses_tools.sse");
+        auto c = connection(server, false);
+        c.format = AiConnection::Format::OpenAiResponses;
+        auto request = ask();
+        QVERIFY(run(c, request));
+        QVERIFY2(mReply.stop == AiReply::Stop::ToolCalls, qPrintable(mReply.detail));
+        const auto &http = server.requests[0];
+        QCOMPARE(http.line, QByteArray("POST /v1/responses HTTP/1.1"));
+        QCOMPARE(http.headers.value("authorization"), QByteArray("Bearer ") + KEY);
+        QVERIFY(!http.body.contains(KEY));
+        QCOMPARE(mText, QString("Reading both — now."));
+        QCOMPARE(mReasoning, QString("Check both."));
+        QCOMPARE(mTools, (QStringList{"get_results", "describe_model"}));
+        QCOMPARE(mReply.usage.input, 130);
+        QCOMPARE(mReply.usage.cached, 100);
+        QCOMPARE(mReply.usage.output, 89);
+        const auto calls = mReply.toolCalls();
+        QCOMPARE(calls.size(), 2);
+        QCOMPARE(calls[0].callId, QString("call_1"));
+        QCOMPARE(calls[0].arguments, (QJsonObject{{"outfall", "O1"}}));
+        QVERIFY(calls[1].arguments.isEmpty() && calls[1].problem.isEmpty());
+
+        const auto first = sent(server, "responses_1");
+        QCOMPARE(first["store"], QJsonValue(false)); // Left out, the provider keeps the reply.
+        QCOMPARE(first["include"].toArray(), QJsonArray{"reasoning.encrypted_content"});
+        QCOMPARE(first["instructions"].toString(), QString("Be brief."));
+        QCOMPARE(first["tools"].toArray()[0].toObject()["strict"], QJsonValue(false));
+        for (const char *field : {"temperature", "top_p", "tool_choice", "reasoning",
+                                  "max_output_tokens", "previous_response_id"})
+            QVERIFY2(!first.contains(QLatin1String(field)), field);
+
+        request.messages.append(mReply.message);
+        AiPart good, bad;
+        good.kind = bad.kind = AiPart::Kind::ToolResult;
+        good.callId = calls[0].callId;
+        good.text = "1.2";
+        bad.callId = calls[1].callId;
+        bad.text = "No model is open.";
+        bad.isError = true;
+        request.messages.append({AiMessage::Role::User, {good, bad}, {}, {}});
+        server.answer = data("responses_text.sse");
+        QVERIFY(run(c, request));
+        QCOMPARE(mReply.stop, AiReply::Stop::Finished);
+        QCOMPARE(mReply.message.parts[0].text, QString("Both peak at 1.2."));
+        const auto after = sent(server, "responses_2")["input"].toArray();
+        const auto before = first["input"].toArray();
+        QCOMPARE(after.size(), before.size() + 6);
+        QCOMPARE(after[0], before[0]); // Only appended to.
+        // The provider's own items go back in their order, encrypted reasoning and phase included.
+        QCOMPARE(after[1].toObject()["encrypted_content"].toString(), QString("ENC_A=="));
+        QCOMPARE(after[2].toObject()["phase"].toString(), QString("commentary"));
+        QCOMPARE(after[3].toObject()["arguments"].toString(), QString("{\"outfall\": \"O1\"}"));
+        QCOMPARE(after[5].toObject(), (QJsonObject{{"type", "function_call_output"},
+                                                   {"call_id", "call_1"},
+                                                   {"output", "1.2"}}));
+        QCOMPARE(after[6].toObject()["output"].toString(), QString("Error: No model is open."));
+
+        // Another connection gets the text and the calls, never this provider's own content.
+        for (const auto format : {AiConnection::Format::Anthropic,
+                                  AiConnection::Format::OpenAiCompatible,
+                                  AiConnection::Format::OpenAiResponses}) {
+            auto other = c;
+            other.id = "two";
+            other.format = format;
+            const auto body = QJsonDocument(aiRequestBody(other, request)).toJson();
+            QVERIFY(!body.contains("ENC_A") && !body.contains("fc_1"));
+            QVERIFY(body.contains("Reading both") && body.contains("get_results"));
+        }
+        // Nor does this connection, once its address speaks another format.
+        for (const auto format : {AiConnection::Format::Anthropic,
+                                  AiConnection::Format::OpenAiCompatible}) {
+            auto changed = c;
+            changed.format = format;
+            const auto body = QJsonDocument(aiRequestBody(changed, request)).toJson();
+            QVERIFY(!body.contains("ENC_A") && body.contains("get_results"));
+        }
+    }
     void endings_data()
     {
         QTest::addColumn<bool>("anthropic");
@@ -234,6 +315,12 @@ private slots:
         row("openai_cut", false, Stop::Error, "cut off");
         row("openai_length", false, Stop::Length, "");
         row("openai_refusal", false, Stop::Refused, "I can't help.");
+        row("responses_cut", false, Stop::Error, "cut off");
+        row("responses_length", false, Stop::Length, "");
+        row("responses_filter", false, Stop::Refused, "");
+        row("responses_refusal", false, Stop::Refused, "I can't help.");
+        row("responses_failed", false, Stop::Error, "The model failed.");
+        row("responses_error", false, Stop::Error, "Too many requests.");
     }
     /** A reply that did not end by asking for tools never yields one to run. */
     void endings()
@@ -244,7 +331,10 @@ private slots:
         StandInServer server;
         server.answer = data(QString(QTest::currentDataTag()) + ".sse");
         QVERIFY(!server.answer.isEmpty());
-        QVERIFY(run(connection(server, anthropic), ask()));
+        auto c = connection(server, anthropic);
+        if (QByteArray(QTest::currentDataTag()).startsWith("responses"))
+            c.format = AiConnection::Format::OpenAiResponses;
+        QVERIFY(run(c, ask()));
         QCOMPARE(int(mReply.stop), stop);
         QVERIFY2(mReply.detail.contains(detail), qPrintable(mReply.detail));
         QVERIFY(mReply.toolCalls().isEmpty());
@@ -253,13 +343,19 @@ private slots:
     {
         StandInServer server;
         server.answer = data("openai_bad_arguments.sse");
-        const auto c = connection(server, false);
+        auto c = connection(server, false);
         QVERIFY(run(c, ask()));
         QCOMPARE(mReply.toolCalls().size(), 1);
         QVERIFY(!mReply.toolCalls()[0].problem.isEmpty());
         // What goes back is JSON, or the provider would refuse the conversation.
         QCOMPARE(mReply.message.native.toObject()["tool_calls"].toArray()[0].toObject()["function"]
                      .toObject()["arguments"].toString(), QString("{}"));
+        server.answer = data("responses_bad_arguments.sse");
+        c.format = AiConnection::Format::OpenAiResponses;
+        QVERIFY(run(c, ask()));
+        QVERIFY(!mReply.toolCalls()[0].problem.isEmpty());
+        QCOMPARE(mReply.message.native.toObject()["output"].toArray()[0].toObject()["arguments"]
+                     .toString(), QString("{}"));
     }
     void imagesAndLimits()
     {
@@ -277,14 +373,20 @@ private slots:
         QCOMPARE(body["messages"].toArray()[0].toObject()["content"].toArray()[1].toObject()["source"]
                      .toObject()["data"].toString(), QString("UE5H"));
         c.format = AiConnection::Format::OpenAiCompatible;
-        c.address = QUrl("https://api.openai.com/v1");
+        c.address = QUrl("https://openrouter.ai/api/v1");
         body = aiRequestBody(c, request);
-        QVERIFY(!body.contains("max_tokens") && !body.contains("max_completion_tokens"));
+        QVERIFY(!body.contains("max_tokens"));
         QVERIFY(body.contains("stream_options"));
         QCOMPARE(body["messages"].toArray()[0].toObject()["content"].toArray()[1].toObject()["image_url"]
                      .toObject()["url"].toString(), QString("data:image/png;base64,UE5H"));
         request.maxOutputTokens = 50;
-        QCOMPARE(aiRequestBody(c, request)["max_completion_tokens"].toInt(), 50);
+        QCOMPARE(aiRequestBody(c, request)["max_tokens"].toInt(), 50);
+        c.format = AiConnection::Format::OpenAiResponses;
+        body = aiRequestBody(c, request);
+        QCOMPARE(body["max_output_tokens"].toInt(), 50);
+        QCOMPARE(body["input"].toArray()[0].toObject()["content"].toArray()[1].toObject(),
+                 (QJsonObject{{"type", "input_image"}, {"image_url", "data:image/png;base64,UE5H"}}));
+        c.format = AiConnection::Format::OpenAiCompatible;
         c.address = QUrl("https://api.mistral.ai/v1");
         body = aiRequestBody(c, request);
         QCOMPARE(body["max_tokens"].toInt(), 50);

@@ -38,11 +38,12 @@ struct Provider
 };
 constexpr auto A = AiConnection::Format::Anthropic;
 constexpr auto O = AiConnection::Format::OpenAiCompatible;
+constexpr auto R = AiConnection::Format::OpenAiResponses;
 /// Addresses from the providers' documentation, read December 27, 2026. The last is the user's own.
 constexpr Provider kProviders[] = {
     {QT_TRANSLATE_NOOP("AiConnectionDialog", "Claude (Anthropic)"), "Claude", A,
      "https://api.anthropic.com/v1", true},
-    {"OpenAI", "OpenAI", O, "https://api.openai.com/v1", true},
+    {"OpenAI", "OpenAI", R, "https://api.openai.com/v1", true},
     {"Google Gemini", "Gemini", O, "https://generativelanguage.googleapis.com/v1beta/openai", true},
     {"Mistral", "Mistral", O, "https://api.mistral.ai/v1", true},
     {"Groq", "Groq", O, "https://api.groq.com/openai/v1", true},
@@ -200,6 +201,12 @@ void AiProvidersPage::populate()
                              ? tr("none")
                              : tr("%1 in\n%2 out").arg(locale.toString(tokens.input),
                                                         locale.toString(tokens.output)));
+        QStringList users;
+        const auto byExtension = mConnections->tokensByExtension(connection.id);
+        for (auto it = byExtension.begin(); it != byExtension.end(); ++it)
+            users += tr("%1: %2 in, %3 out").arg(it.key(), locale.toString(it->input),
+                                                 locale.toString(it->output));
+        item->setToolTip(4, users.join(QLatin1Char('\n')));
         if (connection.id == current)
             mList->setCurrentItem(item);
     }
