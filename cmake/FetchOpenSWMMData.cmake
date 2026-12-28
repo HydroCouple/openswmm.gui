@@ -22,7 +22,7 @@ set(OPENSWMM_DATA_SOURCE_DIR "" CACHE PATH
     "Optional Data Sources checkout; empty selects a sibling checkout or GitHub fetch.")
 set(OPENSWMM_DATA_GIT_REPOSITORY "https://github.com/HydroCouple/hydrocouple.gui.data.git" CACHE STRING
     "Git URL for the Data Sources GUI extension.")
-set(OPENSWMM_DATA_GIT_TAG "35fb273a31d692201c9029dad3502111729b047f" CACHE STRING
+set(OPENSWMM_DATA_GIT_TAG "68ba6637794ee52045342577ae6266fd1104cb78" CACHE STRING
     "Commit SHA, tag or branch of the Data Sources GUI extension.")
 
 if(NOT TARGET OpenSWMMVis::Sdk OR NOT COMMAND openswmmvis_add_extension OR
