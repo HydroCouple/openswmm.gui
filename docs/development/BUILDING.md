@@ -12,6 +12,7 @@ This page holds the full build instructions. The [README](../../README.md) has t
 | [QPropertyModel](https://github.com/cbuahin/QPropertyModel) | branch `dev` | Property editor. A sibling `../QPropertyModel` checkout is used when present; otherwise it is fetched. |
 | [MeshKit](https://github.com/HydroCouple/MeshKit) | pinned release tag | Mesh generation. A sibling `../MeshKit` checkout is used when present; otherwise it is fetched. |
 | [Data Sources](https://github.com/HydroCouple/hydrocouple.gui.data) | pinned revision | Built and bundled automatically; a sibling `../openswmm.gui.data` checkout takes precedence |
+| [OpenSWMM Mentor](https://github.com/HydroCouple/openswmm-mentor) | pinned revision | Optional: built and bundled with `-DSWMMVIS_BUNDLE_MENTOR_PLUGIN=ON`; a sibling `../openswmm-mentor` checkout takes precedence |
 | [SWMMVis Automation](https://github.com/HydroCouple/hydrocouple.gui.python) | pinned revision | The Python plugin; see [below](#swmmvis-automation) |
 | [QtKeychain](https://github.com/frankosterfeld/qtkeychain) | 0.14.3, pinned | Keeps AI provider keys in the system's password store. Fetched automatically; on Linux install `libsecret-1-dev` first. |
 | CMake | 3.21+ | Build system |
