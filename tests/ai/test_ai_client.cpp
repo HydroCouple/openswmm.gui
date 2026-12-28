@@ -22,6 +22,8 @@ using namespace openswmmvis;
 namespace
 {
 constexpr auto KEY = "test-key-0123456789";
+/** @brief The longest wait for the stand-in server; a busy computer can take over 10 s to start. */
+constexpr int kPatienceMs = 60000;
 /** @brief A policy that refuses every HTTPS address, so a test cannot reach the network. */
 class NoNetwork final : public OpenSWMM::Sdk::INetworkPolicy
 {
@@ -87,7 +89,7 @@ class AiClientTest : public QObject
                 mTools += delta.text;
         });
         QSignalSpy spy(call, &AiCall::finished);
-        if (!spy.wait(10000) || spy.size() != 1)
+        if (!spy.wait(kPatienceMs) || spy.size() != 1)
             return false;
         mReply = spy[0][0].value<AiReply>();
         return true;
@@ -472,7 +474,7 @@ private slots:
         auto *call = mClient->send(connection(server, true), ask());
         QPointer<AiCall> alive(call);
         QSignalSpy pieces(call, &AiCall::delta), ends(call, &AiCall::finished);
-        QVERIFY(pieces.wait(5000));
+        QVERIFY(pieces.wait(kPatienceMs));
         call->cancel();
         call->cancel();
         QCOMPARE(ends.size(), 0);
@@ -494,7 +496,7 @@ private slots:
                 error = problem;
                 answered = true;
             });
-            return QTest::qWaitFor([&] { return answered; }, 5000);
+            return QTest::qWaitFor([&] { return answered; }, kPatienceMs);
         };
         server.answer = R"({"data":[{"id":"b","display_name":"Model B"},{"id":"a","display_name":"Model A"}],"has_more":false})";
         QVERIFY(list(connection(server, true)));

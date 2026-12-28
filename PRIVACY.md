@@ -82,7 +82,7 @@ openswmm.gui (SWMMVis) is a desktop application for building, running, and viewi
 
 **AI providers, if you add one.**
 
-- SWMMVis has no AI service of its own and comes with no connection to one. You can add connections to providers you have an account with, or to a model that runs on your own computer, under *Preferences ▸ AI providers*. *Work offline* stops every connection to another computer.
+- SWMMVis has no AI service of its own and comes with no connection to one. You can add connections to providers you have an account with, or to a model that runs on your own computer, under *Preferences ▸ AI providers*. *Work offline* stops every connection, including one to a model on your own computer.
 - **SWMMVis itself sends one kind of request:** *Test* asks the provider for its list of models. It carries your key and nothing about your models or projects.
 - **Extensions send the others,** when you use a feature of theirs that needs an AI model. An extension is separate software, and it decides what to send. For example, an assistant sends your question and the parts of your model it reads to answer it. The extension's own privacy statement says what it sends.
 - **You are asked first.** Before an extension uses a connection for the first time, SWMMVis shows the extension, the connection and the address that will receive the data. You can change your answer at any time under *Preferences ▸ AI providers*.
