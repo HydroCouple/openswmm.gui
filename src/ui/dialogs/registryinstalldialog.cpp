@@ -9,6 +9,8 @@
 
 #include "ui/dialogs/registryinstalldialog.h"
 
+#include "ui/dialogs/dialoglayoutwatcher.h"
+
 #include <QCheckBox>
 #include <QFormLayout>
 #include <QFrame>
@@ -53,6 +55,8 @@ RegistryInstallDialog::RegistryInstallDialog(RegistryInstaller *installer,
     : QDialog(parent), m_installer(installer), m_plan(plan)
 {
     setObjectName(QStringLiteral("RegistryInstallDialog"));
+    // Each installation starts at the first page, never at the one the last installation ended on.
+    setProperty(openswmmvis::ui::kNoLayoutPersistenceProp, true);
     setWindowTitle(tr("Install plugin"));
     setMinimumWidth(560);
 

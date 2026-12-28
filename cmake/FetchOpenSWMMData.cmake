@@ -1,7 +1,8 @@
 # cmake/FetchOpenSWMMData.cmake
 #
-# Build the Data Sources GUI extensions (terrain, USGS and NOAA) against this build's
-# public SDK. Each remains a loadable MODULE; deployment into the GUI search directory is
+# Optionally build the Data Sources GUI extensions (terrain, USGS and NOAA) against this
+# build's public SDK. Users install them from the plugin catalogue; bundling is off by
+# default. Each remains a loadable MODULE; deployment into the GUI search directory is
 # owned by the application so copying happens before platform deployment/signing.
 #
 # Resolution order: standard FetchContent source override, explicit checkout,
@@ -11,7 +12,7 @@
 
 include_guard(GLOBAL)
 
-option(SWMMVIS_BUNDLE_DATA_PLUGIN "Build and package the Data Sources GUI extensions" ON)
+option(SWMMVIS_BUNDLE_DATA_PLUGIN "Build and package the Data Sources GUI extensions" OFF)
 if(NOT SWMMVIS_BUNDLE_DATA_PLUGIN)
     return()
 endif()

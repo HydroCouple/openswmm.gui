@@ -11,7 +11,7 @@ This page holds the full build instructions. The [README](../../README.md) has t
 | [OpenSWMM Engine](https://github.com/HydroCouple/openswmm.engine) | branch `swmm6_rel` | Built and installed first; SWMMVis links the installed package |
 | [QPropertyModel](https://github.com/cbuahin/QPropertyModel) | branch `dev` | Property editor. A sibling `../QPropertyModel` checkout is used when present; otherwise it is fetched. |
 | [MeshKit](https://github.com/HydroCouple/MeshKit) | pinned release tag | Mesh generation. A sibling `../MeshKit` checkout is used when present; otherwise it is fetched. |
-| [Data Sources](https://github.com/HydroCouple/hydrocouple.gui.data) | pinned revision | Built and bundled automatically; a sibling `../openswmm.gui.data` checkout takes precedence |
+| [Data Sources](https://github.com/HydroCouple/hydrocouple.gui.data) | pinned revision | Only with `-DSWMMVIS_BUNDLE_DATA_PLUGIN=ON`; a sibling `../openswmm.gui.data` checkout takes precedence |
 | [SWMMVis Automation](https://github.com/HydroCouple/hydrocouple.gui.python) | pinned revision | The Python plugin; see [below](#swmmvis-automation) |
 | [QtKeychain](https://github.com/frankosterfeld/qtkeychain) | 0.14.3, pinned | Keeps AI provider keys in the system's password store. Fetched automatically; on Linux install `libsecret-1-dev` first. |
 | CMake | 3.21+ | Build system |
@@ -83,14 +83,17 @@ build the `package` target, so a build also produces the installer for the platf
 
 ## Data Sources plugin
 
-The default build also compiles the three Data Sources GUI plugins against the current
-GUI SDK and bundles them in `plugins/gui` beside the executable. On macOS this is
-`SWMMVis.app/Contents/MacOS/plugins/gui`; installed Windows/Linux packages use
+Users install the three Data Sources GUI plugins from the plugin catalogue, so the default
+build leaves them out. A released plugin needs the same compiler as SWMMVis; to use the
+plugins in a build of your own, configure with `-DSWMMVIS_BUNDLE_DATA_PLUGIN=ON`. This
+compiles them against the current GUI SDK into `plugins/gui` beside the executable. On macOS
+this is `SWMMVis.app/Contents/MacOS/plugins/gui`; installed Windows/Linux packages use
 `bin/plugins/gui`. The same modules and license notices are included by CPack.
 A Data-only rebuild refreshes application deployment and signing automatically.
 
 Configure with `-DOPENSWMM_DATA_SOURCE_DIR=/path/to/openswmm.gui.data` to choose a
-checkout, or `-DSWMMVIS_BUNDLE_DATA_PLUGIN=OFF` to omit the bundled plugins.
+checkout. A build folder configured before the default changed keeps the plugins until it is
+configured with `-DSWMMVIS_BUNDLE_DATA_PLUGIN=OFF`.
 `OPENSWMM_DATA_GIT_REPOSITORY` and `OPENSWMM_DATA_GIT_TAG` override the fallback
 source/revision. SDK-only builds do not fetch or build Data. Embedded Data tests
 are off by default; enable `OPENSWMM_DATA_BUILD_TESTS` to build them with the GUI.

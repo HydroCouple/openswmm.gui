@@ -38,7 +38,7 @@ class DataDependencyTest(unittest.TestCase):
             log.write(repr(arguments) + "\n" + result.stdout + "\n")
         return result
 
-    def configure(self, *options, sdk=True):
+    def configure(self, *options, sdk=True, bundle=True):
         """@brief Include the production helper in a minimal, otherwise independent project."""
         sdk_setup = """
 add_library(fake_sdk INTERFACE)
@@ -56,6 +56,8 @@ file(WRITE "${OpenSWMMVisSdk_MANIFEST}" "{}")
               '  file(WRITE "${CMAKE_BINARY_DIR}/target-kind.txt" "${kind}")\n'
               'else()\n  file(WRITE "${CMAKE_BINARY_DIR}/target-kind.txt" "absent")\nendif()\n',
             encoding="utf-8")
+        if bundle:
+            options = ("-DSWMMVIS_BUNDLE_DATA_PLUGIN=ON", *options)
         result = self.command(["cmake", "-S", str(self.source), "-B", str(self.build), *options])
         (self.case / "configure.log").write_text(result.stdout, encoding="utf-8")
         return result
@@ -75,10 +77,10 @@ file(WRITE "${OpenSWMMVisSdk_MANIFEST}" "{}")
             encoding="utf-8")
         return source
 
-    def test_off_requires_no_sdk_or_checkout(self):
-        """@brief Opting out performs no SDK validation, local validation or fetch."""
-        result = self.configure("-DSWMMVIS_BUNDLE_DATA_PLUGIN=OFF",
-                                f"-DOPENSWMM_DATA_SOURCE_DIR={self.case / 'missing'}", sdk=False)
+    def test_default_requires_no_sdk_or_checkout(self):
+        """@brief Without the option there is no SDK validation, local validation or fetch."""
+        result = self.configure(f"-DOPENSWMM_DATA_SOURCE_DIR={self.case / 'missing'}",
+                                sdk=False, bundle=False)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual((self.build / "target-kind.txt").read_text(), "absent")
         self.assertFalse((self.build / "_deps").exists())

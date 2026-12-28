@@ -6347,6 +6347,9 @@ add_swmmvis_gui_test(test_pluginsdialog_registry
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryconsentdialog.cpp
     ${CMAKE_SOURCE_DIR}/include/ui/dialogs/registryinstalldialog.h
     ${CMAKE_SOURCE_DIR}/src/ui/dialogs/registryinstalldialog.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/dialogs/dialoglayoutwatcher.h
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/dialoglayoutwatcher.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/dialogs/dialoglayoutpersistence.cpp
     ${CMAKE_SOURCE_DIR}/include/plugins/filefilterregistry.h
     ${CMAKE_SOURCE_DIR}/src/plugins/filefilterregistry.cpp
 )

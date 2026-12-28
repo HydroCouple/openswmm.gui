@@ -15,6 +15,7 @@
 #include "plugins/registryinstaller.h"
 #include "plugins/registryservice.h"
 #include "registrytestsupport.h"
+#include "ui/dialogs/dialoglayoutwatcher.h"
 #include "ui/dialogs/pluginsdialog.h"
 #include "ui/dialogs/registryconsentdialog.h"
 #include "ui/dialogs/registryinstalldialog.h"
@@ -31,6 +32,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -183,6 +185,12 @@ void TestPluginsDialogRegistry::initTestCase()
 {
     QVERIFY2(!registrytest::fixture().isEmpty(), REGISTRY_FIXTURE);
     QDir().mkpath(QStringLiteral(REGISTRY_OUTPUT_DIRECTORY));
+    // Settings of this test only.
+    QCoreApplication::setOrganizationName(QStringLiteral("openswmm-test"));
+    QCoreApplication::setApplicationName(QStringLiteral("pluginsdialog-test"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral(REGISTRY_OUTPUT_DIRECTORY));
     QFile::remove(QDir(QStringLiteral(REGISTRY_OUTPUT_DIRECTORY))
                       .filePath(QStringLiteral("requests_seen.txt")));
 }
@@ -659,6 +667,11 @@ void TestPluginsDialogRegistry::aSkillIsInstalledAndRemovedFromBrowse()
     QVERIFY(!p.remove->isVisible());
     const auto requestsBefore = c.network.requests.size();
 
+    // SWMMVis reopens a window on the page it was closed on; an earlier installation ended on 3.
+    QSettings().setValue(QStringLiteral("Dialogs/RegistryInstallDialog/page/registryInstallPages"), 3);
+    openswmmvis::ui::DialogLayoutWatcher watcher;
+    qApp->installEventFilter(&watcher);
+
     // The installation window is modal: a timer works it, one page at a time.
     QStringList seen;
     bool confirmWasOffUntilTicked = false, nothingRequestedBeforeProceed = false;
@@ -698,6 +711,7 @@ void TestPluginsDialogRegistry::aSkillIsInstalledAndRemovedFromBrowse()
     driver.start();
     p.install->click(); // Returns when the installation window closes.
     driver.stop();
+    qApp->removeEventFilter(&watcher);
 
     QCOMPARE(seen, (QStringList{QStringLiteral("before"), QStringLiteral("consent"), QStringLiteral("outcome")}));
     QVERIFY(nothingRequestedBeforeProceed);

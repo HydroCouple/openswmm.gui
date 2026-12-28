@@ -8,13 +8,16 @@ and documented with the GUI. Individual plugins can be maintained in separate
 repositories and built against the installed SDK. Use **GUI Extensions** in
 the documentation navigation for the author guide and API references.
 
-Normal GUI builds include the three Data Sources extensions, for elevation, USGS
-observations and NOAA precipitation, in the application and installer. They are discovered from `plugins/gui` beside the executable (inside
+The three Data Sources extensions, for elevation, USGS observations and NOAA
+precipitation, are not part of the installer. Install the ones you want from the
+**Browse** tab of **Tools → Plugins…** and restart SWMMVis.
+
+The installers include SWMMVis Automation, the Python extension, with its own
+Python; the Automation (Python) chapter describes it and where it is installed.
+It is discovered from `plugins/gui` beside the executable (inside
 `SWMMVis.app/Contents/MacOS` on macOS), before user-installed copies with the same
 plugin identity. A newer version installed from the plugin catalogue is used in its
 place, if it fits this SWMMVis. The normal enable/disable preference still applies.
-The installers also include SWMMVis Automation, the Python extension, with its own
-Python; the Automation (Python) chapter describes it and where it is installed.
 
 Open **Tools → Plugins…**. The **Installed** tab lists file formats, engine process
 components and SWMMVis extensions, each with where it came from. Extension rows show
@@ -304,7 +307,9 @@ release, because the registry does not see a pre-release.
 
 To build before the SWMMVis release you need exists, give `swmmvis_ref` with a full
 SWMMVis commit in place of `swmmvis_release`, and call the workflow at that commit.
-This does not serve an extension made with `REQUIRES_ENGINE_ABI`. An extension that
+This does not serve an extension made with `REQUIRES_ENGINE_ABI`. For one, give
+`swmmvis_run` instead, with the number of a finished **Build and Package** run of
+SWMMVis; GitHub keeps a run's SDK for a limited time. An extension that
 uses libraries from vcpkg sets `vcpkg: true`: they are built from its `vcpkg.json`
 and linked into it, and each package carries their licenses.
 

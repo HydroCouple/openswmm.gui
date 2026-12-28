@@ -1081,7 +1081,8 @@ jobs:
         timeout-minutes: 15
         run: cmake --install build/${{ matrix.build_subdir }} --prefix ${{ github.workspace }}/dist/${{ matrix.build_subdir }}
 
-      - name: Verify bundled Data Sources extension
+      # Data Sources is installed from the plugin catalogue. A copy in the package would be loaded too.
+      - name: Verify that Data Sources is not bundled
         shell: bash
         run: |
           python tests/ci/test_data_dependency.py
@@ -1092,13 +1093,7 @@ jobs:
           executable_dir = apps[0] / "Contents/MacOS" if apps else root / "bin"
           plugins = [p for p in (executable_dir / "plugins/gui").glob("*openswmm_data*")
                      if p.suffix in (".dll", ".so", ".dylib")]
-          parts = sorted(p.stem.removeprefix("lib").removeprefix("openswmm_data_") for p in plugins)
-          assert parts == ["noaa", "terrain", "usgs"], f"Expected the three bundled Data modules: {plugins}"
-          notices = (apps[0] / "Contents/Resources/licenses/openswmm.gui.data" if apps
-                     else root / "share/licenses/openswmm.gui.data")
-          for name in ("LICENSE", "NOTICE", "LICENSES/Apache-2.0.txt", "LICENSES/Doxygen-Awesome-MIT.txt"):
-              assert (notices / name).is_file(), f"Missing Data notice: {name}"
-          print(f"Bundled Data extensions: {plugins}")
+          assert not plugins, f"Data Sources must not be in the package: {plugins}"
           PY
 
       # The module, its Python runtime with the external-engine openswmm wheel

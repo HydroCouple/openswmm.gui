@@ -18,6 +18,12 @@ on:
           has no engine part, so it does not serve extensions made with REQUIRES_ENGINE_ABI.
         default: ""
         type: string
+      swmmvis_run:
+        description: >-
+          Without either, the number of a finished SWMMVis "Build and Package" run whose extension
+          SDK the build uses. It has the engine part. Not with vcpkg.
+        default: ""
+        type: string
       targets:
         description: CMake targets made with openswmmvis_add_extension(), separated by spaces
         required: true
@@ -82,12 +88,19 @@ jobs:
         env:
           RELEASE: ${{ inputs.swmmvis_release }}
           REF: ${{ inputs.swmmvis_ref }}
+          RUN: ${{ inputs.swmmvis_run }}
+          VCPKG: ${{ inputs.vcpkg }}
         run: |
-          if [ -n "$RELEASE" ] && [ -n "$REF" ]; then
-            echo "::error::Give swmmvis_release or swmmvis_ref, not both"; exit 1
+          given=0
+          for value in "$RELEASE" "$REF" "$RUN"; do if [ -n "$value" ]; then given=$((given + 1)); fi; done
+          if [ "$given" != 1 ]; then
+            echo "::error::Give one of swmmvis_release, swmmvis_ref and swmmvis_run"; exit 1
           fi
-          if [ -z "$RELEASE" ] && ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Give swmmvis_release, or swmmvis_ref as a full commit"; exit 1
+          if [ -n "$REF" ] && ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Give swmmvis_ref as a full commit"; exit 1
+          fi
+          if [ -n "$RUN" ] && { ! [[ "$RUN" =~ ^[0-9]+$ ]] || [ "$VCPKG" = true ]; }; then
+            echo "::error::Give swmmvis_run as a run's number, and without vcpkg"; exit 1
           fi
 
       # Git's shell on Windows writes a path as /d/a/..., which CMake cannot read inside a list.
@@ -124,6 +137,15 @@ jobs:
               sys.exit(f"{archive.name} does not match SHA256SUMS")
           zipfile.ZipFile(archive).extractall("../sdk")
           PY
+
+      - name: Download the extension SDK of a SWMMVis build
+        if: inputs.swmmvis_run != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.swmmvis_run }}
+          TRIPLET: ${{ matrix.triplet }}
+        run: gh run download "$RUN" --repo HydroCouple/openswmm.gui --name "openswmmvis-sdk-${TRIPLET%-static-md}" --dir sdk
 
       # The Qt of build_and_test.yml. The extension's configure stops if the SDK used another.
       - name: Install Qt
