@@ -90,6 +90,11 @@ jobs:
             echo "::error::Give swmmvis_release, or swmmvis_ref as a full commit"; exit 1
           fi
 
+      # Git's shell on Windows writes a path as /d/a/..., which CMake cannot read inside a list.
+      - name: Name the work folder as CMake reads it
+        shell: bash
+        run: echo "ROOT=${GITHUB_WORKSPACE//\\//}" >> "$GITHUB_ENV"
+
       - name: Set up the MSVC environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -143,8 +148,8 @@ jobs:
         run: |
           set -euo pipefail
           cmake -S swmmvis-source -B sdk-build -G Ninja -DSWMMVIS_SDK_ONLY=ON -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }}
-          cmake --install sdk-build --component GuiSdk --prefix "$PWD/sdk"
+            -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR//\\//}" -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }}
+          cmake --install sdk-build --component GuiSdk --prefix "$ROOT/sdk"
 
       - name: Check out vcpkg
         if: inputs.vcpkg
@@ -157,11 +162,11 @@ jobs:
 
       - name: Restore the built libraries
         if: inputs.vcpkg
-        id: libraries
         uses: actions/cache/restore@v4
         with:
           path: vcpkg-bincache
-          key: extension-vcpkg-${{ matrix.triplet }}-${{ env.VCPKG_REF }}-${{ hashFiles('vcpkg.json') }}
+          key: extension-vcpkg-${{ matrix.triplet }}-${{ env.VCPKG_REF }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: extension-vcpkg-${{ matrix.triplet }}-${{ env.VCPKG_REF }}-${{ hashFiles('vcpkg.json') }}
 
       # The macOS triplets are SWMMVis's own: they set the lowest macOS it runs on.
       - name: Build the libraries
@@ -170,36 +175,47 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p vcpkg-bincache
+          echo "LIBRARIES_RESTORED=$(find vcpkg-bincache -type f | wc -l)" >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = Windows ]; then ./vcpkg/bootstrap-vcpkg.bat -disableMetrics
           else ./vcpkg/bootstrap-vcpkg.sh -disableMetrics; fi
-          args="-DCMAKE_TOOLCHAIN_FILE=$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake"
-          args+=" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DVCPKG_INSTALLED_DIR=$PWD/vcpkg-installed"
+          args="-DCMAKE_TOOLCHAIN_FILE=$ROOT/vcpkg/scripts/buildsystems/vcpkg.cmake"
+          args+=" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DVCPKG_INSTALLED_DIR=$ROOT/vcpkg-installed"
           args+=" -DVCPKG_MANIFEST_INSTALL=OFF"
           if [ "$RUNNER_OS" = macOS ]; then
-            export VCPKG_OVERLAY_TRIPLETS=$PWD/swmmvis-source/packaging/macos/vcpkg-triplets
+            export VCPKG_OVERLAY_TRIPLETS=$ROOT/swmmvis-source/packaging/macos/vcpkg-triplets
             args+=" -DVCPKG_OVERLAY_TRIPLETS=$VCPKG_OVERLAY_TRIPLETS"
           fi
-          ./vcpkg/vcpkg install --triplet ${{ matrix.triplet }} --x-install-root="$PWD/vcpkg-installed" \
+          ./vcpkg/vcpkg install --triplet ${{ matrix.triplet }} --x-install-root="$ROOT/vcpkg-installed" \
             --clean-buildtrees-after-build
           echo "VCPKG_ARGS=$args" >> "$GITHUB_ENV"
 
+      # Each run has its own key, so an interrupted run cannot leave a part set for good.
+      - name: Look for newly built libraries
+        if: always() && inputs.vcpkg
+        id: libraries
+        shell: bash
+        run: |
+          count=$(find vcpkg-bincache -type f 2> /dev/null | wc -l)
+          if [ "$count" -gt "${LIBRARIES_RESTORED:-0}" ]; then echo "added=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: Keep the built libraries
-        if: always() && inputs.vcpkg && steps.libraries.outputs.cache-hit != 'true'
+        if: always() && steps.libraries.outputs.added == 'true'
         uses: actions/cache/save@v4
         with:
           path: vcpkg-bincache
-          key: extension-vcpkg-${{ matrix.triplet }}-${{ env.VCPKG_REF }}-${{ hashFiles('vcpkg.json') }}
+          key: extension-vcpkg-${{ matrix.triplet }}-${{ env.VCPKG_REF }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Test
         if: inputs.run_tests
         shell: bash
         env:
           QT_QPA_PLATFORM: offscreen
+          QT_FORCE_STDERR_LOGGING: "1"  # Else a Qt test's report is lost on Windows.
           CMAKE_ARGS: ${{ inputs.cmake_args }}
         run: |
           set -euo pipefail
           cmake -S . -B build-test -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-            -DCMAKE_PREFIX_PATH="$PWD/sdk;$QT_ROOT_DIR" \
+            -DCMAKE_PREFIX_PATH="$ROOT/sdk;${QT_ROOT_DIR//\\//}" \
             -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }} ${VCPKG_ARGS:-} $CMAKE_ARGS
           cmake --build build-test --parallel 2
           ctest --test-dir build-test --output-on-failure --no-tests=error
@@ -213,9 +229,9 @@ jobs:
         run: |
           set -euo pipefail
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$PWD/sdk;$QT_ROOT_DIR" \
+            -DCMAKE_PREFIX_PATH="$ROOT/sdk;${QT_ROOT_DIR//\\//}" \
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
-            -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$PWD/build/modules" \
+            -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$ROOT/build/modules" \
             -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }} ${VCPKG_ARGS:-} $CMAKE_ARGS
           cmake --build build --parallel 2 --target $TARGETS
 
