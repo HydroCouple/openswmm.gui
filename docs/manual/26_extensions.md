@@ -302,6 +302,12 @@ It may also hold `url`, `citation` and a list of `capabilities`. The tag must be
 the extension's version with a `v` before it. Publish the draft as a normal
 release, because the registry does not see a pre-release.
 
+To build before the SWMMVis release you need exists, give `swmmvis_ref` with a full
+SWMMVis commit in place of `swmmvis_release`, and call the workflow at that commit.
+This does not serve an extension made with `REQUIRES_ENGINE_ABI`. An extension that
+uses libraries from vcpkg sets `vcpkg: true`: they are built from its `vcpkg.json`
+and linked into it, and each package carries their licenses.
+
 An extension works with one Qt minor version and one compiler, so it needs a new
 release when SWMMVis changes either. The manifest names both, and **Browse** says
 before the download whether a listing fits.

@@ -10,7 +10,13 @@ on:
     inputs:
       swmmvis_release:
         description: SWMMVis release tag whose extension SDK the build uses, such as v6.0.0-alpha.4
-        required: true
+        default: ""
+        type: string
+      swmmvis_ref:
+        description: >-
+          Without swmmvis_release, the full SWMMVis commit to build the extension SDK from. That SDK
+          has no engine part, so it does not serve extensions made with REQUIRES_ENGINE_ABI.
+        default: ""
         type: string
       targets:
         description: CMake targets made with openswmmvis_add_extension(), separated by spaces
@@ -28,6 +34,10 @@ on:
         description: Further options for the CMake configure
         default: ""
         type: string
+      vcpkg:
+        description: Build the libraries of the extension's vcpkg.json and link them statically
+        default: false
+        type: boolean
       qt_modules:
         description: Qt add-on modules to install, separated by spaces
         default: ""
@@ -54,16 +64,31 @@ jobs:
       matrix:
         # The runners of build_and_test.yml: an extension needs the SDK's own compiler.
         include:
-          - { os: windows-latest, sdk: windows-x86_64, qt_arch: win64_msvc2022_64, osx_arch: "" }
-          - { os: ubuntu-24.04, sdk: linux-x86_64, qt_arch: linux_gcc_64, osx_arch: "" }
-          - { os: macos-15, sdk: macOS-arm64, qt_arch: clang_64, osx_arch: arm64 }
-          - { os: macos-15-intel, sdk: macOS-x86_64, qt_arch: clang_64, osx_arch: x86_64 }
+          - { os: windows-latest, sdk: windows-x86_64, qt_arch: win64_msvc2022_64, osx_arch: "", triplet: x64-windows-static-md }
+          - { os: ubuntu-24.04, sdk: linux-x86_64, qt_arch: linux_gcc_64, osx_arch: "", triplet: x64-linux }
+          - { os: macos-15, sdk: macOS-arm64, qt_arch: clang_64, osx_arch: arm64, triplet: arm64-osx }
+          - { os: macos-15-intel, sdk: macOS-x86_64, qt_arch: clang_64, osx_arch: x86_64, triplet: x64-osx }
     runs-on: ${{ matrix.os }}
     env:
       # As in build_and_test.yml.
       MACOSX_DEPLOYMENT_TARGET: "14.0"
+      VCPKG_REF: "2026.07.29"
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-bincache,readwrite"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check the SDK inputs
+        shell: bash
+        env:
+          RELEASE: ${{ inputs.swmmvis_release }}
+          REF: ${{ inputs.swmmvis_ref }}
+        run: |
+          if [ -n "$RELEASE" ] && [ -n "$REF" ]; then
+            echo "::error::Give swmmvis_release or swmmvis_ref, not both"; exit 1
+          fi
+          if [ -z "$RELEASE" ] && ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Give swmmvis_release, or swmmvis_ref as a full commit"; exit 1
+          fi
 
       - name: Set up the MSVC environment
         if: runner.os == 'Windows'
@@ -72,6 +97,7 @@ jobs:
           arch: x64
 
       - name: Download the SWMMVis extension SDK
+        if: inputs.swmmvis_release != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,6 +129,67 @@ jobs:
           modules: ${{ inputs.qt_modules }}
           cache: true
 
+      - name: Check out SWMMVis
+        if: inputs.swmmvis_ref != '' || inputs.vcpkg
+        uses: actions/checkout@v4
+        with:
+          repository: HydroCouple/openswmm.gui
+          ref: ${{ inputs.swmmvis_ref || inputs.swmmvis_release }}
+          path: swmmvis-source
+
+      - name: Build the SWMMVis extension SDK
+        if: inputs.swmmvis_ref != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S swmmvis-source -B sdk-build -G Ninja -DSWMMVIS_SDK_ONLY=ON -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }}
+          cmake --install sdk-build --component GuiSdk --prefix "$PWD/sdk"
+
+      - name: Check out vcpkg
+        if: inputs.vcpkg
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ env.VCPKG_REF }}
+          path: vcpkg
+          fetch-depth: 0
+
+      - name: Restore the built libraries
+        if: inputs.vcpkg
+        id: libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: vcpkg-bincache
+          key: extension-vcpkg-${{ matrix.triplet }}-${{ env.VCPKG_REF }}-${{ hashFiles('vcpkg.json') }}
+
+      # The macOS triplets are SWMMVis's own: they set the lowest macOS it runs on.
+      - name: Build the libraries
+        if: inputs.vcpkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p vcpkg-bincache
+          if [ "$RUNNER_OS" = Windows ]; then ./vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          else ./vcpkg/bootstrap-vcpkg.sh -disableMetrics; fi
+          args="-DCMAKE_TOOLCHAIN_FILE=$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake"
+          args+=" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DVCPKG_INSTALLED_DIR=$PWD/vcpkg-installed"
+          args+=" -DVCPKG_MANIFEST_INSTALL=OFF"
+          if [ "$RUNNER_OS" = macOS ]; then
+            export VCPKG_OVERLAY_TRIPLETS=$PWD/swmmvis-source/packaging/macos/vcpkg-triplets
+            args+=" -DVCPKG_OVERLAY_TRIPLETS=$VCPKG_OVERLAY_TRIPLETS"
+          fi
+          ./vcpkg/vcpkg install --triplet ${{ matrix.triplet }} --x-install-root="$PWD/vcpkg-installed" \
+            --clean-buildtrees-after-build
+          echo "VCPKG_ARGS=$args" >> "$GITHUB_ENV"
+
+      - name: Keep the built libraries
+        if: always() && inputs.vcpkg && steps.libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-bincache
+          key: extension-vcpkg-${{ matrix.triplet }}-${{ env.VCPKG_REF }}-${{ hashFiles('vcpkg.json') }}
+
       - name: Test
         if: inputs.run_tests
         shell: bash
@@ -113,7 +200,7 @@ jobs:
           set -euo pipefail
           cmake -S . -B build-test -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
             -DCMAKE_PREFIX_PATH="$PWD/sdk;$QT_ROOT_DIR" \
-            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }} $CMAKE_ARGS
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }} ${VCPKG_ARGS:-} $CMAKE_ARGS
           cmake --build build-test --parallel 2
           ctest --test-dir build-test --output-on-failure --no-tests=error
 
@@ -129,7 +216,7 @@ jobs:
             -DCMAKE_PREFIX_PATH="$PWD/sdk;$QT_ROOT_DIR" \
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
             -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$PWD/build/modules" \
-            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }} $CMAKE_ARGS
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.osx_arch }} ${VCPKG_ARGS:-} $CMAKE_ARGS
           cmake --build build --parallel 2 --target $TARGETS
 
       # Same secrets as build_and_test.yml. Without them the library keeps the linker's ad-hoc
@@ -174,6 +261,13 @@ jobs:
           set -euo pipefail
           carried=()
           for file in $INCLUDE; do carried+=(--include "$file"); done
+          # The licenses of the libraries that are linked into the extension.
+          for file in vcpkg-installed/${{ matrix.triplet }}/share/*/copyright; do
+            [ -f "$file" ] || continue
+            mkdir -p library-licenses
+            cp "$file" "library-licenses/$(basename "$(dirname "$file")").txt"
+          done
+          if [ -d library-licenses ]; then carried+=(--include library-licenses); fi
           for target in $TARGETS; do
             library=$(find build/modules -type f \( -name "$target.dll" -o -name "lib$target.so" -o -name "$target.so" \))
             metadata=$(find build -type f -path "*/$target-metadata/plugin.json")
