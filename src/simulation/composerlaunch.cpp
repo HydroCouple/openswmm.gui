@@ -44,6 +44,8 @@ std::optional<ComposerLaunch> prepareComposerLaunch(const ComposerLaunchRequest 
         return refuse(error);
     if (request.settings.value(QStringLiteral("mode")) == QStringLiteral("native"))
         return refuse(text("Choose a component arrangement."));
+    if (!QFileInfo(request.program).isExecutable() && QFileInfo(request.components).isDir())
+        return refuse(text("Choose the Composer application in Component execution first."));
     if (!QFileInfo(request.program).isExecutable() || !QFileInfo(request.components).isDir())
         return refuse(text("Choose the Composer application and the component library folder in "
                            "Component execution first."));

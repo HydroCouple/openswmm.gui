@@ -132,7 +132,8 @@ void SWMMVis::registerActions()
         request.settings.insert(QStringLiteral("mode"), dialog.mode());
         request.fromModel = dialog.fromModel();
         request.program = QSettings().value(QStringLiteral("SWMMVis/Components/ComposerProgram")).toString();
-        request.components = QSettings().value(QStringLiteral("SWMMVis/Components/LibraryDirectory")).toString();
+        request.components = sim::componentLibraryFolder(
+            QSettings().value(QStringLiteral("SWMMVis/Components/LibraryDirectory")).toString());
         request.installed = installed.componentFolders;
         QString why;
         const auto launch = sim::prepareComposerLaunch(request, &why);

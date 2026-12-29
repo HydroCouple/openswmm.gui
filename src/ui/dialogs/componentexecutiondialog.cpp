@@ -29,6 +29,7 @@ ComponentExecutionDialog::ComponentExecutionDialog(openswmmvis::simulation::Comp
     };
     program_=path(tr("Composer application"),"composerProgram","SWMMVis/Components/ComposerProgram",false);
     components_=path(tr("Component library folder"),"componentLibraries","SWMMVis/Components/LibraryDirectory",true);
+    if(const auto shipped=openswmmvis::simulation::componentLibraryFolder({});!shipped.isEmpty())components_->setPlaceholderText(tr("Shipped with SWMMVis: %1").arg(shipped));
     capacity_=new QSpinBox(this);capacity_->setObjectName("materialCapacity");capacity_->setRange(1,65536);capacity_->setValue(model_->settings().value("capacity").toInt(4096));form->addRow(tr("Material journal capacity"),capacity_);
     layout->addLayout(form);auto *note=new QLabel(tr("Component runs use a fresh results folder beside the model. Only supported model profiles can run. Previous results remain available if a component run fails or is stopped."),this);note->setWordWrap(true);layout->addWidget(note);
     message_=new QLabel(model_->error(),this);message_->setWordWrap(true);message_->setObjectName("executionError");layout->addWidget(message_);

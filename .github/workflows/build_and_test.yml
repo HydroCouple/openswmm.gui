@@ -61,8 +61,9 @@ env:
   # 12. Keep it equal to VCPKG_OSX_DEPLOYMENT_TARGET in packaging/macos/vcpkg-triplets.
   MACOS_MINIMUM: "14.0"
   # The engine's vcpkg features, for the same reason: the build job's engine build and the
-  # seed-vcpkg job must request the same set.
-  OPENSWMM_ENGINE_VCPKG_FEATURES: "2d;gpu"
+  # seed-vcpkg job must request the same set. `hydrocouple` is for the engine's HydroCouple
+  # components, which the packages ship for HydroCouple Composer.
+  OPENSWMM_ENGINE_VCPKG_FEATURES: "2d;gpu;hydrocouple"
   # CUDA Toolkit the Windows and Linux legs compile the engine's CUDA plugin with (compiled only:
   # the runners have no NVIDIA GPU). Keep it at the engine's deployment.yml value.
   CUDA_VERSION: "13.5.1"
@@ -681,7 +682,7 @@ jobs:
           path: openswmm.engine/install/${{ matrix.cmake_preset }}
           # No restore-keys: a partial/stale engine tree is worse than no tree —
           # it would be silently linked into the GUI. Exact match or rebuild.
-          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}${{ steps.cuda.outputs.preset && format('.cuda{0}', env.CUDA_VERSION) || '' }}${{ runner.os == 'macOS' && format('-macos{0}', env.MACOS_MINIMUM) || '' }}
+          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu.hydrocouple${{ steps.metal.outputs.enabled && '.metal' || '' }}${{ steps.cuda.outputs.preset && format('.cuda{0}', env.CUDA_VERSION) || '' }}${{ runner.os == 'macOS' && format('-macos{0}', env.MACOS_MINIMUM) || '' }}
 
       # Skipped entirely on an engine-cache hit (see "Restore engine install tree").
       # NOTE what is deliberately NOT guarded by this condition:
@@ -821,6 +822,7 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=$CMAKE_COMPILER_LAUNCHER \
             -DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_COMPILER_LAUNCHER \
             -DVCPKG_MANIFEST_FEATURES="$OPENSWMM_ENGINE_VCPKG_FEATURES" \
+            -DOPENSWMM_WITH_HYDROCOUPLE=ON \
             -DOPENSWMM_BUILD_GPU_PLUGIN=ON \
             -DOPENSWMM_GPU_BACKEND=omp \
             -DOPENSWMM_BUILD_TESTS=OFF \
@@ -1538,6 +1540,24 @@ jobs:
             openswmm.engine/tests/unit/engine/data/provenance/pre_provenance.gpkg \
             tests/output/ci_packaged_cli
 
+      # Gate: the package ships the engine's HydroCouple components for HydroCouple Composer as
+      # one folder with its own engine library, of the build the application itself uses, and
+      # split-water runs from that folder alone. The host program is the engine's own
+      # (tests/components/installed_host): it does not link the engine, and it runs with an empty
+      # environment, so only the shipped folder can supply a library.
+      - name: Verify the packaged HydroCouple components run
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S openswmm.engine/tests/components/installed_host -B build/component-host \
+            -DCMAKE_OSX_ARCHITECTURES=${{ matrix.cmake_osx_arch }}
+          cmake --build build/component-host --config Release
+          host=build/component-host/component_installed_host
+          if [ "$RUNNER_OS" = Windows ]; then host=$host.exe; fi
+          python tests/ci/check_packaged_components.py "dist/${{ matrix.build_subdir }}" "$host" \
+            openswmm.engine/examples/hydrocouple/split-water/composition.json \
+            tests/output/ci_packaged_components
+
       # Gate: the GUI must ship the PROJ + GDAL data directories, or the
       # packaged app enumerates zero coordinate reference systems and the CRS
       # picker comes up empty (silent — GDAL returns an empty list, not an
@@ -1889,7 +1909,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: openswmm.engine/install/${{ matrix.cmake_preset }}
-          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu${{ steps.metal.outputs.enabled && '.metal' || '' }}${{ steps.cuda.outputs.preset && format('.cuda{0}', env.CUDA_VERSION) || '' }}${{ runner.os == 'macOS' && format('-macos{0}', env.MACOS_MINIMUM) || '' }}
+          key: engine-${{ runner.os }}-${{ matrix.vcpkg_triplet }}-${{ matrix.cmake_osx_arch }}-${{ steps.engine_rev.outputs.sha }}-2d.gpu.hydrocouple${{ steps.metal.outputs.enabled && '.metal' || '' }}${{ steps.cuda.outputs.preset && format('.cuda{0}', env.CUDA_VERSION) || '' }}${{ runner.os == 'macOS' && format('-macos{0}', env.MACOS_MINIMUM) || '' }}
 
       # Skipped while COMPILER_CACHE_BYPASS is on: with ccache inert, the dir holds
       # nothing new, and saving it would write a near-empty cache under a fresh key

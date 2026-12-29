@@ -4,6 +4,7 @@
 #include "simulation/runpathlease.h"
 #include "core/swmmdatetime.h"
 #include <openswmm/engine/openswmm_engine.h>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
@@ -26,6 +27,17 @@ bool refuse(QString *error, const QString &message) { if(error)*error=message;re
 QByteArray read(const QString &path) { QFile f(path);if(!f.open(QIODevice::ReadOnly))throw std::runtime_error(f.errorString().toStdString());return f.readAll(); }
 QString uuid() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 QString absolute(const QString &path) { return QFileInfo(path).absoluteFilePath(); }
+}
+QString bundledComponentLibraryFolder(const QString &applicationFolder) {
+    // Contents/Resources in a macOS application, the share tree of a Windows or Linux install.
+    for(const char *relative:{"../Resources/hydrocouple/components","../share/hydrocouple/components"}) {
+        const QFileInfo folder(QDir(applicationFolder).absoluteFilePath(QString::fromLatin1(relative)));
+        if(folder.isDir())return folder.canonicalFilePath();
+    }
+    return {};
+}
+QString componentLibraryFolder(const QString &setting) {
+    return setting.trimmed().isEmpty()?bundledComponentLibraryFolder(QCoreApplication::applicationDirPath()):setting;
 }
 ComponentEngineRegistry::ComponentEngineRegistry(QObject *project):QObject(project) {
     setObjectName("componentEngineRegistry");reload();
@@ -105,6 +117,7 @@ void ComposerSimulationRunner::begin(){
     try {
         if(cancelled_)throw std::runtime_error("Component run canceled before launch.");
         QString error;if(!ComponentEngineRegistry::validate(request_.settings,&error)||request_.settings.value("mode")=="native")throw std::runtime_error(error.isEmpty()?"Choose a component arrangement.":error.toStdString());
+        if(!QFileInfo(request_.program).isExecutable()&&QFileInfo(request_.components).isDir())throw std::runtime_error("Choose the Composer application in Component execution settings.");
         if(!QFileInfo(request_.program).isExecutable()||!QFileInfo(request_.components).isDir())throw std::runtime_error("Choose the Composer application and component library folder in Component execution settings.");
         if(!QFileInfo(request_.model).isFile()||!QDir::isAbsolutePath(request_.directory))throw std::runtime_error("Component run requires a saved model and an absolute fresh run directory.");
         lease_=std::make_unique<RunPathLease>(this);

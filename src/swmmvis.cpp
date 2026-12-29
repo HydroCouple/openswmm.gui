@@ -11804,7 +11804,8 @@ void SWMMVis::runSimulationForGeneration(const QUuid &requestedSessionId,
             QFileInfo(inpPath).completeBaseName() + QStringLiteral(".component-runs/") +
             QUuid::createUuid().toString(QUuid::WithoutBraces));
         componentRequest.program = QSettings().value(QStringLiteral("SWMMVis/Components/ComposerProgram")).toString();
-        componentRequest.components = QSettings().value(QStringLiteral("SWMMVis/Components/LibraryDirectory")).toString();
+        componentRequest.components = openswmmvis::simulation::componentLibraryFolder(
+            QSettings().value(QStringLiteral("SWMMVis/Components/LibraryDirectory")).toString());
         componentRequest.surface = componentRegistry->mode() != QStringLiteral("complete");
     }
 

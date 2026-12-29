@@ -41,6 +41,14 @@ struct ComponentRunRequest {
     QJsonObject composition() const;
 };
 
+// The folder of HydroCouple components shipped with the application whose program is in
+// applicationFolder: canonical, or empty when this build ships none. It is beside the application,
+// outside every folder the application's own engine loads libraries from.
+QString bundledComponentLibraryFolder(const QString &applicationFolder);
+// The component library folder of a run or a Composer launch: the user's setting, or the shipped
+// folder when the setting is empty.
+QString componentLibraryFolder(const QString &setting);
+
 // The numerical owner is the external Composer process. Only verified saved results are adopted.
 class ComposerSimulationRunner final : public SimulationRunner {
     Q_OBJECT

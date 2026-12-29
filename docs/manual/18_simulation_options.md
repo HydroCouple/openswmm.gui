@@ -1018,8 +1018,15 @@ Choose **Analysis → Component execution…** to select an execution arrangemen
 for the current project. **Native engine** remains the default. The component
 choices run the complete model, split water, or split passive pollutant exchange
 through a separately installed HydroCoupleComposer application. Select that
-application and the folder containing the OpenSWMM engine component library.
-Neither SWMMVis nor the engine requires HydroCoupleSDK.
+application. Neither SWMMVis nor the engine requires HydroCoupleSDK.
+
+SWMMVis's installers ship the OpenSWMM engine's component libraries. They are
+used when **Component library folder** is left empty, and the empty field shows
+where they are. Enter a folder only to use component libraries from somewhere
+else. The shipped folder holds its own copy of the engine library, so that
+Composer loads nothing else of SWMMVis. The components are experimental: the 2D
+surface runs on the CPU, a coupled run cannot be saved and resumed, and they
+need HydroCoupleComposer 2, which has no released installer yet.
 
 Execution settings and component identities are saved with the project. Host
 application and library locations are local preferences. The normal **Run**
@@ -1051,8 +1058,9 @@ separate capabilities.
 opens HydroCoupleComposer's window on it, so that you can add components and
 connections there.
 
-1. Set the Composer application and the component library folder once, in
-   **Analysis → Component execution…**.
+1. Set the Composer application once, in **Analysis → Component execution…**.
+   Leave the component library folder empty to use the libraries shipped with
+   SWMMVis.
 2. Choose **Analysis → Open in Composer…**. Enter a name, pick the arrangement,
    and leave **Start from the current model** ticked to make the model the
    composition's core component. Unticked, the composition starts empty.

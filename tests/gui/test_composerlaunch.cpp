@@ -230,6 +230,31 @@ private slots:
         QVERIFY(!prepareComposerLaunch(r, &why));
         QVERIFY(!why.isEmpty());
         QVERIFY(!QFileInfo::exists(work_ + QStringLiteral("/compositions")));
+        // With the library folder there, only the Composer application is asked for.
+        if (fault == QLatin1String("no Composer") || fault == QLatin1String("no library folder"))
+            QCOMPARE(why.contains(QStringLiteral("library folder")), fault == QLatin1String("no library folder"));
+    }
+
+    /// An installed SWMMVis ships the engine's components: an empty folder setting means that
+    /// folder, a set one wins, and a build that ships none has nothing to offer.
+    void anEmptyFolderSettingMeansTheShippedFolder()
+    {
+        // The program's folder and the shipped folder, in a macOS application and in a Windows or
+        // Linux install.
+        const QList<QPair<QString, QString>> layouts{
+            {QStringLiteral("mac/SWMMVis.app/Contents/MacOS"),
+             QStringLiteral("mac/SWMMVis.app/Contents/Resources/hydrocouple/components")},
+            {QStringLiteral("install/bin"), QStringLiteral("install/share/hydrocouple/components")}};
+        for (const auto &[program, shipped] : layouts) {
+            QVERIFY(QDir().mkpath(work_ + QLatin1Char('/') + program));
+            QCOMPARE(bundledComponentLibraryFolder(work_ + QLatin1Char('/') + program), QString());
+            QVERIFY(QDir().mkpath(work_ + QLatin1Char('/') + shipped));
+            QCOMPARE(bundledComponentLibraryFolder(work_ + QLatin1Char('/') + program),
+                     QFileInfo(work_ + QLatin1Char('/') + shipped).canonicalFilePath());
+        }
+        QCOMPARE(componentLibraryFolder(work_ + QStringLiteral("/chosen")), work_ + QStringLiteral("/chosen"));
+        // This test program is in a build folder, which ships no components.
+        QCOMPARE(componentLibraryFolder(QStringLiteral("  ")), QString());
     }
 
     void theDialogAsksForANameAnArrangementAndTheModel()

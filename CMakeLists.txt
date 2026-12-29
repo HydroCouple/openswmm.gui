@@ -2869,6 +2869,33 @@ else()
         VERBATIM)
 endif()
 
+# HydroCouple components of the engine package (an engine built with
+# OPENSWMM_WITH_HYDROCOUPLE=ON), for HydroCouple Composer, which SWMMVis starts
+# as a separate program. They ship as one folder that works by itself, with its
+# own copy of the engine library (cmake/StageHydroCoupleComponents.cmake says
+# why), outside every folder the application's own engine loads libraries from:
+# Contents/Resources on macOS, the share tree on Windows and Linux.
+# bundledComponentLibraryFolder() in src/simulation/componentexecution.cpp
+# looks in both. On macOS the folder is filled and signed in the APPLE branch
+# below, because the install copies the built bundle.
+set(_swmmvis_hydrocouple_stage "${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageHydroCoupleComponents.cmake")
+if(IS_DIRECTORY "${OPENSWMMENGINE_INSTALL_DIR}/lib/hydrocouple/components")
+    set(_swmmvis_hydrocouple TRUE)
+    if(NOT APPLE)
+        install(CODE
+            "execute_process(COMMAND \"${CMAKE_COMMAND}\"
+                \"-DENGINE_PREFIX=${OPENSWMMENGINE_INSTALL_DIR}\"
+                \"-DDEST=\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_DATAROOTDIR}/hydrocouple/components\"
+                -P \"${_swmmvis_hydrocouple_stage}\"
+                COMMAND_ERROR_IS_FATAL ANY)"
+            COMPONENT Runtime
+        )
+    endif()
+else()
+    set(_swmmvis_hydrocouple FALSE)
+    message(STATUS "Engine package has no HydroCouple components; none are bundled")
+endif()
+
 if(APPLE)
     find_program(MACDEPLOYQT_EXECUTABLE macdeployqt
         HINTS "${Qt6_DIR}/../../../bin"
@@ -3004,6 +3031,25 @@ if(APPLE)
         message(STATUS "Engine package has no GPU plugin; deploying the native CPU build")
     endif()
 
+    # The engine's HydroCouple components (see the note above if(APPLE)). In
+    # Contents/Resources, not Contents/Frameworks: there codesign keeps the
+    # signatures of the folder's JSON files in extended attributes, which a
+    # plain zip drops, and the application then fails verification.
+    set(_swmmvis_hydrocouple_dest "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/hydrocouple/components")
+    if(_swmmvis_hydrocouple)
+        add_custom_command(TARGET SWMMVis POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" "-DENGINE_PREFIX=${OPENSWMMENGINE_INSTALL_DIR}"
+                    "-DDEST=${_swmmvis_hydrocouple_dest}"
+                    -P "${_swmmvis_hydrocouple_stage}"
+            COMMENT "Bundle the engine's HydroCouple components into SWMMVis.app/Contents/Resources"
+            VERBATIM)
+    else()
+        # Reconfiguring an existing build without them must not ship an earlier copy.
+        add_custom_command(TARGET SWMMVis POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/hydrocouple"
+            VERBATIM)
+    endif()
+
     # Ad-hoc re-sign after every build. Without this, when CMake
     # rebuilds a dependent dylib (engine, QPropertyModel, …) macOS's
     # dyld rejects the .app at launch with `EXC_BAD_ACCESS / SIGKILL
@@ -3111,6 +3157,14 @@ if(APPLE)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SignMachOFiles.cmake"
             VERBATIM)
     endif()
+    # The HydroCouple components are in Contents/Resources too.
+    if(_swmmvis_hydrocouple)
+        add_custom_command(TARGET SWMMVis POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" "-DFOLDER=${_swmmvis_hydrocouple_dest}"
+                    "-DIDENTITY=${_codesign_identity}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SignMachOFiles.cmake"
+            VERBATIM)
+    endif()
     add_custom_command(TARGET SWMMVis POST_BUILD
         COMMAND codesign --force --sign "${_codesign_identity}" --deep
                 "$<TARGET_BUNDLE_DIR:SWMMVis>"
@@ -3195,6 +3249,27 @@ if(APPLE)
                 \"-DIDENTITY=${_codesign_identity}\"
                 \"-DOPTIONS=${_codesign_notarize_opts}\"
                 \"-DENTITLEMENTS=${_codesign_entitlements}\"
+                -P \"${CMAKE_CURRENT_SOURCE_DIR}/cmake/SignMachOFiles.cmake\"
+                COMMAND_ERROR_IS_FATAL ANY)"
+            COMPONENT Runtime
+        )
+    endif()
+
+    # And the HydroCouple components beside it. They are staged again first:
+    # the install-time macdeployqt above rewrites every .dylib it finds in the
+    # bundle, and pointed the folder's engine library at the OpenMP library in
+    # Contents/Frameworks, so a host loaded two OpenMP runtimes.
+    if(_swmmvis_hydrocouple)
+        install(CODE
+            "execute_process(COMMAND \"${CMAKE_COMMAND}\"
+                \"-DENGINE_PREFIX=${OPENSWMMENGINE_INSTALL_DIR}\"
+                \"-DDEST=\${CMAKE_INSTALL_PREFIX}/SWMMVis.app/Contents/Resources/hydrocouple/components\"
+                -P \"${_swmmvis_hydrocouple_stage}\"
+                COMMAND_ERROR_IS_FATAL ANY)
+             execute_process(COMMAND \"${CMAKE_COMMAND}\"
+                \"-DFOLDER=\${CMAKE_INSTALL_PREFIX}/SWMMVis.app/Contents/Resources/hydrocouple/components\"
+                \"-DIDENTITY=${_codesign_identity}\"
+                \"-DOPTIONS=${_codesign_notarize_opts}\"
                 -P \"${CMAKE_CURRENT_SOURCE_DIR}/cmake/SignMachOFiles.cmake\"
                 COMMAND_ERROR_IS_FATAL ANY)"
             COMPONENT Runtime

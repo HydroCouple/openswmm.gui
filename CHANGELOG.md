@@ -18,6 +18,12 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **The installers ship the engine's HydroCouple components (experimental).** A component run and
+  **Open in Composer** no longer need a component library folder: when the field in *Analysis →
+  Component execution* is empty, the folder shipped with SWMMVis is used, and the field shows
+  where it is. A folder you set is still used first. The folder holds its own copy of the engine
+  library, of the same build as the application's. HydroCoupleComposer 2 is still needed and has
+  no released installer yet; when only it is missing, the message now asks for it alone.
 - **RDII and land use results can be plotted.** A node's RDII is listed in total and by unit
   hydrograph group with its short, medium and long responses; a subcatchment's buildup and washoff
   are listed in total and by land use, for each pollutant. They are in the Plot Variables picker
