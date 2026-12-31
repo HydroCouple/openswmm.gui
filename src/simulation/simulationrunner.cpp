@@ -821,6 +821,11 @@ QThreadPool *enginePool()
     static QThreadPool pool;
     static const bool initialised = []() {
         pool.setMaxThreadCount(4);
+        // A run may still be closing its files when the application quits. Finish it with the
+        // application object, as Qt does for the global pool: this pool's own destructor waits
+        // only after the engine's younger statics (its HDF5 lock) are gone, and the engine
+        // then terminates the process.
+        qAddPostRoutine([] { pool.waitForDone(); });
         return true;
     }();
     Q_UNUSED(initialised)

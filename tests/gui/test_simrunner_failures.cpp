@@ -25,7 +25,10 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QThread>
+#include <atomic>
 #include <filesystem>
+#include <memory>
 #ifdef Q_OS_UNIX
 #include <sys/file.h>
 #endif
@@ -171,6 +174,27 @@ QString errorChildText(const SimulationStatusModel &model, int row)
     }
     return {};
 }
+
+/** @brief Holds a run's worker just before the engine ends, long enough for the process to exit. */
+class HeldClose : public OpenSWMM::Sdk::IRunParticipant
+{
+public:
+    std::atomic<bool> stepping{false}; ///< The step loop is under way.
+    std::atomic<bool> closing{false};  ///< The worker is held before swmm_engine_end.
+
+    /** @copydoc OpenSWMM::Sdk::IRunParticipant::prepare */
+    bool prepare(const OpenSWMM::Sdk::RunStep &, QString *) override { return true; }
+    /** @copydoc OpenSWMM::Sdk::IRunParticipant::beforeStep */
+    void beforeStep(const OpenSWMM::Sdk::RunStep &) override { stepping = true; }
+    /** @copydoc OpenSWMM::Sdk::IRunParticipant::afterStep */
+    void afterStep(const OpenSWMM::Sdk::RunStep &) override {}
+    /** @copydoc OpenSWMM::Sdk::IRunParticipant::finish */
+    void finish(const OpenSWMM::Sdk::RunStep &, OpenSWMM::Sdk::ProcessPhase) override
+    {
+        closing = true;
+        QThread::sleep(2);
+    }
+};
 
 } // namespace
 
@@ -434,6 +458,61 @@ private slots:
         QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0,
                  details.constData());
     }
+
+#ifdef OPENSWMM_HAS_2D
+    /** @brief Require quitting with a canceled 2D run still closing to wait for that run.
+     * SWMMVis never deletes its main window, so nothing joins the worker before main()
+     * returns. The child quits that way: its participant holds the worker just before the
+     * engine ends until the process is exiting. The engine then still has to close the .h5,
+     * under a lock that static destruction would have taken away (SIGABRT, 2026-12-31).
+     * Checks a normal zero exit within 30 s and a run log that reaches the run's outcome. */
+    void quittingWaitsForARunThatIsClosing()
+    {
+        const QString name = QStringLiteral("quit_while_closing");
+        const QDir directory(outputDir());
+        if (qEnvironmentVariableIsSet("SWMMVIS_TEST_RUNNER_QUIT_CHILD")) {
+            QByteArray deck(kMinimal1D);
+            deck += "\n[2D_OPTIONS]\nMAX_TIMESTEP 1\nOUTPUT_FILE quit_while_closing.2d.h5\n"
+                    "[2D_VERTICES]\n0 0 0\n10 0 0\n0 10 0\n10 10 0\n"
+                    "[2D_TRIANGLES]\n0 1 3 .03\n0 3 2 .03\n";
+            const QString inp = writeDeck(name, deck.constData());
+            QVERIFY(!inp.isEmpty());
+            // Never deleted, like the runners of the application's main window.
+            auto *held = new HeldClose;
+            auto slot = std::make_shared<openswmmvis::simulation::RunParticipantSlot>();
+            slot->participant = held;
+            auto *runner =
+                new SimulationRunner(104, name, inp, directory.filePath(name + ".rpt"),
+                                     directory.filePath(name + ".out"), QStringLiteral("6.0.0"));
+            runner->setRunParticipants({slot}, QUuid::createUuid());
+            runner->start();
+            QTRY_VERIFY_WITH_TIMEOUT(held->stepping, 15000);
+            runner->cancel();
+            QTRY_VERIFY_WITH_TIMEOUT(held->closing, 15000);
+            return;
+        }
+        const QString log = directory.filePath(name + ".runlog.txt");
+        QFile::remove(log);
+        QProcess child;
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("SWMMVIS_TEST_RUNNER_QUIT_CHILD", "1");
+        child.setProcessEnvironment(environment);
+        child.start(QCoreApplication::applicationFilePath(),
+                    {"quittingWaitsForARunThatIsClosing", "-o", "-,txt"});
+        QVERIFY(child.waitForStarted());
+        const bool stopped = child.waitForFinished(30000);
+        if (!stopped) {
+            child.kill();
+            child.waitForFinished();
+        }
+        const QByteArray details = child.readAllStandardOutput() + child.readAllStandardError();
+        QVERIFY2(stopped, details.constData());
+        QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0,
+                 details.constData());
+        const QString lines = readAll(log);
+        QVERIFY2(lines.contains(QStringLiteral("finished: cancelled")), qPrintable(lines));
+    }
+#endif
 
     /** @brief Require two paused/then-resumed runs with separate relative external files to leave process cwd unchanged.
      * Writes distinct decks/series, waits up to 15 s for each readiness/completion,

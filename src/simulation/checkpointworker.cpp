@@ -22,6 +22,7 @@
 #include <openswmm/engine/openswmm_checkpoint.h>
 #include <openswmm/engine/openswmm_model.h>
 #include <QtConcurrent>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -63,6 +64,11 @@ QThreadPool *checkpointPool(bool run)
     static const bool configured = [] {
         io.setMaxThreadCount(1);
         runs.setMaxThreadCount(2);
+        // Finish engine work before static destruction, as SimulationRunner's pool does.
+        qAddPostRoutine([] {
+            io.waitForDone();
+            runs.waitForDone();
+        });
         return true;
     }();
     Q_UNUSED(configured);

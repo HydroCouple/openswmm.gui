@@ -16,6 +16,8 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QFutureWatcher>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <filesystem>
 #include <cmath>
 #include <openswmm/engine/openswmm_checkpoint.h>
@@ -547,6 +549,56 @@ private slots:
         QVERIFY2(result.success, qPrintable(result.error));
         QCOMPARE(bytes(f.authoredOutput), QByteArray("protected authored result"));
         QVERIFY(emptyFolder(f.staging));
+    }
+    /** @brief Require quitting with a 2D run in progress to wait for that run.
+     * SWMMVis never deletes its main window, so no controller drains its worker before main()
+     * returns. The child quits that way, in the application's order: the worker pool exists
+     * before the engine first uses its HDF5 lock, so static destruction takes the lock first.
+     * It keeps its artifacts under quit-child; checks a normal zero exit within 60 s. */
+    void quittingWaitsForARunInProgress()
+    {
+        if (qEnvironmentVariableIsSet("SWMMVIS_TEST_CHECKPOINT_QUIT_CHILD")) {
+            CheckpointWorker first;
+            CheckpointRequest missing;
+            missing.modelPath = QDir(root()).filePath("missing.inp");
+            QVERIFY(!finish(first, missing).success); // The pool now exists, the lock does not.
+            SurfaceFixture f;
+            auto request = f.request();
+            request.modelPath =
+                put("long.inp", bytes(f.model).replace("END_TIME 00:00:08", "END_TIME 00:00:40"));
+            request.modelSha256 =
+                QCryptographicHash::hash(bytes(request.modelPath), QCryptographicHash::Sha256);
+            request.operation = CheckpointRequest::Operation::Run;
+            request.checkpointPath.clear();
+            request.destination = QDir(root()).filePath("long-run");
+            auto *worker = new CheckpointWorker; // Never deleted, like the main window's.
+            QSignalSpy timeline(worker, &CheckpointWorker::timeline),
+                finished(worker, &CheckpointWorker::finished);
+            QVERIFY(worker->start(request));
+            QTRY_VERIFY_WITH_TIMEOUT(!timeline.isEmpty() || !finished.isEmpty(), 30000);
+            QVERIFY2(finished.isEmpty(),
+                     qPrintable(qvariant_cast<CheckpointResult>(finished.value(0).value(0)).error));
+            return;
+        }
+        const QString folder = QDir(root()).filePath("quit-child");
+        QVERIFY(QDir().mkpath(folder));
+        QProcess child;
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("SWMMVIS_TEST_CHECKPOINT_QUIT_CHILD", "1");
+        environment.insert("SWMMVIS_GUI_TEST_DATA", folder);
+        child.setProcessEnvironment(environment);
+        child.start(QCoreApplication::applicationFilePath(),
+                    {"quittingWaitsForARunInProgress", "-o", "-,txt"});
+        QVERIFY(child.waitForStarted());
+        const bool stopped = child.waitForFinished(60000);
+        if (!stopped) {
+            child.kill();
+            child.waitForFinished();
+        }
+        const QByteArray details = child.readAllStandardOutput() + child.readAllStandardError();
+        QVERIFY2(stopped, details.constData());
+        QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0,
+                 details.constData());
     }
 #endif
     /** @brief Require unrelated leased output paths to protect writes without becoming required checkpoint inputs.
