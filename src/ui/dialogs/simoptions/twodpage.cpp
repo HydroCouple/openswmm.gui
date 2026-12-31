@@ -1086,7 +1086,7 @@ void TwoDPage::buildUi()
     // parameters live in Mesh 2D > Groundwater (2D) > Aquifer Parameters,
     // which edits the same [2D_AQUIFER_OPTIONS] values (CLAUDE.md §5.1 — one
     // model, two views).
-    m_gw2DGroup = new QGroupBox(tr("Groundwater (subsurface)"), t2Prc);
+    m_gw2DGroup = new QGroupBox(tr("Groundwater (subsurface, experimental)"), t2Prc);
     auto *gwForm = new QFormLayout(m_gw2DGroup);
 
     // Tri-state, exactly like Infiltration above: Automatic is the default and

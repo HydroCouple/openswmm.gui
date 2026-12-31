@@ -1886,8 +1886,9 @@ void SWMMVis::initializeMeshEditingToolBar()
 
     auto *assignGroundwater = new QAction(tr("Assign Groundwater…"), this);
     assignGroundwater->setObjectName(QStringLiteral("actionAssignGroundwater"));
-    assignGroundwater->setToolTip(tr(
-        "Preview and assign groundwater values using selected cells, feature layers or rasters."));
+    assignGroundwater->setToolTip(
+        tr("Preview and assign groundwater values using selected cells, feature layers or rasters. "
+           "2D groundwater is experimental until it has been validated."));
     // Phase 3b: one spatial assignment dialog serves groundwater and mesh surface-quality rows.
     const auto openSpatialAssignment = [this](const QString &target) {
         showSpatialAssignment(activeProjectWindow(),
@@ -1957,7 +1958,8 @@ void SWMMVis::initializeMeshEditingToolBar()
     auto *actGWParams = new QAction(tr("Groundwater Panel"), this);
     actGWParams->setObjectName(QStringLiteral("actionMesh2DGWParams"));
     actGWParams->setCheckable(true); // checked while the dock is open
-    actGWParams->setToolTip(tr("Aquifer zones on the map: soil, thickness and water table."));
+    actGWParams->setToolTip(tr("Aquifer zones on the map: soil, thickness and water table. "
+                               "2D groundwater is experimental until it has been validated."));
     connect(actGWParams, &QAction::triggered, this, [this, actGWParams] {
         if (!mGroundwaterPanel->visibleRegion().isEmpty() &&
             mGroundwaterPanel->part() == GroundwaterPart::Zones)
@@ -1969,7 +1971,8 @@ void SWMMVis::initializeMeshEditingToolBar()
 
     auto *actGWSettings = new QAction(tr("Groundwater Model Settings…"), this);
     actGWSettings->setObjectName(QStringLiteral("actionMesh2DGWSettings"));
-    actGWSettings->setToolTip(tr("Groundwater settings that are the same for every cell."));
+    actGWSettings->setToolTip(tr("Groundwater settings that are the same for every cell. "
+                                 "2D groundwater is experimental until it has been validated."));
     connect(actGWSettings, &QAction::triggered, this, [this] {
         openGroundwaterDialog(int(openswmmvis::ui::Mesh2DGroundwaterDialog::Page::Options));
     });

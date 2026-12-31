@@ -443,7 +443,7 @@ dialog (\ref manual_simulation_options), across its five tabs:
 | **Hydrodynamics** | Time stepping · Explicit marcher |
 | **Wetting & Drying** | Depth thresholds · Cell closure |
 | **Coupling** | 1D ↔ 2D coupling |
-| **Processes** | Processes (rainfall, infiltration, evaporation) · Groundwater (subsurface) |
+| **Processes** | Processes (rainfall, infiltration, evaporation) · Groundwater (subsurface, experimental) |
 | **Transport** | Transport (what the mesh carries, dispersion) |
 
 Output controls are under **Files / Output / Plugins → Output → 2D Results**.

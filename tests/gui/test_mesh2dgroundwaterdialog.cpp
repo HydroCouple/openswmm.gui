@@ -1804,14 +1804,14 @@ LID Stack .2
         auto *tabsA = params.findChild<QTabWidget *>();
         QVERIFY(tabsA);
         QCOMPARE(tabsA->tabText(tabsA->currentIndex()), QStringLiteral("Zones"));
-        QCOMPARE(params.windowTitle(), QStringLiteral("Groundwater Tables"));
+        QCOMPARE(params.windowTitle(), QStringLiteral("Groundwater Tables (experimental)"));
 
         Mesh2DGroundwaterDialog state(nullptr, nullptr, Mesh2DGroundwaterDialog::Page::State);
         auto *tabsB = state.findChild<QTabWidget *>();
         QVERIFY(tabsB);
         QCOMPARE(tabsB->tabText(tabsB->currentIndex()), QStringLiteral("State"));
         QCOMPARE(visibleTabs(state), QStringList{"State"});
-        QCOMPARE(state.windowTitle(), QStringLiteral("Groundwater State"));
+        QCOMPARE(state.windowTitle(), QStringLiteral("Groundwater State (experimental)"));
 
         Mesh2DGroundwaterDialog beds(nullptr, nullptr, Mesh2DGroundwaterDialog::Page::NodeBeds);
         auto *tabsC = beds.findChild<QTabWidget *>();
@@ -1819,7 +1819,8 @@ LID Stack .2
         Mesh2DGroundwaterDialog settings(nullptr, nullptr, Mesh2DGroundwaterDialog::Page::Options);
         auto *tabsD = settings.findChild<QTabWidget *>();
         QCOMPARE(tabsD->tabText(tabsD->currentIndex()), QStringLiteral("Soil and flow"));
-        QCOMPARE(settings.windowTitle(), QStringLiteral("Groundwater Model Settings"));
+        QCOMPARE(settings.windowTitle(),
+                 QStringLiteral("Groundwater Model Settings (experimental)"));
     }
 
     /*! The vocabularies are the engine's enums in the engine's order — they go

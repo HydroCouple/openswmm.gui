@@ -60,7 +60,7 @@ Get-FileHash .\SWMMVis-<version>-win64.exe -Algorithm SHA256
 - **3D view.** The network at its true depths under the terrain, the water surface, flow streaks and particles, on your own terrain or online terrain.
 - **Results, live and saved.** Maps, time-series plots, profile plots along the network and across the mesh, and tables, updating during a run or read from a saved one.
 - **Scenarios.** Named runs, compared side by side in plots and reports.
-- **Groundwater.** Options, boundaries and layer assignments for the 2D aquifer, with the water table and unsaturated zone drawn in the profiles.
+- **Groundwater (experimental).** Not yet validated. Options, boundaries and layer assignments for the 2D aquifer, with the water table and unsaturated zone drawn in the profiles.
 - **Particle tracking.** Trace paths through the 2D velocity field.
 - **Flow-unit conversion.** Change a model's flow units and convert its values in one step.
 - **Two engines.** Run a model with OpenSWMM Engine 6 or with the bundled EPA SWMM 5.2.4.

@@ -277,7 +277,7 @@ private:
 };
 
 GroundwaterPanel::GroundwaterPanel(QWidget *parent)
-    : QDockWidget(tr("Groundwater"), parent), m_marks(std::make_unique<MapMarks>())
+    : QDockWidget(tr("Groundwater (experimental)"), parent), m_marks(std::make_unique<MapMarks>())
 {
     setObjectName(QStringLiteral("dockWidgetGroundwater"));
     buildUi();

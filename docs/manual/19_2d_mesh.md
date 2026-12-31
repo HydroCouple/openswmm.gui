@@ -1334,6 +1334,11 @@ coordinate of exactly (0,0) as unlocated.
 
 ### 2D groundwater
 
+**2D groundwater is experimental until it has been validated.** This covers everything
+in this section: flow, exchange with nodes and conduits, transport and soil heat.
+Check its results against measurements or another model before relying on them. The
+aquifers of subcatchments (\ref manual_hydrology) are not affected.
+
 The aquifer is edited in the **Groundwater** panel, beside the map. Open it with
 **Groundwater Panel** in the **Mesh 2D** tab's **Groundwater** process group,
 **Model → Mesh → Groundwater Panel**, or **View → Panels → Groundwater**. While it

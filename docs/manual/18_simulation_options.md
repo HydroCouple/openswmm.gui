@@ -744,7 +744,7 @@ Natural neighbor spatially interpolates every located gage onto each cell
 gages to cells, and **Edit per-cell infiltration…** on this tab for per-cell
 methods and parameters.
 
-**Groundwater (subsurface)** — the process *enables* for the two-zone
+**Groundwater (subsurface, experimental)** — the process *enables* for the two-zone
 subsurface column under every mesh cell. The aquifer *parameters* are edited
 in the **Groundwater** panel, opened with **Groundwater Panel** in the **Mesh
 2D** tab's **Groundwater** process group (pick **Groundwater** in the **Process**

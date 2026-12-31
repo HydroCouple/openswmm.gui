@@ -18,6 +18,10 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ## [Unreleased]
 
+- **2D groundwater is marked experimental until it has been validated.** The Groundwater panel, the
+  Groundwater Model Settings, Tables and State windows, the Groundwater group in the 2D options and
+  the manual now say so. Check its results against measurements or another model before relying on
+  them. The aquifers of subcatchments are not affected.
 - **The installers ship the engine's HydroCouple components (experimental).** A component run and
   **Open in Composer** no longer need a component library folder: when the field in *Analysis →
   Component execution* is empty, the folder shipped with SWMMVis is used, and the field shows

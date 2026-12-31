@@ -574,9 +574,9 @@ void Mesh2DGroundwaterDialog::showPart(Part part)
     }
     m_pageList->setVisible(part == Part::Settings);
     m_tabs->tabBar()->setVisible(part == Part::Tables);
-    setWindowTitle(part == Part::Settings ? tr("Groundwater Model Settings")
-                   : part == Part::State  ? tr("Groundwater State")
-                                          : tr("Groundwater Tables"));
+    setWindowTitle(part == Part::Settings ? tr("Groundwater Model Settings (experimental)")
+                   : part == Part::State  ? tr("Groundwater State (experimental)")
+                                          : tr("Groundwater Tables (experimental)"));
     // The app remembers a window's size by its object name, and the three differ in size.
     setObjectName(part == Part::Settings ? QStringLiteral("Mesh2DGroundwaterSettings")
                   : part == Part::State  ? QStringLiteral("Mesh2DGroundwaterState")
