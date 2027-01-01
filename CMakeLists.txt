@@ -2783,8 +2783,8 @@ else()
         VERBATIM)
 endif()
 
-# The macOS app is packaged from its bundle, so QtKeychain's license goes inside it. The other
-# packages get it from the install rule in cmake/FetchQtKeychain.cmake.
+# The macOS app is packaged from its bundle, so the licenses of QtKeychain, MeshKit and
+# HydroCoupleOgc go inside it. The other packages get them from install rules.
 if(APPLE)
     add_custom_command(TARGET SWMMVis POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory
@@ -2792,6 +2792,19 @@ if(APPLE)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                 "$<TARGET_PROPERTY:qt6keychain,BINARY_DIR>/LICENSE.txt"
                 "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/QtKeychain/LICENSE.txt"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory
+                "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/MeshKit"
+                "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/HydroCoupleOgc"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${meshkit_SOURCE_DIR}/LICENSE" "${meshkit_SOURCE_DIR}/NOTICE"
+                "${meshkit_SOURCE_DIR}/RELICENSING.md"
+                "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/MeshKit"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${meshkit_SOURCE_DIR}/vendor/predicates/LICENSE"
+                "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/MeshKit/predicates.txt"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${hydrocoupleogc_SOURCE_DIR}/LICENSE"
+                "$<TARGET_BUNDLE_CONTENT_DIR:SWMMVis>/Resources/licenses/HydroCoupleOgc"
         VERBATIM)
 endif()
 
@@ -3178,7 +3191,7 @@ if(APPLE)
     # against the deployed executable (duplicate @executable_path entries and
     # attempts to delete build-tree paths that macdeployqt already removed).
     install(DIRECTORY "$<TARGET_BUNDLE_DIR:SWMMVis>"
-        DESTINATION . USE_SOURCE_PERMISSIONS)
+        DESTINATION . USE_SOURCE_PERMISSIONS COMPONENT Runtime)
 
     # INSTALL: refresh Qt deployment on the installed bundle before re-signing.
     # -qmldir must be repeated here for the same reason it is needed above: this
@@ -3743,6 +3756,10 @@ set(CPACK_STRIP_FILES               TRUE)
 
 if(APPLE)
     set(CPACK_GENERATOR "DragNDrop")
+    # The image holds the app alone. The other components (the extension SDK, and the headers and
+    # libraries that HydroCoupleOgc and QPropertyModel install for developers) would show beside it,
+    # and Apple's notary service rejects the image for their unsigned libraries.
+    set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${CMAKE_PROJECT_NAME};Runtime;/")
     set(CPACK_DMG_VOLUME_NAME   "SWMMVis ${PROJECT_VERSION}")
     # Display GPLv3 text when the DMG is mounted (satisfies license-visibility
     # requirement for binary redistribution). CMake 3.17+ handles the hdiutil

@@ -1688,6 +1688,20 @@ jobs:
           echo "=== packages/ contents ==="
           find packages -maxdepth 1 -type f -print
 
+      # Anything beside the app shows in the image's window, and an unsigned library there makes
+      # Apple reject the image. Checked on every run, because most runs are not notarized.
+      - name: Verify the disk image holds only the app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cd packages/_CPack_Packages/Darwin/DragNDrop/SWMMVis-*-Darwin
+          ls
+          test -d SWMMVis.app
+          if ls | grep -vx -e SWMMVis.app -e Applications; then
+            echo "::error::The disk image holds more than SWMMVis.app"
+            exit 1
+          fi
+
       # The same install tree as a .zip, for a tester who cannot run an installer. No top
       # folder inside it: the Windows extractor adds one named after the file, and SWMMVis
       # Automation's paths are long. Never blocks the installer: a failure here only means

@@ -166,6 +166,10 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 - **LID units show all twelve saved values.** Total inflow, surface infiltration, pavement percolation
   and soil percolation, which the engine now saves with `SERIES LID`, can be plotted like the other
   eight. The size estimate in **More results to keep** counts them too.
+- **The macOS disk image holds only SWMMVis.** It also showed `include`, `lib` and `share` folders
+  with files for developers, and Apple's notary service rejected the image for two unsigned
+  libraries in them. The SDK has its own download, and the licenses that were in those folders are
+  now inside the app.
 - **Roofs can drain straight onto the 2D mesh.** A subcatchment's **Outlet** can now be **2D mesh
   cells**: the cells around its building, found by the run, or cells you choose with their shares.
   Set it in the properties, the attribute table or **Deliver Roof Runoff to Cells…** for many roofs
