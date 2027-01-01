@@ -163,6 +163,9 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   `scripts/check_macos_minimum.py`, reads the stamp of every executable and library in the
   package and fails on one that needs anything newer. 14 is what the bundled NumPy needs.
   The optional Metal worker is the exception: its LLVM needs macOS 15.
+- **Quitting SWMMVis during a run no longer damages its results.** Quitting in the middle of a 2D run
+  could abort the app and leave a `.2d.h5` file that does not open. SWMMVis now waits until the run has
+  closed its files, which can take a few seconds on a large model.
 - **LID units show all twelve saved values.** Total inflow, surface infiltration, pavement percolation
   and soil percolation, which the engine now saves with `SERIES LID`, can be plotted like the other
   eight. The size estimate in **More results to keep** counts them too.

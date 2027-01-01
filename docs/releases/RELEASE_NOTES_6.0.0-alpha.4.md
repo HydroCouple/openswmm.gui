@@ -61,7 +61,9 @@ The **Inlets editor is rebuilt** and joined by an **Inlet Junction** node type, 
 
 ### Groundwater, heat and water quality reach the editors
 
-An **Aquifer editor** and a **Groundwater Exchange editor** (for `[GWF]` expressions), a **Heat Configuration** editor, and a water-quality and transport surface in Simulation Options. The 2D groundwater options also offer the engine's new soil layer spacing and its experimental implicit solver.
+An **Aquifer editor** and a **Groundwater Exchange editor** (for `[GWF]` expressions), a **Heat Configuration** editor, and a water-quality and transport surface in Simulation Options. The 2D groundwater options also offer the engine's new soil layer spacing and implicit solver.
+
+**Groundwater on the 2D mesh is experimental until it has been validated.** Check its results against measurements or another model before relying on them. The aquifers and groundwater of SWMM 5 are not affected.
 
 ### Live results while a run is going
 
