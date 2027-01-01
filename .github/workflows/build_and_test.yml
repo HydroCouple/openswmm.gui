@@ -2226,7 +2226,9 @@ jobs:
       - name: Bootstrap vcpkg (Windows)
         if: runner.os == 'Windows'
         working-directory: ${{ env.VCPKG_ROOT }}
-        run: .\bootstrap-vcpkg${{ matrix.shell_ext }}
+        # -disableMetrics: with metrics on, vcpkg.exe copies itself at exit, and a `vcpkg z-applocal`
+        # that follows another parallel link then cannot start ("used by another process").
+        run: .\bootstrap-vcpkg${{ matrix.shell_ext }} -disableMetrics
 
       - name: Bootstrap vcpkg (Unix)
         if: runner.os != 'Windows'
