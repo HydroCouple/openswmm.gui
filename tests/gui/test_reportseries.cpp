@@ -150,13 +150,21 @@ void TestReportSeries::initTestCase()
 
 void TestReportSeries::keysRoundTrip()
 {
-    const reportseries::Part parts[] = {
-        {"NODE", {}, "rdii_inflow"},         {"RDII", "UH:1 %", "rdii_flow_short"},
-        {"SUBCATCH", {}, "ponded_load:TSS"}, {"COVERAGE", "Low: density", "washoff:Fe:II"},
-        {"NODE", {}, "inflow_dry_weather"},  {"NODE", {}, "evaporation"},
-        {"LINK", {}, "evaporation"},         {"LINK", {}, "flow_class"},
-        {"LID", "RG: a#2", "evaporation"},   {"INLET", "Grate 1", "bypass_flow"},
-        {"SUBCATCH", {}, "ponded_depth"}};
+    const reportseries::Part parts[] = {{"NODE", {}, "rdii_inflow"},
+                                        {"RDII", "UH:1 %", "rdii_flow_short"},
+                                        {"SUBCATCH", {}, "ponded_load:TSS"},
+                                        {"COVERAGE", "Low: density", "washoff:Fe:II"},
+                                        {"NODE", {}, "inflow_dry_weather"},
+                                        {"NODE", {}, "evaporation"},
+                                        {"LINK", {}, "evaporation"},
+                                        {"LINK", {}, "flow_class"},
+                                        {"LID", "RG: a#2", "evaporation"},
+                                        {"INLET", "Grate 1", "bypass_flow"},
+                                        {"SUBCATCH", {}, "ponded_depth"},
+                                        {"LID", "RG#1", "total_inflow"},
+                                        {"LID", "RG#1", "surface_infiltration"},
+                                        {"LID", "RG#1", "pavement_percolation"},
+                                        {"LID", "RG#1", "soil_percolation"}};
     for (const auto &part : parts) {
         const auto d = reportseries::descriptor(part, QStringLiteral("kg"));
         QVERIFY(d.isMeshVariable());

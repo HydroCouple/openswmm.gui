@@ -16,6 +16,7 @@
 
 #include <openswmm/engine/openswmm_controls.h>
 #include <openswmm/engine/openswmm_engine.h>
+#include <openswmm/engine/openswmm_infrastructure.h>
 #include <openswmm/engine/openswmm_links.h>
 #include <openswmm/engine/openswmm_model.h>
 
@@ -51,6 +52,7 @@ private slots:
     void theModelsObjectsAreCounted();
     void onlyReportedObjectsCount();
     void aRuledConduitIsControlled();
+    void aLidUnitHasTwelveValues();
     void theDialogAddsUpTheSizes();
     void accessibilityAndCapture();
 
@@ -110,6 +112,15 @@ void TestMoreRunResults::aRuledConduitIsControlled()
                                             "ELSE CONDUIT C1 STATUS = OPEN\n"),
              SWMM_OK);
     QCOMPARE(groupOf(mEngine, "SETTINGS").values, before + 2); // C1, not C2
+}
+
+void TestMoreRunResults::aLidUnitHasTwelveValues()
+{
+    const qint64 before = groupOf(mEngine, "LID").values;
+    QCOMPARE(swmm_lid_add(mEngine, "RG", 1), SWMM_OK);
+    QCOMPARE(swmm_lid_usage_add(mEngine, 0, swmm_lid_index(mEngine, "RG"), 1, 100, 10, 0, 0),
+             SWMM_OK);
+    QCOMPARE(groupOf(mEngine, "LID").values, before + 12);
 }
 
 void TestMoreRunResults::theDialogAddsUpTheSizes()

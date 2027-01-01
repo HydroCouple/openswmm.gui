@@ -163,6 +163,9 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
   `scripts/check_macos_minimum.py`, reads the stamp of every executable and library in the
   package and fails on one that needs anything newer. 14 is what the bundled NumPy needs.
   The optional Metal worker is the exception: its LLVM needs macOS 15.
+- **LID units show all twelve saved values.** Total inflow, surface infiltration, pavement percolation
+  and soil percolation, which the engine now saves with `SERIES LID`, can be plotted like the other
+  eight. The size estimate in **More results to keep** counts them too.
 - **Roofs can drain straight onto the 2D mesh.** A subcatchment's **Outlet** can now be **2D mesh
   cells**: the cells around its building, found by the run, or cells you choose with their shares.
   Set it in the properties, the attribute table or **Deliver Roof Runoff to Cells…** for many roofs

@@ -164,7 +164,7 @@ QVector<RunResultGroup> runResultGroups(SWMM_Engine engine)
         out.back().objects = tr("Not with this flow routing");
     add("LINKLOSSES", tr("Conduit losses"), conduits, reportedConduits, 2, tr("conduit"),
         tr("conduits"));
-    add("LID", tr("LID units"), lids, reportedLids, 8, tr("unit"), tr("units"));
+    add("LID", tr("LID units"), lids, reportedLids, 12, tr("unit"), tr("units"));
     add("INLETS", tr("Street inlets"), inlets, reportedInlets, 4, tr("inlet"), tr("inlets"));
     add("SURFACE", tr("Surface"), subcatchCount, int(subcatches.size()), 2, tr("subcatchment"),
         tr("subcatchments"));

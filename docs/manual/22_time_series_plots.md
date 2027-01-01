@@ -133,7 +133,7 @@ with other `SERIES` rows in `[REPORT]`, such as `SERIES LID ALL`. An object list
 | Link, **Flow regime** | `REGIME` | Froude number and flow class of a conduit |
 | Link, **Losses** | `LINKLOSSES` | Evaporation and seepage of a conduit |
 | Link, **Inlets** | `INLETS` | For each street inlet, the approach, captured and bypassed flow and the backflow |
-| Subcatchment, **LID units** | `LID` | For each LID unit, water depths, soil moisture, surface outflow, drain flow, evaporation and infiltration |
+| Subcatchment, **LID units** | `LID` | For each LID unit, water depths, soil moisture, total inflow, surface outflow, drain flow, evaporation, infiltration, surface infiltration, and pavement and soil percolation |
 | Subcatchment, **Surface** | `SURFACE` | Ponded depth and run-on |
 
 SWMM 5 refuses a model with a `SERIES` row.
