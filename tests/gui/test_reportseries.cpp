@@ -625,9 +625,9 @@ void TestReportSeries::theOtherFamiliesHaveTheirGroups()
 
     // Each object lists what it holds, and both files give the same values.
     const std::pair<ObjectRef, int> expected[] = {
-        {ObjectRef::forNode("J1"), 7 + 2},         {ObjectRef::forNode("J5"), 2},
-        {ObjectRef::forLink("C1"), 4 + 4},         {ObjectRef::forLink("C2"), 4},
-        {ObjectRef::forSubcatch("S1"), 2 + 2 * 8}, {ObjectRef::forSubcatch("S2"), 2},
+        {ObjectRef::forNode("J1"), 7 + 2},          {ObjectRef::forNode("J5"), 2},
+        {ObjectRef::forLink("C1"), 4 + 4},          {ObjectRef::forLink("C2"), 4},
+        {ObjectRef::forSubcatch("S1"), 2 + 2 * 12}, {ObjectRef::forSubcatch("S2"), 2},
         {ObjectRef::forSubcatch("S3"), 0}};
     for (const auto &[ref, count] : expected) {
         const auto own = out->resultDescriptorsFor(ref);
@@ -668,6 +668,11 @@ void TestReportSeries::theOtherFamiliesHaveTheirGroups()
     QCOMPARE(units->childCount(), 2);
     QVERIFY(childNamed(childNamed(units, QStringLiteral("RG#2")),
                        QStringLiteral("Storage depth (in)")));
+    QCOMPARE(childNamed(units, QStringLiteral("RG#2"))->childCount(), 12);
+    for (const char *rate : {"Total inflow (in/hr)", "Surface infiltration (in/hr)",
+                             "Pavement percolation (in/hr)", "Soil percolation (in/hr)"})
+        QVERIFY2(childNamed(childNamed(units, QStringLiteral("RG#1")), QString::fromLatin1(rate)),
+                 rate);
     dlg.resize(520, 760);
     tree->expandAll();
     dlg.show();
