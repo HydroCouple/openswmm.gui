@@ -1,0 +1,148 @@
+{
+ "type": "FeatureCollection",
+ "name": "shapes",
+ "crs": {
+  "type": "name",
+  "properties": {
+   "name": "urn:ogc:def:crs:EPSG::32617"
+  }
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "PIPE-RING",
+    "station": 1
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       3,
+       2
+      ],
+      [
+       3,
+       0
+      ],
+      [
+       0,
+       0
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "TWIN",
+    "station": 2
+   },
+   "geometry": {
+    "type": "MultiPolygon",
+    "coordinates": [
+     [
+      [
+       [
+        0,
+        0
+       ],
+       [
+        2,
+        0
+       ],
+       [
+        2,
+        2
+       ],
+       [
+        0,
+        2
+       ],
+       [
+        0,
+        0
+       ]
+      ]
+     ],
+     [
+      [
+       [
+        5,
+        0
+       ],
+       [
+        7,
+        0
+       ],
+       [
+        7,
+        1
+       ],
+       [
+        5,
+        1
+       ],
+       [
+        5,
+        0
+       ]
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "PROFILE",
+    "station": 3
+   },
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      0,
+      3
+     ],
+     [
+      2,
+      0.5
+     ],
+     [
+      4,
+      0
+     ],
+     [
+      6,
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "name": "MARK",
+    "station": 4
+   },
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     1,
+     1
+    ]
+   }
+  }
+ ]
+}

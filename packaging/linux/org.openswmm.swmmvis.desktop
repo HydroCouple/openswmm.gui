@@ -2,7 +2,7 @@
 Version=1.0
 Type=Application
 Name=SWMMVis
-GenericName=SWMM Visualization Tool
+GenericName=SWMMVis
 Comment=A SWMM model setup, analysis, and visualization tool
 Exec=SWMMVis %F
 Icon=org.openswmm.swmmvis

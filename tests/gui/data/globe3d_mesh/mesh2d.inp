@@ -1,0 +1,42 @@
+[TITLE]
+3D globe viewer P5.3 fixture (tests/gui/test_globe_mesh_view.cpp): a 20 x 20 square
+2D mesh of 800 cells from E 500000 N 6100000 (EPSG:32632) in mesh2d.2d.h5, beside two
+nodes and a conduit. Written by tests/tools/make_synthetic_2d_project.py.
+
+[OPTIONS]
+FLOW_UNITS CMS
+INFILTRATION HORTON
+FLOW_ROUTING KINWAVE
+START_DATE 01/01/2000
+START_TIME 00:00:00
+END_DATE 01/01/2000
+END_TIME 00:10:00
+REPORT_STEP 00:01:00
+WET_STEP 00:01:00
+DRY_STEP 00:01:00
+ROUTING_STEP 0:00:30
+CRS EPSG:32632
+
+[JUNCTIONS]
+;;Name Elev MaxDepth InitDepth SurDepth Aponded
+J1 9 3 0 0 0
+
+[OUTFALLS]
+;;Name Elev Type Gated
+O1 8 FREE NO
+
+[CONDUITS]
+;;Name From To Length Roughness InOffset OutOffset InitFlow MaxFlow
+C1 J1 O1 40.0 0.013 0 0 0 0
+
+[XSECTIONS]
+C1 CIRCULAR 1 0 0 0 1
+
+[REPORT]
+NODES ALL
+LINKS ALL
+
+[COORDINATES]
+;;Node X Y
+J1 499990.0 6100020.0
+O1 500050.0 6100020.0

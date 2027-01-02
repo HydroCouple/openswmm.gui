@@ -1,17 +1,22 @@
-/*!
- * \file   maptoolpan.cpp
- * \author Caleb Buahin <caleb.buahin@gmail.com>
- * \date 2026
+/**
+ * @file      maptoolpan.cpp
+ * @brief     Tool that pans the map canvas by click-dragging.
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
+ * @license   GPL-3.0-or-later
  */
 
 #include "map/tools/maptoolpan.h"
-#include "map/mapcanvas.h"
+#include "map/imapsurface.h"
+#include "map/mapundostack.h"
 #include "map/mapextent.h"
 
 #include <QMouseEvent>
 #include <QCursor>
+#include <QWidget>
 
-OpenSWMMVisMapToolPan::OpenSWMMVisMapToolPan(MapCanvas *canvas, QObject *parent)
+OpenSWMMVisMapToolPan::OpenSWMMVisMapToolPan(IMapSurface *canvas, QObject *parent)
     : OpenSWMMVisMapTool(QStringLiteral("Pan"), canvas, parent)
 {
 }
@@ -35,15 +40,13 @@ void OpenSWMMVisMapToolPan::deactivate()
 
 void OpenSWMMVisMapToolPan::mousePressEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton)
-    {
-        m_panning          = true;
-        m_lastPixel        = event->pos();
-        m_panStartExtent   = m_canvas ? m_canvas->extent() : MapExtent{};
-        if (m_canvas)
-        {
+    if (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton) {
+        m_panning = true;
+        m_lastPixel = event->pos();
+        m_panStartExtent = m_canvas ? m_canvas->extent() : MapExtent{};
+        if (m_canvas) {
             m_canvas->beginPan();
-            m_canvas->setCursor(Qt::ClosedHandCursor);
+            m_canvas->surfaceWidget()->setCursor(Qt::ClosedHandCursor);
         }
         event->accept();
     }
@@ -55,7 +58,7 @@ void OpenSWMMVisMapToolPan::mouseMoveEvent(QMouseEvent *event)
         return;
 
     QPoint delta = event->pos() - m_lastPixel;
-    m_lastPixel  = event->pos();
+    m_lastPixel = event->pos();
 
     // Translate the view directly — fast, no tile reloads, no fitInView call.
     // dx/dy: positive delta.x means cursor moved right → scene should move right
@@ -65,12 +68,10 @@ void OpenSWMMVisMapToolPan::mouseMoveEvent(QMouseEvent *event)
 
 void OpenSWMMVisMapToolPan::mouseReleaseEvent(QMouseEvent *event)
 {
-    if ((event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton) && m_panning)
-    {
+    if ((event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton) && m_panning) {
         m_panning = false;
-        if (m_canvas)
-        {
-            m_canvas->setCursor(Qt::OpenHandCursor);
+        if (m_canvas) {
+            m_canvas->surfaceWidget()->setCursor(Qt::OpenHandCursor);
             // endPan() syncs m_extent from view and triggers tile refresh
             m_canvas->endPan();
 

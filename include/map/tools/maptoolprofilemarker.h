@@ -1,15 +1,15 @@
-/*!
- * \file   maptoolprofilemarker.h
- * \author Caleb Buahin <caleb.buahin@gmail.com>
- * \date   2026
- * \license GPL-3.0-or-later
- * \brief  Canvas map tool that drags the 2D-mesh profile position arrow along
+/**
+ * @file      maptoolprofilemarker.h
+ * @author    Caleb Buahin <caleb.buahin@gmail.com>
+ * @date      2026
+ * @license   GPL-3.0-or-later
+ * @brief     Canvas map tool that drags the 2D-mesh profile position arrow along
  *         the traced path.  Pairs with MeshProfileOverlay (the persistent line
  *         + arrow) and MeshProfilePlotDialog (which wires this tool's
  *         markerChainageChanged to the profile chart's cursor, and the chart's
  *         cursorChainageChanged back to the overlay).
  *
- * Behaviour:
+ * Behavior:
  *   - Left-press within a few pixels of the profile line begins a drag and
  *     snaps the marker to the nearest point on the line.
  *   - Mouse-move projects the cursor onto the line → chainage, moves the
@@ -17,7 +17,9 @@
  *   - While dragging the arrow is painted live in the tool overlay (immediate)
  *     and the scene-overlay arrow is hidden; on release the scene arrow is
  *     restored at the final position.
+ * @copyright Copyright (c) 2026 Caleb Buahin. All rights reserved.
  */
+
 #ifndef OPENSWMMVIS_MAP_TOOLS_MAPTOOLPROFILEMARKER_H
 #define OPENSWMMVIS_MAP_TOOLS_MAPTOOLPROFILEMARKER_H
 
@@ -29,35 +31,101 @@ class MapToolProfileMarker : public OpenSWMMVisMapTool
 {
     Q_OBJECT
 public:
-    explicit MapToolProfileMarker(MapCanvas *canvas, QObject *parent = nullptr);
+    /**
+     * @brief Create inactive tool without installing on canvas or editing layers.
+     * @param[in] canvas Optional borrowed raw canvas, must outlive tool/event/paint use.
+     * @param[in] parent Optional QObject lifetime owner; otherwise caller owns tool.
+     * @note All methods/events serialized on GUI thread. Construction does not wire result/status
+     *   consumers.
+     */
+    explicit MapToolProfileMarker(IMapSurface *canvas, QObject *parent = nullptr);
 
-    /*! \brief Bind the overlay this tool drags. Pass null to detach. */
+    /*! \brief Bind the overlay this tool drags. Pass null to detach.
+     * @param[in] overlay Optional borrowed plain MeshProfileOverlay; owner detaches with null
+     *   BEFORE destroying.
+     * @note Equal pointer no-op. An active drag ends (repainting the overlay) before the pointer
+     *   is replaced. Does not repaint the new overlay, reset chainage or own/guard the pointer.
+     */
     void setOverlay(MeshProfileOverlay *overlay);
 
+    /**
+     * @return Pointing hand independent of line proximity/drag state, no widget cursor mutation.
+     */
     [[nodiscard]] QCursor cursor() const override;
 
+    /**
+     * @brief End active drag by restoring persistent arrow, then deactivate base.
+     * @note Does not revert marker to pre-drag value or emit a separate final chainage; not a
+     *   cancel/undo operation.
+     */
     void deactivate() override;
+    /**
+     * @param[in] event Required borrowed left event when canvas/overlay exists; widget coordinates.
+     * @brief Grab the nearest point of the path when it lies within 14 pixels of the click, the
+     *   distance measured in the scene at the click (so it holds in the 3D view).
+     * @note Moves the overlay's marker there, emits markerChainageChanged and repaints.
+     */
     void mousePressEvent(QMouseEvent *event) override;
+    /**
+     * @param[in] event Required borrowed event while dragging/live canvas/overlay; no button-mask
+     *   check.
+     * @brief Project current mouse onto scene polyline, update chainage, emit markerChainageChanged
+     *   and invalidate Overlay.
+     * @note Accepts handled moves; every move emits even same chainage, no tolerance during ongoing
+     *   drag.
+     */
     void mouseMoveEvent(QMouseEvent *event) override;
+    /**
+     * @param[in] event Required borrowed event when dragging; left release only.
+     * @brief Finish the drag at the last move/press chainage.
+     * @note Release position is not reprojected and no additional chainage signal emitted.
+     */
     void mouseReleaseEvent(QMouseEvent *event) override;
-    void paint(QPainter *painter,
-               const MapExtent &canvasExtent,
+    /**
+     * @param[in] painter Optional active widget-pixel painter; null/idle/no canvas/overlay no-op.
+     * @param[in] canvasExtent Unused canvas-map extent.
+     * @param[in] canvasSRS Unused borrowed CRS.
+     * @brief Draws nothing: the overlay draws the marker, kept current during the drag, on the
+     *   map and in the 3D view alike.
+     */
+    void paint(QPainter *painter, const MapExtent &canvasExtent,
                const SpatialReferenceSystem *canvasSRS) override;
 
 signals:
     /*! \brief Emitted while the marker is dragged. \p chainage is scene-unit
-     *  distance along the path. */
+     *  distance along the path.
+     * @note Emitted at successful grab and each move, even equal value; chainage in overlay scene
+     *   Euclidean units (canvas map scale), not necessarily project meters or geodesic distance.
+     *   Consumer converts to plot units as needed. No emission on release/deactivate.
+     * @param[in] chainage Current nearest path distance in scene Euclidean units, not necessarily model meters.
+     */
     void markerChainageChanged(double chainage);
 
 private:
+    /**
+     * @param[in] px Widget pixel X.
+     * @param[in] py Widget pixel Y.
+     * @return Current canvas-map(mx,-my) scene point; initialized origin without canvas or invalid
+     *   conversion extent. No layer reprojection/mesh-unit conversion.
+     */
     [[nodiscard]] QPointF pixelToScene_(int px, int py) const;
+    /**
+     * @brief Clear drag flag, restore current chainage on persistent overlay and invalidate Scene
+     *   on live canvas.
+     * @note Safe without overlay/canvas; does not emit final change, restore original marker or
+     *   invalidate Overlay directly.
+     */
     void endDrag_();
+    /*! \brief Move the marker to \p chainage: the overlay, the signal and a repaint. */
+    void moveTo_(double chainage);
+    /*! \brief The grab radius, in scene units, at \p pixel. */
+    [[nodiscard]] double grabTolerance_(const QPoint &pixel) const;
 
     // Raw pointer: the owning MeshProfilePlotDialog clears it (setOverlay(nullptr))
     // before deleting the overlay, so it never dangles. MeshProfileOverlay is a
     // plain (non-QObject) class, so QPointer isn't applicable.
     MeshProfileOverlay *m_overlay = nullptr;
-    bool   m_dragging = false;
+    bool m_dragging = false;
     double m_chainage = 0.0;
 };
 

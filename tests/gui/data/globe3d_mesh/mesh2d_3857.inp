@@ -1,0 +1,42 @@
+[TITLE]
+3D seams fixture (tests/gui/test_scene_mesh_bed.cpp theSeamsHoldUpClose): mesh2d.inp in
+Web Mercator (EPSG:3857) at 55 N, for a quad mesh the test writes from X 1000000
+Y 7404000; two nodes and a conduit beside it.
+
+[OPTIONS]
+FLOW_UNITS CMS
+INFILTRATION HORTON
+FLOW_ROUTING KINWAVE
+START_DATE 01/01/2000
+START_TIME 00:00:00
+END_DATE 01/01/2000
+END_TIME 00:10:00
+REPORT_STEP 00:01:00
+WET_STEP 00:01:00
+DRY_STEP 00:01:00
+ROUTING_STEP 0:00:30
+CRS EPSG:3857
+
+[JUNCTIONS]
+;;Name Elev MaxDepth InitDepth SurDepth Aponded
+J1 9 3 0 0 0
+
+[OUTFALLS]
+;;Name Elev Type Gated
+O1 8 FREE NO
+
+[CONDUITS]
+;;Name From To Length Roughness InOffset OutOffset InitFlow MaxFlow
+C1 J1 O1 40.0 0.013 0 0 0 0
+
+[XSECTIONS]
+C1 CIRCULAR 1 0 0 0 1
+
+[REPORT]
+NODES ALL
+LINKS ALL
+
+[COORDINATES]
+;;Node X Y
+J1 1000120.0 7404150.0
+O1 1000180.0 7404150.0

@@ -1,0 +1,57 @@
+{
+ "schemaVersion": 5,
+ "canvas": {
+  "crsAuthority": "EPSG",
+  "crsCode": 3857,
+  "extent": [
+   -130,
+   -130,
+   150,
+   130
+  ],
+  "renderer": "3d",
+  "camera": {
+   "targetX": 0.000583904934677689,
+   "targetY": 0.0,
+   "targetHeight": 97.0,
+   "range": 150.0,
+   "heading": 20.0,
+   "tilt": 68.0,
+   "mode": "perspective",
+   "planLocked": false
+  },
+  "terrainDisplay": {
+   "exaggeration": 4.0,
+   "opacity": 0.4,
+   "hillshade": true,
+   "elevationTint": true,
+   "worldBasemap": false,
+   "networkPlacement": "inverts",
+   "heightSource": "terrain",
+   "meshPlacement": "draped",
+   "terrainSeen": true,
+   "meshSeen": true
+  }
+ },
+ "gisLayers": [
+  {
+   "type": "raster",
+   "path": "terrain_bowl.asc",
+   "name": "Terrain bowl (1 m)"
+  }
+ ],
+ "sessions": [
+  {
+   "inpPath": "terrain_bowl.inp",
+   "engineVersion": "6.0.0",
+   "layer": {
+    "crsAuthority": "EPSG",
+    "crsCode": 3857
+   },
+   "terrain": {
+    "activeLayerPath": "terrain_bowl.asc",
+    "verticalUnit": "m"
+   }
+  }
+ ]
+}

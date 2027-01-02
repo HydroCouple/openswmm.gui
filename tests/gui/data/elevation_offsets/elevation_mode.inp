@@ -1,0 +1,65 @@
+[TITLE]
+D4 fixture (LINK_OFFSETS ELEVATION): every link kind with an end on J1. EPA SWMM stores these
+offsets as elevations, so moving J1's invert or re-attaching an end leaves them where they are.
+
+[OPTIONS]
+FLOW_UNITS           CFS
+INFILTRATION         HORTON
+FLOW_ROUTING         DYNWAVE
+LINK_OFFSETS         ELEVATION
+START_DATE           01/01/2020
+START_TIME           00:00:00
+REPORT_START_DATE    01/01/2020
+REPORT_START_TIME    00:00:00
+END_DATE             01/01/2020
+END_TIME             01:00:00
+REPORT_STEP          00:05:00
+WET_STEP             00:05:00
+DRY_STEP             01:00:00
+ROUTING_STEP         0:00:05
+
+[JUNCTIONS]
+;;Name  Elevation  MaxDepth  InitDepth  SurDepth  Aponded
+J1      100        6         0          0         0
+J2      98         6         0          0         0
+J3      97         6         0          0         0
+
+[OUTFALLS]
+;;Name  Elevation  Type  Gated
+O1      95         FREE  NO
+
+[CONDUITS]
+;;Name  From  To  Length  Roughness  InOffset  OutOffset  InitFlow  MaxFlow
+C1      J1    J2  100     0.013      101       98.5       0         0
+C2      J2    O1  100     0.013      98        95         0         0
+C3      J3    O1  100     0.013      97        95         0         0
+
+[ORIFICES]
+;;Name  From  To  Type  Offset  Qcoeff  Gated  CloseTime
+OR1     J1    O1  SIDE  100.5   0.65    NO     0
+
+[WEIRS]
+;;Name  From  To  Type        CrestHt  Qcoeff  Gated  EndCon  EndCoeff
+W1      J1    O1  TRANSVERSE  102      3.33    NO     0       0
+
+[OUTLETS]
+;;Name  From  To  Offset  Type             QTable/Qcoeff  Qexpon  Gated
+OL1     J1    O1  100.8   FUNCTIONAL/DEPTH 10             0.5     NO
+
+[XSECTIONS]
+;;Link  Shape        Geom1  Geom2  Geom3  Geom4  Barrels
+C1      CIRCULAR     1      0      0      0      1
+C2      CIRCULAR     1      0      0      0      1
+C3      CIRCULAR     1      0      0      0      1
+OR1     CIRCULAR     0.5    0      0      0
+W1      RECT_OPEN    1      2      0      0
+
+[REPORT]
+INPUT      NO
+CONTROLS   NO
+
+[COORDINATES]
+J1  0    0
+J2  100  0
+J3  100  50
+O1  200  0

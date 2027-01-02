@@ -1,0 +1,99 @@
+[TITLE]
+3D network fidelity fixture (tests/gui/test_scene_network.cpp, P4.8): every link kind with the
+offsets, crests and sections the profile plot reads, a drop manhole, a pipe with three bends and
+a deep pipe (X1) that passes under P1, in EPSG:3857 near Bellinge.
+
+[OPTIONS]
+FLOW_UNITS CMS
+INFILTRATION HORTON
+FLOW_ROUTING DYNWAVE
+LINK_OFFSETS DEPTH
+START_DATE 01/01/2000
+START_TIME 00:00:00
+END_DATE 01/01/2000
+END_TIME 00:10:00
+REPORT_STEP 00:01:00
+WET_STEP 00:01:00
+DRY_STEP 00:01:00
+ROUTING_STEP 0:00:05
+CRS EPSG:3857
+
+[JUNCTIONS]
+;;Name Elev MaxDepth InitDepth SurDepth Aponded
+A 10 3 0 0 0
+B 9 4 0 0 0
+C 8.5 4 0 0 0
+D 8.2 4 0 0 0
+E 7.6 4 0 0 0
+F 5 2 0 0 0
+
+[OUTFALLS]
+;;Name Elev Type Gated
+OUT1 7 FREE NO
+OUT2 6.8 FREE NO
+OUT3 4.8 FREE NO
+
+[STORAGE]
+;;Name Elev MaxDepth InitDepth Shape A1 A2 A0 SurDepth Fevap
+W 4 8 0 FUNCTIONAL 12 0 0 0 0
+
+[CONDUITS]
+;;Name From To Length Roughness InOffset OutOffset InitFlow MaxFlow
+P1 A B 60 0.013 0.5 1.2 0 0
+P2 B C 70 0.013 0 0.3 0 0
+P3 C D 40 0.013 0 0 0 0
+P4 D E 45 0.013 0 0 0 0
+P5 E OUT2 45 0.03 0 0 0 0
+X1 F OUT3 70 0.013 0 0 0 0
+
+[PUMPS]
+;;Name From To Curve Status Startup Shutoff
+PU1 W A * ON 0 0
+
+[ORIFICES]
+;;Name From To Type Offset Qcoeff Gated CloseTime
+OR1 C D SIDE 0.75 0.65 NO 0
+
+[WEIRS]
+;;Name From To Type CrestHt Qcoeff Gated EndCon EndCoeff
+WR1 D E TRANSVERSE 1.2 1.84 NO 0 0
+
+[OUTLETS]
+;;Name From To Offset Type QCoeff Qexpon Gated
+OL1 E OUT1 0.4 FUNCTIONAL/DEPTH 1 0.5 NO
+
+[XSECTIONS]
+;;Link Shape Geom1 Geom2 Geom3 Geom4 Barrels
+P1 CIRCULAR 1 0 0 0 1
+P2 CIRCULAR 0.6 0 0 0 1
+P3 RECT_CLOSED 0.8 1.6 0 0 1
+P4 CIRCULAR 0.5 0 0 0 1
+P5 TRAPEZOIDAL 1 1 1 1 1
+X1 CIRCULAR 0.8 0 0 0 1
+OR1 RECT_CLOSED 0.5 0.5 0 0
+WR1 RECT_OPEN 1 2 0 0
+
+[REPORT]
+NODES ALL
+LINKS ALL
+
+[COORDINATES]
+;;Node X Y
+W 1161000 7430000
+A 1161060 7430000
+B 1161160 7430000
+C 1161280 7430040
+D 1161350 7430040
+E 1161430 7430040
+OUT1 1161500 7430070
+OUT2 1161500 7430010
+F 1161110 7430060
+OUT3 1161110 7429940
+
+[VERTICES]
+;;Link X Y
+P2 1161190 7429960
+P2 1161225 7430020
+P2 1161250 7429990
+OR1 1161315 7430065
+P4 1161390 7430015

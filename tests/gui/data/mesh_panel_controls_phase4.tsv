@@ -1,0 +1,85 @@
+control	page	shown
+MeshConstraintPreviewWidget	Constraint preview	yes
+QPushButton: Browse…	Footer	yes
+QPushButton: Close	Footer	yes
+QPushButton: Generate	Footer	yes
+meshExternalBox	Footer	yes
+meshInlineBox	Footer	yes
+meshOutputPathEdit	Footer	yes
+meshPreviewConstraintsButton	Footer	yes
+MeshRegionDefaultsWidget	Hydraulics	yes
+meshInitialConditionCombo	Hydraulics	yes
+meshInitialDepthSpin	Hydraulics	yes
+meshManningsSpin	Hydraulics	yes
+meshGeometryAreaPercent	Quality / Boundaries	yes
+meshGeometryPolicy	Quality / Boundaries	yes
+meshGeometryZTolerance	Quality / Boundaries	yes
+meshTrimDeviationSpin	Quality / Boundaries	yes
+meshTrimTurnSpin	Quality / Boundaries	yes
+meshCoarsenEnabled	Quality / Cell shape	yes
+meshCoarsenPassesSpin	Quality / Cell shape	yes
+meshCoarseningOrder	Quality / Cell shape	yes
+meshLatticeSeedingBox	Quality / Cell shape	yes
+meshMinAngleSpin	Quality / Cell shape	yes
+meshQualityOrderBox	Quality / Cell shape	yes
+meshSmoothingSpin	Quality / Cell shape	yes
+meshMaxCellSizeSpin	Quality / Cell size	no
+meshMaximumMode	Quality / Cell size	yes
+meshMinCellSizeSpin	Quality / Cell size	yes
+meshMinimumEdgeMode	Quality / Cell size	yes
+meshMinimumEdgeSpin	Quality / Cell size	no
+meshSizeRatioSpin	Quality / Cell size	yes
+meshSizingMode	Quality / Cell size	yes
+meshMaxCellsSpin	Quality / Limits	yes
+meshTerrainCacheSpin	Quality / Limits	yes
+meshCellSizeSpin	Quality / Local refinement	no
+meshFeatureMode	Quality / Local refinement	no
+meshRefineFeaturesBox	Quality / Local refinement	yes
+meshCellPlanningMode	Quality / Quads and regions	yes
+meshConduitStripSpin	Quality / Quads and regions	yes
+meshQuadModeCombo	Quality / Quads and regions	yes
+meshRegionNamesEdit	Quality / Quads and regions	yes
+meshRequireMappedRegions	Quality / Quads and regions	yes
+meshStreetQuadsBox	Quality / Quads and regions	yes
+MeshConstraintSourcesWidget	Quality / Source limits	yes
+meshAveragingMode	Quality / Terrain accuracy	yes
+meshAveragingSpin	Quality / Terrain accuracy	no
+meshHierarchyLevelsSpin	Quality / Terrain accuracy	no
+meshReadTerrainDirectBox	Quality / Terrain accuracy	yes
+meshRefineTerrainBox	Quality / Terrain accuracy	yes
+meshTerrainModeCombo	Quality / Terrain accuracy	yes
+meshTerrainReferenceCombo	Quality / Terrain accuracy	yes
+meshTerrainReferenceSize	Quality / Terrain accuracy	yes
+meshTerrainTolSpin	Quality / Terrain accuracy	no
+meshTerrainToleranceCap	Quality / Terrain accuracy	yes
+meshTerrainToleranceFloor	Quality / Terrain accuracy	yes
+meshTerrainToleranceScaling	Quality / Terrain accuracy	yes
+meshToleranceMode	Quality / Terrain accuracy	yes
+meshBreaklineMode	Quality / Terrain features	yes
+meshBreaklineTolSpin	Quality / Terrain features	no
+meshMaxBreaklinesSpin	Quality / Terrain features	yes
+meshMinBreaklineLengthMode	Quality / Terrain features	yes
+meshMinBreaklineLengthSpin	Quality / Terrain features	no
+meshTerrainBreaklinesBox	Quality / Terrain features	yes
+MeshRunLogWidget	Run log	yes
+CorridorSourcesWidget	Sources	no
+QCheckBox: Map only coupleable nodes	Sources	yes
+QPushButton: Set coupleable…	Sources	yes
+meshConditionBoundaryBox	Sources	yes
+meshConduitsBox	Sources	yes
+meshDrawZoneButton	Sources	yes
+meshDrawZoneSizeSpin	Sources	yes
+meshDtmCombo	Sources	yes
+meshElevationMethodCombo	Sources	yes
+meshFlattenSpin	Sources	yes
+meshIdwPowerSpin	Sources	yes
+meshLayersTable	Sources	yes
+meshMapNodesBox	Sources	yes
+meshMinNodeSepBox	Sources	yes
+meshMinNodeSepSpin	Sources	yes
+meshNNVariantCombo	Sources	yes
+meshNodesAsVerticesBox	Sources	yes
+meshNodesUseRimBox	Sources	yes
+meshSubcatchBox	Sources	yes
+meshVerticalUnitsCombo	Sources	yes
+meshZFactorSpin	Sources	yes
