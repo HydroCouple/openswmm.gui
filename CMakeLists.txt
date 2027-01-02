@@ -1010,6 +1010,7 @@ set(
         include/ui/accessibility/customaccessible.h
         include/ui/theme/iconfactory.h
         include/ui/theme/chromestyle.h
+        include/ui/theme/tooltipformatter.h
 
         # ── UI toolbars ──────────────────────────────────────────────────────
         include/ui/toolbars/compacttoolbarcontroller.h
@@ -2239,6 +2240,7 @@ set(
         src/ui/mdiworkspacechrome.cpp
         src/ui/theme/thememanager.cpp
         src/ui/theme/chromestyle.cpp
+        src/ui/theme/tooltipformatter.cpp
         src/ui/theme/iconfactory.cpp
         src/ui/toolbars/compacttoolbarcontroller.cpp
         src/ui/toolbars/mesheditingtoolbar.cpp

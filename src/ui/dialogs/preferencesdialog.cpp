@@ -444,8 +444,8 @@ QWidget *PreferencesDialog::buildCanvasPage()
 
     m_crsAutoRadio = new QRadioButton(tr("Auto — use map units from .inp (recommended)"), crsGroup);
     m_crsAutoRadio->setToolTip(
-        tr("Reads the [MAP] Units field (FEET / METERS) and assigns a local\n"
-           "projected CRS with the correct unit. Scale bar and distances are\n"
+        tr("Reads the [MAP] Units field (FEET / METERS) and assigns a local "
+           "projected CRS with the correct unit. Scale bar and distances are "
            "physically meaningful without needing a geographic CRS."));
     crsVlay->addWidget(m_crsAutoRadio);
 
@@ -491,7 +491,7 @@ QWidget *PreferencesDialog::buildCanvasPage()
 
     m_snapEnabledBox = new QCheckBox(tr("Enable snapping"), snapGroup);
     m_snapEnabledBox->setToolTip(
-        tr("When checked, vertex placement in drawing tools snaps to nearby\n"
+        tr("When checked, vertex placement in drawing tools snaps to nearby "
            "nodes, link vertices, and subcatchment polygon vertices."));
     snapVlay->addWidget(m_snapEnabledBox);
 
@@ -509,7 +509,7 @@ QWidget *PreferencesDialog::buildCanvasPage()
     m_snapToVerticesBox =
         new QCheckBox(tr("Also snap to link and subcatchment vertices"), snapGroup);
     m_snapToVerticesBox->setToolTip(
-        tr("In addition to node/gage centers, also snap to intermediate vertices\n"
+        tr("In addition to node/gage centers, also snap to intermediate vertices "
            "of links and polygon corners of subcatchments."));
     snapVlay->addWidget(m_snapToVerticesBox);
 

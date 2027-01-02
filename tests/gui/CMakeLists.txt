@@ -6162,6 +6162,18 @@ target_compile_definitions(test_chrome_style PRIVATE
     DOCK_CHROME_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/dock_chrome_2026-12-06"
     INDICATOR_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/chrome_indicators_2026-12-08")
 
+# Tooltips — every tooltip wraps at a readable width, with a bold title, paragraphs and lists,
+# whatever shows it (widget, item view, header, direct call). Writes sample pictures for review.
+add_swmmvis_gui_test(test_tooltip_formatter
+    test_tooltip_formatter.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/tooltipformatter.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/tooltipformatter.cpp
+    ${CMAKE_SOURCE_DIR}/include/ui/theme/thememanager.h
+    ${CMAKE_SOURCE_DIR}/src/ui/theme/thememanager.cpp
+)
+target_compile_definitions(test_tooltip_formatter PRIVATE
+    TOOLTIP_TEST_OUTPUT="${CMAKE_SOURCE_DIR}/tests/output/tooltips_2027-01-01")
+
 # Welcome-screen chrome — MDI backdrop tracks the theme and TabbedView
 # sub-windows stay maximized on activation. Self-contained: the chrome
 # helper depends only on QtWidgets + ThemeManager, so no app linkage.

@@ -3910,8 +3910,7 @@ namespace
  * @param[in] name Exact object ID, empty gives empty.
  * @return HTML-escaped object name/type and available subtype/XY (2 decimals)/vertex-count rows
  *   from identifyByName, empty if no attributes. Coordinate values remain layer/model units; no
- *   projection. Palette placeholder-text color supplies secondary text. No selection or model
- *   mutation.
+ *   projection. No selection or model mutation.
  */
 QString buildTooltip(SWMMModelLayer *sl, const QString &name)
 {
@@ -3923,13 +3922,9 @@ QString buildTooltip(SWMMModelLayer *sl, const QString &name)
 
     const QString kind = a.value(QStringLiteral("Type")).toString();
     QString html;
-    // Secondary text rides the palette hint color so tooltip HTML stays
-    // legible on both themes (was a hardcoded #444).
-    html +=
-        QStringLiteral("<b>%1</b><br/><span style='color:%2'>%3</span>")
-            .arg(name.toHtmlEscaped(),
-                 QGuiApplication::palette().color(QPalette::PlaceholderText).name(QColor::HexRgb),
-                 kind.toHtmlEscaped());
+    // No color of its own: the palette's hint color is for light surfaces and is hard to read on
+    // the dark tooltip.
+    html += QStringLiteral("<b>%1</b><br/>%2").arg(name.toHtmlEscaped(), kind.toHtmlEscaped());
 
     auto addRow = [&](const QString &label, const QString &value) {
         if (value.isEmpty())

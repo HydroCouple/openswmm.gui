@@ -4843,10 +4843,10 @@ void MeshGenerationDialog::buildUi()
         fu->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
 
         m_dtmCombo = new QComboBox(g);
-        m_dtmCombo->setToolTip(tr("DTM raster used to sample vertex elevations and drive\n"
-                                  "terrain-adaptive thinning. Optional — when set to (none)\n"
-                                  "the mesh is generated without terrain Steiner points and\n"
-                                  "vertex z is interpolated (IDW) from SWMM junction rim\n"
+        m_dtmCombo->setToolTip(tr("DTM raster used to sample vertex elevations and drive "
+                                  "terrain-adaptive thinning. Optional — when set to (none) "
+                                  "the mesh is generated without terrain Steiner points and "
+                                  "vertex z is interpolated (IDW) from SWMM junction rim "
                                   "elevations (invert + maxDepth)."));
         f->addRow(tr("&DTM raster:"), m_dtmCombo);
 
@@ -4861,8 +4861,8 @@ void MeshGenerationDialog::buildUi()
         m_meshVertCRSCombo = new QComboBox(g);
         m_meshVertCRSCombo->setToolTip(
             tr("Vertical unit for Z values written to the output mesh.\n"
-               "It must be the unit the engine reads the mesh in: meters when the\n"
-               "model's coordinate system is in meters (the mesh is written as SI),\n"
+               "It must be the unit the engine reads the mesh in: meters when the "
+               "model's coordinate system is in meters (the mesh is written as SI), "
                "else the model's length unit (feet for US flow units).\n"
                "'Automatic' picks that unit and converts the DTM to it."));
         m_meshVertCRSCombo->addItem(tr("Automatic (as the engine reads the mesh)"),
@@ -4878,9 +4878,9 @@ void MeshGenerationDialog::buildUi()
         m_zFactorSpin->setSingleStep(0.001);
         m_zFactorSpin->setValue(1.0);
         m_zFactorSpin->setToolTip(
-            tr("Multiplication factor applied to every raw DTM Z value before\n"
+            tr("Multiplication factor applied to every raw DTM Z value before "
                "it is written to the mesh.\n"
-               "Auto-computed from the DTM vertical unit and the chosen mesh\n"
+               "Auto-computed from the DTM vertical unit and the chosen mesh "
                "vertical unit; override here when the auto-detected value is wrong.\n"
                "MeshZ = DTM_Z \xc3\x97 factor"));
         fu->addRow(tr("Z conversion (\xc3\x97):"), m_zFactorSpin);
@@ -5025,14 +5025,14 @@ void MeshGenerationDialog::buildUi()
             g);
         m_includeJunctions->setObjectName(QStringLiteral("meshNodesAsVerticesBox"));
         m_includeJunctions->setToolTip(
-            tr("Checked (default): force a mesh vertex at every node location —\n"
-               "every node type except virtual junctions, which are split points\n"
-               "on a conduit with no rim of their own. Node clusters that are\n"
-               "close only for non-physical reasons (weir / orifice / pump\n"
-               "endpoints) would force very small cells around them; the\n"
+            tr("Checked (default): force a mesh vertex at every node location — "
+               "every node type except virtual junctions, which are split points "
+               "on a conduit with no rim of their own. Node clusters that are "
+               "close only for non-physical reasons (weir / orifice / pump "
+               "endpoints) would force very small cells around them; the "
                "minimum node separation below demotes those to cell coupling.\n\n"
-               "Uncheck to let mesh quality drive the cell sizes; nodes are\n"
-               "coupled to the mesh afterwards (coincident → vertex, otherwise →\n"
+               "Uncheck to let mesh quality drive the cell sizes; nodes are "
+               "coupled to the mesh afterwards (coincident → vertex, otherwise → "
                "containing cell)."));
         m_includeConduits =
             new QCheckBox(tr("Conduits  →  constraint segments  (marker = conduit id)"), g);
@@ -5046,13 +5046,13 @@ void MeshGenerationDialog::buildUi()
             new QCheckBox(tr("Use node rim elevation (invert + max depth) instead of terrain"), g);
         m_nodesUseRim->setObjectName(QStringLiteral("meshNodesUseRimBox"));
         m_nodesUseRim->setToolTip(
-            tr("Checked (default): where the terrain is higher than a node's rim\n"
-               "(invert + maximum depth from the SWMM model), the node vertex is\n"
-               "lowered to the rim; where the terrain is at or below the rim, the\n"
+            tr("Checked (default): where the terrain is higher than a node's rim "
+               "(invert + maximum depth from the SWMM model), the node vertex is "
+               "lowered to the rim; where the terrain is at or below the rim, the "
                "terrain is kept. The rim never raises the ground.\n"
-               "Unchecked: node vertices are interpolated from the DTM, like\n"
+               "Unchecked: node vertices are interpolated from the DTM, like "
                "every other vertex.\n\n"
-               "When no DTM is selected, nodes always use rim elevation and\n"
+               "When no DTM is selected, nodes always use rim elevation and "
                "the rest of the mesh is interpolated (IDW) from those rims."));
         auto *rimRow = new QHBoxLayout;
         rimRow->setContentsMargins(20, 0, 0, 0); // indent under junctions row
@@ -5072,9 +5072,9 @@ void MeshGenerationDialog::buildUi()
         m_nodeFlattenSpin->setSpecialValueText(tr("(off)"));
         // suffix set by updateUnitDisplay()
         m_nodeFlattenSpin->setToolTip(
-            tr("Radius around each rim node within which terrain higher than the\n"
-               "node's rim is lowered to the rim (lower terrain is kept).  Prevents\n"
-               "unnecessarily small triangles where the terrain and rim elevations\n"
+            tr("Radius around each rim node within which terrain higher than the "
+               "node's rim is lowered to the rim (lower terrain is kept).  Prevents "
+               "unnecessarily small triangles where the terrain and rim elevations "
                "disagree.  0 = off.  Applies only when nodes use rim elevation."));
         flatRow->addWidget(m_nodeFlattenSpin);
         flatRow->addStretch();
@@ -5090,14 +5090,14 @@ void MeshGenerationDialog::buildUi()
         m_nodeMinSepBox = new QCheckBox(tr("Enforce minimum node separation:"), g);
         m_nodeMinSepBox->setObjectName(QStringLiteral("meshMinNodeSepBox"));
         m_nodeMinSepBox->setToolTip(
-            tr("When two nodes are closer than this distance, only the first\n"
-               "(junctions → outfalls → storage → dividers, model order) keeps a\n"
-               "pinned mesh vertex; the others are coupled to their containing\n"
-               "CELL instead ([2D_TRIANGLE_NODE_MAP]).  Prevents clusters of tiny\n"
+            tr("When two nodes are closer than this distance, only the first "
+               "(junctions → outfalls → storage → dividers, model order) keeps a "
+               "pinned mesh vertex; the others are coupled to their containing "
+               "CELL instead ([2D_TRIANGLE_NODE_MAP]).  Prevents clusters of tiny "
                "triangles where manholes sit centimeters apart.\n\n"
-               "Requires \"Map model nodes to the mesh after generation\" so the\n"
-               "demoted nodes still get coupled.  Note: if conduits are included\n"
-               "as constraints, their endpoints can still pin vertices at node\n"
+               "Requires \"Map model nodes to the mesh after generation\" so the "
+               "demoted nodes still get coupled.  Note: if conduits are included "
+               "as constraints, their endpoints can still pin vertices at node "
                "locations regardless of this setting."));
         m_nodeMinSepSpin = new QDoubleSpinBox(g);
         m_nodeMinSepSpin->setObjectName(QStringLiteral("meshMinNodeSepSpin"));
@@ -5147,16 +5147,16 @@ void MeshGenerationDialog::buildUi()
                                            g);
         m_mapNodesAfterGen->setToolTip(
             tr("After the mesh is built, couple every SWMM node to it:\n"
-               "nodes coincident with a mesh vertex use vertex coupling;\n"
-               "other nodes inside the mesh couple to their containing cell\n"
+               "• Nodes coincident with a mesh vertex use vertex coupling.\n"
+               "• Other nodes inside the mesh couple to their containing cell "
                "(several nodes may share one cell — e.g. weir endpoints).\n"
-               "Nodes outside the mesh are reported."));
+               "• Nodes outside the mesh are reported."));
         lay->addWidget(m_mapNodesAfterGen);
 
         m_mapOnlyCoupleable = new QCheckBox(tr("Map only coupleable nodes"), g);
         m_mapOnlyCoupleable->setChecked(true);
         m_mapOnlyCoupleable->setToolTip(
-            tr("Skip nodes whose 2D coupling is \"Not coupleable\" (set per node, or the\n"
+            tr("Skip nodes whose 2D coupling is \"Not coupleable\" (set per node, or the "
                "default for inlet and virtual junctions). Off maps every node."));
         auto *row = new QHBoxLayout;
         row->addWidget(m_mapOnlyCoupleable);
@@ -5191,7 +5191,7 @@ void MeshGenerationDialog::buildUi()
     {
         m_elevInterpGroup = new QGroupBox(tr("Elevation interpolation (no DTM)"), this);
         m_elevInterpGroup->setToolTip(
-            tr("How mesh-vertex elevations are interpolated from the seed points\n"
+            tr("How mesh-vertex elevations are interpolated from the seed points "
                "(junction rims and 3D feature Z) when no DTM raster is selected.\n"
                "Ignored when a DTM is set."));
         auto *f = new QFormLayout(m_elevInterpGroup);

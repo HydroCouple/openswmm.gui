@@ -155,7 +155,7 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
     m_actAutoCouple->setIconText(tr("Auto-couple Nodes"));
     m_actAutoCouple->setToolTip(
         tr("Couple mesh vertices to coincident SWMM nodes.\n"
-           "Applies to the selected vertices, or scans the whole mesh when\n"
+           "Applies to the selected vertices, or scans the whole mesh when "
            "nothing is selected. Already-coupled vertices are left unchanged."));
     connect(m_actAutoCouple, &QAction::triggered, this, &MeshEditingToolbar::onAutoCoupleClicked);
     // Remap 1D↔2D (Plan Part C.4): the superset of Auto-couple. Coincident
@@ -165,9 +165,9 @@ MeshEditingToolbar::MeshEditingToolbar(const QString &title, QWidget *parent)
                              tr("Remap 1D↔2D"), this);
     m_actRemap->setObjectName(QStringLiteral("actionMeshRemap"));
     m_actRemap->setToolTip(tr("Map SWMM model nodes onto the active mesh.\n"
-                              "Nodes coincident with a mesh vertex use vertex coupling; other\n"
-                              "nodes inside the mesh couple to their containing cell (several\n"
-                              "nodes may share one cell). All existing couplings are cleared\n"
+                              "Nodes coincident with a mesh vertex use vertex coupling; other "
+                              "nodes inside the mesh couple to their containing cell (several "
+                              "nodes may share one cell). All existing couplings are cleared "
                               "first (you will be asked to confirm)."));
     connect(m_actRemap, &QAction::triggered, this, &MeshEditingToolbar::onRemapClicked);
     auto *meshCommands = new QHBoxLayout;

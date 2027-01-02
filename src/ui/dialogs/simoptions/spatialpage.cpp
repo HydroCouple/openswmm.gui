@@ -52,7 +52,7 @@ void SpatialPage::buildUi()
     m_crsDetectButton = new QToolButton(crsRow);
     m_crsDetectButton->setText(tr("Detect from coordinates"));
     m_crsDetectButton->setToolTip(
-        tr("Inspect the model's coordinate ranges and suggest EPSG:4326 if all\n"
+        tr("Inspect the model's coordinate ranges and suggest EPSG:4326 if all "
            "coordinates fall within geographic bounds (±180° lon, ±85° lat)."));
     crsRowLay->addWidget(m_crsLabel, 1);
     crsRowLay->addWidget(m_crsChangeButton);

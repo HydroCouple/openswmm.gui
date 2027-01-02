@@ -564,6 +564,11 @@ and `6.0.0-alpha.4` covers everything from that bump onward. No
 
 ### Changed
 
+- **Tooltips share one layout.** Every tooltip wraps at a readable width instead of running across
+  the screen on one line, with the name in bold above its description, spaced paragraphs and lists,
+  and the theme's rounded corners. Line breaks that had been typed into about forty texts are gone.
+  The map's hover tip shows an object's type in the tooltip's own text color, which is easier to
+  read.
 - **The 3D ground's opacity sets how much it hides what lies under it.** The terrain, mesh bed or
   flat plane draws solid against the sky; the Ground opacity slider (View > 3D Display, and the
   Terrain tab's Terrain Display group, one value) sets how strongly the network below the ground

@@ -1274,6 +1274,7 @@ void AttributeTablePanel::buildUi()
            "    NOT (Name LIKE 'J%' OR Name = 'OUT')\n"
            "    Name NOT IN ('J1', 'J2')\n"
            "    Name NOT LIKE 'OUT%'\n"
+           "\n"
            "BETWEEN includes both endpoints; NOT BETWEEN excludes that range.\n"
            "IS NULL / IS NOT NULL test missing values.\n"
            "TRUE / FALSE are boolean literals; numbers also accept 1e-3 and .5.\n"

@@ -40,6 +40,7 @@
 #include "ui/dialogs/dialogregistry.h"
 #include "ui/theme/chromestyle.h"
 #include "ui/theme/thememanager.h"
+#include "ui/theme/tooltipformatter.h"
 #include "platform/macoswindowutils.h"
 
 /* \class SWMMVisCoreApplication
@@ -225,6 +226,9 @@ SWMMVisApplication::SWMMVisApplication(int &argc, char *argv[])
     // (see dialoglayoutwatcher.h). A separate filter so the macOS
     // stacking logic above stays untangled from persistence.
     installEventFilter(new openswmmvis::ui::DialogLayoutWatcher(this));
+
+    // One layout for every tooltip: a readable width, a bold title, paragraphs and lists.
+    installEventFilter(new openswmmvis::ui::ToolTipFormatter(this));
 
     // Register of open modeless dialogs in most-recently-used order. Feeds
     // the Window menu (so a dialog dragged onto a since-disconnected monitor

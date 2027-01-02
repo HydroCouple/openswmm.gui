@@ -77,8 +77,8 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     m_verticalUnitCombo = new QComboBox(this);
     m_verticalUnitCombo->setToolTip(
         tr("Vertical unit of the DEM elevation values.\n"
-           "Auto-detected from the raster CRS metadata; override when the\n"
-           "detection is wrong (common for 3DEP data whose raster CRS reports\n"
+           "Auto-detected from the raster CRS metadata; override when the "
+           "detection is wrong (common for 3DEP data whose raster CRS reports "
            "geographic lat/lon but whose Z values are in meters)."));
     m_verticalUnitCombo->addItem(tr("m (meters)"), QStringLiteral("m"));
     m_verticalUnitCombo->addItem(tr("ft (feet)"), QStringLiteral("ft"));
@@ -99,9 +99,9 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     m_factorSpin->setSingleStep(0.001);
     m_factorSpin->setValue(1.0);
     m_factorSpin->setMinimumWidth(90);
-    m_factorSpin->setToolTip(tr("Multiplication factor applied to raw DEM elevation values to\n"
+    m_factorSpin->setToolTip(tr("Multiplication factor applied to raw DEM elevation values to "
                                 "convert them into model vertical units.\n"
-                                "Auto-computed from the DEM unit and project flow units;\n"
+                                "Auto-computed from the DEM unit and project flow units; "
                                 "override here when the auto-detected value is incorrect.\n"
                                 "ModelZ = DEM_Z \xc3\x97 factor"));
     m_factorSpin->setEnabled(false);
@@ -129,7 +129,7 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     m_nodeOffsetSpin->setSingleStep(0.1);
     m_nodeOffsetSpin->setValue(0.0);
     m_nodeOffsetSpin->setToolTip(
-        tr("Signed offset added to the converted DEM elevation to obtain the\n"
+        tr("Signed offset added to the converted DEM elevation to obtain the "
            "node invert elevation (model vertical units).\n"
            "InvertElev = DEM_Z \xc3\x97 factor + Δ\n"
            "Use a negative value to place the invert below the ground surface."));
@@ -146,8 +146,8 @@ TerrainToolbar::TerrainToolbar(const QString &title, QWidget *parent) : QToolBar
     m_linkOffsetSpin->setSingleStep(0.1);
     m_linkOffsetSpin->setValue(0.0);
     m_linkOffsetSpin->setToolTip(
-        tr("Signed offset added to the converted DEM elevation at each link\n"
-           "endpoint.  Used to estimate upstream and downstream invert\n"
+        tr("Signed offset added to the converted DEM elevation at each link "
+           "endpoint.  Used to estimate upstream and downstream invert "
            "elevations and derive the conduit slope (model vertical units).\n"
            "InvertElev = DEM_Z \xc3\x97 factor + Δ"));
     m_linkOffsetSpin->setEnabled(false);

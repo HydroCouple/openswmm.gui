@@ -85,9 +85,9 @@ void PerformancePage::buildUi()
     // as-shipped run.
     auto *fastBtn = new QPushButton(tr("Apply fast preset"), threadsGroup);
     fastBtn->setToolTip(tr("Sets THREADS = %1 (this machine's performance cores) and "
-                           "MINIMUM_STEP = 1.0 s — the conservative fast\n"
-                           "recipe for 1D/2D-coupled models (~2.6x faster, and mass balance as\n"
-                           "good as or better than the default). For an ~4x quick-screening run\n"
+                           "MINIMUM_STEP = 1.0 s — the conservative fast "
+                           "recipe for 1D/2D-coupled models (~2.6x faster, and mass balance as "
+                           "good as or better than the default). For an ~4x quick-screening run "
                            "raise MINIMUM_STEP to 2.0 s, but note its continuity degrades.")
                             .arg(SimulationOptionsDialog::fastPresetThreads()));
     connect(fastBtn, &QPushButton::clicked, this, [this]() {

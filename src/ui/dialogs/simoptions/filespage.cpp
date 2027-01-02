@@ -719,12 +719,12 @@ void FilesPage::buildUi()
     openswmmvis::ui::TableClipboard::install(m_hotstartSavesView);
     m_hotstartSavesView->setToolTip(
         tr("Each row schedules one hot-start save during the run.\n"
-           "Leave Datetime empty (\"(end of run)\") to save at the end of the\n"
-           "simulation; otherwise the engine writes the file at the end of the\n"
-           "first time step that reaches the chosen datetime (not at all if\n"
+           "Leave Datetime empty (\"(end of run)\") to save at the end of the "
+           "simulation; otherwise the engine writes the file at the end of the "
+           "first time step that reaches the chosen datetime (not at all if "
            "the run ends first).\n"
-           "Format: Native also keeps water age, reaction species, the aquifer,\n"
-           "storage-node LIDs and snow; SWMM 5 cannot read it. Auto is the\n"
+           "Format: Native also keeps water age, reaction species, the aquifer, "
+           "storage-node LIDs and snow; SWMM 5 cannot read it. Auto is the "
            "SWMM 5 file, or native when storage nodes carry LIDs."));
     hsSavesLay->addWidget(m_hotstartSavesView);
 
@@ -1827,7 +1827,7 @@ void FilesPage::buildRestartGroup(QVBoxLayout *parentLayout, QWidget *page,
     m_restartRecordCombo->setObjectName(QStringLiteral("restartRecordCombo"));
     m_restartRecordCombo->setEditable(true);
     m_restartRecordCombo->setToolTip(
-        tr("Saved state to start from. Latest is resolved once, when the run starts,\n"
+        tr("Saved state to start from. Latest is resolved once, when the run starts, "
            "and the run records which one it used."));
     form->addRow(tr("Saved state:"), m_restartRecordCombo);
 
@@ -1837,9 +1837,9 @@ void FilesPage::buildRestartGroup(QVBoxLayout *parentLayout, QWidget *page,
                                 QStringLiteral("INITIAL_CONDITIONS"));
     m_restartModeCombo->addItem(tr("Continue the original run"), QStringLiteral("CONTINUE"));
     m_restartModeCombo->setToolTip(
-        tr("Initial conditions: the saved node, link and subcatchment state starts this model\n"
+        tr("Initial conditions: the saved node, link and subcatchment state starts this model "
            "at its own start date, with new mass balances.\n"
-           "Continue: the original run resumes at the saved time with its clocks and balances.\n"
+           "Continue: the original run resumes at the saved time with its clocks and balances. "
            "It needs a state saved with the engine checkpoint and a run without binary results."));
     form->addRow(tr("Mode:"), m_restartModeCombo);
 
@@ -1862,7 +1862,7 @@ void FilesPage::buildRestartGroup(QVBoxLayout *parentLayout, QWidget *page,
     m_restartFormatCombo->addItem(tr("GeoPackage"), QStringLiteral("GEOPACKAGE"));
     m_restartFormatCombo->addItem(tr("HDF5"), QStringLiteral("HDF5"));
     m_restartFormatCombo->setToolTip(
-        tr("Container to record into. It is never inferred from the file name, and an\n"
+        tr("Container to record into. It is never inferred from the file name, and an "
            "existing file of another kind is left unchanged."));
     form->addRow(tr("Record format:"), m_restartFormatCombo);
     connect(
@@ -1932,7 +1932,7 @@ void FilesPage::buildRestartGroup(QVBoxLayout *parentLayout, QWidget *page,
         new QCheckBox(tr("Keep the engine checkpoint so a later run can continue"), group);
     m_restartContinuationBox->setObjectName(QStringLiteral("restartContinuationBox"));
     m_restartContinuationBox->setToolTip(
-        tr("Needed to continue the original run from a record. The engine checkpoint cannot\n"
+        tr("Needed to continue the original run from a record. The engine checkpoint cannot "
            "yet continue a binary results file, so such a run saves no .out file."));
     form->addRow(QString(), m_restartContinuationBox);
 
