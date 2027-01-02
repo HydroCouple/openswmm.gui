@@ -1162,8 +1162,9 @@ bool MeshPass::ensureTextures(QRhi *rhi, QRhiResourceUpdateBatch *updates, bool 
         m_stats.uploadedBytes += written;
     }
     m_stats.selected = flagsFit ? m_selection->selectedCount : 0;
-    m_stats.selectedEdges = m_edgesSelected ? m_selection->selectedEdges : 0;
-    m_stats.ringEdges = m_ringed ? m_selection->ringEdges : 0;
+    // The textures hold the marks until the next ones are whole; their list may be gone by then.
+    m_stats.selectedEdges = m_edgesSelected && m_selection ? m_selection->selectedEdges : 0;
+    m_stats.ringEdges = m_ringed && m_selection ? m_selection->ringEdges : 0;
     m_stats.coupledCells = flagsFit ? m_selection->coupledCells : 0;
     return true;
 }

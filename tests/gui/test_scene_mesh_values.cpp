@@ -324,6 +324,8 @@ private slots:
     void uploadsAreSlicedAndTheLatestStepWins();
     // Long frames Step 3 (2026-12-20): not in the locator's first frame
     void theValuesWaitForTheLocatorsFirstFrame();
+    // The marks cleared while a new mesh's cells load
+    void theMarksMayGoWhileTheCellsLoad();
     void aDepthStepLeavesTheCellColorsAlone();
     void aCornerStepRedrawsOnTheTerrain_data();
     void aCornerStepRedrawsOnTheTerrain();
@@ -1053,6 +1055,50 @@ void TestSceneMeshValues::theValuesWaitForTheLocatorsFirstFrame()
     QImage shown;
     QVERIFY(session.frame(input, &shown, nullptr));
     QCOMPARE(differing(shown, whole, 2), 0);
+}
+
+void TestSceneMeshValues::theMarksMayGoWhileTheCellsLoad()
+{
+    // A new mesh's per-cell textures go up over several frames, and until they are whole the pass
+    // still counts the old marks (selected edges, the boundary conditions' ring). The selection
+    // cleared with the new mesh left those counts reading a snapshot that was gone: a crash.
+    Scene scene;
+    scene.quads = true;
+    QString error;
+    const bool opened = scene.open(&error);
+    if (!opened && error.isEmpty())
+        QSKIP("no device or fixture");
+    QVERIFY2(opened, qPrintable(error));
+    scene.camera.setMode(Mode::Perspective);
+    scene.camera.lookAt(scene.center, 0.7 * scene.diagonal, 7.0, 8.0);
+    const GlobeRenderer::FrameInput input = inputFor(scene.camera);
+    const int edges = int(scene.bare->edgeSlopes.size());
+    QVERIFY(edges > 0);
+    auto marks = std::make_shared<MeshSelectionSnapshot>(*scene.selection);
+    marks->edgeFlags.assign(std::size_t(edges), quint8(1 | 1 << 1)); // selected, ring code 1
+    marks->selectedEdges = edges;
+    marks->ringEdges = edges;
+    marks->revision = ++g_revision;
+
+    Session session(scene);
+    session.mesh->setUploadBudget(8 * 1024);
+    session.mesh->setSelection(marks);
+    QVERIFY2(session.settle(input, 200), "the first mesh never settled");
+    QCOMPARE(session.mesh->stats().selectedEdges, edges);
+    QCOMPARE(session.mesh->stats().ringEdges, edges);
+
+    // The mesh built again (an edit, another placement), its marks cleared at the same time.
+    const auto locator = buildMeshLocator(scene.topology, *scene.frame, &scene.relief);
+    session.mesh->setMesh(buildMeshSnapshot(*scene.loaded.results, *scene.frame, &scene.relief,
+                                            MeshGroundGeometry::Locator));
+    session.mesh->setLocator(locator);
+    session.mesh->setLocatorBands(buildMeshLocatorBands(*locator, scene.relief));
+    session.mesh->setSelection(nullptr);
+    std::vector<MeshPass::Stats> frames;
+    QVERIFY2(session.settle(input, 200, &frames), "the second mesh never settled");
+    QVERIFY2(frames.size() >= 3, "the budget sliced nothing");
+    QCOMPARE(frames.back().selectedEdges, 0);
+    QCOMPARE(frames.back().ringEdges, 0);
 }
 
 void TestSceneMeshValues::aDepthStepLeavesTheCellColorsAlone()
